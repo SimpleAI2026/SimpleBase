@@ -17,6 +17,15 @@ marked.setOptions({
   breaks: false
 })
 
+const rawImageModules = import.meta.glob('../../../docs/images/**/*', {
+  query: '?url', import: 'default', eager: true
+}) as Record<string, string>
+const docImageAssets = new Map(Object.entries(rawImageModules).map(([key, url]) => {
+  const normalized = key.replace(/\\/g, '/')
+  const marker = normalized.lastIndexOf('/docs/')
+  return [marker >= 0 ? normalized.slice(marker + '/docs/'.length) : normalized, url] as const
+}))
+
 export function rewriteDocHref(href: string, moduleId: string): string {
   const url = href || ''
   if (!url || /^(?:https?:\/\/|mailto:|#)/i.test(url) || url.startsWith('/docs/')) return url
@@ -35,12 +44,28 @@ export function rewriteDocHref(href: string, moduleId: string): string {
   return `/docs/${mod}${slug === 'index' || slug === 'README' ? '' : `/${slug}`}${hash ? `#${hash}` : ''}`
 }
 
+export function resolveDocImageSrc(src: string, moduleId: string): string {
+  const url = src || ''
+  if (!url || /^(?:[a-z][a-z\d+.-]*:|\/\/|\/|#)/i.test(url)) return url
+  const match = url.match(/^([^?#]*)(.*)$/)
+  const path = match?.[1] || url
+  const suffix = match?.[2] || ''
+  const parts = [moduleId]
+  for (const part of path.replace(/^\.\//, '').split('/')) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  const asset = docImageAssets.get(parts.join('/'))
+  return asset ? `${asset}${suffix}` : url
+}
+
 /** 将 Markdown 渲染为安全 HTML 与目录；同页重复标题生成稳定的递增锚点。 */
 export function renderMarkdown(md: string, moduleId: string): DocRender {
   const toc: DocHeading[] = []
   try {
     const renderer = new marked.Renderer()
     const originLink = renderer.link.bind(renderer)
+    const originImage = renderer.image.bind(renderer)
     const originTable = renderer.table.bind(renderer)
     const originQuote = renderer.blockquote.bind(renderer)
     const used = new Map<string, number>()
@@ -73,6 +98,10 @@ export function renderMarkdown(md: string, moduleId: string): DocRender {
       const html = String(originLink({ ...token, href: url }) ?? '')
       return /^https?:\/\//i.test(url) ? html.replace('<a ', '<a target="_blank" rel="noopener noreferrer" ') : html
     }
+    renderer.image = (token: Tokens.Image) => String(originImage({
+      ...token,
+      href: resolveDocImageSrc(token.href || '', moduleId)
+    }) ?? '')
 
     const dirty = marked.parse(md, { renderer, async: false }) as string
     return { html: DOMPurify.sanitize(dirty, { USE_PROFILES: { html: true }, ADD_ATTR: ['target', 'data-copy', 'data-lang', 'data-callout'] }), toc }

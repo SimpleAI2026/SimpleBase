@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { renderMarkdown, rewriteDocHref } from '@/docs/render'
+import { renderMarkdown, resolveDocImageSrc, rewriteDocHref } from '@/docs/render'
 
 describe('renderMarkdown', () => {
   it('rewrites relative doc links and sanitizes HTML', () => {
@@ -13,6 +13,28 @@ describe('renderMarkdown', () => {
     expect(html).toContain('/docs/x/y')
     expect(html).toContain('target="_blank"')
     expect(html).toContain('noopener')
+  })
+
+  it('rewrites repository images to bundled asset URLs only', () => {
+    const localSrc = resolveDocImageSrc('../images/home-hero.png?preview=1#hero', 'blog')
+    expect(localSrc).toContain('home-hero')
+    expect(localSrc).not.toBe('../images/home-hero.png?preview=1#hero')
+    expect(localSrc.endsWith('?preview=1#hero')).toBe(true)
+
+    const { html } = renderMarkdown(
+      '![Local](../images/home-hero.png)\n![External](https://example.com/a.png)\n![Data](data:image/png;base64,AA)\n![Absolute](/images/a.png)',
+      'blog'
+    )
+    const container = document.createElement('div')
+    container.innerHTML = html
+    const sources = Array.from(container.querySelectorAll('img'), (image) => image.getAttribute('src'))
+    expect(sources).toEqual([
+      resolveDocImageSrc('../images/home-hero.png', 'blog'),
+      'https://example.com/a.png',
+      'data:image/png;base64,AA',
+      '/images/a.png'
+    ])
+    expect(resolveDocImageSrc('../images/missing.png', 'blog')).toBe('../images/missing.png')
   })
 
   it('builds stable anchors, code blocks, table wrappers and callouts safely', () => {

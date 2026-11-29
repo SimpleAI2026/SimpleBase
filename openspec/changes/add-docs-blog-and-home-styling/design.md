@@ -26,6 +26,7 @@
 4. **保留 Markdown 的 scoped 样式。** 正文渲染需要针对 `v-html` 内容设置排版，继续留在 `DocsArticle.vue`，不新增全局 CSS 文件；只调整字级、间距、边框与代码/表格表面。
 5. **完善生成物忽略并修正暂存状态。** 根 `.gitignore` 新增 `/docs/testreport/`，并补充通用 `coverage/`、`playwright-report/`、`test-results/` 测试产物目录；现有 `.cache`、`.session_tmps`、`data`、`build`、依赖与输出目录保持不变。将已暂存的测试报告移出索引但不删除文件。
 6. **选择性提交。** 仅暂存本变更文件及公开博客所依赖的现有文章修改和图片，其他已暂存内容保持原样，不纳入本次提交。
+7. **文档图片走 Vite 资源管线。** 通过 `import.meta.glob(...?url)` 建立 `docs/images/` 资源映射，Markdown `image` 渲染器把相对路径解析为构建产物 URL；外部图片、data URI 和站点绝对路径保持原样。相比复制到 `public/`，该方案不维护第二份图片，且未登记资源会在测试中暴露。
 
 ## Risks / Trade-offs
 

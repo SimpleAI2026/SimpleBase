@@ -6,7 +6,7 @@ import { docCatalog, parseFrontmatter } from '@/docs/catalog'
 
 /** 唯一按需加载的大文档（src/docs/catalog.ts 的 largeModules）：目录里只放元数据桩，正文类检查跳过。 */
 const LAZY_DOC = 'data/ducklake.md'
-import { renderMarkdown, rewriteDocHref } from '@/docs/render'
+import { renderMarkdown, resolveDocImageSrc, rewriteDocHref } from '@/docs/render'
 
 const root = resolve(import.meta.dirname, '../../docs')
 const files = new Map(docCatalog.flatMap((module) => module.pages).map((page) => [page.filePath, readFileSync(resolve(root, page.filePath), 'utf8')]))
@@ -73,6 +73,23 @@ describe('文档内容完整性', () => {
       if (!file.includes('/') || file.includes('/_')) continue
       expect(modules.has(file.split('/')[0]), file).toBe(true)
     }
+  })
+
+  it('所有博客 Markdown 本地图片都能解析到构建资源', () => {
+    const missing: string[] = []
+    for (const page of pages.filter((item) => item.moduleId === 'blog')) {
+      const { body } = parseFrontmatter(files.get(page.filePath) || '')
+      const renderer = new marked.Renderer()
+      renderer.image = (token: Tokens.Image) => {
+        const href = token.href || ''
+        if (!/^(?:[a-z][a-z\d+.-]*:|\/\/|\/|#)/i.test(href) && resolveDocImageSrc(href, page.moduleId) === href) {
+          missing.push(`${page.filePath}: ${href}`)
+        }
+        return ''
+      }
+      marked.parse(body, { renderer, async: false })
+    }
+    expect(missing).toEqual([])
   })
 
   it('代码围栏均标注语言', () => {
