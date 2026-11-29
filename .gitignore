@@ -31,8 +31,7 @@ venv/
 .session_tmps/
 **/.box-desens/
 .mimocode/
-# IDE Agent 数据（plans/teams）。注意：已有 11 个文件被跟踪，
-# 要真正生效需先 `git rm -r --cached .codebuddy`
+# IDE Agent 本地数据（plans / teams）
 .codebuddy/
 
 # ─── 构建产物 ────────────────────────────────────────
@@ -67,8 +66,13 @@ cov.out
 internal/web/dist/*
 !internal/web/dist/.keep
 ui/dist/
-ui/coverage/
 ui/.yarn/
+
+# ─── 测试与覆盖率生成物 ──────────────────────────────
+/docs/testreport/
+coverage/
+playwright-report/
+test-results/
 
 # ─── 第三方源码（只保留 README）──────────────────────
 thirdparty/*

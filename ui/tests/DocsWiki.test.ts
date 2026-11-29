@@ -185,7 +185,7 @@ describe('DocsWiki', () => {
     wrapper.unmount()
   })
 
-  it('redirects every legacy doc path to the six-module layout', async () => {
+  it('redirects every legacy doc path to the seven-module layout', async () => {
     const cases: [string, string][] = [
       ['/docs/ops/dashboard', '/docs/workbench/dashboard'],
       ['/docs/ops/users', '/docs/data'],

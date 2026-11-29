@@ -1,6 +1,6 @@
 <template>
-  <div class="relative flex min-h-[calc(100svh-var(--header-height))] flex-col overflow-x-clip bg-background [--docs-pad-y:2.25rem] [--docs-tabs-h:3.5rem] max-md:[--docs-pad-y:1.25rem]">
-    <div v-if="!docCatalog.length" class="mx-auto w-full max-w-[1440px] px-4 py-12 sm:px-6 lg:px-8">
+  <div class="relative flex min-h-[calc(100svh-var(--header-height))] flex-col overflow-x-clip bg-background [--docs-pad-y:2.5rem] [--docs-tabs-h:3.5rem] max-md:[--docs-pad-y:1.5rem]">
+    <div v-if="!docCatalog.length" class="mx-auto w-full max-w-7xl px-5 py-16 sm:px-8 lg:px-12">
       <Alert>
         <AlertTitle>{{ t('pages.docsWiki.loadFailedTitle') }}</AlertTitle>
         <AlertDescription>{{ t('pages.docsWiki.loadFailedDesc', { count: loadedMarkdownCount }) }}</AlertDescription>
@@ -13,16 +13,16 @@
         class="sticky top-[var(--header-height)] z-20 border-b border-border bg-background"
       >
         <Tabs :model-value="moduleId" class="gap-0" @update:model-value="onModuleTab">
-          <div class="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-8">
+          <div class="mx-auto w-full max-w-7xl px-5 sm:px-8 lg:px-12">
             <TabsList
               variant="line"
-              class="h-[var(--docs-tabs-h)] w-full justify-start gap-2 overflow-x-auto rounded-none border-b-0 bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-[var(--docs-tabs-h)]"
+              class="h-[var(--docs-tabs-h)] w-full justify-start gap-1 overflow-x-auto rounded-none border-b-0 bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-[var(--docs-tabs-h)]"
             >
               <TabsTrigger
                 v-for="m in docCatalog"
                 :key="m.id"
                 :value="m.id"
-                class="h-[var(--docs-tabs-h)] flex-none cursor-pointer px-3 text-sm font-medium text-muted-foreground transition-colors duration-200 after:h-0.5 after:rounded-t-full after:bg-primary hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary group-data-[orientation=horizontal]/tabs:after:bottom-0 motion-reduce:transition-none sm:px-4"
+                class="h-[var(--docs-tabs-h)] flex-none cursor-pointer px-3 text-sm font-medium text-muted-foreground transition-colors duration-200 after:h-0.5 after:rounded-t-full after:bg-primary hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary group-data-[orientation=horizontal]/tabs:after:bottom-0 motion-reduce:transition-none sm:px-4"
               >
                 {{ m.title }}
               </TabsTrigger>
@@ -31,7 +31,7 @@
         </Tabs>
       </div>
 
-      <div class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 items-start gap-8 px-4 py-[var(--docs-pad-y)] max-md:flex-col sm:px-6 lg:px-8 xl:gap-10">
+      <div class="mx-auto flex min-h-0 w-full max-w-7xl flex-1 items-start gap-8 px-5 py-[var(--docs-pad-y)] max-md:flex-col sm:px-8 lg:px-12 xl:gap-10">
         <DocsSidebar
           v-if="currentModule"
           :module-id="currentModule.id"

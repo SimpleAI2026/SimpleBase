@@ -2,7 +2,7 @@
   <Dialog v-model:open="open">
     <button
       type="button"
-      class="inline-flex h-9 min-w-0 items-center gap-2 rounded-lg border border-border/80 bg-muted/35 px-2.5 text-sm text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground sm:w-56 sm:px-3 lg:w-64"
+      class="inline-flex h-8 w-8 min-w-0 items-center justify-center gap-2 rounded-lg border border-border/80 bg-muted/35 px-0 text-sm text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground sm:w-40 sm:justify-start sm:px-3 md:w-56 lg:w-64"
       :aria-label="t('components.docsSearch.open')"
       @click="showSearch"
     >

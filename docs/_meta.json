@@ -5,6 +5,7 @@
     { "id": "data", "title": "数据", "order": 3 },
     { "id": "automation", "title": "自动化", "order": 4 },
     { "id": "ops", "title": "运维", "order": 5 },
-    { "id": "sdk", "title": "SDK", "order": 6 }
+    { "id": "sdk", "title": "SDK", "order": 6 },
+    { "id": "blog", "title": "博客", "order": 7 }
   ]
 }

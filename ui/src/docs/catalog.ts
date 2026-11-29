@@ -31,7 +31,11 @@ const meta = metaJson as MetaFile
  * (`/`) patterns — aliases like `@docs/**` are silently empty.
  * Path is from this file (`ui/src/docs/`) up to repo `docs/`.
  */
-const rawModules = import.meta.glob(['../../../docs/**/*.md', '!../../../docs/data/ducklake.md'], {
+const rawModules = import.meta.glob([
+  '../../../docs/**/*.md',
+  '!../../../docs/data/ducklake.md',
+  '!../../../docs/testreport/**'
+], {
   query: '?raw', import: 'default', eager: true
 }) as Record<string, string>
 const largeModules = import.meta.glob('../../../docs/data/ducklake.md', {

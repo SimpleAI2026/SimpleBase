@@ -1,31 +1,36 @@
 <template>
-  <div class="flex min-h-svh flex-col bg-background">
+  <div class="flex min-h-svh flex-col bg-background text-foreground [--header-height:3.5rem] sm:[--header-height:4.5rem]">
     <header class="sticky top-0 z-30 border-b border-border bg-background">
-      <div class="mx-auto flex h-[var(--header-height)] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+      <div class="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-3 px-5 sm:h-18 sm:px-8 lg:px-12">
         <div class="flex min-w-0 items-center gap-3">
           <router-link to="/" class="inline-flex items-center no-underline" :title="t('layout.backToHome')">
-            <BrandLogo wordmark-class="hidden sm:inline" />
+            <BrandLogo size="lg" wordmark-class="hidden sm:inline" />
           </router-link>
-          <span class="text-border" aria-hidden="true">/</span>
-          <router-link to="/docs" class="truncate text-sm font-medium text-foreground no-underline transition-colors hover:text-primary">{{ t('layout.docs') }}</router-link>
+          <div class="hidden items-center gap-3 md:flex">
+            <span class="text-border" aria-hidden="true">/</span>
+            <router-link to="/docs" class="truncate text-sm font-medium text-foreground no-underline transition-colors hover:text-primary">{{ t('layout.docs') }}</router-link>
+          </div>
         </div>
-        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div class="flex shrink-0 items-center gap-1 sm:gap-2">
           <DocsSearch />
-          <span class="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+          <LocaleSelect class="h-8 rounded-lg border-0 bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted/50" />
           <Button variant="ghost" size="sm" as-child class="text-muted-foreground hover:text-foreground">
             <router-link :to="{ name: 'agents' }">
-              <span class="hidden md:inline">{{ t('layout.backToConsole') }}</span>
-              <span class="md:hidden">{{ t('layout.console') }}</span>
+              <span class="hidden sm:inline">{{ t('layout.backToConsole') }}</span>
+              <span class="sm:hidden">{{ t('layout.console') }}</span>
             </router-link>
           </Button>
-          <Button variant="ghost" size="sm" as-child class="text-muted-foreground hover:text-foreground">
-            <a href="https://github.com/linkxzhou/SimpleBase" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5" aria-label="GitHub">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="size-4">
-                <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
-              </svg>
-              <span class="hidden lg:inline">GitHub</span>
-            </a>
-          </Button>
+          <a
+            href="https://github.com/linkxzhou/SimpleBase"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted-foreground no-underline transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <GithubIcon class="size-3.5" />
+            <span class="hidden lg:inline">GitHub</span>
+            <ArrowUpRightIcon aria-hidden="true" class="hidden size-3 lg:inline" />
+          </a>
         </div>
       </div>
     </header>
@@ -37,8 +42,11 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import { ArrowUpRightIcon } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import BrandLogo from '@/components/BrandLogo.vue'
+import GithubIcon from '@/components/GithubIcon.vue'
+import LocaleSelect from '@/components/LocaleSelect.vue'
 import DocsSearch from '@/components/docs/DocsSearch.vue'
 
 const { t } = useI18n()

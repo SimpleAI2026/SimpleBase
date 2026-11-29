@@ -34,6 +34,20 @@ describe('docs catalog', () => {
     }
   })
 
+  it('discovers ordered blog posts without maintaining a page list', () => {
+    expect(getModule('blog')?.pages.map((page) => page.slug)).toEqual([
+      'simplebase-open-source',
+      'openspec-spec-driven-development'
+    ])
+    expect(defaultSlug('blog')).toBe('simplebase-open-source')
+
+    const withDraft = buildCatalogFrom({
+      '/x/docs/blog/published.md': '---\ntitle: Published\norder: 1\n---\n# Published',
+      '/x/docs/blog/_draft.md': '---\ntitle: Draft\norder: 2\n---\n# Draft'
+    }, { modules: [{ id: 'blog', title: '博客', order: 7 }] })
+    expect(withDraft[0].pages.map((page) => page.slug)).toEqual(['published'])
+  })
+
   it('loads markdown bodies and builds github urls', () => {
     const page = getPage(defaultModuleId(), defaultSlug(defaultModuleId()))
     expect(page).toBeTruthy()

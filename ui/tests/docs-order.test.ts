@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { docCatalog, legacyDocRedirects, resolveLegacyDocPath } from '@/docs/catalog'
 
 /**
- * 文档分为六大模块（planv6.1）：入门 / 工作台 / 数据 / 自动化 / 运维 / SDK。
- * 左：控制台侧栏分组（NavMenu GROUP_DEFS）；右：该分组在文档站里的模块 id。
+ * 文档分为七大模块：入门 / 工作台 / 数据 / 自动化 / 运维 / SDK / 博客。
+ * 前六个模块对应控制台侧栏分组（NavMenu GROUP_DEFS），博客不参与控制台分组。
  * 调整侧栏分组或新增页面时，请同步 docs/_meta.json 与此表。
  */
 const EXPECTED_MODULES: { id: string; title: string }[] = [
@@ -12,7 +12,8 @@ const EXPECTED_MODULES: { id: string; title: string }[] = [
   { id: 'data', title: '数据' },
   { id: 'automation', title: '自动化' },
   { id: 'ops', title: '运维' },
-  { id: 'sdk', title: 'SDK' }
+  { id: 'sdk', title: 'SDK' },
+  { id: 'blog', title: '博客' }
 ]
 
 /** 每个模块里必须出现的子主题页（slug 为路由末段，index 即模块首页）。 */
@@ -20,11 +21,12 @@ const REQUIRED_PAGES: Record<string, string[]> = {
   workbench: ['index', 'agent', 'dashboard'],
   data: ['index', 'sql', 'kv', 'storage'],
   automation: ['index', 'gofunction', 'cronjob', 'sandbox'],
-  ops: ['index', 'logs', 'deployment']
+  ops: ['index', 'logs', 'deployment'],
+  blog: ['simplebase-open-source', 'openspec-spec-driven-development']
 }
 
-describe('文档六大模块', () => {
-  it('Tab 只有六个，且顺序与标题固定', () => {
+describe('文档七大模块', () => {
+  it('Tab 只有七个，且顺序与标题固定', () => {
     expect(docCatalog.map((m) => ({ id: m.id, title: m.title }))).toEqual(EXPECTED_MODULES)
   })
 

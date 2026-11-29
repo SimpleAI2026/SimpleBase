@@ -1,6 +1,6 @@
 <template>
   <div class="flex min-w-0 w-full flex-1 items-start justify-center gap-8 xl:gap-12">
-  <article class="min-w-0 w-full max-w-[820px] flex-1 py-1">
+  <article class="min-w-0 w-full max-w-[768px] flex-1 py-1">
     <div class="mb-8 flex min-h-7 flex-wrap items-center gap-3">
       <Breadcrumb class="min-w-0 flex-1">
         <BreadcrumbList>
@@ -29,26 +29,28 @@
         </a>
       </div>
     </div>
-    <SbAsyncRegion
-      :state="loadState"
-      block="lines"
-      class="min-h-40"
-      @retry="reload"
-    >
-      <template #empty>
-        <div class="py-6">
-          <Alert>
-            <AlertTitle>{{ t('components.docsArticle.noBodyTitle') }}</AlertTitle>
-            <AlertDescription>docs/{{ page.filePath }}</AlertDescription>
-          </Alert>
-        </div>
-      </template>
-      <div class="docs-md" v-html="html" @click="onContentClick" />
-    </SbAsyncRegion>
-    <div v-if="prev || next" class="mt-14 grid gap-3 border-t border-border/70 pt-7 sm:grid-cols-2">
+    <div class="rounded-xl border border-border bg-card px-5 py-6 sm:px-8 sm:py-8 lg:px-10">
+      <SbAsyncRegion
+        :state="loadState"
+        block="lines"
+        class="min-h-40"
+        @retry="reload"
+      >
+        <template #empty>
+          <div class="py-6">
+            <Alert>
+              <AlertTitle>{{ t('components.docsArticle.noBodyTitle') }}</AlertTitle>
+              <AlertDescription>docs/{{ page.filePath }}</AlertDescription>
+            </Alert>
+          </div>
+        </template>
+        <div class="docs-md" v-html="html" @click="onContentClick" />
+      </SbAsyncRegion>
+    </div>
+    <div v-if="prev || next" class="mt-6 grid gap-4 sm:grid-cols-2">
       <router-link
         v-if="prev"
-        class="group flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-card/40 px-5 py-4 no-underline transition-colors hover:border-primary/30 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+        class="group flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card px-5 py-4 no-underline transition-colors hover:border-primary/40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         :to="linkFor(prev.slug)"
       >
         <span class="text-xs text-muted-foreground">{{ t('components.docsArticle.prev') }}</span>
@@ -56,7 +58,7 @@
       </router-link>
       <router-link
         v-if="next"
-        class="group flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/70 bg-card/40 px-5 py-4 no-underline transition-colors hover:border-primary/30 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:col-start-2 sm:items-end sm:text-right"
+        class="group flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card px-5 py-4 no-underline transition-colors hover:border-primary/40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:col-start-2 sm:items-end sm:text-right"
         :to="linkFor(next.slug)"
       >
         <span class="text-xs text-muted-foreground">{{ t('components.docsArticle.next') }}</span>
@@ -168,7 +170,7 @@ function linkFor(slug: string) {
 .docs-md {
   color: var(--foreground);
   font-size: 16px;
-  line-height: 1.8;
+  line-height: 1.75;
   overflow-wrap: break-word;
 }
 .docs-md :deep(> :first-child) {
@@ -179,32 +181,35 @@ function linkFor(slug: string) {
 .docs-md :deep(h3),
 .docs-md :deep(h4) {
   font-family: var(--font-sans);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.3;
   letter-spacing: 0;
   color: var(--foreground);
   scroll-margin-top: calc(var(--header-height) + var(--docs-tabs-h, 3.5rem) + 1rem);
 }
 .docs-md :deep(h1) {
-  font-size: clamp(1.85rem, 4vw, 2.35rem);
-  font-weight: 500;
+  font-size: clamp(2rem, 4vw, 2.5rem);
+  line-height: 1.18;
   letter-spacing: -0.02em;
-  margin: 0 0 1.75rem;
-  padding-bottom: 1.25rem;
+  margin: 0 0 2rem;
+  padding-bottom: 1.5rem;
   border-bottom: 1px solid var(--border);
 }
 .docs-md :deep(h2) {
-  font-size: 1.45rem;
+  font-size: 1.5rem;
+  line-height: 1.35;
   margin: 3rem 0 1rem;
   padding-bottom: 0.65rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 .docs-md :deep(h3) {
-  font-size: 1.16rem;
+  font-size: 1.2rem;
+  font-weight: 600;
   margin: 2rem 0 0.75rem;
 }
 .docs-md :deep(h4) {
   font-size: 1rem;
+  font-weight: 600;
   margin: 1.5rem 0 0.5rem;
 }
 .docs-md :deep(.docs-anchor) {
@@ -221,7 +226,7 @@ function linkFor(slug: string) {
 .docs-md :deep(ul),
 .docs-md :deep(ol) {
   margin: 1rem 0;
-  color: color-mix(in srgb, var(--foreground) 88%, transparent);
+  color: var(--text-secondary);
 }
 .docs-md :deep(ul),
 .docs-md :deep(ol) {
@@ -254,19 +259,18 @@ function linkFor(slug: string) {
 .docs-md :deep(:not(pre) > code) {
   font-family: var(--font-mono);
   font-size: 0.85em;
-  color: color-mix(in srgb, var(--primary) 82%, var(--foreground));
-  background: color-mix(in srgb, var(--primary) 7%, transparent);
+  color: var(--foreground);
+  background: var(--muted);
   padding: 0.16em 0.4em;
-  border: 1px solid color-mix(in srgb, var(--primary) 9%, transparent);
-  border-radius: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 .docs-md :deep(.docs-code) {
   margin: 1.5rem 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--muted) 65%, var(--background));
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--muted);
   color: var(--foreground);
 }
 .docs-md :deep(.docs-code-bar) {
@@ -276,7 +280,7 @@ function linkFor(slug: string) {
   justify-content: space-between;
   padding: 0.35rem 0.65rem 0.35rem 1rem;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  background: var(--card);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 400;
@@ -317,7 +321,7 @@ function linkFor(slug: string) {
   overflow-x: auto;
   margin: 1.5rem 0;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
 }
 .docs-md :deep(table) {
   width: 100%;
@@ -337,7 +341,7 @@ function linkFor(slug: string) {
 .docs-md :deep(td + td) { border-left: 1px solid var(--border); }
 .docs-md :deep(tbody tr:last-child td) { border-bottom: none; }
 .docs-md :deep(th) {
-  background: color-mix(in srgb, var(--muted) 65%, transparent);
+  background: var(--muted);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -376,7 +380,7 @@ function linkFor(slug: string) {
   max-width: 100%;
   height: auto;
   margin: 1.5rem auto;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
 }
 @media (max-width: 640px) {

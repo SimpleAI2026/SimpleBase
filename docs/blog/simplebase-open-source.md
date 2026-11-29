@@ -1,3 +1,8 @@
+---
+title: 开源项目｜让你的 Demo 直接上线的 AI 平台 SimpleBase
+order: 1
+description: SimpleBase 开源历程、核心能力，以及从本地 Demo 到云端部署的最短路径。
+---
 # 开源项目|让你的Demo直接上线的AI平台-SimpleBase
 
 用 AI+ 人工打磨了半个多月，终于将 SimpleBase 开源了。
