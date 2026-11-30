@@ -45,9 +45,11 @@ type messageDTO struct {
 	ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 	RunID     string          `json:"run_id,omitempty"`
 	// RunStatus / ErrorCode 来自所属 run（BUG-06）：刷新后还原「已停止 / 失败」。
-	RunStatus string    `json:"run_status,omitempty"`
-	ErrorCode string    `json:"error_code,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	RunStatus string `json:"run_status,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+	// ErrorMessage 是所属 run 的脱敏错误详情：刷新后展示「运行失败: <具体错误>」。
+	ErrorMessage string    `json:"error_message,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type runDTO struct {
@@ -105,7 +107,7 @@ func toMessageDTO(m systemdb.AgentMessage) messageDTO {
 	return messageDTO{
 		ID: m.ID, Role: m.Role, Content: m.Content, AgentID: m.AgentID,
 		Mentions: mentions, ToolCalls: tools, RunID: m.RunID, CreatedAt: m.CreatedAt,
-		RunStatus: m.RunStatus, ErrorCode: m.ErrorCode,
+		RunStatus: m.RunStatus, ErrorCode: m.ErrorCode, ErrorMessage: m.ErrorMessage,
 	}
 }
 

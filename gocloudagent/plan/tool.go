@@ -78,20 +78,33 @@ func (p *planTool) InvokableRun(ctx context.Context, args string, _ ...tool.Opti
 	}
 	d = Normalize(d, c)
 	updating := d.Action == ActionUpdate || d.Action == ActionComplete
-	var prev Decision
-	if updating {
-		var hasPrev bool
-		prev, hasPrev, err = p.t.store().LoadDecision(ctx)
-		if err != nil {
-			return toolFailure("store_failed", err.Error()), nil
+	// §13.4：update / complete 只改进度类字段；带 dispatches 必须走 replan。
+	if updating && len(d.Dispatches) > 0 {
+		return toolFailure("invalid_plan", d.Action+" must not change dispatches; use action=replan"), nil
+	}
+	// 已有计划总要读：update / complete 需要它打底；严格模式（群任务）下重复 create 要被拦。
+	prev, hasPrev, err := p.t.store().LoadDecision(ctx)
+	if err != nil {
+		return toolFailure("store_failed", err.Error()), nil
+	}
+	if updating && !hasPrev {
+		return toolFailure("no_plan", "call plan with action=create first"), nil
+	}
+	// 群任务里已有计划时，助手常把「记录步骤 / 进度」写成 create 且不带 dispatches：
+	// 语义上就是 update，直接归一，而不是报「至少需要一个 dispatch」让它去编造分工。
+	if strict && hasPrev && d.Action == ActionCreate && len(d.Dispatches) == 0 {
+		d.Action = ActionUpdate
+		updating = true
+	}
+	if !strict {
+		// 单助手没有可指派对象：缺目标的分派忽略而不是报错（单助手路径的容错口径）。
+		kept := d.Dispatches[:0]
+		for _, t := range d.Dispatches {
+			if strings.TrimSpace(t.TargetID) != "" {
+				kept = append(kept, t)
+			}
 		}
-		if !hasPrev {
-			return toolFailure("no_plan", "call plan with action=create first"), nil
-		}
-		// §13.4：update 只改进度类字段；带 dispatches 必须走 replan。
-		if len(d.Dispatches) > 0 {
-			return toolFailure("invalid_plan", d.Action+" must not change dispatches; use action=replan"), nil
-		}
+		d.Dispatches = kept
 	}
 	if strict {
 		err = Validate(d, c)
@@ -100,6 +113,9 @@ func (p *planTool) InvokableRun(ctx context.Context, args string, _ ...tool.Opti
 	}
 	if err != nil {
 		return toolFailure(errorCode(err), err.Error()), nil
+	}
+	if strict && d.Action == ActionCreate && hasPrev {
+		return toolFailure("invalid_plan", "a plan already exists; use action=update for progress or action=replan to change it"), nil
 	}
 	if updating {
 		d = mergeUpdate(prev, d)

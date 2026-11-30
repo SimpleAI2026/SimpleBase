@@ -43,14 +43,19 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/linkxzhou/SimpleBase/internal/agentrun"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
 
-func tagEcho(store *systemdb.Store, writable bool) *echo.Echo {
+func tagEcho(store *systemdb.Store, writable bool, configs ...agentrun.Config) *echo.Echo {
 	e := echo.New()
 	e.HideBanner = true
-	h := &CloudAgentHandler{store: store, svc: testAgentRun(store, nil), writable: writable}
+	cfg := agentrun.Config{}
+	if len(configs) > 0 {
+		cfg = configs[0]
+	}
+	h := &CloudAgentHandler{store: store, svc: agentrun.NewServiceWithStore(cfg, store, nil, nil), writable: writable}
 	e.GET("/agent-tags", h.ListAgentTags)
 	e.POST("/agent-tags", h.CreateAgentTag)
 	e.PATCH("/agent-tags/:tagID", h.PatchAgentTag)
@@ -67,10 +72,9 @@ func tagReq(e *echo.Echo, method, path string, body any) *httptest.ResponseRecor
 
 func TestListAgentTagsMergesBuiltinDefaults(t *testing.T) {
 	store := openAgentStore(t)
-	e := tagEcho(store, true)
+	e := tagEcho(store, true, agentrun.Config{SkillsCLI: true, Sandbox: true})
 
-	// 先播种助手（ListAgents 路径会 ensureAgents，这里直接 Seed）
-	if err := store.SeedDefaultCloudAgents(context.Background(), "testprj1"); err != nil {
+	if err := store.SeedDefaultCloudAgentsWithCapabilities(context.Background(), "testprj1", true, true); err != nil {
 		t.Fatal(err)
 	}
 	rec := tagReq(e, http.MethodGet, "/agent-tags", nil)
@@ -86,24 +90,33 @@ func TestListAgentTagsMergesBuiltinDefaults(t *testing.T) {
 	if len(listed.Tags) != 4 {
 		t.Fatalf("expected builtin general+alerts+stats+scheduled, got %d", len(listed.Tags))
 	}
-	general, alerts, stats := listed.Tags[0], listed.Tags[1], listed.Tags[2]
+	general, alerts, stats, scheduled := listed.Tags[0], listed.Tags[1], listed.Tags[2], listed.Tags[3]
 	agents, err := store.ListCloudAgents(context.Background(), "testprj1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if general.ID != systemdb.AgentTagGeneral || general.BuiltinKey != systemdb.AgentTagGeneral || len(general.AgentIDs) != len(agents) || general.FallbackAgentID == "" {
+	byKey := make(map[string]string, len(agents))
+	agentIDs := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		byKey[agent.BuiltinKey] = agent.ID
+		agentIDs = append(agentIDs, agent.ID)
+	}
+	if general.ID != systemdb.AgentTagGeneral || general.BuiltinKey != systemdb.AgentTagGeneral || !slices.Equal(general.AgentIDs, agentIDs) || general.FallbackAgentID != byKey["general"] {
 		t.Fatalf("general default: %+v", general)
 	}
-	if alerts.ID != systemdb.AgentTagAlerts || alerts.BuiltinKey != systemdb.AgentTagAlerts || alerts.Version != 0 {
+	if alerts.ID != systemdb.AgentTagAlerts || alerts.BuiltinKey != systemdb.AgentTagAlerts || alerts.Version != 0 ||
+		!slices.Equal(alerts.AgentIDs, []string{byKey["logs"], byKey["general"]}) || alerts.FallbackAgentID != byKey["general"] {
 		t.Fatalf("alerts default: %+v", alerts)
 	}
-	if stats.ID != systemdb.AgentTagStats || stats.Version != 0 {
+	if stats.ID != systemdb.AgentTagStats || stats.Version != 0 ||
+		!slices.Equal(stats.AgentIDs, []string{byKey["database"], byKey["kv"], byKey["s3"], byKey["general"]}) || stats.FallbackAgentID != byKey["general"] {
 		t.Fatalf("stats default: %+v", stats)
 	}
-	if len(alerts.AgentIDs) == 0 || len(stats.AgentIDs) == 0 {
-		t.Fatalf("defaults should resolve agents: %+v", listed.Tags)
+	if scheduled.ID != systemdb.AgentTagScheduled || scheduled.Version != 0 ||
+		!slices.Equal(scheduled.AgentIDs, []string{byKey["cron"], byKey["general"]}) || scheduled.FallbackAgentID != byKey["general"] {
+		t.Fatalf("scheduled default: %+v", scheduled)
 	}
-	if len(alerts.Prompts) != 2 || len(stats.Prompts) != 2 {
+	if len(alerts.Prompts) != 3 || len(stats.Prompts) != 3 || len(scheduled.Prompts) != 3 {
 		t.Fatalf("default prompts: %+v", listed.Tags)
 	}
 	created, err := store.CreateCloudAgent(context.Background(), systemdb.CloudAgent{ProjectID: "testprj1", Name: "新助手", Module: "general"})
@@ -349,6 +362,69 @@ func TestAgentTagsUnavailableAgents(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("tag missing in list")
+	}
+}
+
+func TestCreateThreadInfersBuiltinTagKinds(t *testing.T) {
+	ctx := context.Background()
+	store := openAgentStore(t)
+	e := tagEcho(store, true)
+	rec := tagReq(e, http.MethodPost, "/agent-tags", map[string]any{"name": "自定义场景"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create custom tag: %d %s", rec.Code, rec.Body.String())
+	}
+	var custom agentTagDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &custom); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		tagID    string
+		wantKind string
+	}{
+		{name: "general", tagID: systemdb.AgentTagGeneral, wantKind: systemdb.ThreadKindChat},
+		{name: "alerts", tagID: systemdb.AgentTagAlerts, wantKind: systemdb.ThreadKindAlert},
+		{name: "stats", tagID: systemdb.AgentTagStats, wantKind: systemdb.ThreadKindStatistics},
+		{name: "scheduled", tagID: systemdb.AgentTagScheduled, wantKind: systemdb.ThreadKindScheduled},
+		{name: "custom", tagID: custom.ID, wantKind: systemdb.ThreadKindChat},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := tagReq(e, http.MethodPost, "/agent-threads", map[string]any{
+				"title": tt.name, "tag_id": tt.tagID, "dispatch_mode": "collaborative", "source": "workspace",
+			})
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+			}
+			var thread struct {
+				ID           string `json:"id"`
+				TagID        string `json:"tag_id"`
+				DispatchMode string `json:"dispatch_mode"`
+				ThreadKind   string `json:"thread_kind"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &thread); err != nil {
+				t.Fatal(err)
+			}
+			if thread.TagID != tt.tagID || thread.DispatchMode != systemdb.DispatchCollaborative || thread.ThreadKind != tt.wantKind {
+				t.Fatalf("thread = %+v, want tag=%q kind=%q", thread, tt.tagID, tt.wantKind)
+			}
+			collab, err := store.GetAgentThreadCollab(ctx, "testprj1", thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if collab.TagID != tt.tagID || collab.ThreadKind != tt.wantKind {
+				t.Fatalf("collab = %+v", collab)
+			}
+			if _, err := store.AppendAgentMessage(ctx, systemdb.AgentMessage{
+				ProjectID: "testprj1", ThreadID: thread.ID, Role: "user", Content: "message-" + tt.name,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			messages, err := store.ListAgentMessages(ctx, "testprj1", thread.ID, 10)
+			if err != nil || len(messages) != 1 || messages[0].Content != "message-"+tt.name {
+				t.Fatalf("messages = %+v, err=%v", messages, err)
+			}
+		})
 	}
 }
 

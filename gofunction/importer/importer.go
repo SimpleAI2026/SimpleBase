@@ -275,7 +275,7 @@ func (p *Importer) typeOf(t reflect.Type, _ *types.Package) (ttype types.Type) {
 			if !ast.IsExported(field.Name) {
 				continue
 			}
-			fields = append(fields, types.NewVar(token.NoPos, p.Package(field.PkgPath), field.Name, p.typeOf(field.Type, pkg)))
+			fields = append(fields, types.NewField(token.NoPos, p.Package(field.PkgPath), field.Name, p.typeOf(field.Type, pkg), field.Anonymous))
 			tags = append(tags, string(field.Tag))
 		}
 		ttype = types.NewStruct(fields, tags)

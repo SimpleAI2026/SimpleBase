@@ -366,3 +366,74 @@ func (c *deltaClient2) Chat(context.Context, string, ChatRequest) (ChatResponse,
 func (c *deltaClient2) Stream(context.Context, string, ChatRequest) (TokenStream, error) {
 	return c.stream, nil
 }
+
+// fix-agent-skill-rejection-and-plan-output D1：文本协议流式回复里，TOOL_CALL 之前的说明文字照常输出，
+// TOOL_CALL 行仍被解析为工具调用。
+func TestStreamPumpTextProtocolProseBeforeToolCall(t *testing.T) {
+	call := `TOOL_CALL {"name":"simplebase","arguments":{"argv":["database","list"]}}`
+	cases := map[string][]StreamDelta{
+		"same frame":   {{Content: "我先看一下项目里有哪些库。\n" + call}, {Finish: true}},
+		"split marker": {{Content: "先查。"}, {Content: "\nTOOL_"}, {Content: "CALL {\"name\":\"simplebase\",\"arguments\":{\"argv\":[\"database\",\"list\"]}}"}, {Finish: true}},
+		"split args":   {{Content: "先查。TOOL_CALL "}, {Content: `{"name":"simplebase","arguments":{"argv":["database",`}, {Content: `"list"]}}`}, {Finish: true}},
+		"no prose":     {{Content: call}, {Finish: true}},
+	}
+	for name, deltas := range cases {
+		stream := &deltaStream{deltas: deltas}
+		m := NewModel(&deltaClient{stream: stream}, "", "m")
+		m.Protocol = "text"
+		sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs, err := drain(sr)
+		sr.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var text strings.Builder
+		calls := 0
+		for _, msg := range msgs {
+			if len(msg.ToolCalls) > 0 {
+				calls += len(msg.ToolCalls)
+				if msg.ToolCalls[0].Function.Name != "simplebase" {
+					t.Fatalf("%s: tool %+v", name, msg.ToolCalls[0])
+				}
+				continue
+			}
+			text.WriteString(msg.Content)
+		}
+		if calls != 1 || strings.Contains(text.String(), "TOOL_CALL") {
+			t.Fatalf("%s: calls=%d text=%q", name, calls, text.String())
+		}
+		want := map[string]string{"same frame": "我先看一下项目里有哪些库。\n", "split marker": "先查。\n", "split args": "先查。", "no prose": ""}[name]
+		if text.String() != want {
+			t.Fatalf("%s: prose=%q want %q", name, text.String(), want)
+		}
+	}
+}
+
+// 正文里提到 TOOL_CALL 但不在空白之后：不是调用。
+func TestStreamPumpTextProtocolMarkerInsideProseIsText(t *testing.T) {
+	stream := &deltaStream{deltas: []StreamDelta{{Content: "协议里的 xTOOL_CALL_y 只是名词，不是调用。"}, {Finish: true}}}
+	m := NewModel(&deltaClient{stream: stream}, "", "m")
+	m.Protocol = "text"
+	sr, err := m.Stream(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sr.Close()
+	msgs, err := drain(sr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := ""
+	for _, msg := range msgs {
+		if len(msg.ToolCalls) > 0 {
+			t.Fatalf("prose must not become a tool call: %+v", msg.ToolCalls)
+		}
+		joined += msg.Content
+	}
+	if joined != "协议里的 xTOOL_CALL_y 只是名词，不是调用。" {
+		t.Fatalf("text=%q", joined)
+	}
+}

@@ -33,6 +33,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -233,8 +234,9 @@ func schemaToChat(m *schema.Message) ChatMessage {
 		return ChatMessage{Role: "user", Content: content}
 	case schema.Assistant:
 		if len(m.ToolCalls) > 0 {
-			b, _ := json.Marshal(m.ToolCalls)
-			return ChatMessage{Role: "assistant", Content: "TOOL_CALL " + string(b)}
+			// 历史回放与协议说明同形：每行一个 TOOL_CALL {"name","arguments"}，
+			// 不把供应商原生的 id/type/function 嵌套形状回放给模型（否则模型会模仿错误形状）。
+			return ChatMessage{Role: "assistant", Content: ToolCallLines(m.ToolCalls)}
 		}
 		return ChatMessage{Role: "assistant", Content: m.Content}
 	case schema.System:
@@ -278,6 +280,31 @@ func assistantToolMessage(calls []ChatToolCall) *schema.Message {
 		out.ToolCalls = append(out.ToolCalls, schema.ToolCall{ID: id, Type: "function", Function: schema.FunctionCall{Name: tc.Name, Arguments: args}})
 	}
 	return out
+}
+
+// ToolCallLines 把工具调用渲染成文本工具协议的历史行（每次调用一行，arguments 原样嵌入）。
+func ToolCallLines(calls []schema.ToolCall) string {
+	var b strings.Builder
+	for _, tc := range calls {
+		args := strings.TrimSpace(tc.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		} else if !json.Valid([]byte(args)) {
+			raw, _ := json.Marshal(args)
+			args = string(raw)
+		}
+		name := tc.Function.Name
+		if name == "" {
+			name = "unknown"
+		}
+		fmt.Fprintf(&b, "%s {\"name\":%s,\"arguments\":%s}\n", toolCallMarker, quoteJSON(name), args)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func quoteJSON(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
 }
 
 func ParseAssistant(content string) *schema.Message {

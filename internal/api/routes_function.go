@@ -66,12 +66,15 @@ func mountGoRoutes(e *echo.Echo, deps Dependencies) {
 	if deps.System == nil {
 		return
 	}
-	authMW := deps.authMW()
 	delegable := func(perm auth.Permission) echo.MiddlewareFunc {
 		return auth.RequireDelegable(perm, httpkit.PrincipalFromContext, auth.DelegationMark())
 	}
 	h := functionhttp.NewGoFunctionHandler(deps.System, deps.Config.Instance.Writable, deps.Audit, deps.Config.Limits.MaxConcurrentGoRuns).WithRunner(deps.FunctionRunner)
-	goGrp := e.Group("/go/:projectID", authMW, newRateLimiter(deps.Config.Limits.RateLimit, deps.Metrics).middleware(postAuthStage), projectContextMiddlewareEcho(deps.Catalog))
+	goGrp := e.Group("/go/:projectID",
+		deps.authMW(),
+		newRateLimiterWithStore(deps.Config.Limits.RateLimit, deps.Metrics, sharedRateLimitStore(&deps)).middleware(postAuthStage),
+		apiRateLimitMiddleware(deps.RateLimits, deps.Metrics, deps.Config.Limits.RateLimit.ExemptSSE),
+		projectContextMiddlewareEcho(deps.Catalog))
 	goGrp.POST("/:name/:functionName", h.Invoke, delegable(auth.DatabaseRead))
 	// 405 JSON：防止浏览器 GET 掉进 SPA index.html（验收 G11）；GET 不可委托。
 	goGrp.GET("/:name/:functionName", h.MethodNotAllowed, auth.Require(auth.DatabaseRead, httpkit.PrincipalFromContext))

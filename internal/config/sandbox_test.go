@@ -49,7 +49,8 @@ func validTestConfig(t *testing.T) Config {
 			CacheMaxDatabases: 1, IdleTimeout: time.Second, MaxOpen: 1},
 		Auth: AuthConfig{APIKeyHashSecret: "s"},
 		Limits: LimitsConfig{MaxRequestBytes: 1, MaxQueryRows: 1, QueryTimeout: time.Second,
-			MaxConcurrentQueries: 1, MaxBatchStatements: 1, MaxSQLBytes: 1},
+			MaxConcurrentQueries: 1, MaxBatchStatements: 1, MaxSQLBytes: 1,
+			RateLimit: defaultLimitsConfig().RateLimit},
 		Observability:  ObservabilityConfig{LogFormat: "json", LogOutput: "stderr"},
 		SystemDatabase: SystemDatabaseConfig{LogKeepDays: 1},
 	}

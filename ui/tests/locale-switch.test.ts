@@ -23,7 +23,7 @@ vi.mock('@/components/NavMenu.vue', () => ({ default: { template: '<nav />' } })
 vi.mock('@/components/SettingsModal.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/GlobalProjectSwitcher.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/UserMenu.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('@/components/modal/LoginModal.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/platform/LoginModal.vue', () => ({ default: { template: '<div />' } }))
 
 import DefaultLayout from '@/layouts/DefaultLayout.vue'
 

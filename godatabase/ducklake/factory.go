@@ -526,18 +526,23 @@ func (f *Factory) AfterWrite(ctx context.Context, db godatabase.Spec, sqlDB *sql
 	}
 	f.Syncer.MarkDirty(db.ID, snap)
 
+	// 水位文件只服务远端 catalog 同步（EnsureLocalCatalog / CatalogSyncer 均仅在
+	// Remote.Enabled 时读取）。本地模式下 catalog 落在 data_dir 即唯一权威副本，
+	// 不得往 cache_dir 写任何文件（project-catalog：cache 只放可丢弃内容）。
+	if !f.Remote.Enabled || f.CacheDir == "" {
+		return nil
+	}
+
 	// 保留每次提交后的本地水位：重启时不得以过期状态覆盖尚未同步的 catalog。
 	// B11：与 syncOnce 同一地址规则（ReadLocalState(cacheDir, dbID)）；旧实现
 	// 传 catalog 目录当 cache root，会拼出嵌套的 {..}/catalog/{id}/catalog/
 	// 路径，与同步器写入的水位文件不是同一份。
-	if f.CacheDir != "" {
-		st, _ := ReadLocalState(f.CacheDir, db.ID)
-		if snap > st.SnapshotID {
-			st.SnapshotID = snap
-			if err := SaveLocalState(f.CacheDir, db.ID, st); err != nil && f.Logger != nil {
-				f.Logger.Warn("ducklake local-state save after write failed",
-					zap.String("database_id", db.ID), zap.Error(err))
-			}
+	st, _ := ReadLocalState(f.CacheDir, db.ID)
+	if snap > st.SnapshotID {
+		st.SnapshotID = snap
+		if err := SaveLocalState(f.CacheDir, db.ID, st); err != nil && f.Logger != nil {
+			f.Logger.Warn("ducklake local-state save after write failed",
+				zap.String("database_id", db.ID), zap.Error(err))
 		}
 	}
 	return nil

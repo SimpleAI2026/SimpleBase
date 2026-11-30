@@ -5,6 +5,8 @@ package agentbridge
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +84,9 @@ func (r *RuntimeProvider) execSimplebase(ctx context.Context, req cloudagent.Run
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
+	// 模型常把「资源 + 子命令」写进 argv[0]（如 ["database list --limit", "20"]）：
+	// 资源名不含空白，把首段按空白拆开即可，不影响 --statement 之类的取值参数。
+	argv = splitLeadingCommand(argv)
 	if code, msg := validateSkillArgv(argv, stdin); code != "" {
 		return rejected(code, msg)
 	}
@@ -95,7 +100,7 @@ func (r *RuntimeProvider) execSimplebase(ctx context.Context, req cloudagent.Run
 	}
 	skills := rc.Skills
 	if !agentskills.AllowArgv(skills, argv) {
-		return rejected("skill_not_loaded", "当前回合没有加载该命令")
+		return rejected(skillRejectionCode(skills, argv[0]), skillRejectionMessage(skills, argv[0]))
 	}
 	// 命令语义唯一事实来源是宿主的 CommandPolicy（sbcli + sqlguard）。
 	// 策略缺失或分类失败时拒绝执行：不允许 writable / 确认 / headless 绕过。
@@ -109,7 +114,7 @@ func (r *RuntimeProvider) execSimplebase(ctx context.Context, req cloudagent.Run
 	// planv6.0 v2 §3.4 第二层（命令拦截）：不可写助手只能执行只读命令。
 	// 必须在确认之前拦截，否则用户会先看到一个对不可写助手弹出的确认框。
 	if !req.Agent.Writable && !decision.ReadOnly {
-		return rejected("write_not_allowed", "该助手未开启写权限，只能执行只读命令。请在「云助手 → 编辑助手 → 允许写操作」中开启后重试")
+		return rejected("write_not_allowed", writeNotAllowedMessage())
 	}
 	emit := rc.Emit
 	if decision.Destructive {
@@ -139,14 +144,71 @@ func (r *RuntimeProvider) execSimplebase(ctx context.Context, req cloudagent.Run
 		if err != nil {
 			return "", err
 		}
-		switch outcome {
-		case cloudagent.ConfirmationUnavailable:
-			return rejected("confirmation_unavailable", "定时任务不能确认破坏性操作")
-		case cloudagent.ConfirmationDenied:
-			return agentcore.ErrorEnvelope("confirmation_denied", "已取消"), nil
+		// 白名单：只有明确批准才执行；新增的 outcome 一律不执行（超时不能落到执行分支）。
+		if code, msg := confirmationFailure(outcome); code != "" {
+			return rejected(code, msg)
 		}
 	}
 	return r.runSkillCLI(ctx, req, argv, stdin, token, callID, emit, tr, rejected)
+}
+
+// writeNotAllowedMessage 是只读运行执行写命令时的说明；不指向任何开关（助手写能力不再按配置区分）。
+func writeNotAllowedMessage() string {
+	return "本次运行为只读（定时任务或只读调用方），只能执行只读命令；写操作请在控制台或由有写权限的用户发起"
+}
+
+// confirmationFailure 把非批准的确认结论翻成失败信封；返回空 code 表示批准、可以执行。
+// 这是白名单：以后新增的 outcome 默认落在这里，不会误执行破坏性命令。
+func confirmationFailure(outcome cloudagent.ConfirmationOutcome) (code, msg string) {
+	switch outcome {
+	case cloudagent.ConfirmationUnavailable:
+		return "confirmation_unavailable", "定时任务不能确认破坏性操作"
+	case cloudagent.ConfirmationTimedOut:
+		return "confirmation_timeout", "确认超时，命令未执行；需要执行请让用户重新发起"
+	case cloudagent.ConfirmationApproved:
+		return "", ""
+	default:
+		return "confirmation_denied", "已取消"
+	}
+}
+
+// skillRejectionCode / skillRejectionMessage 把「模块未加载」与「命令名不存在」分开：
+// 前者是 skill_not_loaded（该换助手），后者是 usage（改命令名即可）。模型据此一次自纠，
+// 不再把写错的命令名当成「没加载」反复猜（fix-agent-skill-rejection-and-plan-output A3）。
+func skillRejectionCode(skills []string, resource string) string {
+	if module, known := agentskills.ModuleOf(resource); known && !slices.Contains(skills, module) {
+		return "skill_not_loaded"
+	}
+	return "usage"
+}
+
+func skillRejectionMessage(skills []string, resource string) string {
+	module, known := agentskills.ModuleOf(resource)
+	switch {
+	case known && len(skills) == 0:
+		return fmt.Sprintf("当前助手未加载任何模块（命令 %s 属于 %s 模块）", resource, module)
+	case known && !slices.Contains(skills, module):
+		return fmt.Sprintf("当前助手未加载 %s 模块（命令 %s）；已加载模块：%s", module, resource, strings.Join(skills, ", "))
+	case len(skills) == 0:
+		return fmt.Sprintf("未知命令 %s；本助手未加载任何技能", resource)
+	default:
+		return fmt.Sprintf("未知命令 %s；本轮可用命令：%s", resource, strings.Join(agentskills.Commands(skills), ", "))
+	}
+}
+
+// splitLeadingCommand 把 argv[0] 里的空白分开的资源 / 子命令拆成独立段（只拆首段，且不动以 - 开头的段）。
+func splitLeadingCommand(argv []string) []string {
+	if len(argv) == 0 || strings.ContainsAny(argv[0], " \t\n") == false || strings.HasPrefix(argv[0], "-") {
+		return argv
+	}
+	parts := strings.Fields(argv[0])
+	if len(parts) <= 1 {
+		return argv
+	}
+	out := make([]string, 0, len(argv)+len(parts)-1)
+	out = append(out, parts...)
+	out = append(out, argv[1:]...)
+	return out
 }
 
 // validateSkillArgv 做纯参数校验：长度、令牌字面量、stdin 上限、--file 必须是 -。

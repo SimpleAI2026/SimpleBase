@@ -108,15 +108,14 @@ func TestStreamToolCallWithTrailingNoiseStillRuns(t *testing.T) {
 	}
 }
 
-// 正文先行、调用在后：当前的流式判定把它当普通文本处理（不识别为调用）。
-// 这个用例钉住既有行为——它是「前缀话痨」形态，和本次修复无关，
-// 要不要改成识别需要单独决策（会影响云端的流式渲染），这里只防止悄悄变化。
-func TestStreamProseBeforeToolCallStaysText(t *testing.T) {
+// 正文先行、调用在后：说明文字照常输出，TOOL_CALL 行仍被解析为一次调用
+// （fix-agent-skill-rejection-and-plan-output D1；此前被整体当成正文，工具一次都不跑）。
+func TestStreamProseBeforeToolCallStillRuns(t *testing.T) {
 	calls, text := streamOutcome(t, []string{`我先看一下当前工作区。`, `TOOL_CALL {"name":"shell","arguments":{"command":"ls"}}`})
-	if len(calls) != 0 {
-		t.Fatalf("calls = %v: prose-first output is treated as text today", calls)
+	if len(calls) != 1 || calls[0] != `shell {"command":"ls"}` {
+		t.Fatalf("calls = %v, want the call after the prose", calls)
 	}
-	if !strings.Contains(text, "我先看一下当前工作区") {
+	if text != "我先看一下当前工作区。" {
 		t.Fatalf("text = %q", text)
 	}
 }

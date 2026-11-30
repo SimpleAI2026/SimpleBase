@@ -32,6 +32,73 @@ export interface UseAgentWorkspaceOptions {
   pageSize?: number
 }
 
+/**
+ * 分页写入段（A-04 拆出）：只做「页结果 → pages 状态」的本地变更，
+ * 不含 API 调用与请求序号守卫（那些留在 useAgentWorkspace）。
+ * 返回的引用直接进入 composable 返回面。
+ */
+function createThreadPageStore(pages: Record<string, GroupThreadPage>) {
+  function emptyPage(): GroupThreadPage {
+    return { threads: [], cursor: '', loading: false, hasMore: false, error: '' }
+  }
+
+  function pageOf(tagId: string): GroupThreadPage {
+    if (!pages[tagId]) pages[tagId] = emptyPage()
+    return pages[tagId]
+  }
+
+  /** 把一页结果整页写入某群（覆盖式）：游标与 hasMore 同步更新。 */
+  function setPage(tagId: string, res: AgentThreadPage): void {
+    const page = pageOf(tagId)
+    page.threads = Array.isArray(res?.threads) ? res.threads : []
+    page.cursor = res?.next_cursor || ''
+    page.hasMore = Boolean(page.cursor)
+  }
+
+  /** 把下一页追加到某群：按 id 去重保序，并更新游标。 */
+  function appendPage(tagId: string, res: AgentThreadPage): void {
+    const page = pageOf(tagId)
+    const incoming = Array.isArray(res?.threads) ? res.threads : []
+    const fresh = incoming.filter((th) => !page.threads.some((old) => old.id === th.id))
+    page.threads = [...page.threads, ...fresh]
+    page.cursor = res?.next_cursor || ''
+    page.hasMore = Boolean(page.cursor)
+  }
+
+  /** 本地插入一条新会话（新建后立即出现在列表顶部）。 */
+  function unshiftThread(tagId: string, thread: AgentThread): void {
+    const page = pageOf(tagId)
+    if (page.threads.some((th) => th.id === thread.id)) return
+    page.threads = [thread, ...page.threads]
+  }
+
+  /** 本地移除已归档会话。 */
+  function removeThread(tagId: string, threadId: string): void {
+    const page = pageOf(tagId)
+    page.threads = page.threads.filter((th) => th.id !== threadId)
+  }
+
+  /** 重命名后同步列表（后端返回新的 updated_at）。 */
+  function replaceThread(tagId: string, thread: AgentThread): void {
+    const page = pageOf(tagId)
+    page.threads = page.threads.map((th) => (th.id === thread.id ? thread : th))
+  }
+
+  /**
+   * 用服务端首屏刷新某群，但保留本地新建、服务端分页尚未收录的会话
+   * （如 auto 会话首条，run 结束后标题/预览才会出现在分页里）。
+   */
+  function mergeFirstPage(tagId: string, res: AgentThreadPage): void {
+    const page = pageOf(tagId)
+    const fresh = Array.isArray(res?.threads) ? res.threads : []
+    page.threads = fresh.concat(page.threads.filter((th) => !fresh.some((p) => p.id === th.id)))
+    page.cursor = res?.next_cursor || ''
+    page.hasMore = Boolean(page.cursor)
+  }
+
+  return { pageOf, setPage, appendPage, unshiftThread, removeThread, replaceThread, mergeFirstPage }
+}
+
 export function useAgentWorkspace(opts: UseAgentWorkspaceOptions) {
   const pageSize = opts.pageSize ?? 30
   const tags = ref<AgentTag[]>([])
@@ -44,14 +111,14 @@ export function useAgentWorkspace(opts: UseAgentWorkspaceOptions) {
   let tagsSeq = 0
   const pageSeq: Record<string, number> = {}
 
-  function emptyPage(): GroupThreadPage {
-    return { threads: [], cursor: '', loading: false, hasMore: false, error: '' }
-  }
-
-  function pageOf(tagId: string): GroupThreadPage {
-    if (!pages[tagId]) pages[tagId] = emptyPage()
-    return pages[tagId]
-  }
+  const store = createThreadPageStore(pages)
+  const pageOf = store.pageOf
+  const setPage = store.setPage
+  const appendPage = store.appendPage
+  const unshiftThread = store.unshiftThread
+  const removeThread = store.removeThread
+  const replaceThread = store.replaceThread
+  const mergeFirstPage = store.mergeFirstPage
 
   /** 加载群列表（含内置群）。失败时保留旧列表，只置错误。 */
   async function loadTags(): Promise<AgentTag[]> {
@@ -97,13 +164,7 @@ export function useAgentWorkspace(opts: UseAgentWorkspaceOptions) {
     for (const id of Object.keys(pages)) delete pages[id]
   }
 
-  /** 把一页结果整页写入某群（覆盖式）：游标与 hasMore 同步更新。 */
-  function setPage(tagId: string, res: AgentThreadPage): void {
-    const page = pageOf(tagId)
-    page.threads = Array.isArray(res?.threads) ? res.threads : []
-    page.cursor = res?.next_cursor || ''
-    page.hasMore = Boolean(page.cursor)
-  }
+  /** 把一页结果整页写入某群（覆盖式）：游标与 hasMore 同步更新（写入在 createThreadPageStore）。 */
 
   /** 载入某个群的首屏会话（覆盖式）。 */
   async function loadThreads(tagId: string): Promise<AgentThread[]> {
@@ -187,50 +248,9 @@ export function useAgentWorkspace(opts: UseAgentWorkspaceOptions) {
     }
   }
 
-  /** 把下一页追加到某群：按 id 去重保序，并更新游标。 */
-  function appendPage(tagId: string, res: AgentThreadPage): void {
-    const page = pageOf(tagId)
-    const incoming = Array.isArray(res?.threads) ? res.threads : []
-    const fresh = incoming.filter((th) => !page.threads.some((old) => old.id === th.id))
-    page.threads = [...page.threads, ...fresh]
-    page.cursor = res?.next_cursor || ''
-    page.hasMore = Boolean(page.cursor)
-  }
-
   /** 预取所有群的首屏会话（侧栏不再折叠，需要每个群都有数据）。 */
   async function prefetchAll(groups: string[]): Promise<void> {
     await Promise.all(groups.map((id) => loadThreads(id)))
-  }
-
-  /** 本地插入一条新会话（新建后立即出现在列表顶部）。 */
-  function unshiftThread(tagId: string, thread: AgentThread): void {
-    const page = pageOf(tagId)
-    if (page.threads.some((th) => th.id === thread.id)) return
-    page.threads = [thread, ...page.threads]
-  }
-
-  /** 本地移除已归档会话。 */
-  function removeThread(tagId: string, threadId: string): void {
-    const page = pageOf(tagId)
-    page.threads = page.threads.filter((th) => th.id !== threadId)
-  }
-
-  /** 重命名后同步列表（后端返回新的 updated_at）。 */
-  function replaceThread(tagId: string, thread: AgentThread): void {
-    const page = pageOf(tagId)
-    page.threads = page.threads.map((th) => (th.id === thread.id ? thread : th))
-  }
-
-  /**
-   * 用服务端首屏刷新某群，但保留本地新建、服务端分页尚未收录的会话
-   * （如 auto 会话首条，run 结束后标题/预览才会出现在分页里）。
-   */
-  function mergeFirstPage(tagId: string, res: AgentThreadPage): void {
-    const page = pageOf(tagId)
-    const fresh = Array.isArray(res?.threads) ? res.threads : []
-    page.threads = fresh.concat(page.threads.filter((th) => !fresh.some((p) => p.id === th.id)))
-    page.cursor = res?.next_cursor || ''
-    page.hasMore = Boolean(page.cursor)
   }
 
   /** 向后端刷新某个群的首屏（run 结束后标题/预览会变）。 */

@@ -92,6 +92,7 @@ var commandReadOnlyExpectation = map[string]bool{
 	"sandbox connect":       false,
 	"sandbox pause":         false,
 	"log search":            true,
+	"log stats":             true,
 	"log retention":         false, // get/set 双形态，按写处理；子动作另有细分
 	"user list":             true,
 	"user get":              true,

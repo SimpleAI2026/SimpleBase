@@ -3,29 +3,24 @@
 // 用法
 //
 //	newRateLimiter(cfg, metrics).middleware(stage)  // stage = preAuthStage / postAuthStage
-//	(l *rateLimiter) allow(key, rule) time.Duration  // loginGuard 复用同一令牌桶
+//	(l *rateLimiter) allow(key, rule) time.Duration // loginGuard 复用同一令牌桶
+//	apiRateLimitMiddleware(svc, metrics, exemptSSE) // 按 API × 调用令牌限频（认证之后挂载）
 package api
 
 import (
-	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 	"math"
 	"net/http"
 	"path"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 	"github.com/linkxzhou/SimpleBase/internal/config"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
+	"github.com/linkxzhou/SimpleBase/internal/ratelimit"
 )
-
-type rateBucket struct {
-	tokens float64
-	last   time.Time
-	seen   time.Time
-}
 
 // rateLimitStage 限流阶段（§8.1.6）：pre_auth 全局挂载（认证前，只跑 key=ip 的规则）；
 // post_auth 挂在 /v1 与 /go 组的 authMW 之后（跑 principal/project 维度规则）。
@@ -36,22 +31,20 @@ const (
 	postAuthStage rateLimitStage = iota
 )
 
+// rateLimiter 是路径规则限流器：桶存储委托给 ratelimit.Store（与按 API 限频共用一个 Store）。
 type rateLimiter struct {
 	cfg     config.RateLimitConfig
 	metrics *observability.Metrics
-	mu      sync.Mutex
-	buckets map[string]*rateBucket
-	calls   uint64
-	// overflow 记录 max_buckets 触顶后的 fail-open 放行次数（指标输出）。
-	overflow uint64
-	now      func() time.Time
+	store   *ratelimit.Store
 }
 
-// defaultMaxBuckets 与 config.defaultRateLimitMaxBuckets 保持一致（0 = 不限）。
-const fallbackMaxBuckets = 100000
-
 func newRateLimiter(cfg config.RateLimitConfig, metrics *observability.Metrics) *rateLimiter {
-	return &rateLimiter{cfg: cfg, metrics: metrics, buckets: map[string]*rateBucket{}, now: time.Now}
+	return newRateLimiterWithStore(cfg, metrics, ratelimit.NewStore(cfg.MaxBuckets, nil))
+}
+
+// newRateLimiterWithStore 用已有 Store 构造路径规则限流器（与 API 限频共享桶存储时使用）。
+func newRateLimiterWithStore(cfg config.RateLimitConfig, metrics *observability.Metrics, store *ratelimit.Store) *rateLimiter {
+	return &rateLimiter{cfg: cfg, metrics: metrics, store: store}
 }
 
 // ruleMatches 判定规则是否命中路径。支持两种模式：
@@ -104,14 +97,21 @@ func (l *rateLimiter) middleware(stage rateLimitStage) echo.MiddlewareFunc {
 	}
 }
 
-// key 按规则的 key 维度构造桶键。principal 取 APIKeyID/UserID/EndUserID，未认证退化为 ip。
-func (l *rateLimiter) key(c echo.Context, rule config.RateLimitRule) string {
-	ip := c.RealIP()
+// principalToken 返回调用令牌标识：优先 API Key ID，其次登录用户 ID，都没有时退化为客户端 IP。
+// 路径规则限流的 principal 维度与按 API 限频共用同一口径。
+func principalToken(c echo.Context) (principalID, ip string) {
+	ip = c.RealIP()
 	principal := httpkit.PrincipalOf(c)
-	principalID := principal.APIKeyID
+	principalID = principal.APIKeyID
 	if principalID == "" {
 		principalID = principal.UserID
 	}
+	return principalID, ip
+}
+
+// key 按规则的 key 维度构造桶键。principal 取 APIKeyID/UserID，未认证退化为 ip。
+func (l *rateLimiter) key(c echo.Context, rule config.RateLimitRule) string {
+	principalID, ip := principalToken(c)
 	project := projectFromPath(c.Request().URL.Path)
 
 	var identity string
@@ -135,61 +135,88 @@ func (l *rateLimiter) key(c echo.Context, rule config.RateLimitRule) string {
 func projectFromPath(p string) string {
 	parts := strings.Split(p, "/")
 	for i := 0; i+1 < len(parts); i++ {
-		if parts[i] == "projects" {
+		if parts[i] == "projects" || parts[i] == "go" {
 			return parts[i+1]
 		}
 	}
 	return ""
 }
 
+// allow 从桶取一个令牌；0 表示放行。桶容量 = max × burst，按 max/window 匀速补充。
 func (l *rateLimiter) allow(key string, rule config.RateLimitRule) time.Duration {
-	now := l.now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.calls++
-	if l.calls%256 == 0 {
-		for k, bucket := range l.buckets {
-			if now.Sub(bucket.seen) > 10*time.Minute {
-				delete(l.buckets, k)
-			}
-		}
-	}
 	burst := l.cfg.Burst
 	if burst <= 0 {
 		burst = 2
 	}
-	maxBuckets := l.cfg.MaxBuckets
-	if maxBuckets <= 0 {
-		maxBuckets = fallbackMaxBuckets
+	return l.store.Take(key, float64(rule.Max*burst), float64(rule.Max)/rule.Window.Seconds())
+}
+
+// apiRateLimitExempt 判定请求是否豁免按 API 限频：
+// 云助手委托令牌（不计数也不拒绝）、SSE 长连接、登录与文档、健康检查。
+func apiRateLimitExempt(c echo.Context, exemptSSE bool) bool {
+	if exemptSSE && isSSERequest(c) {
+		return true
 	}
-	bucket := l.buckets[key]
-	if bucket == nil {
-		// 容量触顶：先清理过期桶，仍超则 fail-open 放行并计数（§8.1.6）。
-		if len(l.buckets) >= maxBuckets {
-			for k, b := range l.buckets {
-				if now.Sub(b.seen) > 10*time.Minute {
-					delete(l.buckets, k)
+	p := c.Request().URL.Path
+	if strings.HasPrefix(p, "/v1/auth/") || p == "/v1/openapi.json" || strings.HasPrefix(p, "/health/") {
+		return true
+	}
+	return httpkit.PrincipalOf(c).Delegated
+}
+
+// apiRateLimitMiddleware 按路由模板 + 调用令牌限频（每秒 / 每分钟双窗口）。
+// 必须挂在认证之后：令牌取 API Key ID / 用户 ID；委托令牌豁免。
+// 按路由模板（而非具体路径）计数，/documents/1 与 /documents/2 共用一个桶。
+func apiRateLimitMiddleware(svc *ratelimit.Service, metrics *observability.Metrics, exemptSSE bool) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			if svc == nil || !svc.Enabled() || apiRateLimitExempt(c, exemptSSE) {
+				return next(c)
+			}
+			token, ip := principalToken(c)
+			if token == "" {
+				token = ip
+			}
+			key := ratelimit.APIKey{ProjectID: c.Param("projectID"), Method: c.Request().Method, Path: openAPIPath(c.Path())}
+			if retry := svc.Allow(key, token); retry > 0 {
+				c.Response().Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+				if metrics != nil {
+					metrics.APIRateLimited.WithLabelValues("api:" + key.Method + " " + key.Path).Inc()
 				}
+				return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusTooManyRequests, "rate_limited", "rate limit exceeded", httpkit.RequestID(c)))
 			}
-			if len(l.buckets) >= maxBuckets {
-				l.overflow++
-				return 0
-			}
+			return next(c)
 		}
-		bucket = &rateBucket{tokens: float64(rule.Max * burst), last: now}
-		l.buckets[key] = bucket
 	}
-	bucket.tokens = math.Min(float64(rule.Max*burst), bucket.tokens+now.Sub(bucket.last).Seconds()*float64(rule.Max)/rule.Window.Seconds())
-	bucket.last = now
-	bucket.seen = now
-	if bucket.tokens >= 1 {
-		bucket.tokens--
-		return 0
-	}
-	return time.Duration((1 - bucket.tokens) * rule.Window.Seconds() / float64(rule.Max) * float64(time.Second))
 }
 
 func isSSERequest(c echo.Context) bool {
 	p := c.Request().URL.Path
 	return strings.HasSuffix(p, "/events") || strings.HasSuffix(p, "/realtime")
+}
+
+// rateLimitServiceOf 返回 API 限频服务；未注入时（测试 / 未装配）返回一个禁用的占位服务，
+// 让管理接口仍能回答默认值。
+func rateLimitServiceOf(deps Dependencies) *ratelimit.Service {
+	if deps.RateLimits != nil {
+		return deps.RateLimits
+	}
+	return ratelimit.NewService(ratelimit.Config{Enabled: false, DefaultPerSecond: 60, DefaultPerMinute: 300}, 0, nil)
+}
+
+// routeTemplateExists 返回判定「method + OpenAPI 路由模板」是否真实存在的函数，
+// 供限频规则写入时校验 path（只接受项目作用域的公开路由）。
+func routeTemplateExists(e *echo.Echo) func(method, path string) bool {
+	return func(method, path string) bool {
+		if !strings.HasPrefix(path, "/v1/projects/{projectID}/") && !strings.HasPrefix(path, "/go/{projectID}/") {
+			return false
+		}
+		key := strings.ToUpper(method) + " " + path
+		for _, route := range routeMetadata(e.Routes()) {
+			if route.Method+" "+route.Path == key {
+				return true
+			}
+		}
+		return false
+	}
 }

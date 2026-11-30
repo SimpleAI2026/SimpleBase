@@ -8,8 +8,8 @@ vi.mock('@/services/api', async () => {
   return { api: m.api }
 })
 
-import GoFuncTestModal from '@/components/modal/GoFuncTestModal.vue'
-import GoFuncVersionsModal from '@/components/modal/GoFuncVersionsModal.vue'
+import GoFuncTestModal from '@/components/gofunction/GoFuncTestModal.vue'
+import GoFuncVersionsModal from '@/components/gofunction/GoFuncVersionsModal.vue'
 
 const record = {
   id: 'gf-1',

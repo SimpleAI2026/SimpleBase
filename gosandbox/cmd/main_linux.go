@@ -45,7 +45,24 @@ func main() {
 				os.Exit(2)
 			}
 			os.Exit(box.RunSupervisor(socket, policy, argv))
+		case "--guest-init":
+			data, err := os.ReadFile("/proc/cmdline")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "gosandbox-inner: read /proc/cmdline: %v\n", err)
+				os.Exit(1)
+			}
+			os.Exit(agent.GuestInit(string(data)))
+		case "--guest-agent":
+			os.Exit(agent.GuestAgent(os.Args[2:]))
 		}
+	}
+	if os.Getpid() == 1 {
+		data, err := os.ReadFile("/proc/cmdline")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gosandbox-inner: read /proc/cmdline: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(agent.GuestInit(string(data)))
 	}
 	os.Exit(inner.Main(os.Args[1:], os.Environ()))
 }

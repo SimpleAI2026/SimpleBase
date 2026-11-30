@@ -48,18 +48,44 @@ export interface UseThreadNavigationOptions {
 export function useThreadNavigation(opts: UseThreadNavigationOptions) {
   const { ws, conv } = opts
 
-  /** 切换会话 / 助手：只断开 SSE，后端 run 继续，回到该会话时自动续接。 */
+  /** 切换会话 / 助手：断开并清理前台状态，后端 run 继续，回到该会话时自动续接。 */
   function detachRun() {
     conv.clear()
-    opts.collab?.detach()
+    opts.collab?.clear()
+  }
+
+  /** 任务 run_id → 归属（群轮次结束后刷新消息时保留「来自 Plan」引用）。 */
+  function taskOfRun(): ((runId: string) => { taskId: string; turnId: string } | undefined) | undefined {
+    const tasks = opts.collab?.tasks.value ?? []
+    if (!tasks.length) return undefined
+    const byRun = new Map(tasks.filter((task) => task.runId).map((task) => [task.runId as string, { taskId: task.id, turnId: task.turnId }] as const))
+    return (runId) => byRun.get(runId)
   }
 
   async function loadThreadMessages(id: string): Promise<boolean> {
     const msgs = await api.agentThreads.messages(opts.projectId(), id)
     if (opts.threadId.value !== id) return false
-    opts.chatMessages.value = toChatMessages(msgs, opts.moduleOf)
+    opts.chatMessages.value = toChatMessages(msgs, opts.moduleOf, taskOfRun())
+    if (!opts.isCollaborative?.()) {
+      // 固定助手会话：从历史 plan 调用重放当前计划，Plan 卡在重新打开会话后仍可见。
+      opts.conv.seedPlan?.(opts.chatMessages.value)
+    }
     void resumeActiveRun(id)
     return opts.chatMessages.value.length > 0
+  }
+
+  /**
+   * 轮次结束后刷新当前会话消息（不续接 run、不改选中）：以落库的正文与工具卡为准。
+   * 正在发送时不刷新，避免打断实时气泡。
+   */
+  async function reloadThreadMessages(): Promise<void> {
+    const id = opts.threadId.value
+    if (!id || opts.sending.value) return
+    const msgs = await api.agentThreads.messages(opts.projectId(), id).catch(() => null)
+    if (msgs === null || opts.threadId.value !== id || opts.sending.value) return
+    // 读到空列表而当前明明有消息：多半是落库尚未可见，保留实时气泡，不用空结果把对话擦掉。
+    if (!msgs.length && opts.chatMessages.value.length) return
+    opts.chatMessages.value = toChatMessages(msgs, opts.moduleOf, taskOfRun())
   }
 
   /**
@@ -229,6 +255,7 @@ export function useThreadNavigation(opts: UseThreadNavigationOptions) {
   return {
     detachRun,
     loadThreadMessages,
+    reloadThreadMessages,
     selectThread,
     selectSection,
     loadSectionThreads,

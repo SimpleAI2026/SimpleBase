@@ -14,6 +14,7 @@
 //	func (s *Store) CreateAgentThreadCollab(ctx context.Context, c AgentThreadCollab) (AgentThreadCollab, error)
 //	func (s *Store) GetAgentThreadCollab(ctx context.Context, projectID, threadID string) (AgentThreadCollab, erro
 //	func (s *Store) ListAgentThreadCollabs(ctx context.Context, projectID string, threadIDs []string) (map[string]
+//	func (s *Store) FindAgentTurnByIdempotencyKey(ctx context.Context, projectID, key string) (AgentTurn, error)
 //	... 另有 9 个顶层符号
 
 package systemdb
@@ -344,7 +345,28 @@ func (s *Store) CreateAgentTurn(ctx context.Context, t AgentTurn) (AgentTurn, bo
 	return t, false, nil
 }
 
-// findAgentTurnByKey 按幂等键查已有轮次；无行返回零值 + nil。
+// FindAgentTurnByIdempotencyKey 按项目级幂等键查已有轮次；无行返回零值 + nil。
+// 机器事件入口在创建会话前使用，避免重复 external_id 先产生新会话而导致查找失效。
+func (s *Store) FindAgentTurnByIdempotencyKey(ctx context.Context, projectID, key string) (AgentTurn, error) {
+	if key == "" {
+		return AgentTurn{}, nil
+	}
+	sqlDB, err := s.conn()
+	if err != nil {
+		return AgentTurn{}, err
+	}
+	row := sqlDB.QueryRowContext(ctx,
+		`SELECT `+agentTurnColumns+` FROM sys_agent_turns
+		 WHERE project_id=? AND idempotency_key=? ORDER BY created_at, rowid LIMIT 1`,
+		projectID, key)
+	t, err := scanAgentTurn(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AgentTurn{}, nil
+	}
+	return t, err
+}
+
+// findAgentTurnByKey 按会话内幂等键查已有轮次；无行返回零值 + nil。
 func (s *Store) findAgentTurnByKey(ctx context.Context, projectID, threadID, key string) (AgentTurn, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT `+agentTurnColumns+` FROM sys_agent_turns

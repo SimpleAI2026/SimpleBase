@@ -17,7 +17,8 @@
         class="shrink-0 text-[10px]"
         data-plan-complexity="complex"
       >{{ t('components.agentWorkspace.planComplex') }}</Badge>
-      <span class="shrink-0 text-[10px] text-muted-foreground" data-plan-progress-label>{{ progress.done }}/{{ progress.total }}</span>
+      <span v-if="tasks.length" class="shrink-0 text-[10px] text-muted-foreground" data-plan-progress-label>{{ progress.done }}/{{ progress.total }}</span>
+    <span v-else class="shrink-0 text-[10px] text-muted-foreground" data-plan-progress-label>{{ percent }}%</span>
     </div>
     <div
       class="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-border"
@@ -29,7 +30,7 @@
     >
       <div class="h-full rounded-full bg-primary transition-[width]" :style="{ width: `${percent}%` }" data-plan-progress-bar />
     </div>
-    <p v-if="progressNote" class="mt-1 text-xs text-muted-foreground" data-plan-summary>{{ progressNote }}</p>
+    <p v-if="progressNote" class="mt-1 whitespace-pre-line text-xs text-muted-foreground" data-plan-summary>{{ progressNote }}</p>
 
     <ol v-if="showSteps" class="mt-2 flex flex-col gap-1" data-plan-steps>
       <li
@@ -93,28 +94,31 @@ import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import type { AgentPlanSnapshot, AgentPlanStep, AgentTask } from '@/services/types'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** 轮次的 Plan 快照（栅栏决策 + 确认状态）；没有决策时不渲染。 */
   plan: AgentPlanSnapshot | null
   /** 本轮任务（任务状态是执行推进的事实来源）。 */
-  tasks: AgentTask[]
+  tasks?: AgentTask[]
   /** agentId → 显示名（人被指派时用「需要你处理」）。 */
   names?: Record<string, string>
-}>()
+}>(), { tasks: () => [], names: () => ({}) })
 
 const emit = defineEmits<{ (e: 'retry-task', taskId: string): void }>()
 
 const { t } = useI18n()
 
 const progress = computed(() => {
-  const list = props.tasks
+  const list = props.tasks ?? []
   return { done: list.filter((task) => task.status === 'completed').length, total: list.length }
 })
-const percent = computed(() => (progress.value.total ? Math.round((progress.value.done / progress.value.total) * 100) : 0))
-/** 进度摘要：优先 Plan 自带的 summary / next，其次是任务计数。 */
+/** 进度：有任务按完成数归约；单助手计划没有任务，取 Plan 自己记录的百分比。 */
+const percent = computed(() => {
+  if (progress.value.total) return Math.round((progress.value.done / progress.value.total) * 100)
+  return Math.min(100, Math.max(0, Number(props.plan?.decision.progress.percent || 0)))
+})
+/** 进度摘要：优先 Plan 自带的 summary / next（多行），其次是任务计数。 */
 const progressNote = computed(() => {
-  const p = props.plan?.decision.progress
-  const note = p?.note?.trim()
+  const note = props.plan?.decision.progress.note?.trim()
   if (note) return note
   return progress.value.total ? t('components.agentWorkspace.planProgressCount', { done: progress.value.done, total: progress.value.total }) : ''
 })
@@ -123,7 +127,7 @@ const showSteps = computed(() => props.plan?.decision.complexity === 'complex' &
 /** 步骤状态：Plan 记录的 done/in_progress/blocked/skipped 原样使用，否则按关联任务的完成度归约。 */
 function stepStatus(step: AgentPlanStep): string {
   if (step.status && step.status !== 'pending') return step.status
-  const linked = props.tasks.filter((task) => task.stepId === step.id)
+  const linked = (props.tasks ?? []).filter((task) => task.stepId === step.id)
   if (!linked.length) return step.status || 'pending'
   if (linked.every((task) => task.status === 'completed')) return 'done'
   if (linked.some((task) => task.status === 'running')) return 'in_progress'

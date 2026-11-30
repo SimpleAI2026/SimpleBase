@@ -29,6 +29,9 @@ import type {
   OpenAPIDocument,
   ProjectItem,
   QuotaStatus,
+  RateLimitRule,
+  RateLimitRuleInput,
+  RateLimitSettings,
   S3Link,
   S3ListResult,
   S3Object,
@@ -117,6 +120,12 @@ export interface Api {
   preview: {
     document: () => Promise<OpenAPIDocument>
     request: (method: string, path: string, body?: unknown) => Promise<APIPreviewResult>
+  }
+  /** 项目级「按 API 限频」规则（控制台 API 预览 → 设置）。 */
+  rateLimits: {
+    get: (projectId: string) => Promise<RateLimitSettings>
+    put: (projectId: string, rule: RateLimitRuleInput) => Promise<RateLimitRule>
+    remove: (projectId: string, method: string, path: string) => Promise<void>
   }
   auth: {
     login: (req: LoginRequest) => Promise<TokenPair>

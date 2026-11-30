@@ -114,6 +114,7 @@ const enUS: MessageTree = {
   error: {
     loadFailed: 'Failed to load',
     runFailed: 'Run failed',
+    iterationLimited: 'This turn hit the model call limit — send "Continue" to carry on',
     requestFailed: 'Request failed',
     requestFailedWithStatus: 'Request failed ({status})',
     networkFailed: 'Network request failed',
@@ -253,6 +254,52 @@ const enUS: MessageTree = {
       invalidJSON: 'The request body must be valid JSON',
       paramDependsOn: 'Select {params} first',
       paramOptionsFailed: 'Could not load options. You can type a value instead',
+      endpointCount: '{count} endpoints',
+      tabs: {
+        try: 'Try',
+        settings: 'Settings'
+      },
+      modules: {
+        kv: 'Key-Value',
+        data: 'Data',
+        database: 'Databases',
+        files: 'Files & Sites',
+        automation: 'Functions & Automation',
+        agent: 'Agents & MCP',
+        llm: 'LLM Gateway',
+        sandbox: 'Sandboxes',
+        iam: 'Identity & Access',
+        ops: 'Operations',
+        project: 'Project & Settings',
+        system: 'System',
+        other: 'Other'
+      },
+      rateLimit: {
+        title: 'Rate limit',
+        description: 'Limits how often each calling token (API key / signed-in user / IP) may call this API. Exceeding either the per-second or per-minute limit returns 429. Delegated agent tokens are exempt.',
+        disabledHint: 'API rate limiting is disabled on this instance. Rules saved here take effect once it is enabled.',
+        source: 'Source',
+        sourceDefault: 'Global default',
+        sourceProject: 'Project rule',
+        perSecond: 'Per second',
+        perMinute: 'Per minute',
+        effective: 'Effective',
+        save: 'Save',
+        saved: 'Rate limit saved and applied immediately',
+        reset: 'Reset to default',
+        resetTitle: 'Reset rate limit',
+        resetDescription: 'This removes the project rule for {method} {path} and restores the global defaults ({ps} per second, {pm} per minute).',
+        resetDone: 'Rate limit reset to defaults',
+        notProjectScope: 'This API is outside the current project and only follows the global defaults; project-level settings are not available.',
+        invalidPositive: 'Both limits must be positive integers',
+        invalidRange: 'Limits must not exceed {max}',
+        invalidOrder: 'Per-minute limit must not be less than per-second limit',
+        loadFailed: 'Failed to load rate limit settings',
+        saveFailed: 'Failed to save rate limit',
+        resetFailed: 'Failed to reset rate limit',
+        readOnly: 'The current account or instance is read-only; rate limits cannot be changed',
+        maxHint: 'Allowed range 1 ~ {max}'
+      }
     },
     dataBrowser: {
       subtitle: 'Explore collection data as charts, or let the data assistant build them for you',
@@ -792,6 +839,7 @@ const enUS: MessageTree = {
       selectAgentFirst: "Select or {'@'}-mention an agent first",
       multipleAgentsNotSupported: 'Mention only one agent at a time; remove the extra mentions and try again.',
       runFailed: 'Run failed',
+      runFailedWithDetail: 'Run failed: {detail}',
 
       prompts: {
         general: {
@@ -1158,6 +1206,8 @@ const enUS: MessageTree = {
       planEditMessage: 'Edit task {ref}',
       planDrop: 'Remove task',
       planRestore: 'Restore task',
+      planNotEditable: 'This plan cannot be edited; approve or reject it as a whole',
+      planDropHint: 'Remove this task; tasks depending on it will not run',
       planApprove: 'Approve and run',
       planReject: 'Reject turn',
       retryTask: 'Retry this step',
@@ -1212,7 +1262,26 @@ const enUS: MessageTree = {
     agentWelcome: {
       greeting: "Hi, I'm {name}",
       subtitle: 'Describe what you want done; I use tools within this project and ask before anything destructive.',
-      defaultName: 'Cloud Assistant'
+      defaultName: 'Cloud Assistant',
+      openDataBrowser: 'Create statistical charts',
+      scenes: {
+        general: {
+          title: 'General Cloud Assistant',
+          subtitle: 'Describe your goal and I will coordinate the right agents and tools.'
+        },
+        alerts: {
+          title: 'Alerts and Logs',
+          subtitle: 'Search errors, count logs by level, and investigate frequent failures.'
+        },
+        stats: {
+          title: 'Data Statistics',
+          subtitle: 'Query project data or open Data Browser to create statistical charts.'
+        },
+        scheduled: {
+          title: 'Scheduled Tasks',
+          subtitle: 'Create tasks, inspect schedules, and review recent runs.'
+        }
+      }
     },
 
     agentConfirm: {

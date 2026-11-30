@@ -145,3 +145,20 @@ func (stubIssuer) Issue(auth.Principal, string, string, time.Duration) (string, 
 	return "tok", nil
 }
 func (stubIssuer) RevokeRun(string) {}
+
+// H1：确认超时返回 confirmation_timeout（不是「已取消」）；除明确批准外的 outcome 都是失败（白名单）。
+func TestConfirmationFailureWhiteList(t *testing.T) {
+	for outcome, want := range map[cloudagent.ConfirmationOutcome]string{
+		cloudagent.ConfirmationTimedOut:    "confirmation_timeout",
+		cloudagent.ConfirmationDenied:      "confirmation_denied",
+		cloudagent.ConfirmationUnavailable: "confirmation_unavailable",
+		cloudagent.ConfirmationOutcome(42): "confirmation_denied",
+	} {
+		if code, msg := confirmationFailure(outcome); code != want || msg == "" {
+			t.Fatalf("outcome %d: code=%q want %q", outcome, code, want)
+		}
+	}
+	if code, _ := confirmationFailure(cloudagent.ConfirmationApproved); code != "" {
+		t.Fatalf("approved must execute, got %q", code)
+	}
+}

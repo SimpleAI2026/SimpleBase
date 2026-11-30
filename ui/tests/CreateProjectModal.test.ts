@@ -4,7 +4,7 @@ import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { uiStubs, cancelModal, inDialog, installJsdomPolyfills, modalOkDisabled, mountDialog, okModal, realDialogStubs } from '@/test/helpers'
 import { Select } from '@/components/ui/select'
-import CreateProjectModal from '@/components/modal/CreateProjectModal.vue'
+import CreateProjectModal from '@/components/platform/CreateProjectModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

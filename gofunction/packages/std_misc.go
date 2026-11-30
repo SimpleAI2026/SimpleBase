@@ -37,6 +37,7 @@ func stdErrors() []*importer.Object {
 		funcObj("Is", errors.Is),
 		funcObj("As", errors.As),
 		funcObj("Unwrap", errors.Unwrap),
+		funcObj("Join", errors.Join),
 	}
 }
 
@@ -46,9 +47,14 @@ func stdStrconv() []*importer.Object {
 		funcObj("Itoa", strconv.Itoa),
 		funcObj("Atoi", strconv.Atoi),
 		funcObj("ParseInt", strconv.ParseInt),
+		funcObj("ParseUint", strconv.ParseUint),
 		funcObj("ParseFloat", strconv.ParseFloat),
 		funcObj("ParseBool", strconv.ParseBool),
 		funcObj("FormatInt", strconv.FormatInt),
+		funcObj("FormatUint", strconv.FormatUint),
 		funcObj("FormatFloat", strconv.FormatFloat),
+		funcObj("FormatBool", strconv.FormatBool),
+		funcObj("Quote", strconv.Quote),
+		funcObj("Unquote", strconv.Unquote),
 	}
 }

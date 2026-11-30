@@ -21,7 +21,7 @@ function thread(id: string, tagId?: string): AgentThread {
   return { id, title: id, tag_id: tagId, created_at: 't', updated_at: 't' }
 }
 
-function setup(sectionId = 'g1') {
+function setup(sectionId = 'g1', extra: Partial<UseThreadNavigationOptions> = {}) {
   const calls: string[] = []
   const projectId = ref('p1')
   const section = ref(sectionId)
@@ -50,7 +50,8 @@ function setup(sectionId = 'g1') {
   }
   const conv = {
     clear: vi.fn(() => calls.push('detach')),
-    attach: vi.fn()
+    attach: vi.fn(),
+    seedPlan: vi.fn()
   }
   const load = {
     run: vi.fn(async (task: () => Promise<boolean>) => task()),
@@ -71,7 +72,8 @@ function setup(sectionId = 'g1') {
     queryThread: () => '',
     replaceQuery: (patch) => calls.push(`query:${JSON.stringify(patch)}`),
     moduleOf: () => undefined,
-    stop: () => undefined
+    stop: () => undefined,
+    ...extra
   }
   const nav = useThreadNavigation(opts)
   return { nav, calls, projectId, section, threadId, chatMessages, ws, conv, load, opts }
@@ -194,7 +196,7 @@ describe('useThreadNavigation', () => {
     const collab = useAgentCollaboration({ projectId: () => 'p1', messages: () => chatMessages.value })
     opts.collab = collab
     opts.isCollaborative = () => true
-    const detach = vi.spyOn(collab, 'detach')
+    const clear = vi.spyOn(collab, 'clear')
     const turn = {
       id: 'turn-1', threadId: 't1', status: 'running' as const, version: 1,
       createdAt: 't', updatedAt: 't', tasks: [], lastEventSeq: 4
@@ -207,6 +209,84 @@ describe('useThreadNavigation', () => {
     await vi.waitFor(() => expect(api.agentTurns.get).toHaveBeenCalledWith('p1', 'turn-1'))
     await vi.waitFor(() => expect(api.agentThreads.attachTurn).toHaveBeenCalledWith('p1', 'turn-1', 4, expect.any(Object)))
     nav.detachRun()
-    expect(detach).toHaveBeenCalled()
+    expect(clear).toHaveBeenCalled()
+  })
+
+  it('A→B→A：B 使用新幂等键发送，返回 A 时恢复自己的后台轮次', async () => {
+    const { nav, opts, threadId, chatMessages } = setup('g1')
+    const collab = useAgentCollaboration({ projectId: () => 'p1', messages: () => chatMessages.value })
+    opts.collab = collab
+    opts.isCollaborative = () => true
+    opts.sending = computed(() => collab.running.value)
+    api.agentThreads.attachTurn.mockReturnValue({ close: vi.fn() })
+
+    threadId.value = 'th-a'
+    collab.start('th-a', 'A', [])
+    const keyA = api.agentThreads.streamTurn.mock.calls[0][2].idempotencyKey
+    expect(collab.running.value).toBe(true)
+
+    nav.detachRun()
+    threadId.value = 'th-b'
+    collab.start('th-b', 'B', [])
+    const keyB = api.agentThreads.streamTurn.mock.calls[1][2].idempotencyKey
+    expect(keyB).not.toBe(keyA)
+    expect(collab.running.value).toBe(true)
+
+    const turnA = {
+      id: 'turn-a', threadId: 'th-a', status: 'running' as const, version: 1,
+      createdAt: 't', updatedAt: 't', tasks: [], lastEventSeq: 7
+    }
+    api.agentThreads.turns.mockResolvedValue([turnA])
+    api.agentTurns.get.mockResolvedValue(turnA)
+    nav.detachRun()
+    threadId.value = 'th-a'
+    await nav.loadThreadMessages('th-a')
+
+    await vi.waitFor(() => expect(api.agentThreads.attachTurn).toHaveBeenCalledWith('p1', 'turn-a', 7, expect.any(Object)))
+    expect(collab.turn.value?.id).toBe('turn-a')
+    expect(api.agentTurns.act).not.toHaveBeenCalled()
+
+    collab.running.value = false
+    collab.start('th-a', 'A 的新消息', [])
+    const nextKey = api.agentThreads.streamTurn.mock.calls[2][2].idempotencyKey
+    expect(nextKey).not.toBe(keyA)
+    expect(nextKey).not.toBe(keyB)
+  })
+})
+
+// fix-agent-skill-rejection-and-plan-output：固定助手会话重放 Plan；轮次结束后按 run_id 保留任务归属地刷新消息。
+describe('useThreadNavigation · plan 重放与轮次结束刷新', () => {
+  beforeEach(() => {
+    resetApiMocks()
+    api.agentThreads.runs.mockResolvedValue([])
+  })
+
+  it('固定助手会话加载消息后用历史 plan 调用重放当前计划', async () => {
+    const { nav, threadId, conv } = setup()
+    api.agentThreads.messages.mockResolvedValue([
+      { id: 'm1', role: 'user', content: '做个应用', tool_calls: [] },
+      { id: 'm2', role: 'assistant', content: '', agent_id: 'a1', tool_calls: [{ name: 'plan', arguments: '{"action":"create","goal":"做个应用","steps":[{"id":"s1","title":"schema","status":"in_progress"}]}', content: '{"ok":true}' }] }
+    ])
+    threadId.value = 't1'
+    await nav.loadThreadMessages('t1')
+    const seeded = (conv.seedPlan as ReturnType<typeof vi.fn>).mock.calls[0][0] as Array<{ toolCalls: unknown }>
+    expect(seeded).toHaveLength(2)
+  })
+
+  it('轮次结束后刷新消息：按任务 run_id 补回 taskId；读到空列表时保留现有气泡', async () => {
+    const collab = useAgentCollaboration({ projectId: () => 'p1', messages: () => [] })
+    collab.syncTasks([{ ...thread('t1'), id: 'turn-1-d1', turnId: 'turn-1', seq: 1, targetKind: 'agent', targetId: 'a1', instruction: 'x', status: 'completed', attempt: 1, dependsOn: [], runId: 'run-9', version: 1, createdAt: 't' } as never])
+    const { nav, threadId, chatMessages } = setup('g1', { collab, isCollaborative: () => true })
+    threadId.value = 't1'
+    chatMessages.value = [{ id: 'live', role: 'assistant', content: '实时', taskId: 'turn-1-d1' }]
+    api.agentThreads.messages.mockResolvedValueOnce([])
+    await nav.reloadThreadMessages()
+    expect(chatMessages.value[0]?.id).toBe('live')
+    api.agentThreads.messages.mockResolvedValue([
+      { id: 'u', role: 'user', content: 'q', tool_calls: [] },
+      { id: 'a', role: 'assistant', content: '最终', agent_id: 'a1', run_id: 'run-9', tool_calls: [{ name: 'simplebase', arguments: '{}', content: '{"ok":true}' }] }
+    ])
+    await nav.reloadThreadMessages()
+    expect(chatMessages.value.map((m) => [m.id, m.taskId, m.content])).toEqual([['u', undefined, 'q'], ['a', 'turn-1-d1', '最终']])
   })
 })

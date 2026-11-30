@@ -21,6 +21,7 @@
 - `objectstore`：S3 边界（KeyBuilder、descriptor、文件存储、探测）。对象键使用内部 UUID，禁止用户可控字符串入键；磁盘契约的金标测试在本包。
 - `backup`：定时备份与恢复。
 - `realtime`：集合变更的进程内 hub（SSE / 订阅）。
+- `ratelimit`：统一令牌桶限频（只依赖标准库）：`Store` 是内存桶存储（`max_buckets` fail-open、空闲回收），`Service` 提供「API × 调用令牌」双窗口（每秒 / 每分钟）判定与项目级规则缓存（写时复制、周期兜底刷新）。路径规则限流与 API 限频共用同一个 `Store`；规则来源经 `RuleLoader` 端口由 `app` 注入，请求路径不查系统库。
 
 ### 计算与自动化
 
@@ -57,10 +58,10 @@
 
 ```text
 app         → agentbridge agentrun alerts api api/backuphttp api/cataloghttp api/datahttp api/functionhttp api/httpkit api/sandboxhttp
-              audit auth backup catalog collection config cronjob dbbridge functionrun llmgateway objectstore observability sandbox
+              audit auth backup catalog collection config cronjob dbbridge functionrun llmgateway objectstore observability ratelimit sandbox
               sandbox/sshd systemdb trigger usage utils/strutil
 api         → agentbridge agentrun api/agenthttp api/backuphttp api/cataloghttp api/datahttp api/filehttp api/functionhttp api/httpkit
-              api/iamhttp api/llmhttp api/opshttp api/sandboxhttp auth catalog config cronjob functionrun objectstore observability systemdb web
+              api/iamhttp api/llmhttp api/opshttp api/sandboxhttp auth catalog config cronjob functionrun objectstore observability ratelimit systemdb web
 api/httpkit → agentbridge agentrun audit auth catalog llmgateway objectstore observability sandbox systemdb usage
 api/agenthttp → agentbridge agentrun api/httpkit auth systemdb utils/strutil
 api/datahttp → api/httpkit auth catalog collection collection/query dbbridge observability realtime utils/strutil
@@ -69,7 +70,7 @@ api/filehttp → api/httpkit config objectstore systemdb utils/strutil
 api/functionhttp → agentbridge agentrun api/httpkit collection cronjob functionrun objectstore systemdb trigger utils/{crontab,strutil}
 api/iamhttp → api/httpkit auth collection utils/strutil
 api/llmhttp → agentbridge api/httpkit llmgateway systemdb
-api/opshttp → api/httpkit auth config observability systemdb utils/strutil
+api/opshttp → api/httpkit auth config observability ratelimit systemdb utils/strutil
 api/cataloghttp → api/httpkit auth catalog observability
 api/backuphttp → api/httpkit backup catalog
 agentrun    → agentbridge audit auth catalog llmgateway systemdb usage   （cronjob / agentbridge 不得反向 import）
@@ -83,7 +84,7 @@ cronjob     → systemdb ;  functionrun → systemdb ;  trigger → functionrun 
 audit       → catalog observability ;  dbbridge → catalog observability
 sandbox     → config ;  sandbox/sshd → sandbox ;  sbcli → utils/mask
 alerts / objectstore → observability ;  auth / config / observability → utils/strutil
-collection / e2bproto / realtime / web / utils/* → （无 internal 依赖）；collection/query → collection utils/strutil
+collection / e2bproto / realtime / ratelimit / web / utils/* → （无 internal 依赖）；collection/query → collection utils/strutil
 ```
 `catalog → auth`、`systemdb → auth` 是实际存在的合法依赖（`auth` 只依赖 `utils/strutil`，无环）。
 

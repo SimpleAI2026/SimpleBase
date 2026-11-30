@@ -4,19 +4,19 @@ import { createPinia, setActivePinia } from 'pinia'
 import { toast } from 'vue-sonner'
 import { i18n, setI18nLocale } from '@/locales'
 import { installJsdomPolyfills, realPopoverStubs, uiStubs, sampleGoFn, inDialog, modalOkDisabled, mountDialog, okModal, realDialogStubs } from '@/test/helpers'
-import { api, resetApiMocks } from '@/test/api-mock'
+import { api, cmdArg, cmdArgs, resetApiMocks, type KvExecBody } from '@/test/api-mock'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import DataTabs from '@/components/databases/DataTabs.vue'
 import KeyValue from '@/pages/KeyValue.vue'
-import GoFunctionModal from '@/components/modal/GoFunctionModal.vue'
-import UserFormModal from '@/components/modal/UserFormModal.vue'
+import GoFunctionModal from '@/components/gofunction/GoFunctionModal.vue'
+import UserFormModal from '@/components/platform/UserFormModal.vue'
 import DocsSearch from '@/components/docs/DocsSearch.vue'
 import Sandboxes from '@/pages/Sandboxes.vue'
 import DocsArticle from '@/components/docs/DocsArticle.vue'
 import KvListEditor from '@/components/databases/kv/editors/KvListEditor.vue'
 import KvCreateKeyModal from '@/components/databases/kv/KvCreateKeyModal.vue'
-import AiChatComposer from '@/components/ai/AiChatComposer.vue'
-import SandboxCreateModal from '@/components/modal/SandboxCreateModal.vue'
+import AiChatComposer from '@/components/agent/AiChatComposer.vue'
+import SandboxCreateModal from '@/components/sandbox/SandboxCreateModal.vue'
 import { useProjectStore } from '@/stores/project'
 
 /**
@@ -308,8 +308,8 @@ describe('KvListEditor 行内编辑与弹出', () => {
   }
 
   it('改 / 存 / 头插 / 弹尾各自触发命令', async () => {
-    api.kv.exec.mockImplementation(async (_pid: string, body: { type?: string; argvs?: string[] }) => {
-      const cmd = body.argvs?.[0]
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+      const cmd = cmdArg(body, 0)
       if (cmd === 'LRANGE') return ['a', 'b']
       if (cmd === 'RPOP') return 'b'
       return 1
@@ -344,8 +344,8 @@ describe('KvListEditor 行内编辑与弹出', () => {
   })
 
   it('readonly 时隐藏操作栏与编辑按钮', async () => {
-    api.kv.exec.mockImplementation(async (_pid: string, body: { argvs?: string[] }) =>
-      body.argvs?.[0] === 'LRANGE' ? ['a'] : 1
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) =>
+      cmdArg(body, 0) === 'LRANGE' ? ['a'] : 1
     )
     const w = mount(KvListEditor, {
       props: { projectId: 'p', kvKey: 'k', readonly: true },

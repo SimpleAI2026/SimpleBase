@@ -18,7 +18,7 @@
 // 主要符号
 //
 //	TestEmitTokenAccumulatesThenEmits(t *testing.T)
-//	TestEmitTokenSkipsEmptyAndToolCallMessages(t *testing.T)
+//	TestEmitTokenToolCallMessages(t *testing.T)
 //	TestEmitTokenNilAccAndNilEmit(t *testing.T)
 
 package agentcore
@@ -43,14 +43,25 @@ func TestEmitTokenAccumulatesThenEmits(t *testing.T) {
 	}
 }
 
-func TestEmitTokenSkipsEmptyAndToolCallMessages(t *testing.T) {
+// 原生分片里「正文 + 工具调用」同帧仍不产生 token（避免供应商在末帧重复正文时翻倍）；
+// 文本工具协议的「说明 + TOOL_CALL 行」则去掉调用行后作为正文发出并累积（D2）。
+func TestEmitTokenToolCallMessages(t *testing.T) {
 	var acc strings.Builder
 	calls := 0
-	emit := func(ConsumeEvent) { calls++ }
+	emit := func(e ConsumeEvent) { calls++; _ = e }
 	emitToken(schema.AssistantMessage("", nil), emit, &acc)
 	emitToken(schema.AssistantMessage("text", []schema.ToolCall{{ID: "c"}}), emit, &acc)
 	if calls != 0 || acc.Len() != 0 {
-		t.Fatalf("calls=%d acc=%q", calls, acc.String())
+		t.Fatalf("native content+calls: calls=%d acc=%q", calls, acc.String())
+	}
+	var seen string
+	emitToken(schema.AssistantMessage("我先看一下。\nTOOL_CALL {\"name\":\"shell\"}\n", []schema.ToolCall{{ID: "c"}}), func(e ConsumeEvent) { seen = e.Content }, &acc)
+	if seen != "我先看一下。" || acc.String() != "我先看一下。" {
+		t.Fatalf("text protocol prose: seen=%q acc=%q", seen, acc.String())
+	}
+	emitToken(schema.AssistantMessage("TOOL_CALL {\"name\":\"shell\"}", []schema.ToolCall{{ID: "c"}}), func(ConsumeEvent) { calls++ }, &acc)
+	if calls != 0 || acc.String() != "我先看一下。" {
+		t.Fatal("call-only message must not emit")
 	}
 }
 

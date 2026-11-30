@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/linkxzhou/SimpleBase/internal/sbcli"
 	"github.com/linkxzhou/SimpleBase/internal/utils/strutil"
@@ -60,10 +61,9 @@ func TestSkillIndexFrontmatterStripped(t *testing.T) {
 }
 
 // planv6.0 v2 §4.3：每份 SKILL.md 的体积下限与上限。
-// 下限防止「没有写 flag 与示例」的薄文本回归；上限与 MaxChars 对齐，
-// 超限会被截断导致尾部示例丢失。
+// 下限防止「没有写 flag 与示例」的薄文本回归；单文档上限见 maxDocChars。
 func TestSkillBodiesHaveReasonableSize(t *testing.T) {
-	const minBytes, maxBytes = 600, MaxChars
+	const minBytes, maxBytes = 600, maxDocChars
 	if got := len(readSkill(skillIndexPath)); got < 300 || got > maxBytes {
 		t.Fatalf("index size=%d", got)
 	}
@@ -72,6 +72,38 @@ func TestSkillBodiesHaveReasonableSize(t *testing.T) {
 		if n := len(body); n < minBytes || n > maxBytes {
 			t.Fatalf("skill %s size=%d want %d..%d", id, n, minBytes, maxBytes)
 		}
+	}
+}
+
+// 通用助手加载全部模块：注入的提示词必须含索引与每个模块文档的全文，
+// 且整体不触发 MaxChars 截断（截断会让排在后面的模块对模型不可见，
+// 而宿主仍放行它们的命令——fix-agent-skill-rejection-and-plan-output A1/A2）。
+func TestPromptWithEveryModuleFitsBudgetAndIncludesIndex(t *testing.T) {
+	all := Prompt(IDs())
+	if n := utf8.RuneCountInString(all); n > MaxChars {
+		t.Fatalf("Prompt(IDs()) runes=%d exceeds MaxChars=%d: raise MaxChars or shrink docs", n, MaxChars)
+	}
+	if strings.Contains(all, "…[truncated]") {
+		t.Fatal("Prompt(IDs()) is truncated")
+	}
+	if !strings.HasPrefix(all, "# SimpleBase") || !strings.Contains(all, "## 模块与参考文档") {
+		t.Fatalf("index not injected first: %.80q", all)
+	}
+	for id := range skillPrefixes {
+		if !strings.Contains(all, readSkill(skillDocPath(id))) {
+			t.Fatalf("module %s body missing from Prompt(IDs())", id)
+		}
+	}
+}
+
+// 专用助手：索引 + 本模块文档，不含其它模块文档。
+func TestPromptSingleModuleIncludesIndexOnly(t *testing.T) {
+	got := Prompt([]string{"database"})
+	if !strings.HasPrefix(got, "# SimpleBase") || !strings.Contains(got, readSkill(skillDocPath("database"))) {
+		t.Fatalf("index or database body missing: %.80q", got)
+	}
+	if strings.Contains(got, readSkill(skillDocPath("kv"))) {
+		t.Fatal("kv body leaked into database-only prompt")
 	}
 }
 
@@ -281,5 +313,28 @@ func TestSkillCommandsDispatchable(t *testing.T) {
 func TestUsersIsNotAKnownSkill(t *testing.T) {
 	if Known("users") {
 		t.Fatal("users is not a delegable skill")
+	}
+}
+
+func TestCommandsAndModuleOf(t *testing.T) {
+	if got := Commands(nil); len(got) != 0 {
+		t.Fatalf("empty ids: %v", got)
+	}
+	// database 与 general 的 project 都没有重复前缀，但重复传同一模块不得重复计数。
+	got := Commands([]string{"database", "database", "s3"})
+	if !reflect.DeepEqual(got, []string{"collection", "database", "document", "object", "schema", "sql"}) {
+		t.Fatalf("commands: %v", got)
+	}
+	if !sort.StringsAreSorted(Commands(IDs())) {
+		t.Fatal("Commands must be sorted")
+	}
+	if id, ok := ModuleOf("object"); !ok || id != "s3" {
+		t.Fatalf("ModuleOf(object)=%s,%v", id, ok)
+	}
+	if _, ok := ModuleOf("s3"); ok {
+		t.Fatal("s3 is a module id, not a command")
+	}
+	if _, ok := ModuleOf(""); ok {
+		t.Fatal("empty command")
 	}
 }

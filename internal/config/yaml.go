@@ -172,6 +172,11 @@ type yamlRateLimit struct {
 	Burst      *int  `yaml:"burst"`
 	ExemptSSE  *bool `yaml:"exempt_sse"`
 	MaxBuckets *int  `yaml:"max_buckets"`
+	API        struct {
+		Enabled          *bool `yaml:"enabled"`
+		DefaultPerSecond *int  `yaml:"default_per_second"`
+		DefaultPerMinute *int  `yaml:"default_per_minute"`
+	} `yaml:"api"`
 }
 
 type yamlInstance struct {
@@ -606,6 +611,9 @@ func applyYAMLLimits(dst *LimitsConfig, y yamlLimits) {
 	setInt(&dst.RateLimit.Burst, y.RateLimit.Burst)
 	setBool(&dst.RateLimit.ExemptSSE, y.RateLimit.ExemptSSE)
 	setInt(&dst.RateLimit.MaxBuckets, y.RateLimit.MaxBuckets)
+	setBool(&dst.RateLimit.API.Enabled, y.RateLimit.API.Enabled)
+	setInt(&dst.RateLimit.API.DefaultPerSecond, y.RateLimit.API.DefaultPerSecond)
+	setInt(&dst.RateLimit.API.DefaultPerMinute, y.RateLimit.API.DefaultPerMinute)
 	if y.RateLimit.Rules != nil {
 		dst.RateLimit.Rules = make([]RateLimitRule, 0, len(y.RateLimit.Rules))
 		for _, rule := range y.RateLimit.Rules {

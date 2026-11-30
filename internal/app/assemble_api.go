@@ -184,6 +184,7 @@ func (a *App) buildAPIDeps(cfg config.Config, reg prometheus.Registerer, h apiHa
 		Images:                 a.imageStore,
 		SandboxUsage:           a.usageSvc,
 		Terminal:               h.terminal,
+		RateLimits:             a.rateLimits,
 	}
 }
 

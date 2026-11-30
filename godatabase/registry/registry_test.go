@@ -435,6 +435,9 @@ func TestAcquire_MaxOpenEvictsIdleHandle(t *testing.T) {
 		t.Fatalf("acquire2: %v", err)
 	}
 	l1.Release()
+	// Release 会刷新 lastUsed；macOS 墙钟分辨率约 1µs，两次连续 Release 可能取到
+	// 同一时间戳，LRU 比较退化为 map 随机序 → 间隔一下保证 db1 严格更旧。
+	time.Sleep(2 * time.Millisecond)
 	l2.Release()
 
 	// db1、db2 均空闲；db3 触发 LRU 挤出（db1 最久未用）。

@@ -37,18 +37,21 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type cliHit struct {
-	Method string
-	Path   string
-	Body   string
-	Token  string
+	Method   string
+	Path     string
+	RawQuery string
+	Body     string
+	Token    string
 }
 
 type cliStub struct {
@@ -72,7 +75,7 @@ func (s *cliStub) all() []cliHit {
 func (s *cliStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := readLimited(r)
 	s.mu.Lock()
-	s.hits = append(s.hits, cliHit{Method: r.Method, Path: r.URL.Path, Body: string(body), Token: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")})
+	s.hits = append(s.hits, cliHit{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Body: string(body), Token: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")})
 	s.mu.Unlock()
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	path := r.URL.Path
@@ -474,5 +477,109 @@ func TestCLIInvokeStaysReadable(t *testing.T) {
 	}
 	if len(stub.all()) != 1 || !strings.HasPrefix(stub.all()[0].Path, "/go/") {
 		t.Fatalf("invoke path %+v", stub.all())
+	}
+}
+
+// fix-agent-skill-rejection-and-plan-output A4：帮助不需要连接；--help / help 退出码 0，
+// 无子命令与未知命令都列出可用命令；dev 子命令的 usage 文案不受影响。
+func TestCLIHelpAndUnknownCommandListCommands(t *testing.T) {
+	home := t.TempDir()
+	// 故意不给 SIMPLEBASE_URL / TOKEN：帮助路径不得依赖连接配置。
+	env := []string{"HOME=" + home, "SIMPLEBASE_OUTPUT=json"}
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}} {
+		code, out, errb := runCLI(t, env, args, "")
+		if code != 0 || errb != "" || !strings.Contains(out, `"commands"`) || !strings.Contains(out, "object list") {
+			t.Fatalf("%v code %d out %s err %s", args, code, out, errb)
+		}
+	}
+	code, out, errb := runCLI(t, env, nil, "")
+	if code != exitUsage || !strings.Contains(errb, "known commands: ") || !strings.Contains(errb, "database list") || !strings.Contains(out, "usage") {
+		t.Fatalf("no args: code %d out %s err %s", code, out, errb)
+	}
+	env = append(env, "SIMPLEBASE_URL=http://127.0.0.1:1", "SIMPLEBASE_TOKEN=t", "SIMPLEBASE_PROJECT_ID=p1")
+	code, out, errb = runCLI(t, env, []string{"s3", "list"}, "")
+	if code != exitUsage || !strings.Contains(errb, "unknown command s3 list") || !strings.Contains(errb, "known commands: ") || strings.Contains(errb, "database list") == false {
+		t.Fatalf("unknown resource: code %d out %s err %s", code, out, errb)
+	}
+	code, _, errb = runCLI(t, env, []string{"database", "nope"}, "")
+	if code != exitUsage || !strings.Contains(errb, "database list") || strings.Contains(errb, "cron list") {
+		t.Fatalf("unknown action lists same resource only: code %d err %s", code, errb)
+	}
+	// 纯文本模式：帮助是普通文本。
+	code, out, errb = runCLI(t, []string{"HOME=" + home}, []string{"--help"}, "")
+	if code != 0 || !strings.HasPrefix(out, "usage: simplebase") || strings.Contains(out, `"ok"`) || errb != "" {
+		t.Fatalf("plain help: code %d out %s err %s", code, out, errb)
+	}
+	// dev 子命令路径未被帮助逻辑截获。
+	code, _, errb = runCLI(t, env, []string{"dev", "validate"}, "")
+	if code == 0 || !strings.Contains(errb, "workspace_invalid") || strings.Contains(errb, "known commands") {
+		t.Fatalf("dev validate must keep its own usage text: code %d err %s", code, errb)
+	}
+}
+
+func TestCLILogSearchAndStats(t *testing.T) {
+	stub := &cliStub{}
+	srv := httptest.NewServer(stub)
+	defer srv.Close()
+	env := []string{"HOME=" + t.TempDir(), "SIMPLEBASE_URL=" + srv.URL, "SIMPLEBASE_TOKEN=user-token", "SIMPLEBASE_PROJECT_ID=p1", "SIMPLEBASE_OUTPUT=json"}
+
+	lastQuery := func(t *testing.T) url.Values {
+		t.Helper()
+		hits := stub.all()
+		if len(hits) != 1 {
+			t.Fatalf("hits=%d, want 1", len(hits))
+		}
+		query, err := url.ParseQuery(hits[0].RawQuery)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return query
+	}
+	runOK := func(args ...string) {
+		t.Helper()
+		stub.reset()
+		code, out, errb := runCLI(t, env, args, "")
+		if code != 0 || !strings.Contains(out, `"ok":true`) {
+			t.Fatalf("%v code=%d out=%s err=%s", args, code, out, errb)
+		}
+	}
+
+	runOK("log", "search", "--since", "2026-11-27T08:00:00+08:00", "--level", "error")
+	query := lastQuery(t)
+	if query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("level") != "error" {
+		t.Fatalf("absolute search query: %v", query)
+	}
+
+	before := time.Now().UTC().Add(-time.Hour)
+	runOK("log", "search", "--since", "1h")
+	after := time.Now().UTC().Add(-time.Hour)
+	from, err := time.Parse(time.RFC3339, lastQuery(t).Get("from"))
+	if err != nil || from.Before(before.Add(-time.Second)) || from.After(after.Add(time.Second)) {
+		t.Fatalf("relative search from=%s, want [%s,%s], err=%v", from, before, after, err)
+	}
+
+	runOK("log", "stats", "--group-by", "level", "--since", "2026-11-27T00:00:00Z", "--until", "2026-11-27T01:00:00Z")
+	query = lastQuery(t)
+	if query.Get("group_by") != "level" || query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("to") != "2026-11-27T01:00:00Z" {
+		t.Fatalf("stats query: %v", query)
+	}
+
+	runOK("log", "stats")
+	query = lastQuery(t)
+	if query.Has("group_by") || query.Has("from") || query.Has("to") {
+		t.Fatalf("default stats query: %v", query)
+	}
+
+	for _, args := range [][]string{
+		{"log", "search", "--since", "invalid"},
+		{"log", "search", "--since", "-1h"},
+		{"log", "stats", "--since", "invalid"},
+		{"log", "stats", "--since", "1h", "--until", "2h"},
+	} {
+		stub.reset()
+		code, _, errb := runCLI(t, env, args, "")
+		if code != exitUsage || !strings.Contains(errb, `"code":"usage"`) || len(stub.all()) != 0 {
+			t.Fatalf("%v code=%d err=%s hits=%d", args, code, errb, len(stub.all()))
+		}
 	}
 }

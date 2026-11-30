@@ -153,6 +153,8 @@ type Server struct {
 	mu       sync.Mutex
 	requests []Request
 	seq      int
+	scripts  []Script
+	def      Script
 }
 
 // New 构造假上游（随机端口）。
@@ -160,9 +162,16 @@ func New(scripts []Script, defaultScript Script) *Server {
 	return NewAt("", scripts, defaultScript)
 }
 
+// Reset 替换剧本并把请求序号归零：同一环境里先建群、再按已知的助手 ID 写剧本时使用。
+func (s *Server) Reset(scripts []Script, defaultScript Script) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scripts, s.def, s.seq = scripts, defaultScript, 0
+}
+
 // NewAt 在指定地址（如 "127.0.0.1:8787"）构造假上游；空地址随机分配。
 func NewAt(addr string, scripts []Script, defaultScript Script) *Server {
-	s := &Server{}
+	s := &Server{scripts: scripts, def: defaultScript}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -172,6 +181,7 @@ func NewAt(addr string, scripts []Script, defaultScript Script) *Server {
 		s.requests = append(s.requests, req)
 		s.seq++
 		seq := s.seq
+		scripts, defaultScript := s.scripts, s.def
 		s.mu.Unlock()
 		script := pickScript(scripts, req, seq, defaultScript)
 		s.respond(w, r, req, script)

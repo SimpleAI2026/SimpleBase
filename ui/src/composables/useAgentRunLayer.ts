@@ -12,6 +12,8 @@ export interface UseAgentRunLayerOptions {
   chatMessages: Ref<ChatMsg[]>
   /** 一轮结束（协作）：页面据此刷新会话列表与待办。 */
   onTurnEnd: () => void
+  /** 轮次结束后以落库消息刷新当前会话（正文与工具卡的最终形态）；不传则不刷新。 */
+  reloadThread?: () => void | Promise<void>
   /** 轮询每 tick 顺带执行（待办角标与运行指示同一轮拉取）。 */
   onTick: () => void | Promise<void>
 }
@@ -31,6 +33,7 @@ export function useAgentRunLayer(opts: UseAgentRunLayerOptions) {
     projectId: opts.projectId,
     messages: () => opts.chatMessages.value,
     onTurnEnd: opts.onTurnEnd,
+    reloadMessages: opts.reloadThread ? () => { void opts.reloadThread?.() } : undefined,
     onError: notifyCollabError
   })
   const sending: ComputedRef<boolean> = computed(() => conv.sending.value || collab.running.value)

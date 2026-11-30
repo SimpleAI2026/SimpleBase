@@ -33,6 +33,7 @@ import (
 	"go/types"
 	"reflect"
 
+	"github.com/linkxzhou/SimpleBase/gofunction/importer"
 	"github.com/linkxzhou/SimpleBase/gofunction/value"
 	"golang.org/x/tools/go/ssa"
 )
@@ -106,15 +107,29 @@ func runIndex(fr *frame, instr *ssa.Index) step {
 	return stepNext
 }
 
+// reflectFieldIndex 将 SSA 的字段索引映射到包含未导出字段的宿主结构体。
+func reflectFieldIndex(typ types.Type, idx int) int {
+	rt := importer.GetExternalType(typ)
+	if rt == nil || rt.Kind() != reflect.Struct {
+		return idx
+	}
+	name := typ.Underlying().(*types.Struct).Field(idx).Name()
+	if field, ok := rt.FieldByName(name); ok && len(field.Index) == 1 {
+		return field.Index[0]
+	}
+	panic(fmt.Sprintf("host field %s not found on %s", name, rt))
+}
+
 func runField(fr *frame, instr *ssa.Field) step {
 	x := fr.get(instr.X)
-	fr.set(instr, x.Field(instr.Field))
+	fr.set(instr, x.Field(reflectFieldIndex(instr.X.Type(), instr.Field)))
 	return stepNext
 }
 
 func runFieldAddr(fr *frame, instr *ssa.FieldAddr) step {
 	x := fr.get(instr.X).Elem()
-	v := x.RValue().Field(instr.Field).Addr()
+	idx := reflectFieldIndex(deref(instr.X.Type()), instr.Field)
+	v := x.RValue().Field(idx).Addr()
 	fr.set(instr, value.RValue{Value: v})
 	return stepNext
 }

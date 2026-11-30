@@ -101,6 +101,9 @@ func (d *Driver) ensureLocked(t sb.Target) *fakeVM {
 
 // Ensure 实现 Driver。
 func (d *Driver) Ensure(_ context.Context, t sb.Target) error {
+	if err := sb.RejectMounts(t.Spec.ReadOnlyMounts); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.ensureLocked(t)

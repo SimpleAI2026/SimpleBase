@@ -63,3 +63,25 @@ export function agentErrorText(
   if (err.message) return err.message
   return t(fallback)
 }
+
+/**
+ * 运行失败提示：统一为「运行失败: <具体错误>」。
+ * 详情优先取后端错误 message（自由文本不翻译）；message 缺失或只是笼统的
+ * 「运行失败」占位时回退到错误码映射文案；两者皆无则只显示「运行失败」。
+ * 实时 SSE 错误与历史消息（error_code + error_message）共用此入口。
+ */
+export function agentRunFailureText(e: AgentError | unknown): string {
+  const fallback = t('pages.agents.runFailed')
+  if (!e) return fallback
+  const generic = t('error.runFailed')
+  const wrap = (detail: string) => (detail ? t('pages.agents.runFailedWithDetail', { detail }) : fallback)
+  if (typeof e === 'string') {
+    const key = CODE_KEYS[e]
+    return wrap(key ? t(key) : e.trim())
+  }
+  const err = e as AgentError
+  const message = (err.message || '').trim()
+  const coded = err.code && CODE_KEYS[err.code] ? t(CODE_KEYS[err.code]) : ''
+  const detail = message && message !== generic && message !== fallback ? message : coded
+  return wrap(detail)
+}

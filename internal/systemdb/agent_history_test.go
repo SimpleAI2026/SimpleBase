@@ -652,3 +652,46 @@ func TestCronAndGoFunctionRemainingBranches(t *testing.T) {
 		t.Fatal("nullInt64IfZero")
 	}
 }
+
+// 消息列表透传所属 run 的脱敏错误详情，供刷新后展示具体失败原因。
+func TestAgentMessagesCarryRunErrorDetail(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := EnsureSystemSchema(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStoreForTest(db)
+	thread, err := store.CreateAgentThread(ctx, AgentThread{ProjectID: "p", Title: "errors"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := store.CreateAgentRun(ctx, AgentRun{ThreadID: thread.ID, ProjectID: "p", AgentID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendAgentMessage(ctx, AgentMessage{ThreadID: thread.ID, ProjectID: "p", Role: "assistant", Content: "", RunID: run.ID}); err != nil {
+		t.Fatal(err)
+	}
+	finished := time.Now().UTC()
+	if err := store.UpdateAgentRunStatus(ctx, "p", run.ID, AgentRunFailed, "模型服务鉴权失败", nil, &finished); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAgentRunMetrics(ctx, "p", run.ID, AgentRun{ErrorCode: "llm_auth_failed"}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := store.ListAgentMessages(ctx, "p", thread.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("messages=%d", len(msgs))
+	}
+	got := msgs[0]
+	if got.RunStatus != AgentRunFailed || got.ErrorCode != "llm_auth_failed" || got.ErrorMessage != "模型服务鉴权失败" {
+		t.Fatalf("message=%+v", got)
+	}
+}

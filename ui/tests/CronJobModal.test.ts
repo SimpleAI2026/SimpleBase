@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import { useProjectStore } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { installJsdomPolyfills, pickSelectOption, sampleCron, sampleGoFn, uiStubs, realSelectStubs, selectTriggers, selectOptions, inDialog, mountDialog, realDialogStubs, dialogEl } from '@/test/helpers'
-import CronJobModal from '@/components/modal/CronJobModal.vue'
+import CronJobModal from '@/components/cronjob/CronJobModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

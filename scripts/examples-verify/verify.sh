@@ -211,6 +211,8 @@ start_instance() { # start_instance <A|B> <port> <data-dir> <cache-dir> <log-fil
     export SIMPLEBASE_DATA_DIR="$datadir"
     export SIMPLEBASE_DB_CACHE_DIR="$cachedir"
     export SIMPLEBASE_INSTANCE_ID="sb-verify-$(printf '%s' "$name" | tr 'A-Z' 'a-z')"
+    # 压测/示例脚本依赖默认限频关闭，避免压测流量被 429 截断。
+    export SIMPLEBASE_RATE_LIMIT_API_ENABLED="${SIMPLEBASE_RATE_LIMIT_API_ENABLED:-false}"
     # 默认不注入 LLM provider：plan §4.4 要求「无 provider 时 summary 返回 501」可判定，
     # 也让 requires.llm 的站点走明确 skip。SB_KEEP_LLM=1 可保留仓库 .env 里的 provider 配置。
     if [ "${SB_KEEP_LLM:-0}" != "1" ]; then

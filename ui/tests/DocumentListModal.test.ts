@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { uiStubs, realDialogStubs, inDialog, installJsdomPolyfills, mountDialog, clickAlertDialog, realAlertDialogStubs } from '@/test/helpers'
-import DocumentListModal from '@/components/modal/DocumentListModal.vue'
+import DocumentListModal from '@/components/databases/DocumentListModal.vue'
 import type { DbRow } from '@/services/types'
 
 vi.mock('@/services/api', async () => {

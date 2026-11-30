@@ -58,3 +58,11 @@ func TestAgentConfigInvalidRanges(t *testing.T) {
 		})
 	}
 }
+
+// fix-agent-skill-rejection-and-plan-output C1：云端默认轮数与 CLI 对齐（12），run 时限放宽到 300s。
+func TestAgentLLMDefaults(t *testing.T) {
+	var l LLMConfig
+	if l.EffectiveAgentMaxIterations() != 12 || l.EffectiveAgentRunTimeout() != 300*time.Second {
+		t.Fatalf("defaults: iterations=%d timeout=%s", l.EffectiveAgentMaxIterations(), l.EffectiveAgentRunTimeout())
+	}
+}

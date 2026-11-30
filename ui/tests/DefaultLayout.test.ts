@@ -23,7 +23,7 @@ vi.mock('@/components/GlobalProjectSwitcher.vue', () => ({
 vi.mock('@/components/UserMenu.vue', () => ({
   default: { template: '<div class="user-menu" />' }
 }))
-vi.mock('@/components/modal/LoginModal.vue', () => ({
+vi.mock('@/components/platform/LoginModal.vue', () => ({
   default: { template: '<div class="login-modal" />' }
 }))
 

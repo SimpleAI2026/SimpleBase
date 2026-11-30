@@ -132,19 +132,25 @@ func replayPlan(msgs []systemdb.AgentMessage) (plan.Decision, bool) {
 }
 
 // planCallArguments 返回工具卡片里 plan 调用的 arguments（保持调用顺序）；卡片不是 JSON 数组时返回 nil。
+// 失败的调用（结果为错误信封或标记 is_error）不计入：失败的 create 没有落库，不能被当成当前计划。
 func planCallArguments(toolCallsJSON string) []string {
 	var cards []struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
+		Content   string `json:"content"`
+		IsError   bool   `json:"is_error"`
 	}
 	if json.Unmarshal([]byte(toolCallsJSON), &cards) != nil {
 		return nil
 	}
 	var out []string
 	for _, card := range cards {
-		if card.Name == plan.ToolPlan {
-			out = append(out, card.Arguments)
+		body := strings.TrimSpace(card.Content)
+		failed := card.IsError || strings.HasPrefix(body, `{"error"`) || strings.HasPrefix(body, `{"ok":false`)
+		if card.Name != plan.ToolPlan || failed {
+			continue
 		}
+		out = append(out, card.Arguments)
 	}
 	return out
 }

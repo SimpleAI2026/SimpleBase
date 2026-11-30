@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentErrorText } from '@/utils/agent-errors'
+import { agentErrorText, agentRunFailureText } from '@/utils/agent-errors'
 
 describe('agent-errors', () => {
   it('maps known codes to labels', () => {
@@ -15,5 +15,26 @@ describe('agent-errors', () => {
     expect(agentErrorText({ code: 'unknown_x' }, 'fb')).toBe('fb')
     expect(agentErrorText(null, 'fb')).toBe('fb')
     expect(agentErrorText('llm_timeout')).toContain('超时')
+  })
+})
+
+describe('agentRunFailureText 运行失败详情', () => {
+  it('有具体错误时输出「运行失败: <详情>」', () => {
+    expect(agentRunFailureText({ code: 'llm_auth_failed', message: '模型服务鉴权失败' })).toBe('运行失败: 模型服务鉴权失败')
+    expect(agentRunFailureText({ code: 'unknown_x', message: 'boom' })).toBe('运行失败: boom')
+    expect(agentRunFailureText({ message: 'upstream 401' })).toBe('运行失败: upstream 401')
+  })
+
+  it('无详情时回退错误码映射文案', () => {
+    expect(agentRunFailureText({ code: 'llm_auth_failed' })).toBe('运行失败: 模型服务鉴权失败，请检查 API Key')
+    // 占位 message（与笼统「运行失败」同文）不算详情，回退映射文案。
+    expect(agentRunFailureText({ code: 'llm_timeout', message: '运行失败' })).toContain('超时')
+    expect(agentRunFailureText({ code: 'llm_timeout', message: '运行失败' })).toMatch(/^运行失败: /)
+  })
+
+  it('详情与映射都缺失时只显示「运行失败」', () => {
+    expect(agentRunFailureText({ code: 'unknown_x' })).toBe('运行失败')
+    expect(agentRunFailureText({})).toBe('运行失败')
+    expect(agentRunFailureText(null)).toBe('运行失败')
   })
 })

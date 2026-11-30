@@ -36,6 +36,25 @@ describe('SbModal', () => {
     w.unmount()
   })
 
+  it('默认最大宽度为 520px，窄屏可收缩且短内容不使用固定高度', async () => {
+    const w = mountModal({ title: '默认尺寸' }, { default: '<p class="short-content">短内容</p>' })
+    await flushPromises()
+    const el = dialog()!
+    expect(el.getAttribute('style')).toContain('--sb-modal-max-w: 520px')
+    expect(el.getAttribute('style')).not.toContain('--sb-modal-min-w')
+    expect(Array.from(el.classList)).toEqual(expect.arrayContaining([
+      'max-w-[calc(100%-2rem)]',
+      'sm:max-w-[var(--sb-modal-max-w)]',
+      'max-h-[calc(100vh-2rem)]'
+    ]))
+    expect(Array.from(el.classList).some((name) => /^h-/.test(name))).toBe(false)
+    expect(slot('sb-modal-body')!.querySelector('.short-content')).not.toBeNull()
+    expect(Array.from(slot('dialog-footer')!.classList)).toEqual(expect.arrayContaining([
+      '-mx-4', '-mb-4', 'sm:-mx-6', 'sm:-mb-6'
+    ]))
+    w.unmount()
+  })
+
   it('maxWidth / minWidth 通过 CSS 变量下发：数字按 px，字符串原样', async () => {
     const a = mountModal({ title: 'Sized', maxWidth: 900, minWidth: 480 })
     await flushPromises()
@@ -143,6 +162,7 @@ describe('SbModal', () => {
     expect(body.textContent).not.toContain('表数据')
     expect(body.textContent).not.toContain('只读')
     expect(slot('dialog-header')!.textContent).toContain('表数据')
+    expect(Array.from(slot('dialog-header')!.classList)).toContain('shrink-0')
     expect(Array.from(slot('dialog-footer')!.classList)).toContain('shrink-0')
     expect(slot('dialog-footer')!.textContent).toContain('确定')
     w.unmount()

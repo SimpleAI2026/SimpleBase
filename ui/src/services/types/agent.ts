@@ -134,6 +134,8 @@ export interface AgentMessage {
   /** 所属 run 状态：刷新后还原「已停止/失败」。 */
   run_status?: string
   error_code?: string
+  /** 所属 run 的脱敏错误详情：刷新后展示「运行失败: <具体错误>」。 */
+  error_message?: string
   created_at: string
 }
 
@@ -222,7 +224,14 @@ export interface AgentThreadPageQuery {
 
 export interface AgentPlanConfirm {
   required: boolean
+  /** 确认原因（后端可能用「；」拼接多条，转换时拆成 reasons）。 */
+  reason: string
   reasons: string[]
+  /** 需要用户回答的问题与快捷选项（可选）。 */
+  question: string
+  options: string[]
+  /** false 表示只能整体批准 / 拒绝，不能改指令或移除任务。 */
+  editable: boolean
 }
 
 export interface AgentPlanProgress {
@@ -249,10 +258,12 @@ export interface AgentPlanDispatch {
   expectedOutput: string
 }
 
-export interface AgentPlanSource {
-  kind: string
-  ref: string
-  usedFor: string
+/** progress 帧：任务完成后引擎归约的进度（percent / summary / 步骤状态）。 */
+export interface AgentProgressEvent {
+  turnId?: string
+  percent: number
+  summary: string
+  steps: AgentPlanStep[]
 }
 
 /** Plan 帧的结构化决策；UI 字段统一 camelCase。 */
@@ -266,9 +277,8 @@ export interface AgentPlanDecision {
   progress: AgentPlanProgress
   findings: string[]
   unknowns: string[]
-  shouldContinue: boolean
+  /** 后端字段 need_summary：全部任务完成后是否产出总结。 */
   shouldSummarize: boolean
-  sources: AgentPlanSource[]
 }
 
 export interface AgentPlanSnapshot {
@@ -283,6 +293,8 @@ export interface AgentPlanEvent {
   decision: AgentPlanDecision
   confirmRequired: boolean
   source?: string
+  /** 非空表示来自执行中的某个任务（助手调用 plan update）：只更新进度，不改任务列表。 */
+  taskId?: string
 }
 
 export interface AgentPlanConfirmationEvent {
@@ -295,7 +307,8 @@ export interface AgentPlanConfirmationEvent {
 export interface AgentPlanEdit {
   ref: string
   message?: string
-  drop?: boolean
+  /** 与服务端 plan.Edit 同名：移除该 dispatch。 */
+  remove?: boolean
 }
 
 export interface AgentPlanConfirmationRequest {
@@ -608,6 +621,8 @@ export interface AgentStreamHandlers {
   /** v3：结构化 Plan 与整轮确认状态。 */
   onPlan?: (ev: AgentPlanEvent) => void
   onPlanConfirmation?: (ev: AgentPlanConfirmationEvent) => void
+  /** progress 帧：任务完成后的进度归约。 */
+  onProgress?: (ev: AgentProgressEvent) => void
   /** v2：任务状态帧（每个任务开始/结束各一次）。 */
   onTask?: (ev: AgentTaskEvent) => void
   /** v2：人工待办帧（轮次停下等人）。 */

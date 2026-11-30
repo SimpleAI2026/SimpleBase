@@ -392,7 +392,7 @@ func compileIndex(instr *ssa.Index) instrStep {
 func compileField(instr *ssa.Field) instrStep {
 	l := layoutOfInstr(instr)
 	gx := operandGetter(l, instr.X)
-	idx := instr.Field
+	idx := reflectFieldIndex(instr.X.Type(), instr.Field)
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step {
@@ -409,7 +409,7 @@ func compileField(instr *ssa.Field) instrStep {
 func compileFieldAddr(instr *ssa.FieldAddr) instrStep {
 	l := layoutOfInstr(instr)
 	gx := operandGetter(l, instr.X)
-	idx := instr.Field
+	idx := reflectFieldIndex(deref(instr.X.Type()), instr.Field)
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step {

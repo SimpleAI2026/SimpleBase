@@ -8,6 +8,11 @@ import type {
   CreateUserRequest,
   CronJobRunWire,
   CronJobWire,
+  RateLimitRule,
+  RateLimitRuleInput,
+  RateLimitRuleWire,
+  RateLimitSettings,
+  RateLimitSettingsWire,
   SandboxCapabilities,
   SandboxItem,
   StorageSettings,
@@ -24,6 +29,8 @@ import {
   llmTraceGroupParams,
   logQueryParams,
   num,
+  rateLimitRule,
+  rateLimitSettings,
   SB_META_NAME,
   sandboxPath,
   toApiKeyItem,
@@ -63,6 +70,23 @@ export const platformApi = {
         status: r.status,
         body: typeof r.data === 'string' ? r.data : JSON.stringify(r.data ?? null, null, 2)
       }))
+  },
+  rateLimits: {
+    get: (projectId) =>
+      http.get<RateLimitSettingsWire>(projectPath(projectId, 'rate-limits')).then((r) => rateLimitSettings(r.data)),
+    put: (projectId, rule) =>
+      http
+        .put<RateLimitRuleWire>(projectPath(projectId, 'rate-limits'), {
+          method: rule.method,
+          path: rule.path,
+          per_second: rule.perSecond,
+          per_minute: rule.perMinute
+        })
+        .then((r) => rateLimitRule(r.data)),
+    remove: (projectId, method, path) =>
+      http
+        .delete(projectPath(projectId, 'rate-limits'), { params: { method, path } })
+        .then(() => undefined)
   },
 
   auth: {

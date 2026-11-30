@@ -613,6 +613,7 @@ func TestValidateTable(t *testing.T) {
 			Limits: LimitsConfig{
 				MaxRequestBytes: 1, MaxQueryRows: 1, QueryTimeout: time.Second,
 				MaxConcurrentQueries: 1, MaxBatchStatements: 1, MaxSQLBytes: 1,
+				RateLimit: defaultLimitsConfig().RateLimit,
 			},
 			SystemDatabase: SystemDatabaseConfig{LogKeepDays: 14},
 		}

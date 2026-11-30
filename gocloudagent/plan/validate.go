@@ -73,12 +73,22 @@ func Normalize(d Decision, c Constraints) Decision {
 		t.ContextFrom = cleanRefs(t.ContextFrom)
 		t.StepID = strings.TrimSpace(t.StepID)
 	}
+	used := make(map[string]bool, len(d.Steps))
+	for _, s := range d.Steps {
+		used[strings.TrimSpace(s.ID)] = true
+	}
+	next := 1
 	for i := range d.Steps {
 		d.Steps[i].ID = strings.TrimSpace(d.Steps[i].ID)
 		d.Steps[i].Title = strings.TrimSpace(d.Steps[i].Title)
-		d.Steps[i].Status = strings.ToLower(strings.TrimSpace(d.Steps[i].Status))
-		if d.Steps[i].Status == "" {
-			d.Steps[i].Status = StepPending
+		d.Steps[i].Status = normalizeStepStatus(d.Steps[i].Status)
+		// 缺 id 的步骤自动编号（s1、s2…），跳过模型已占用的编号避免重复。
+		if d.Steps[i].ID == "" {
+			for used[fmt.Sprintf("s%d", next)] {
+				next++
+			}
+			d.Steps[i].ID = fmt.Sprintf("s%d", next)
+			used[d.Steps[i].ID] = true
 		}
 	}
 	if d.Progress.Percent < 0 {
@@ -88,6 +98,33 @@ func Normalize(d Decision, c Constraints) Decision {
 		d.Progress.Percent = 100
 	}
 	return d
+}
+
+// stepStatusAliases 是模型对步骤状态的常见写法 → 标准状态。
+var stepStatusAliases = map[string]string{
+	"done": StepDone, "completed": StepDone, "complete": StepDone, "finished": StepDone, "ok": StepDone,
+	"in_progress": StepInProgress, "in-progress": StepInProgress, "inprogress": StepInProgress,
+	"running": StepInProgress, "active": StepInProgress, "doing": StepInProgress, "current": StepInProgress,
+	"pending": StepPending, "todo": StepPending, "not_started": StepPending, "new": StepPending, "upcoming": StepPending, "queued": StepPending,
+	"blocked": StepBlocked, "failed": StepBlocked, "error": StepBlocked, "stuck": StepBlocked,
+	"skipped": StepSkipped, "canceled": StepSkipped, "cancelled": StepSkipped,
+}
+
+// normalizeStepStatus 把状态写法归一为标准值；空值为 pending，未知写法原样返回交给校验报错。
+func normalizeStepStatus(status string) string {
+	status = strings.ToLower(strings.TrimSpace(status))
+	if status == "" {
+		return StepPending
+	}
+	if v, ok := stepStatusAliases[status]; ok {
+		return v
+	}
+	return status
+}
+
+// StepStatuses 是步骤状态的合法取值（错误消息用）。
+func StepStatuses() []string {
+	return []string{StepPending, StepInProgress, StepDone, StepBlocked, StepSkipped}
 }
 
 func normalizeMember(id string, members []string) string {
@@ -267,7 +304,7 @@ func validateSteps(d Decision) error {
 	for i, s := range d.Steps {
 		titleRequired := d.Action != ActionUpdate && d.Action != ActionComplete
 		if s.ID == "" || titleRequired && s.Title == "" {
-			return fmt.Errorf("%w: step %d needs id and title", ErrInvalid, i+1)
+			return fmt.Errorf("%w: step %d needs id and title (title may be given as title, name or description)", ErrInvalid, i+1)
 		}
 		if seen[s.ID] {
 			return fmt.Errorf("%w: duplicate step %q", ErrInvalid, s.ID)
@@ -276,7 +313,7 @@ func validateSteps(d Decision) error {
 		switch s.Status {
 		case StepPending, StepInProgress, StepDone, StepBlocked, StepSkipped:
 		default:
-			return fmt.Errorf("%w: step %q has invalid status %q", ErrInvalid, s.ID, s.Status)
+			return fmt.Errorf("%w: step %q has invalid status %q; allowed: %s", ErrInvalid, s.ID, s.Status, strings.Join(StepStatuses(), ", "))
 		}
 	}
 	return nil

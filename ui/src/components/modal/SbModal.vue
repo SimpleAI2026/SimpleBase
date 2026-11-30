@@ -11,7 +11,7 @@
       <div data-slot="sb-modal-body" class="-mx-1 min-h-0 min-w-0 max-w-full overflow-x-hidden overflow-y-auto px-1">
         <slot />
       </div>
-      <DialogFooter v-if="!hideFooter" class="shrink-0">
+      <DialogFooter v-if="!hideFooter" class="-mx-4 -mb-4 shrink-0 sm:-mx-6 sm:-mb-6">
         <slot name="footer">
           <Button variant="outline" @click="onCancel">{{ cancelText || t('common.cancel') }}</Button>
           <Button v-bind="okButtonProps" :disabled="okDisabled" @click="emit('ok')">

@@ -67,10 +67,14 @@ func (t *mcpTool) InvokableRun(ctx context.Context, argumentsInJSON string, _ ..
 		if err != nil {
 			return "", err
 		}
+		// 白名单：只有明确批准才执行；新增的 outcome 一律不执行（超时不能落到执行分支）。
 		switch outcome {
 		case ConfirmationUnavailable:
 			return toolFailure(mcp.CodeConfirmationUnavailable, "定时任务不能确认破坏性操作"), nil
-		case ConfirmationDenied:
+		case ConfirmationTimedOut:
+			return toolFailure(mcp.CodeConfirmationTimeout, "确认超时，工具未调用；需要执行请让用户重新发起"), nil
+		case ConfirmationApproved:
+		default:
 			return toolFailure(mcp.CodeConfirmationDenied, "已取消"), nil
 		}
 	}

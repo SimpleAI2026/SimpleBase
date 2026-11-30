@@ -203,8 +203,8 @@ auth:
 llm:
   enabled: true               # false = 不构造 gateway。SIMPLEBASE_LLM_ENABLED
   agent_tool_protocol: auto   # auto | native | text。SIMPLEBASE_LLM_AGENT_TOOL_PROTOCOL
-  agent_max_iterations: 8     # 1–20。SIMPLEBASE_LLM_AGENT_MAX_ITERATIONS
-  agent_run_timeout: 180s     # 10s–15m。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT
+  agent_max_iterations: 12    # 1–20；模型调用轮数上限（达到后追加一次不带工具的收尾）。SIMPLEBASE_LLM_AGENT_MAX_ITERATIONS
+  agent_run_timeout: 300s     # 10s–15m；含确认等待时间。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT
   # 支持 OpenAI 兼容网关（SiliconFlow、DeepSeek 等）：
   #   base_url: https://api.siliconflow.cn/v1
   #   default_model: deepseek-ai/DeepSeek-V4-Flash
@@ -289,8 +289,11 @@ agent:
 # 沙盒内命令看不到服务数据：storage.data_dir、database.cache_dir、config.yaml 与 .env 都被遮住。
 sandbox:
   enabled: false              # SIMPLEBASE_SANDBOX_ENABLED
-  backend: local              # local | fake（fake 为内存假后端，仅测试用）
-                              # fake 需要 SIMPLEBASE_SANDBOX_ALLOW_FAKE=1，否则拒绝启动
+  backend: local              # local | box | applevm | fake。SIMPLEBASE_SANDBOX_BACKEND
+                              # box：Linux 常驻 agent 后端（bwrap + PID 1 agent），后台进程跨请求存活
+                              # applevm：仅 macOS arm64，Virtualization.framework 跑 Linux 虚拟机；
+                              #   宿主目录只读共享、写只落虚拟机磁盘；需要 com.apple.security.virtualization entitlement
+                              # fake 为内存假后端，仅测试用，需要 SIMPLEBASE_SANDBOX_ALLOW_FAKE=1，否则拒绝启动
   root: ""                    # 工作区父目录；空 = <storage.data_dir>/sandboxes。SIMPLEBASE_SANDBOX_ROOT
   image: "host"               # local 下只是展示用标签，不拉取镜像。SIMPLEBASE_SANDBOX_IMAGE
   images:                     # 展示标签白名单（须包含 image）。SIMPLEBASE_SANDBOX_IMAGES
@@ -310,6 +313,13 @@ sandbox:
   workdir: /workspace         # API 层使用的逻辑路径；命令的当前目录是真实工作区，命令里请用相对路径
   bwrap_path: ""              # 空 = 在 PATH 上查找；必须解析为绝对路径且非 setuid
   helper_path: ""             # 空 = 与 simplebase 可执行文件同目录的 gosandbox-inner
+  applevm:                    # 仅 backend=applevm 时读取；产物只接受本地绝对路径，不在线拉取
+    kernel: ""                # arm64 Linux Image。SIMPLEBASE_SANDBOX_APPLEVM_KERNEL
+    initrd: ""                # initramfs。SIMPLEBASE_SANDBOX_APPLEVM_INITRD
+    rootfs: ""                # ext4 根镜像（只读挂载）。SIMPLEBASE_SANDBOX_APPLEVM_ROOTFS
+    cpus: 4                   # 虚拟机 CPU，1–16。SIMPLEBASE_SANDBOX_APPLEVM_CPUS
+    memory_mib: 4096          # 虚拟机内存，512–65536。SIMPLEBASE_SANDBOX_APPLEVM_MEMORY_MIB
+    disk_mib: 16384           # 每沙盒稀疏可写盘，512–262144。SIMPLEBASE_SANDBOX_APPLEVM_DISK_MIB
 
 # ── Limits ────────────────────────────────────────────
 # 代码：internal/api（SQLLimits）、internal/gofunction（并发闸门）
@@ -333,6 +343,13 @@ limits:
                                     # key: ip | principal | project | ip+principal（空 = ip+principal）
                                     # match 支持 /** 前缀匹配（如 "/go/**"）
                                     # production 未写规则时注入内置规则表（production-readiness-plan §8.1.6）
+    # 按 API 限频（每个调用令牌对单个 API 的每秒 / 每分钟上限）；与上面的路径规则限流相互独立
+    api:
+      enabled: false                # 默认关闭，需显式开启。SIMPLEBASE_RATE_LIMIT_API_ENABLED
+      default_per_second: 60        # 全局默认每秒上限。SIMPLEBASE_RATE_LIMIT_API_DEFAULT_PER_SECOND
+      default_per_minute: 300       # 全局默认每分钟上限（不得小于每秒值）。SIMPLEBASE_RATE_LIMIT_API_DEFAULT_PER_MINUTE
+                                    # 单个 API 的覆盖值在控制台「API 预览 → 设置」里配置，存系统库并即时生效
+                                    # 云助手的委托令牌不受此限频约束
 
 # ── Observability ─────────────────────────────────────
 # 代码：internal/observability（zap 日志、Prometheus 指标）

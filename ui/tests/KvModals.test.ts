@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, resetApiMocks } from '@/test/api-mock'
+import { api, cmdArg, cmdArgs, resetApiMocks, type KvExecBody } from '@/test/api-mock'
 import { closeSelect, installJsdomPolyfills, openSelect, realSelectStubs, selectTriggers, uiStubs, cancelModal, closeDialog, inDialog, mountDialog, okModal, realDialogStubs, confirmAction, realAlertDialogStubs } from '@/test/helpers'
 import KvCreateKeyModal from '@/components/databases/kv/KvCreateKeyModal.vue'
 import KvTtlModal from '@/components/databases/kv/KvTtlModal.vue'
@@ -237,10 +237,10 @@ describe('KvDetailModal (详情弹窗)', () => {
 
   /** DetailSheet 用 execBatch 取 TYPE/PTTL/长度拼 meta */
   function mockMeta(type: string, pttl = -1, len = 3) {
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
       Promise.all(
         bodies.map((b) => {
-          const cmd = b.argvs?.[0]?.toUpperCase()
+          const cmd = cmdArg(b, 0)?.toUpperCase()
           if (cmd === 'TYPE') return type
           if (cmd === 'PTTL') return pttl
           return len
@@ -433,9 +433,9 @@ function findBtn(w: ReturnType<typeof mount>, text: string) {
 }
 
 function mockExec(impl: (cmd: string, argvs: string[]) => unknown) {
-  api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
+  api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
     if (body.type !== 'cmd') return null
-    const argvs = body.argvs ?? []
+    const argvs = cmdArgs(body)
     return impl(argvs[0]?.toUpperCase() ?? '', argvs)
   })
 }
@@ -522,10 +522,10 @@ describe('KV 模板交互（编辑器/弹窗按钮与内联回调）', () => {
   })
 
   it('DetailSheet: 编辑器 changed 后 meta 刷新；Sheet close 透传', async () => {
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
       Promise.all(
         bodies.map((b) => {
-          const cmd = b.argvs?.[0]?.toUpperCase()
+          const cmd = cmdArg(b, 0)?.toUpperCase()
           if (cmd === 'TYPE') return 'string'
           if (cmd === 'PTTL') return -1
           return 5
@@ -721,8 +721,8 @@ describe('KV 模板交互（编辑器/弹窗按钮与内联回调）', () => {
   })
 
   it('DetailSheet: 删除按钮与 SheetFooter ConfirmAction', async () => {
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
-      Promise.all(bodies.map((b) => (b.argvs?.[0]?.toUpperCase() === 'TYPE' ? 'string' : -1)))
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
+      Promise.all(bodies.map((b) => (cmdArg(b, 0)?.toUpperCase() === 'TYPE' ? 'string' : -1)))
     )
     const w = await mountDialog(KvDetailModal, {
       props: { open: true, projectId: 'p', kvKey: meta },

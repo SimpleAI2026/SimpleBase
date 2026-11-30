@@ -6,8 +6,8 @@ import { clickTab, closeDialog, installJsdomPolyfills, pickSelectOption, realDia
 import { api, resetApiMocks } from '@/test/api-mock'
 
 import SbModal from '@/components/modal/SbModal.vue'
-import GoFuncVersionsModal from '@/components/modal/GoFuncVersionsModal.vue'
-import DocumentListModal from '@/components/modal/DocumentListModal.vue'
+import GoFuncVersionsModal from '@/components/gofunction/GoFuncVersionsModal.vue'
+import DocumentListModal from '@/components/databases/DocumentListModal.vue'
 import KvTtlModal from '@/components/databases/kv/KvTtlModal.vue'
 import KvApiPanel from '@/components/databases/kv/KvApiPanel.vue'
 import DataTabs from '@/components/databases/DataTabs.vue'

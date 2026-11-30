@@ -8,10 +8,10 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 | --- | --- | --- |
 | `src/pages/` | 路由页面（Home / Dashboard / Databases / DataBrowser / ApiPreview / KeyValue / S3Manager / GoFunctions / FunctionTriggers / CronJobs / AgentManager / Logs / Users / DocsWiki） | 页面只做数据编排与布局；新页面必须在 `router/index.ts` 注册并配 `meta.titleKey`，需角色控制的配 `meta.requiresRole`（如 Users 的 `superadminl1`）。全局设置不是全页，见 `SettingsModal` |
 | `src/components/ui/` | 基础组件库（button / table / dialog / select 等，shadcn 风格） | **视为本地 fork 的库代码**：只增删组件不改风格约定；删除组件前必须全局确认零引用 |
-| `src/components/` | 业务组件：`databases/` `modal/` `ai/` `agent/` `chat/` `cronjob/` `sandbox/` `editor/` `settings/` `docs/` `bi/` 分域，加顶层通用件（ConfirmAction / NavMenu / PageContainer / TablePager / SettingsModal / GlobalProjectSwitcher / TrendChart / SbAsyncRegion / SbEmptyState / SbErrorState / SbTabsPanel / SbCodeBlock / UserMenu 等） | 命名 `PascalCase.vue`；业务组件不得反向被 `ui/` 依赖。`bi/` 是数据看板（planv6.7）：**只有 `BiChart.vue` 直接使用 echarts**，其余组件只传 option 或渲染描述；图表构造、类型兼容、自动推断、筛选合成全在 `utils/bi-*.ts` 纯函数里 |
+| `src/components/` | 业务组件：`databases/` `agent/` `cronjob/` `gofunction/` `settings/` `platform/` `s3/` `sandbox/` `editor/` `docs/` `bi/` 分域；`modal/` 只放通用 `SbModal`，业务弹窗一律归所属域（如 `gofunction/GoFunctionModal`、`platform/LoginModal`、`agent/ThreadRenameModal`），不在 `modal/` 下新增业务文件，加顶层通用件（ConfirmAction / NavMenu / PageContainer / TablePager / SettingsModal / GlobalProjectSwitcher / TrendChart / SbAsyncRegion / SbEmptyState / SbErrorState / SbTabsPanel / SbCodeBlock / UserMenu 等） | 命名 `PascalCase.vue`；业务组件不得反向被 `ui/` 依赖。`bi/` 是数据看板（planv6.7）：**只有 `BiChart.vue` 直接使用 echarts**，其余组件只传 option 或渲染描述；图表构造、类型兼容、自动推断、筛选合成全在 `utils/bi-*.ts` 纯函数里 |
 | `src/services/` | API 层：`api.ts`（固定导出 `httpApi`）→ `http-api.ts`（按域组装 `http-api/{platform,data,agent}.ts`）→ `http.ts`（axios 实例、token 存取、401 处理）→ `types.ts`（契约） | 所有请求只经 `api.*`；页面禁止直接 import axios 或 `http-api` |
 | `src/stores/` | Pinia store（auth 登录态与角色 / project 项目切换 / settings） | 跨页面状态才进 store；组件内状态用 `ref` |
-| `src/composables/` | 组合函数（usePagination / useLoadState / useLocale / useBiDashboard / useBiQuery / useBiTheme / useBiDataSource / useBiDetail / useAgentConversation / useAgentCollaboration / useAgentWorkspace / useActiveRunsPoll / useAgentTagEditor / useStarterThread / useThreadNavigation / useAgentDirectory / useAgentSender / useAgentRunLayer / useHumanTasks / useThreadCapabilities / useWorkspaceView / useQueryPatch / useStarterLaunch / useApiParamOptions / useCanWrite / useProjectReload / useFilterChips / useKvEditor） | 在组件外取文案用 `@/locales` 导出的 `t()`，不要在 composable 里调 `useI18n()` |
+| `src/composables/` | 组合函数（usePagination / useLoadState / useLocale / useBiDashboard / useBiQuery / useBiTheme / useBiDataSource / useBiDetail / useAgentConversation / useAgentCollaboration / useAgentWorkspace / useActiveRunsPoll / useAgentTagEditor / useStarterThread / useThreadNavigation / useAgentDirectory / useAgentSender / useAgentRunLayer / useHumanTasks / useThreadCapabilities / useWorkspaceView / useQueryPatch / useStarterLaunch / useApiParamOptions / useCanWrite / useProjectReload / useFilterChips / useKvEditor / useRowAction） | 在组件外取文案用 `@/locales` 导出的 `t()`，不要在 composable 里调 `useI18n()` |
 | `src/locales/` | i18n 文案源（`zh-CN.ts` 权威树、`en-US.ts` 同构、`index.ts` 实例与 `setI18nLocale`） | 唯一文案来源；不得在别处新建语言包 |
 | `src/layouts/` | DefaultLayout（`/console` 控制台）/ DocsLayout（`/docs` 文档站）；Home 页独立于两布局 | — |
 | `src/docs/` | 文档目录、按需加载 / 搜索、Markdown 安全渲染 | 文档正文来自仓库根 `docs/`；新增文档遵循 `docs/README.md` 并通过 `ui/tests/docs-content.test.ts` 的链接、锚点与 frontmatter 校验；大型上游镜像不要进首页 chunk |
@@ -20,7 +20,7 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 
 - 接口契约集中在 `services/types.ts`（桶文件，实体按域拆在 `services/types/{platform,data,agent,api}.ts`，全仓仍从桶文件引入）；后端字段用 snake_case 转 camelCase 的映射函数（`toProjectItem` 风格，位于 `services/converters/`），不透传 raw。项目级路径只经 `services/paths.ts` 的 `projectPath()` 构造，列表读取经 `services/wire.ts` 的 `listOf()`。
 - 路径构造函数模式：`xxxPath(projectId, …)` 统一 `encodeURIComponent`。
-- 运行时 mock 层（`mock.js` / `mock-kv.js` / `VITE_USE_MOCK` / `isMock` 徽标）已于 v4.0 退役，**不得重新引入**；新增接口只需改 `types.ts` + 对应域的 `http-api/{platform,data,agent}.ts`，单测桩统一走 `src/test/api-mock.ts`。
+- 运行时 mock 层（`mock.js` / `mock-kv.js` / `VITE_USE_MOCK` / `isMock` 徽标）已于 v4.0 退役，**不得重新引入**；新增接口只需改 `types.ts` + 对应域的 `http-api/{platform,data,agent}.ts`，单测桩统一走 `src/test/api-mock/`：按 `http-api` 的域拆成 `platform.ts` / `data.ts` / `agent.ts`，`index.ts` 按原键顺序拼成单例 `api` 并提供 `resetApiMocks`；测试仍从 `@/test/api-mock` 导入，新增命名空间放进对应域文件，各域文件不得自行调用默认值函数。
 
 ## admin（系统）项目规则
 
@@ -56,6 +56,12 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 ## 样式与 UI 约定
 
 - Tailwind v4，样式写在 template 的 class 中；不写自定义 CSS 文件（全局仅 `style.css` 的主题 token）。
+- **颜色只用语义 token**：表面用 `bg-background` / `bg-card` / `bg-muted` / `bg-accent`，文字用 `text-foreground` / `text-muted-foreground`，边框用 `border-border` / `border-input`，强调与状态用 `text-primary` / `text-destructive` / `text-success` / `text-warning` / `text-info`。业务页面不得新增十六进制、RGB、Tailwind 固定色（如 `text-blue-500`）或私有明暗色值；需要新颜色时只能在 `style.css` 定义同时覆盖 `:root` 与 `.dark` 的语义 token。
+- 卡片沿用 `rounded-xl border bg-card`，选中态使用 `bg-accent`，主要操作使用 `primary`，不为单个页面发明另一套颜色、圆角或阴影。方法名、路径等技术标识用 `font-mono`，正文仍用系统字体。
+- **页签统一胶囊样式**：多页签只经 `SbTabsPanel`，默认 `variant="default"`，与 `/console/models` 一致；`variant="line"` 只保留给已定稿的设置面板，API 预览等页面不得自行改回下划线或新写 Tabs 骨架。
+- **纵向空间节奏**：新页面或调整内容密集型工作台时，主要区域之间用 `gap-6`，内容卡片用 `p-5`，页签与内容之间用 `mt-6`；同组表单项可用 `gap-3` / `gap-4`。不要叠加多层 `mb-*` 制造随机间距，也不为撑高页面新增固定高度；窄屏仍须折行且不出现横向溢出。API 预览的主网格、详情区和代码示例网格按此使用 `gap-6`。
+- **手机端表单与操作**：输入网格默认单列，从 `sm` 或 `md` 再分栏；表单与操作区使用明确的 `gap-5` / `gap-6`，主要按钮在手机上 `w-full`、从 `sm` 恢复 `w-auto`。长标识允许换行或截断，列表高度按 `sm` / `lg` 分级，卡片可用 `p-4 sm:p-5`，不得依赖固定桌面宽度。
+- 控制台「API 预览」不维护前端手写接口清单；新增接口以后端 `route_docs.json` 和 OpenAPI 为唯一数据源。新增模块 key 时，必须同步 `zh-CN.ts` / `en-US.ts` 的 `pages.apiPreview.modules.*`。
 - 已定稿的规范不得回退：
   - 侧边栏菜单项 `h-11`（sm 下 `h-9`）、间距 `gap-1.5`；
   - 主内容区铺满全宽（不加 `max-w-*` 限制）；
@@ -84,13 +90,15 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 - 表单字段用 `ui/field` 的 `Field` / `FieldGroup` / `FieldLabel` / `FieldError`，不手写 `<label>` + 裸 `Input` 组合。
 - `SbEmptyState` 的操作按钮图标由 `actionIcon` 决定（默认 `PlusIcon` 仅适合「新建」语义；「重试/刷新/查看」必须显式传图标）。
 - **页面内边距只走 `--page-pad`**（`style.css` 定义，`DefaultLayout` 施加在 `router-view` 容器上，带窄屏/大屏断点）。需要按视口算高度的页面（如云助手的对话区 `h-[calc(100svh-var(--header-height)-var(--page-pad)-var(--page-pad))]`）必须引用这个变量，**不要写 `6rem` 之类的字面量**——那等于把布局的内边距复制到页面里，改一处就会让另一处对不上。
-- **确认交互**：删除、覆盖一类破坏性操作统一用 `ConfirmAction`（`AlertDialog`）。例外有两个，都在**云助手对话**里：①**工具级运行确认**用 `components/agent/AgentConfirmCard.vue` 行内卡片，因为模态会遮住上下文，而用户需要一边看工具调用一边决定是否放行（planv6.0 §3.6 #1）；②**整份 Plan 的确认**（群轮次执行任何助手之前）用 `components/agent/PlanConfirmDialog.vue`（`SbModal` + `:max-width="720"`，展示 goal / steps / 每个 dispatch，可编辑 message 或移除 dispatch 后批准，或拒绝），因为用户需要看全局分工再决定（planv6.8 §13.3 / §13.9）。两者必须严格区分：行内卡片只放行单次工具调用，弹窗只决定整份计划。群轮次的 Plan 卡是 `components/agent/AgentPlanCard.vue`（目标 / 步骤 / 分工 / 进度条 / 失败重试，`data-plan-*` 与 `data-dispatch-*` 钩子），任务气泡按 `taskId` 绑定（`ChatMsg.taskId`），不要按 `agentId` 找气泡——同一助手在历史里回答过或一轮里有两个任务时会串。删除助手/会话仍用 `ConfirmAction`；替换输入框草稿（提示词）也用 `ConfirmAction` 的受控模式，不用 `window.confirm`。行内卡片出现时聚焦「确认执行」，`Esc` 等于取消，**不绑定 Enter 确认**（避免与输入框的 Enter 发送冲突）。
+- **确认交互**：删除、覆盖一类破坏性操作统一用 `ConfirmAction`（`AlertDialog`）。例外有两个，都在**云助手对话**里：①**工具级运行确认**用 `components/agent/AgentConfirmCard.vue` 行内卡片，因为模态会遮住上下文，而用户需要一边看工具调用一边决定是否放行（planv6.0 §3.6 #1）；②**整份 Plan 的确认**（群轮次执行任何助手之前）用 `components/agent/PlanConfirmDialog.vue`（`SbModal`，继承默认 520px 最大宽度，展示 goal / steps / 每个 dispatch，可编辑 message 或移除 dispatch 后批准，或拒绝），因为用户需要看全局分工再决定（planv6.8 §13.3 / §13.9）。两者必须严格区分：行内卡片只放行单次工具调用，弹窗只决定整份计划。群轮次的 Plan 卡是 `components/agent/AgentPlanCard.vue`（目标 / 步骤 / 分工 / 进度条 / 失败重试，`data-plan-*` 与 `data-dispatch-*` 钩子），任务气泡按 `taskId` 绑定（`ChatMsg.taskId`），不要按 `agentId` 找气泡——同一助手在历史里回答过或一轮里有两个任务时会串。删除助手/会话仍用 `ConfirmAction`；替换输入框草稿（提示词）也用 `ConfirmAction` 的受控模式，不用 `window.confirm`。行内卡片出现时聚焦「确认执行」，`Esc` 等于取消，**不绑定 Enter 确认**（避免与输入框的 Enter 发送冲突）。
+- **云助手弹窗尺寸**：`AgentTagModal` / `AgentGroupMembersModal` / `ThreadRenameModal` / `PlanConfirmDialog` 统一复用 `SbModal` 并继承默认 520px 最大宽度，不得传入私有 `maxWidth` / `minWidth`、固定高度或另写 Dialog 外壳；长内容只经通用正文区滚动。
+- **子 run 二级续接**：群轮次的 `task` 帧带 `run_id` 时，`useAgentCollaboration` 为该 run 单独 `attachRun`（`/agent-runs/:id/events`），token / 工具帧写进对应任务气泡，run 结束、轮次结束或离开会话时关闭，轮次结束后以落库消息刷新；不要把内容帧塞进轮次事件流。固定助手会话的 `plan` 帧由 `useAgentConversation.plan` 叠加（合并规则在 `utils/plan-replay.ts`，与 Go 侧 `ReplayCall` / `mergeUpdate` 同口径），重新打开会话时从历史 plan 调用重放；任务内助手的 `plan` 帧（带 `task_id`）只更新进度，不改任务列表。
 - 全局设置：右上角齿轮打开 `SettingsModal`（`SbModal` + `:max-width="720"` + `hide-footer`），不是全页、不是 Sheet。页签为 `connection` / `storage` / `backups`（「模型」已迁至 `/console/models` 独立页，planv6.5），由 `SbTabsPanel`（`variant="line"`）承载；`SettingsTab` 类型在 `stores/auth.ts`，`DefaultLayout.vue` 的 `SETTINGS_TABS` 白名单必须同步。模型连接（API Key / Base URL）与默认参数在 `pages/ModelSettings.vue` 复用 `ModelDefaultsPanel`，写同一个 `sys_llm_settings` 行；调用观测与模型合并为同一页的双页签（二期 planv6.5 §11.1）：`?tab=traces` 深链直达 Trace 页签（`components/models/ModelTraceList.vue` 分组列表 + `TraceDetailModal.vue` 详情弹窗（`SbModal` 居中弹窗，非 Sheet），读 `sys_llm_traces` 分组 API），`/console/traces` 仅作 redirect。`?settings=models` deep-link 由路由层落到 `/console/models`。界面语言切换在顶栏（设置按钮旁的 `Select`），窄屏（<sm）顶栏整组隐藏时回落到侧栏底部那组入口，与文档/主题/设置一致。侧栏常规菜单不放「设置」。`/settings` 仅作 deep-link redirect。
 
 ## 拆分后的目录约定
 
-- `components/cronjob/`：`useCronJobForm.ts`（表单状态、校验、保存）+ `CronJobScheduleFields.vue`（调度字段）；`CronJobModal.vue` 只做布局编排并原样暴露 composable 字段，以兼容既有测试的 `vm.form` 访问。
-- `components/modal/SqlResultPanel.vue`：`SqlWorkModal` 的结果区，**分页状态由它自己持有**，宿主不再暴露 `queryPage`；测试走 `TablePager` 桩的 `.pager-next` 或真实分页按钮交互。
+- `components/cronjob/`：`useCronJobForm.ts`（表单状态、校验、保存；内部按调度 / 初始化 / 校验 / 提交分段）+ `CronJobScheduleFields.vue`（调度字段）+ `CronJobModal.vue` / `CronJobRunsModal.vue`；`CronJobModal.vue` 只做布局编排并原样暴露 composable 字段，以兼容既有测试的 `vm.form` 访问。
+- `components/databases/SqlResultPanel.vue`：`SqlWorkModal` 的结果区，**分页状态由它自己持有**，宿主不再暴露 `queryPage`；测试走 `TablePager` 桩的 `.pager-next` 或真实分页按钮交互。
 - `components/settings/`：`ModelDefaultsPanel.vue` 是「模型」页唯一实现（默认供应商 / API Key / Base URL / 采样参数），`ConnectionPanel.vue` 是「连接」页。早期按 `section` 转发的 `SettingsPanel.vue` 薄壳与 `ProviderKeysPanel.vue`（按厂商配 Key）、`LanguagePanel.vue`（面板式语言切换）已下线，不要重新引入。
 - 新拆出的组件、composable 都会计入 coverage（只有 `src/components/ui/**` 被排除），拆分时同步补测，别让 `functions` 阈值再掉回 90% 以下。
 

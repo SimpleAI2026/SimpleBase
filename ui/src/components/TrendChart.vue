@@ -56,6 +56,7 @@ import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { ECharts, EChartsOption, SeriesOption } from 'echarts'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { cssVar, compact, withAlpha } from '@/utils/chart-theme'
 import type { TrendPoint } from '../services/types'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer])
@@ -88,28 +89,7 @@ let chart: ECharts | null = null
 let ro: ResizeObserver | null = null
 let themeObserver: MutationObserver | null = null
 
-/** 读 CSS 变量，保持与现有 UI 同一套 token */
-function cssVar(name: string, fallback: string) {
-  /* v8 ignore next 4 -- jsdom/SSR 无 getComputedStyle 变量时走 fallback */
-  if (typeof window === 'undefined') return fallback
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return v || fallback
-}
-
-/** #rrggbb → rgba()；非十六进制色值原样返回（渐变退化为纯色） */
-function withAlpha(color: string, alpha: number) {
-  const m = /^#([0-9a-f]{6})$/i.exec(color)
-  if (!m) return color
-  const n = parseInt(m[1], 16)
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
-}
-
-/** 纵轴刻度：1200 → 1.2k，避免长数字挤压绘图区 */
-function compact(v: number) {
-  if (Math.abs(v) >= 1e6) return `${+(v / 1e6).toFixed(1)}M`
-  if (Math.abs(v) >= 1e3) return `${+(v / 1e3).toFixed(1)}k`
-  return String(v)
-}
+// cssVar / withAlpha / compact 收敛在 utils/chart-theme（B-01）。
 
 function themeColors() {
   return {

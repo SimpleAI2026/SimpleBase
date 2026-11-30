@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"sort"
 	"strings"
 
 	gosdk "github.com/linkxzhou/SimpleBase/packages/go-sdk"
@@ -44,6 +45,11 @@ func RunIO(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	}
 	// dev validate / dev status 只读工作区，不需要连接配置。
 	localOnly := devLocalOnlyCommand(args)
+	// --help / -h / help 与「缺少子命令」在读取连接配置之前处理：帮助不需要连接，
+	// 助手模式下模型也靠它拿到可用命令清单（fix-agent-skill-rejection-and-plan-output A4）。
+	if code := runHelp(args, environ, stdout, stderr); code >= 0 {
+		return code
+	}
 	cfg, rest, code, err := parseArgsOpts(args, environ, !localOnly)
 	if err != nil {
 		if code == exitUsage {
@@ -61,7 +67,7 @@ func RunIO(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 		return code
 	}
 	if len(rest) < 2 {
-		writeFail(stderr, "usage", "usage: simplebase <resource> <action> [--flags]", 0, "")
+		writeFail(stderr, "usage", "usage: simplebase <resource> <action> [--flags]"+knownCommandsSuffix("", ""), 0, "")
 		return exitUsage
 	}
 	var client *gosdk.Client
@@ -74,7 +80,7 @@ func RunIO(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	}
 	fn := dispatch(rest[0], rest[1])
 	if fn == nil {
-		writeFail(stderr, "usage", "unknown command "+rest[0]+" "+rest[1], 0, "")
+		writeFail(stderr, "usage", "unknown command "+rest[0]+" "+rest[1]+knownCommandsSuffix(rest[0], rest[1]), 0, "")
 		return exitUsage
 	}
 	data, err := fn(ctx, client, cfg, rest[2:], stdin)
@@ -117,6 +123,77 @@ func RunIO(ctx context.Context, args, environ []string, stdout, stderr io.Writer
 	}
 	writeOK(stdout, data)
 	return exitOK
+}
+
+// runHelp 处理 `--help` / `-h` / `help`（返回 0）与无参数（返回 exitUsage）；
+// 不是帮助请求时返回 -1。帮助文本列出全部已登记命令；助手模式（SIMPLEBASE_OUTPUT=json）
+// 下用成功信封包裹，模型与人类看到同一份清单。
+func runHelp(args, environ []string, stdout, stderr io.Writer) int {
+	help := len(args) == 0
+	for _, a := range args {
+		// 全局 flag 的值不参与判定：`--output help` 里的 help 是取值。
+		if a == "--" {
+			break
+		}
+		if a == "--help" || a == "-h" || a == "help" {
+			help = true
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			break
+		}
+	}
+	if !help {
+		return -1
+	}
+	text := "usage: simplebase <resource> <action> [--flags]" + knownCommandsSuffix("", "")
+	if jsonOutput(environ) {
+		writeOK(stdout, map[string]any{"usage": text, "commands": knownCommands()})
+	} else {
+		_, _ = io.WriteString(stdout, text+"\n")
+	}
+	if len(args) == 0 {
+		// 缺少子命令：清单照给，但仍按 usage 失败，脚本不能把空命令当成功。
+		writeFail(stderr, "usage", text, 0, "")
+		return exitUsage
+	}
+	return exitOK
+}
+
+func jsonOutput(environ []string) bool {
+	for _, kv := range environ {
+		if kv == "SIMPLEBASE_OUTPUT=json" || kv == "SIMPLEBASE_AGENT_RUN=1" {
+			return true
+		}
+	}
+	return false
+}
+
+// knownCommands 返回已登记命令（"resource action"，按字典序）。
+func knownCommands() []string {
+	out := make([]string, 0, len(commandSpecs))
+	for name := range commandSpecs {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// knownCommandsSuffix 为 usage / unknown command 错误追加可用命令：
+// 资源已知时只列该资源的子命令，否则列全部。
+func knownCommandsSuffix(resource, action string) string {
+	var lines []string
+	if action != "" {
+		for _, name := range knownCommands() {
+			if strings.HasPrefix(name, resource+" ") {
+				lines = append(lines, name)
+			}
+		}
+	}
+	if len(lines) == 0 {
+		lines = knownCommands()
+	}
+	return "\nknown commands: " + strings.Join(lines, ", ")
 }
 
 type rawOutput struct{ data []byte }

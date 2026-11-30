@@ -37,6 +37,13 @@ func TestStdlibPackagesRegistered(t *testing.T) {
 		"net/http", "errors", "strconv", "sync/atomic",
 		"io", "io/ioutil", "encoding/binary",
 		"github.com/json-iterator/go",
+		"bufio", "compress/gzip", "compress/zlib", "context",
+		"crypto/hmac", "crypto/md5", "crypto/sha1", "crypto/sha256", "crypto/sha512",
+		"encoding/csv", "encoding/hex", "encoding/xml", "hash", "hash/crc32",
+		"html", "math/big", "math/rand", "net/url", "path", "path/filepath",
+		"sort", "unicode", "unicode/utf8",
+		"archive/tar", "archive/zip", "encoding", "encoding/ascii85", "encoding/asn1",
+		"encoding/base32", "encoding/gob", "encoding/pem", "mime", "mime/quotedprintable",
 	}
 	pkgs := importer.GetAllPackages()
 	for _, path := range required {

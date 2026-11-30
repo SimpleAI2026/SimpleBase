@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { clickText, readyDb, uiStubs, realDialogStubs, inDialog, installJsdomPolyfills, mountDialog } from '@/test/helpers'
-import SqlWorkModal from '@/components/modal/SqlWorkModal.vue'
+import SqlWorkModal from '@/components/databases/SqlWorkModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

@@ -66,7 +66,7 @@ type Handle struct {
 	// 50ms 轮询。首次归零前为 nil。idleMu 保护注册/发布的交错（B1：旧的
 	// 原子指针方案在 Release 置 nil 与等待者重读之间存在 nil 解引用窗口，
 	// 且多等待者互相覆盖 channel 会导致通知丢失）。
-	idleMu  sync.Mutex
+	idleMu sync.Mutex
 	idleCh chan struct{}
 
 	// onWrite 在写成功后回调（CatalogSyncer.MarkDirty 等）；只读 Query 不触发。

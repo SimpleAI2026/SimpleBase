@@ -564,12 +564,37 @@ func TestEngineReplanDisabledDoesNotCallPlannerAgain(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = engine.Cancel(context.Background(), "turn-1") })
 	engine.ensureExecuting(context.Background(), store.snapshotTurn("turn-1"))
-	waitTurnStatus(t, store, "turn-1", TurnFailed)
+	// 任务本身已完成：没有再规划预算就按完成收尾，不把轮次判失败（fix-agent-skill-rejection-and-plan-output C1）。
+	waitTurnStatus(t, store, "turn-1", TurnCompleted)
 	if runs != 1 {
 		t.Fatalf("runner calls = %d, want 1", runs)
 	}
 	if got := planner.LLM.(*scriptedChat).calls; got != 0 {
 		t.Fatalf("planner calls = %d, want 0", got)
+	}
+}
+
+// 预算耗尽后再次请求再规划：已完成任务不再回栅栏，轮次完成。
+func TestEngineCompletedTaskReplanWithoutBudgetCompletes(t *testing.T) {
+	store := newTestStore()
+	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnRunning, Decision: agentDecision(""), Replans: 1}
+	store.tasks["turn-1"] = []Task{{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskPending}}
+	runner := runnerFunc(func(context.Context, TaskInput, func(Event)) (TaskResult, error) {
+		return TaskResult{Content: "阶段性结论", NeedReplan: true}, nil
+	})
+	planner := newScriptedPlanner(agentDecision(""))
+	engine, err := NewEngine(planner, runner, store, testMembers{group: Group{ID: "g", MemberIDs: []string{"a", "b"}, Policy: Policy{MaxReplans: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = engine.Cancel(context.Background(), "turn-1") })
+	engine.ensureExecuting(context.Background(), store.snapshotTurn("turn-1"))
+	turn := waitTurnStatus(t, store, "turn-1", TurnCompleted)
+	if planner.LLM.(*scriptedChat).calls != 0 {
+		t.Fatalf("turn=%+v planner calls=%d", turn, planner.LLM.(*scriptedChat).calls)
+	}
+	if tasks := store.snapshotTasks("turn-1"); tasks[0].Status != TaskCompleted || tasks[0].Result != partialResultMarker+"阶段性结论" {
+		t.Fatalf("task: %+v", tasks[0])
 	}
 }
 

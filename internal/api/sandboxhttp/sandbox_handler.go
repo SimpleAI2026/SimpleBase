@@ -181,7 +181,7 @@ func (h *SandboxHandler) Create(c echo.Context) error {
 	if f := req.unsupported(); f != "" {
 		return WriteE2BErr(c, echo.NewHTTPError(http.StatusBadRequest, "field "+f+" is not supported by this backend"))
 	}
-	in := sandbox.CreateInput{Metadata: req.Metadata, Start: true}
+	in := sandbox.CreateInput{Metadata: req.Metadata, Start: true, ReadOnlyMounts: req.ReadOnlyMounts}
 	if len(req.EnvVars) > 0 {
 		// envVars 只在内存里随进程使用（process.Start 时合并）；这里先校验，不落库。
 		if err := sandbox.ValidateEnvForE2B(req.EnvVars); err != nil {
@@ -414,6 +414,8 @@ func (h *SandboxHandler) Capabilities(c echo.Context) error {
 		// 出网档位："none" / "egress"。egress 不做地址或域名过滤。
 		"network":        caps.Network,
 		"disk_limit_mib": caps.DiskLimitMiB,
+		// readonly_mounts 为真表示创建时可把宿主目录只读共享进沙盒。
+		"readonly_mounts": caps.ReadOnlyMounts,
 	}
 	if t := h.deps.Terminal; t != nil && t.SSHListen != "" {
 		body["ssh"] = map[string]any{"enabled": true, "listen": t.SSHListen, "host_key_fingerprint": t.Fingerprint}

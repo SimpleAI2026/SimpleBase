@@ -19,14 +19,14 @@ describe('modal input layout', () => {
   })
 
   it('GoFunctionModal name row wraps and input shrinks', () => {
-    const src = read('modal/GoFunctionModal.vue')
+    const src = read('gofunction/GoFunctionModal.vue')
     expect(src).toContain('flex flex-wrap items-center gap-2')
     expect(src).toContain('min-w-0 flex-1 sm:w-56 sm:flex-none')
     expect(src).not.toMatch(/class="w-56 sb-mono"/)
   })
 
   it('SqlWorkModal params inputs are flexible', () => {
-    const src = read('modal/SqlWorkModal.vue')
+    const src = read('databases/SqlWorkModal.vue')
     expect(src.match(/min-w-0 flex-1 sm:max-w-70/g)).toHaveLength(2)
     expect(src).not.toMatch(/class="max-w-70"/)
     expect(src).toContain('w-30 shrink-0')
@@ -73,7 +73,7 @@ describe('modal input layout', () => {
   })
 
   it('FunctionTriggerModal uses responsive fields without nested horizontal scrolling', () => {
-    const src = read('modal/FunctionTriggerModal.vue')
+    const src = read('gofunction/FunctionTriggerModal.vue')
     expect(src).toContain('grid gap-5 md:grid-cols-2')
     expect(src).toContain('class="md:col-span-2"')
     expect(src).not.toContain('overflow-x-auto')

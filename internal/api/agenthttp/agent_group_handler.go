@@ -259,6 +259,21 @@ func (h *CloudAgentHandler) GroupEvent(c echo.Context) error {
 		title = tag.Name
 	}
 	title = strutil.TruncateRunes(title, 80)
+	idempotency := strings.TrimSpace(body.ExternalID)
+	if idempotency != "" {
+		idempotency = "event:" + tag.ID + ":" + idempotency
+		existing, err := h.store.FindAgentTurnByIdempotencyKey(ctx, pc.ID, idempotency)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if existing.ID != "" {
+			dto, err := h.buildTurnDTO(ctx, pc.ID, existing)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			return c.JSON(http.StatusAccepted, dto)
+		}
+	}
 	// 每事件一条独立会话：告警/统计需要可追溯的独立上下文。
 	principal, _ := httpkit.PrincipalFromContext(ctx)
 	th, err := h.store.CreateAgentThreadWithWorkspace(ctx, systemdb.AgentThread{
@@ -278,10 +293,6 @@ func (h *CloudAgentHandler) GroupEvent(c echo.Context) error {
 	thread, err := h.store.GetAgentThread(ctx, pc.ID, th.ID)
 	if err != nil {
 		return httpkit.WriteError(c, err)
-	}
-	idempotency := strings.TrimSpace(body.ExternalID)
-	if idempotency != "" {
-		idempotency = "event:" + tag.ID + ":" + idempotency
 	}
 	turnID, err := h.svc.RunHeadlessTurn(ctx, agentrun.HeadlessTurnInput{
 		ProjectID: pc.ID, Thread: thread, Principal: principal,

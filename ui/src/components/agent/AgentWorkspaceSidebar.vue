@@ -86,7 +86,7 @@
             <PopoverTrigger as-child>
               <button
                 type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:text-foreground group-hover/row:opacity-100"
+                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
                 :aria-label="t('components.agentWorkspace.groupActions')"
                 :data-sidebar-group-add="group.id"
                 @click.stop
@@ -111,7 +111,7 @@
             <PopoverTrigger as-child>
               <button
                 type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:text-foreground group-hover/row:opacity-100"
+                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
                 :aria-label="t('pages.agents.moreActions')"
                 :data-sidebar-group-more="group.id"
                 @click.stop
@@ -164,8 +164,9 @@
               <PopoverTrigger as-child>
                 <button
                   type="button"
-                  class="hidden size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover:flex"
+                  class="invisible flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover:visible group-focus-within:visible"
                   :aria-label="t('pages.agents.moreActions')"
+                  :data-sidebar-thread-more="th.id"
                   @click.stop
                 >
                   <EllipsisIcon class="size-3.5" />

@@ -165,7 +165,7 @@ func (e *Engine) runOne(ctx context.Context, at *activeTurn, b *broker, turn Tur
 	results := map[string]taskOutcome{}
 	for _, o := range all {
 		if o.Status == TaskCompleted {
-			results[o.Ref] = taskOutcome{agentID: o.TargetID, content: o.Result}
+			results[o.Ref] = taskOutcome{agentID: o.TargetID, content: DisplayResult(o)}
 		}
 	}
 	emit := func(ev Event) { _, _ = b.publish(ctx, turn.ID, ev) }
@@ -212,16 +212,25 @@ func (e *Engine) runOne(ctx context.Context, at *activeTurn, b *broker, turn Tur
 		}
 		return nil
 	default:
-		if err := e.transitionTask(ctx, t.ID, TaskRunning, TaskCompleted, agentcore.Truncate(res.Content, maxGroupContentChars), ""); err != nil {
+		// 阶段性结果（助手请求再规划 / 子 run 达到迭代上限）：结果加前缀标记，
+		// 再规划时不按「已完成」保留，交给栅栏用新的 ref 继续派发。
+		content := agentcore.Truncate(res.Content, maxGroupContentChars)
+		if res.NeedReplan {
+			content = partialResultMarker + content
+		}
+		if err := e.transitionTask(ctx, t.ID, TaskRunning, TaskCompleted, content, ""); err != nil {
 			return err
 		}
 		t.Status = TaskCompleted
+		t.Result = content
 		if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
 			Data: taskJSON(t, indexTask(all, t), len(all))}); err != nil {
 			return err
 		}
 		e.publishProgress(ctx, b, turn, all, t)
-		if res.NeedReplan {
+		// 已完成的任务请求再规划但预算已耗尽：按完成处理，不回栅栏也不把轮次判失败
+		// （失败任务的再规划收尾规则不变）。
+		if res.NeedReplan && canReplan(turn, g) {
 			return errNeedReplan
 		}
 		return nil
@@ -282,7 +291,7 @@ func (e *Engine) settle(ctx context.Context, at *activeTurn, b *broker, turn Tur
 	var results []string
 	for _, t := range tasks {
 		if t.Status == TaskCompleted {
-			results = append(results, agentcore.Truncate(t.Result, maxGroupContentChars))
+			results = append(results, agentcore.Truncate(DisplayResult(t), maxGroupContentChars))
 		}
 		if t.Status == TaskFailed || t.Status == TaskBlocked {
 			anyFailed = true
@@ -348,7 +357,11 @@ func (e *Engine) replan(ctx context.Context, at *activeTurn, b *broker, turn *Tu
 	hist := append([]plan.Turn(nil), turn.HistoryOf()...)
 	for _, t := range tasks {
 		if t.Status == TaskCompleted && t.Result != "" {
-			hist = append(hist, plan.Turn{Role: "assistant", Speaker: t.TargetID, Content: agentcore.Truncate(t.Result, maxGroupContentChars)})
+			content := DisplayResult(t)
+			if IsPartialResult(t) {
+				content = "该任务只完成了部分（助手已给出阶段性结论），请用新的 ref 继续派发剩余工作：" + content
+			}
+			hist = append(hist, plan.Turn{Role: "assistant", Speaker: t.TargetID, Content: agentcore.Truncate(content, maxGroupContentChars)})
 		} else if t.Status == TaskFailed && t.Result != "" {
 			hist = append(hist, plan.Turn{Role: "assistant", Speaker: t.TargetID, Content: "任务失败：" + agentcore.Truncate(t.Result, maxGroupContentChars)})
 		}

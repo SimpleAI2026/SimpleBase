@@ -5,7 +5,7 @@ import { api, resetApiMocks } from '@/test/api-mock'
 import { toast } from 'vue-sonner'
 import { useAgentConversation } from '@/composables/useAgentConversation'
 import ConversationView from '@/components/agent/ConversationView.vue'
-import type { ChatMsg } from '@/services/types'
+import type { AgentPlanDecision, AgentStreamHandlers, ChatMsg } from '@/services/types'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')
@@ -119,7 +119,9 @@ describe('useAgentConversation', () => {
     handlers.onError?.(Object.assign(new Error('rate limit'), { code: 'llm_rate_limited' }))
     expect(conv.phase.value).toBe('error')
     expect(conv.failedRunId.value).toBe('run-x')
-    expect(messages[1].error).toContain('限流')
+    // 具体错误优先：「运行失败: <后端 message>」；无 message 时才回退错误码映射文案。
+    expect(messages[1].error).toBe('运行失败: rate limit')
+    expect(conv.statusText.value).toBe('运行失败: rate limit')
     // 重试：请求携带 retry_of_run_id 且不追加 user 气泡（失败 assistant 由页面层移除）。
     const before = messages.length
     messages.pop() // 页面层 retryLast 会先移除失败气泡
@@ -450,5 +452,68 @@ describe('useAgentConversation edge branches', () => {
       expect(cards()).not.toBe(afterStart)
       expect(seen).toEqual(['call:pending', 'start:running', 'result:success'])
     })
+  })
+})
+
+// fix-agent-skill-rejection-and-plan-output F1：固定助手会话绑定 plan 帧；max_iterations 置提示标志。
+describe('useAgentConversation · plan 帧', () => {
+  beforeEach(() => {
+    resetApiMocks()
+    api.agentThreads.streamRun.mockReturnValue({ close: vi.fn() })
+    api.agentThreads.cancel.mockResolvedValue({} as never)
+  })
+
+  function decision(action: string, patch: Record<string, unknown>) {
+    return {
+      action, goal: '做个应用', complexity: 'complex',
+      steps: [{ id: 's1', title: 'schema', status: 'in_progress', note: '' }],
+      dispatches: [], confirm: { required: false, reason: '', reasons: [], question: '', options: [], editable: true },
+      progress: { percent: 10, note: '' }, findings: [], unknowns: [], shouldSummarize: false,
+      ...patch
+    } as never
+  }
+
+  it('create 建立 Plan，update 合并进度；重新打开会话从历史重放', () => {
+    const messages: ChatMsg[] = []
+    const conv = useAgentConversation({ projectId: () => 'p1', threadId: () => 'th-1', messages: () => messages })
+    let handlers: AgentStreamHandlers = {}
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h
+      return { close: vi.fn() }
+    })
+    conv.start({ content: '做个应用', mentions: [] }, {})
+    expect(conv.phase.value).toBe('thinking')
+    handlers.onPlan?.({ turnId: '', decision: decision('create', {}), confirmRequired: false })
+    expect(conv.plan.value?.goal).toBe('做个应用')
+    handlers.onPlan?.({ turnId: '', decision: decision('update', { goal: '', steps: [{ id: 's1', title: '', status: 'done', note: 'ok' }], progress: { percent: 50, note: 'half' } }), confirmRequired: false })
+    expect(conv.plan.value?.goal).toBe('做个应用')
+    expect(conv.plan.value?.steps[0]?.status).toBe('done')
+    expect(conv.plan.value?.progress.percent).toBe(50)
+    // 单助手的 confirm_required 不暂停：phase 仍由 run 自己的事件推进。
+    expect(conv.sending.value).toBe(true)
+    // 历史重放（重新打开会话）。
+    conv.seedPlan([{ toolCalls: [{ name: 'plan', arguments: '{"action":"create","goal":"从历史重放","steps":[{"id":"s1","title":"a","status":"completed"}]}', content: '{"ok":true}' }] }])
+    expect(conv.plan.value?.goal).toBe('从历史重放')
+    expect(conv.plan.value?.steps[0]?.status).toBe('done')
+    conv.clearPlan()
+    expect(conv.plan.value).toBeNull()
+  })
+
+  it('end.reason=max_iterations 置提示标志，开始下一次 run 时清除', () => {
+    const messages: ChatMsg[] = []
+    const conv = useAgentConversation({ projectId: () => 'p1', threadId: () => 'th-1', messages: () => messages })
+    let handlers: AgentStreamHandlers = {}
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h
+      return { close: vi.fn() }
+    })
+    conv.start({ content: 'a', mentions: [] }, {})
+    handlers.onEnd?.('max_iterations')
+    expect(conv.phase.value).toBe('done')
+    expect(conv.iterationLimited.value).toBe(true)
+    conv.start({ content: 'b', mentions: [] }, {})
+    expect(conv.iterationLimited.value).toBe(false)
+    handlers.onEnd?.('stop')
+    expect(conv.iterationLimited.value).toBe(false)
   })
 })

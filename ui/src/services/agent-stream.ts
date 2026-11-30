@@ -10,7 +10,7 @@ import type {
 import { t } from '@/locales'
 import { baseURL, getAccessToken, getApiKey } from '@/services/http'
 import { projectPath } from '@/services/paths'
-import { isAgentTaskStatus, toAgentPlanDecision, toAgentRunMetrics } from '@/services/converters/agent'
+import { isAgentTaskStatus, toAgentPlanDecision, toAgentProgress, toAgentRunMetrics } from '@/services/converters/agent'
 
 /**
  * 逐帧解析 SSE 的 `data:` 行并回调 JSON 对象。
@@ -151,6 +151,116 @@ function fetchAgentRunEvents(projectId: string, runId: string, after: string, si
   )
 }
 
+/**
+ * 叶级帧 handler：只做「帧 → 回调载荷」的映射，不持有 _sse_id 去重、帧归属、
+ * runId/turnId 跟踪、paused/failed 等生命周期（那些留在 openAgentRunStream）。
+ * 需要影响 paused 的帧族（plan / plan_confirmation / turn）以返回值上报，由主分发器提交。
+ */
+function dispatchPlanFrame(obj: WireRecord, handlers: AgentStreamHandlers, turnId: string): boolean {
+  const decision = obj.decision && typeof obj.decision === 'object' ? obj.decision as WireRecord : {}
+  handlers.onPlan?.({
+    turnId: turnId || String(obj.turn_id || ''),
+    decision: toAgentPlanDecision(decision),
+    confirmRequired: obj.confirm_required === true,
+    source: obj.source ? String(obj.source) : undefined,
+    // 带 task_id 的 plan 帧来自执行中的助手（plan update）：只更新进度，不改任务列表。
+    taskId: obj.task_id ? String(obj.task_id) : undefined
+  })
+  return obj.confirm_required === true && !obj.task_id
+}
+
+function dispatchProgressFrame(obj: WireRecord, handlers: AgentStreamHandlers, turnId: string): void {
+  handlers.onProgress?.(toAgentProgress(obj, turnId || String(obj.turn_id || '')))
+}
+
+function dispatchPlanConfirmationFrame(obj: WireRecord, handlers: AgentStreamHandlers, turnId: string): boolean {
+  const state = String(obj.state || '')
+  handlers.onPlanConfirmation?.({
+    turnId: turnId || String(obj.turn_id || ''), state,
+    edited: obj.edited === true,
+    version: obj.version ? Number(obj.version) : undefined
+  })
+  return state === 'required'
+}
+
+function dispatchTaskFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onTask?.({
+    taskId: obj.task_id ? String(obj.task_id) : undefined,
+    agentId: obj.agent_id ? String(obj.agent_id) : undefined,
+    targetKind: obj.target_kind === 'human' ? 'human' : 'agent',
+    ref: obj.ref ? String(obj.ref) : undefined,
+    dependsOn: Array.isArray(obj.depends_on) ? obj.depends_on.map((ref: unknown) => String(ref)) : undefined,
+    result: obj.result ? String(obj.result) : undefined,
+    index: Number(obj.index || 0),
+    total: Number(obj.total || 0),
+    status: isAgentTaskStatus(obj.status) ? obj.status : 'pending',
+    message: obj.message ? String(obj.message) : undefined,
+    runId: obj.run_id ? String(obj.run_id) : undefined
+  })
+  // task 帧自带 run_id 时同时上报 onRun（顺序：先 onTask 后 onRun）。
+  if (obj.run_id) handlers.onRun?.(String(obj.run_id), obj.agent_id ? String(obj.agent_id) : undefined)
+}
+
+function dispatchHumanFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onHuman?.({
+    taskId: obj.task_id ? String(obj.task_id) : undefined,
+    humanId: obj.human_id ? String(obj.human_id) : undefined,
+    humanName: obj.human_name ? String(obj.human_name) : undefined,
+    index: Number(obj.index || 0),
+    message: obj.message ? String(obj.message) : undefined
+  })
+}
+
+function dispatchTurnFrame(obj: WireRecord, handlers: AgentStreamHandlers, turnId: string, turnMode: boolean): boolean {
+  const status = String(obj.status ?? '')
+  const paused = turnMode && (status === 'waiting_human' || status === 'awaiting_plan_confirm')
+  handlers.onTurn?.({
+    turnId: turnId || String(obj.turn_id || ''),
+    status,
+    index: Number(obj.index || 0),
+    total: Number(obj.total || 0)
+  })
+  return paused
+}
+
+function dispatchThinkingFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onThinking?.(Number(obj.elapsed_ms || 0), obj.content ? String(obj.content) : undefined)
+}
+
+function dispatchTokenFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  const text = (obj.content || obj.delta || '') as string
+  if (text) handlers.onToken?.(text)
+}
+
+function dispatchToolCallDeltaFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onToolCallDelta?.(orElse(obj, 'name', ''), orElse(obj, 'arguments', ''), orUndefined(obj, 'call_id'))
+}
+
+function dispatchToolStartFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onToolStart?.(orElse(obj, 'name', ''), orUndefined(obj, 'call_id'))
+}
+
+function dispatchConfirmationRequiredFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  const argv = Array.isArray(obj.argv) ? obj.argv.map((part: unknown) => String(part)) : []
+  handlers.onConfirmationRequired?.(String(obj.call_id || ''), argv, String(obj.message || ''))
+}
+
+function dispatchConfirmationResolvedFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onConfirmationResolved?.(String(obj.call_id || ''), obj.approve === true)
+}
+
+function dispatchToolCallFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onToolCall?.(orElse(obj, 'name', ''), orElse(obj, 'arguments', ''), orUndefined(obj, 'call_id'))
+}
+
+function dispatchToolProgressFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onToolProgress?.(orElse(obj, 'name', ''), Number(obj.elapsed_ms || 0), orUndefined(obj, 'call_id'))
+}
+
+function dispatchToolResultFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onToolResult?.(orElse(obj, 'name', ''), orElse(obj, 'content', ''), orUndefined(obj, 'call_id'), Number(obj.duration_ms || 0), obj.is_error === true, obj.truncated === true)
+}
+
 function openAgentRunStream(
   projectId: string,
   handlers: AgentStreamHandlers,
@@ -162,9 +272,10 @@ function openAgentRunStream(
   let ended = false
   let failed = false
   let paused = false
+  let closed = false
   // settled：后台协程已得出终态（HTTP 错误 / error 帧 / 读流结束），fetch 响应体不再有在途读取。
-  // 此后 close() 必须是空操作——再 abort 取消不了任何东西，只会让挂在 fetch 上的第三方
-  // 钩子（克隆了响应体的浏览器扩展等）收到一个 AbortError 并以 error 级别打进控制台。
+  // 此后 close() 不再 abort，只置关闭标记阻止后续回调；再 abort 取消不了任何东西，只会让挂在
+  // fetch 上的第三方钩子（克隆了响应体的浏览器扩展等）收到 AbortError 并以 error 级别打进控制台。
   let settled = false
   const settle = () => {
     settled = true
@@ -173,12 +284,13 @@ function openAgentRunStream(
   let runId = initialRunId
   let turnId = ''
   const fireEnd = (reason?: string) => {
-    if (!ended) {
+    if (!ended && !closed) {
       ended = true
       if (!failed) handlers.onEnd?.(reason)
     }
   }
   const onEvent = (obj: WireRecord) => {
+    if (closed) return
     if (obj?._sse_id != null && String(obj._sse_id) !== '') {
       const nextId = String(obj._sse_id)
       if (/^\d+$/.test(nextId) && /^\d+$/.test(lastId) && Number(nextId) <= Number(lastId)) return
@@ -202,62 +314,27 @@ function openAgentRunStream(
       return
     }
     if (obj?.type === 'plan') {
-      const decision = obj.decision && typeof obj.decision === 'object' ? obj.decision as WireRecord : {}
-      handlers.onPlan?.({
-        turnId: turnId || String(obj.turn_id || ''),
-        decision: toAgentPlanDecision(decision),
-        confirmRequired: obj.confirm_required === true,
-        source: obj.source ? String(obj.source) : undefined
-      })
-      if (obj.confirm_required === true) paused = true
+      if (dispatchPlanFrame(obj, handlers, turnId)) paused = true
+      return
+    }
+    if (obj?.type === 'progress') {
+      dispatchProgressFrame(obj, handlers, turnId)
       return
     }
     if (obj?.type === 'plan_confirmation') {
-      const state = String(obj.state || '')
-      paused = state === 'required'
-      handlers.onPlanConfirmation?.({
-        turnId: turnId || String(obj.turn_id || ''), state,
-        edited: obj.edited === true,
-        version: obj.version ? Number(obj.version) : undefined
-      })
+      paused = dispatchPlanConfirmationFrame(obj, handlers, turnId)
       return
     }
     if (obj?.type === 'task') {
-      handlers.onTask?.({
-        taskId: obj.task_id ? String(obj.task_id) : undefined,
-        agentId: obj.agent_id ? String(obj.agent_id) : undefined,
-        targetKind: obj.target_kind === 'human' ? 'human' : 'agent',
-        ref: obj.ref ? String(obj.ref) : undefined,
-        dependsOn: Array.isArray(obj.depends_on) ? obj.depends_on.map((ref: unknown) => String(ref)) : undefined,
-        result: obj.result ? String(obj.result) : undefined,
-        index: Number(obj.index || 0),
-        total: Number(obj.total || 0),
-        status: isAgentTaskStatus(obj.status) ? obj.status : 'pending',
-        message: obj.message ? String(obj.message) : undefined,
-        runId: obj.run_id ? String(obj.run_id) : undefined
-      })
-      if (obj.run_id) handlers.onRun?.(String(obj.run_id), obj.agent_id ? String(obj.agent_id) : undefined)
+      dispatchTaskFrame(obj, handlers)
       return
     }
     if (obj?.type === 'human') {
-      handlers.onHuman?.({
-        taskId: obj.task_id ? String(obj.task_id) : undefined,
-        humanId: obj.human_id ? String(obj.human_id) : undefined,
-        humanName: obj.human_name ? String(obj.human_name) : undefined,
-        index: Number(obj.index || 0),
-        message: obj.message ? String(obj.message) : undefined
-      })
+      dispatchHumanFrame(obj, handlers)
       return
     }
     if (obj?.type === 'turn') {
-      const status = String(obj.status ?? '')
-      if (turnMode) paused = status === 'waiting_human' || status === 'awaiting_plan_confirm'
-      handlers.onTurn?.({
-        turnId: turnId || String(obj.turn_id || ''),
-        status,
-        index: Number(obj.index || 0),
-        total: Number(obj.total || 0)
-      })
+      paused = dispatchTurnFrame(obj, handlers, turnId, turnMode)
       return
     }
     if (obj?.type === 'error') {
@@ -271,7 +348,7 @@ function openAgentRunStream(
       return
     }
     if (obj?.type === 'thinking') {
-      handlers.onThinking?.(Number(obj.elapsed_ms || 0), obj.content ? String(obj.content) : undefined)
+      dispatchThinkingFrame(obj, handlers)
       return
     }
     if (obj?.type === 'usage') {
@@ -279,42 +356,44 @@ function openAgentRunStream(
       return
     }
     if (obj?.type === 'token' || obj?.type === 'chunk') {
-      const text = (obj.content || obj.delta || '') as string
-      if (text) handlers.onToken?.(text)
+      dispatchTokenFrame(obj, handlers)
       return
     }
     if (obj?.type === 'tool_call_delta') {
-      handlers.onToolCallDelta?.(orElse(obj, 'name', ''), orElse(obj, 'arguments', ''), orUndefined(obj, 'call_id'))
+      dispatchToolCallDeltaFrame(obj, handlers)
       return
     }
     if (obj?.type === 'tool_start') {
-      handlers.onToolStart?.(orElse(obj, 'name', ''), orUndefined(obj, 'call_id'))
+      dispatchToolStartFrame(obj, handlers)
       return
     }
     if (obj?.type === 'confirmation_required') {
-      const argv = Array.isArray(obj.argv) ? obj.argv.map((part: unknown) => String(part)) : []
-      handlers.onConfirmationRequired?.(String(obj.call_id || ''), argv, String(obj.message || ''))
+      dispatchConfirmationRequiredFrame(obj, handlers)
       return
     }
     if (obj?.type === 'confirmation_resolved') {
-      handlers.onConfirmationResolved?.(String(obj.call_id || ''), obj.approve === true)
+      dispatchConfirmationResolvedFrame(obj, handlers)
       return
     }
     if (obj?.type === 'tool_call') {
-      handlers.onToolCall?.(orElse(obj, 'name', ''), orElse(obj, 'arguments', ''), orUndefined(obj, 'call_id'))
+      dispatchToolCallFrame(obj, handlers)
       return
     }
     if (obj?.type === 'tool_progress') {
-      handlers.onToolProgress?.(orElse(obj, 'name', ''), Number(obj.elapsed_ms || 0), orUndefined(obj, 'call_id'))
+      dispatchToolProgressFrame(obj, handlers)
       return
     }
     if (obj?.type === 'tool_result') {
-      handlers.onToolResult?.(orElse(obj, 'name', ''), orElse(obj, 'content', ''), orUndefined(obj, 'call_id'), Number(obj.duration_ms || 0), obj.is_error === true, obj.truncated === true)
+      dispatchToolResultFrame(obj, handlers)
     }
   }
   ;(async () => {
     try {
       const resp = await open(controller.signal)
+      if (closed) {
+        await resp.body?.cancel().catch(() => undefined)
+        return
+      }
       const ct = resp.headers.get('content-type') || ''
       if (ct.includes('text/html')) {
         throw new Error(t('error.htmlResponse'))
@@ -335,14 +414,14 @@ function openAgentRunStream(
       }
       const headerTurnId = resp.headers.get('x-turn-id')
       if (headerTurnId) turnId = headerTurnId
-      await readSse(resp, onEvent, undefined, () => failed)
-      if (paused && !ended && !failed) return
+      await readSse(resp, onEvent, undefined, () => failed || closed)
+      if (closed || paused && !ended && !failed) return
       if (!ended && !failed) throw new Error(t('error.streamFailed'))
     } catch (e) {
-      if (controller.signal.aborted || failed) return
+      if (closed || controller.signal.aborted || failed) return
       let delay = 1000
       let err: unknown = e
-      for (let attempt = 0; attempt < 3 && (turnMode ? turnId : runId) && !ended && !paused; attempt++) {
+      for (let attempt = 0; attempt < 3 && (turnMode ? turnId : runId) && !ended && !paused && !closed; attempt++) {
         try {
           await new Promise<void>((resolve, reject) => {
             const timer = setTimeout(resolve, delay)
@@ -351,22 +430,22 @@ function openAgentRunStream(
               reject(e)
             }, { once: true })
           })
-          if (controller.signal.aborted) return
+          if (closed || controller.signal.aborted) return
           const resp = turnMode
             ? await fetchAgentTurnEvents(projectId, turnId, lastId, controller.signal)
             : await fetchAgentRunEvents(projectId, runId, lastId, controller.signal)
           if (!resp.ok || !resp.body) throw new Error(t('error.requestFailedWithStatus', { status: resp.status }))
-          await readSse(resp, onEvent, undefined, () => failed)
-          if (paused && !ended && !failed) return
+          await readSse(resp, onEvent, undefined, () => failed || closed)
+          if (closed || paused && !ended && !failed) return
           if (!ended && !failed) throw new Error(t('error.streamFailed'))
           return
         } catch (next) {
-          if (controller.signal.aborted) return
+          if (closed || controller.signal.aborted) return
           err = next
           delay *= 2
         }
       }
-      if (!controller.signal.aborted && !failed) {
+      if (!closed && !controller.signal.aborted && !failed) {
         // 协程到此为止，不会再发起请求：先标记终态，调用方在 onError 里 close() 不会去
         // abort 一个响应体已经读完的 fetch。
         settle()
@@ -378,6 +457,7 @@ function openAgentRunStream(
   })()
   return {
     close: () => {
+      closed = true
       if (!settled) controller.abort()
     }
   }

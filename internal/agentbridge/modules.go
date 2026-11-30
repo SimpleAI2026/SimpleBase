@@ -111,11 +111,11 @@ type ModuleInfo struct {
 func Modules(sandboxAvailable bool) []ModuleInfo {
 	return []ModuleInfo{
 		{ID: ModuleGeneral, Name: "通用助手", Description: "覆盖项目全部模块的可读写助手", DefaultTools: generalTools(sandboxAvailable), TeamSupported: false, SandboxAvailable: sandboxAvailable},
-		{ID: ModuleDatabase, Name: "Database", Description: "Readonly database inspection and SQL", DefaultTools: []string{ToolListDatabases, ToolListCollections, ToolReadonlySQL}, TeamSupported: false},
+		{ID: ModuleDatabase, Name: "Database", Description: "Database inspection and SQL", DefaultTools: []string{ToolListDatabases, ToolListCollections, ToolReadonlySQL}, TeamSupported: false},
 		{ID: ModuleKV, Name: "Key-Value", Description: "Project key-value statistics and cache (requires CLI skills)", DefaultTools: []string{}, TeamSupported: false},
 		{ID: ModuleGoFunction, Name: "Go Functions", Description: "Project cloud functions and aggregation APIs (requires CLI skills)", DefaultTools: []string{}, TeamSupported: false},
 		{ID: ModuleCron, Name: "Scheduled Tasks", Description: "Scheduled aggregation jobs (requires CLI skills)", DefaultTools: []string{}, TeamSupported: false},
-		{ID: ModuleS3, Name: "S3", Description: "Readonly object list and head", DefaultTools: []string{ToolListObjects, ToolHeadObject}, TeamSupported: false},
+		{ID: ModuleS3, Name: "S3", Description: "Object list and head", DefaultTools: []string{ToolListObjects, ToolHeadObject}, TeamSupported: false},
 		{ID: ModuleLogs, Name: "Logs", Description: "Search logs and level stats", DefaultTools: []string{ToolSearchLogs, ToolLogLevelStats}, TeamSupported: false},
 		{ID: ModuleSandbox, Name: "Sandbox", Description: "Run commands and manage files in an isolated sandbox workspace", DefaultTools: sandboxToolIDs(), TeamSupported: false, SandboxAvailable: sandboxAvailable},
 	}

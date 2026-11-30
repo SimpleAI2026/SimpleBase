@@ -20,9 +20,9 @@ function planOneAgent(agentId: string): AgentPlanDecision {
   return {
     action: 'create', goal: '处理请求', complexity: 'simple', steps: [],
     dispatches: [{ ref: 'd1', targetKind: 'agent', targetId: agentId, message: 'test', dependsOn: [], contextFrom: [], stepId: '', risk: 'read', expectedOutput: '' }],
-    confirm: { required: false, reasons: [] },
+    confirm: { required: false, reason: '', reasons: [], question: '', options: [], editable: true },
     progress: { percent: 0, note: '' },
-    findings: [], unknowns: [], shouldContinue: false, shouldSummarize: false, sources: []
+    findings: [], unknowns: [], shouldSummarize: false
   }
 }
 
@@ -263,6 +263,38 @@ describe('AgentManager (云助手)', () => {
     wrapper.unmount()
   })
 
+  // fix-agent-skill-rejection-and-plan-output F1/C1：固定助手会话展示 Plan 卡（历史重放），迭代上限给出提示。
+  it('固定助手会话：从历史重放 Plan 卡；run 以 max_iterations 结束时提示可发送继续', async () => {
+    api.agents.list.mockResolvedValue([{ ...sampleAgent, id: 'ag-x', module: 's3' }])
+    api.agentThreads.pageBy.mockResolvedValue({
+      threads: [{ id: 'th-1', title: 'T', agent_id: 'ag-x', created_at: 't', updated_at: 't' }],
+      next_cursor: ''
+    })
+    api.agentThreads.messages.mockResolvedValue([
+      { id: 'm1', role: 'user', content: '做个应用', created_at: 't' },
+      { id: 'm2', role: 'assistant', content: '', agent_id: 'ag-x', created_at: 't',
+        tool_calls: [{ name: 'plan', arguments: '{"action":"create","goal":"做个应用","complexity":"complex","steps":[{"id":"s1","title":"schema","status":"completed"}]}', content: '{"ok":true}' }] }
+    ])
+    api.agentThreads.runs.mockResolvedValue([])
+    api.agentThreads.streamRun.mockImplementation((_p: string, _t: string, _r: unknown, h: AgentStreamHandlers) => {
+      h.onRun?.('run-1', 'ag-x')
+      h.onToken?.('阶段性结论')
+      h.onEnd?.('max_iterations')
+      return { close: vi.fn() }
+    })
+    const { wrapper } = await mountWithApp(AgentManager, { stubs: composerOnlyStubs })
+    await flushPromises()
+    const card = wrapper.find('[data-thread-plan-card]')
+    expect(card.exists()).toBe(true)
+    expect(card.get('[data-plan-goal]').text()).toBe('做个应用')
+    expect(card.get('[data-plan-step="s1"]').attributes('data-plan-step-status')).toBe('done')
+    expect(wrapper.find('[data-iteration-limited]').exists()).toBe(false)
+    await wrapper.get('.ai-send').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-iteration-limited]').text()).toBe('agentPhase.iterationLimited')
+    wrapper.unmount()
+  })
+
   it('discards a stale response when the thread changed mid-flight', async () => {
     api.agentThreads.messages.mockImplementation(async (_p: string, id: string) => {
       if (id === 'slow') {
@@ -297,6 +329,42 @@ describe('AgentManager (云助手)', () => {
     await flushPromises()
     expect((wrapper.vm as unknown as { draft: string }).draft).toBe(text)
     expect(api.agentThreads.streamRun).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('统计群图表动作只打开数据浏览页，不改草稿、不弹确认、不创建轮次', async () => {
+    const statsTag = {
+      ...generalTag,
+      id: 'stats', builtinKey: 'stats', name: '统计',
+      prompts: [{ id: 'stats-p1', title: '统计各表行数', content: '统计各表的行数。' }]
+    }
+    api.agentTags.list.mockResolvedValue([generalTag, statsTag])
+    api.agentThreads.pageBy.mockResolvedValue({
+      threads: [{ id: 'th-stats', title: '统计会话', tag_id: 'stats', dispatch_mode: 'collaborative', thread_kind: 'statistics', created_at: 't', updated_at: 't' }],
+      next_cursor: ''
+    })
+    const { wrapper, router } = await mountWithApp(AgentManager, {
+      stubs: composerOnlyStubs,
+      routes: [
+        { path: '/', name: 'agents', component: { template: '<div />' } },
+        { path: '/console/data', name: 'data-browser', component: { template: '<div>data</div>' } }
+      ]
+    })
+    const vm = wrapper.vm as unknown as { selectSection: (id: string) => Promise<void>; draft: string; replaceDraftOpen: boolean }
+    await vm.selectSection('stats')
+    await flushPromises()
+    expect(wrapper.find('[data-prompt-index="0"]').text()).toContain('统计各表的行数')
+    const composer = wrapper.findComponent('.ai') as VueWrapper
+    composer.vm.$emit('update:modelValue', '保留草稿')
+    await flushPromises()
+
+    await wrapper.get('[data-open-data-browser]').trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.name).toBe('data-browser')
+    expect(vm.draft).toBe('保留草稿')
+    expect(vm.replaceDraftOpen).toBe(false)
+    expect(api.agentThreads.streamTurn).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -368,6 +436,34 @@ describe('AgentManager (云助手)', () => {
     await flushPromises()
     expect(composerProps().planHint).toContain('@数据库')
     expect(composerProps().planHint).not.toContain('@通用助手')
+    wrapper.unmount()
+  })
+
+  // fix-agent-skill-rejection-and-plan-output（真实 run 观察）：协作会话的行内确认卡此前从未渲染，
+  // 破坏性命令在群轮次里只能等到超时。
+  it('协作会话：审批帧渲染行内确认卡，点确认调用 confirm 接口并移除卡片', async () => {
+    api.agentThreads.pageBy.mockResolvedValue({
+      threads: [{ id: 'th-1', title: 'T', tag_id: 'general', dispatch_mode: 'collaborative', thread_kind: 'chat', created_at: 't', updated_at: 't' }],
+      next_cursor: ''
+    })
+    api.agentThreads.streamTurn.mockImplementation((_p: string, _t: string, _r: unknown, h: AgentStreamHandlers) => {
+      h.onFrameContext?.({ runId: 'run-1', agentId: 'ag-1' })
+      h.onConfirmationRequired?.('c1', ['site', 'publish'], '将执行破坏性命令：site publish')
+      return { close: vi.fn() }
+    })
+    const { wrapper } = await mountWithApp(AgentManager, { stubs: composerOnlyStubs })
+    await flushPromises()
+    await wrapper.get('.ai-send').trigger('click')
+    await flushPromises()
+    const card = wrapper.find('[data-collab-confirm]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('将执行破坏性命令：site publish')
+    const confirmBtn = card.findAll('button').find((b) => b.text() === '确认执行')
+    expect(confirmBtn).toBeDefined()
+    await confirmBtn!.trigger('click')
+    await flushPromises()
+    expect(api.agentThreads.confirm).toHaveBeenCalledWith(expect.any(String), 'run-1', 'c1', true)
+    expect(wrapper.find('[data-collab-confirm]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -960,15 +1056,50 @@ describe('AgentManager (云助手)', () => {
     wrapper.unmount()
   })
 
-  it('offers group settings and member management for #通用', async () => {
+  it('keeps built-in and custom group actions visible and opens both menus', async () => {
+    const tags = [
+      generalTag,
+      { ...generalTag, id: 'alerts', builtinKey: 'alerts', name: '告警' },
+      { ...generalTag, id: 'stats', builtinKey: 'stats', name: '统计' },
+      { ...generalTag, id: 'scheduled', builtinKey: 'scheduled', name: '定时' },
+      { ...generalTag, id: 'custom', builtinKey: undefined, name: '自定义' }
+    ]
+    api.agentTags.list.mockResolvedValue(tags)
     // 群行的「+」「⋯」是真实 Popover：菜单内容 teleport 到 body，打开前不存在
     const { wrapper } = await mountWithApp(AgentManager, { attachTo: document.body, stubs: realPopoverStubs })
     await flushPromises()
-    expect(wrapper.find('[data-sidebar-group-more="general"]').exists()).toBe(true)
+    for (const tag of tags) {
+      for (const action of ['add', 'more']) {
+        const button = wrapper.get(`[data-sidebar-group-${action}="${tag.id}"]`)
+        expect(button.classes()).not.toContain('opacity-0')
+        expect(button.classes()).not.toContain('invisible')
+        expect(button.classes()).not.toContain('hidden')
+        expect(button.classes().some((name) => name.includes('group-hover'))).toBe(false)
+      }
+    }
     expect(popoverEl('[data-group-add-existing="general"]')).toBeNull()
     await openPopover(wrapper, '[data-sidebar-group-add="general"]')
     expect(popoverEl('[data-group-add-existing="general"]')).not.toBeNull()
     expect(popoverEl('[data-group-create-agent="general"]')).not.toBeNull()
+    await wrapper.get('[data-sidebar-group-add="general"]').trigger('click')
+    await flushPromises()
+    await openPopover(wrapper, '[data-sidebar-group-more="general"]')
+    expect(popoverEl('[data-slot="popover-content"]')?.textContent).toContain('群设置')
+    wrapper.unmount()
+  })
+
+  it('reveals thread actions on row hover or focus and preserves the menu', async () => {
+    const { wrapper } = await mountWithApp(AgentManager, { attachTo: document.body, stubs: realPopoverStubs })
+    await flushPromises()
+    const button = wrapper.get('[data-sidebar-thread-more="th-1"]')
+    expect(button.classes()).toEqual(expect.arrayContaining([
+      'flex', 'invisible', 'group-hover:visible', 'group-focus-within:visible'
+    ]))
+    expect(button.classes()).not.toContain('hidden')
+    expect(button.classes()).not.toContain('group-hover:flex')
+    await openPopover(wrapper, '[data-sidebar-thread-more="th-1"]')
+    expect(popoverEl('[data-slot="popover-content"]')?.textContent).toContain('重命名会话')
+    expect(popoverEl('[data-slot="popover-content"]')?.textContent).toContain('归档会话')
     wrapper.unmount()
   })
 

@@ -3,7 +3,6 @@
     :open="open"
     :title="t('components.agentWorkspace.planConfirmTitle')"
     :description="t('components.agentWorkspace.planConfirmDescription')"
-    :max-width="720"
     @update:open="() => undefined"
   >
     <div v-if="plan" class="flex flex-col gap-4" data-plan-confirm>
@@ -13,6 +12,11 @@
         <ul v-if="plan.confirm.reasons.length" class="mt-2 list-disc pl-5 text-xs text-amber-600">
           <li v-for="reason in plan.confirm.reasons" :key="reason">{{ reason }}</li>
         </ul>
+        <p v-if="plan.confirm.question" class="mt-2 text-xs text-muted-foreground" data-plan-question>
+          {{ plan.confirm.question }}
+          <span v-if="plan.confirm.options.length" class="ml-1">（{{ plan.confirm.options.join(' / ') }}）</span>
+        </p>
+        <p v-if="!editable" class="mt-2 text-xs text-muted-foreground" data-plan-readonly>{{ t('components.agentWorkspace.planNotEditable') }}</p>
       </section>
       <section v-if="plan.steps.length">
         <h3 class="mb-1 text-xs font-medium text-muted-foreground">{{ t('components.agentWorkspace.planSteps') }}</h3>
@@ -38,7 +42,8 @@
                 type="button"
                 size="xs"
                 variant="outline"
-                :disabled="busy"
+                :disabled="busy || !editable"
+                :title="editable ? t('components.agentWorkspace.planDropHint') : undefined"
                 :data-plan-drop="dispatch.ref"
                 @click="dropped[dispatch.ref] = !dropped[dispatch.ref]"
               >
@@ -47,7 +52,7 @@
             </div>
             <Textarea
               v-model="messages[dispatch.ref]"
-              :disabled="busy || dropped[dispatch.ref]"
+              :disabled="busy || !editable || dropped[dispatch.ref]"
               :aria-label="t('components.agentWorkspace.planEditMessage', { ref: dispatch.ref })"
               :data-plan-message="dispatch.ref"
               rows="2"
@@ -71,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SbModal from '@/components/modal/SbModal.vue'
 import { Button } from '@/components/ui/button'
@@ -90,6 +95,8 @@ const emit = defineEmits<{
   submit: [approve: boolean, edits: AgentPlanEdit[]]
 }>()
 const { t } = useI18n()
+/** 计划声明不可编辑时，只能整体批准或拒绝（服务端会拒绝带编辑的批准）。 */
+const editable = computed(() => props.plan?.confirm.editable !== false)
 const messages = reactive<Record<string, string>>({})
 const dropped = reactive<Record<string, boolean>>({})
 
@@ -105,7 +112,8 @@ watch(() => props.plan, (plan) => {
 function approve(): void {
   const edits: AgentPlanEdit[] = []
   for (const dispatch of props.plan?.dispatches ?? []) {
-    if (dropped[dispatch.ref]) edits.push({ ref: dispatch.ref, drop: true })
+    // 字段名与服务端 plan.Edit 一致：remove 而不是 drop（drop 会被忽略，任务照常执行）。
+    if (dropped[dispatch.ref]) edits.push({ ref: dispatch.ref, remove: true })
     else if (messages[dispatch.ref] !== dispatch.message) edits.push({ ref: dispatch.ref, message: messages[dispatch.ref] })
   }
   emit('submit', true, edits)

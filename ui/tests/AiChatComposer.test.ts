@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { installJsdomPolyfills, popoverEl, realPopoverStubs, uiStubs } from '@/test/helpers'
-import AiChatComposer from '@/components/ai/AiChatComposer.vue'
+import AiChatComposer from '@/components/agent/AiChatComposer.vue'
 
 const agents = [
   { id: 'a1', name: 'Database', module: 'database' },

@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeDialog, installJsdomPolyfills, mountWithApp, openPopover, realDialogStubs, realPopoverStubs, uiStubs, inDialog, waitDialog } from '@/test/helpers'
 import { resetApiMocks, api } from '@/test/api-mock'
 import { clearTokens, setTokens } from '@/services/http'
-import UserFormModal from '@/components/modal/UserFormModal.vue'
-import LoginModal from '@/components/modal/LoginModal.vue'
+import UserFormModal from '@/components/platform/UserFormModal.vue'
+import LoginModal from '@/components/platform/LoginModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')
@@ -31,7 +31,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   })
 
   it('LoginModal submits credentials', async () => {
-    const { default: LoginModal } = await import('@/components/modal/LoginModal.vue')
+    const { default: LoginModal } = await import('@/components/platform/LoginModal.vue')
     mockApi.api.auth.login = vi.fn(async () => ({
       tokenType: 'Bearer',
       accessToken: 'a',
@@ -60,7 +60,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   })
 
   it('LoginModal shows error on failure', async () => {
-    const { default: LoginModal } = await import('@/components/modal/LoginModal.vue')
+    const { default: LoginModal } = await import('@/components/platform/LoginModal.vue')
     mockApi.api.auth.login = vi.fn(async () => {
       throw new Error('用户名或密码错误')
     })
@@ -76,7 +76,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   })
 
   it('LoginModal 423 switches to password mode and uses initialPassword', async () => {
-    const { default: LoginModal } = await import('@/components/modal/LoginModal.vue')
+    const { default: LoginModal } = await import('@/components/platform/LoginModal.vue')
     mockApi.api.auth.login = vi.fn(async () => {
       throw Object.assign(new Error('password change required'), { status: 423 })
     })
@@ -125,7 +125,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   })
 
   it('LoginModal password mode shows mismatch hint', async () => {
-    const { default: LoginModal } = await import('@/components/modal/LoginModal.vue')
+    const { default: LoginModal } = await import('@/components/platform/LoginModal.vue')
     const { wrapper } = await mountWithApp(LoginModal, { stubs: realDialogStubs,
       path: '/',
       props: { open: true, mode: 'password' }
@@ -139,7 +139,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   })
 
   it('LoginModal password mode: 短密码校验与提交链路', async () => {
-    const { default: LoginModal } = await import('@/components/modal/LoginModal.vue')
+    const { default: LoginModal } = await import('@/components/platform/LoginModal.vue')
     mockApi.api.auth.changePassword = vi.fn(async () => undefined)
     const { wrapper } = await mountWithApp(LoginModal, { stubs: realDialogStubs,
       path: '/',
@@ -164,7 +164,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   it('UserMenu 修改密码走独立弹窗状态，可取消且不影响强制改密（B16）', async () => {
     setTokens('a', 'r')
     const { default: UserMenu } = await import('@/components/UserMenu.vue')
-    const { default: LoginModal } = await import('@/components/modal/LoginModal.vue')
+    const { default: LoginModal } = await import('@/components/platform/LoginModal.vue')
     const { useAuthStore } = await import('@/stores/auth')
     // 用户菜单是真实 Popover：菜单项 teleport 到 body
     const { wrapper, pinia } = await mountWithApp(UserMenu, { path: '/', attachTo: document.body, stubs: realPopoverStubs })
@@ -237,7 +237,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   })
 
   it('UserFormModal creates a user', async () => {
-    const { default: UserFormModal } = await import('@/components/modal/UserFormModal.vue')
+    const { default: UserFormModal } = await import('@/components/platform/UserFormModal.vue')
     const { useAuthStore } = await import('@/stores/auth')
     mockApi.api.users.create = vi.fn(async (req) => ({
       id: 'new',
@@ -283,7 +283,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   })
 
   it('UserFormModal readonly hides footer for non-manager', async () => {
-    const { default: UserFormModal } = await import('@/components/modal/UserFormModal.vue')
+    const { default: UserFormModal } = await import('@/components/platform/UserFormModal.vue')
     const { useAuthStore } = await import('@/stores/auth')
     const { wrapper, pinia } = await mountWithApp(UserFormModal, {
       path: '/',

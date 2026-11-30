@@ -46,11 +46,11 @@
           v-for="(p, i) in prompts"
           :key="p.id || i"
           type="button"
-          class="flex min-h-11 items-start gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs leading-relaxed text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
+          class="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-xs leading-relaxed text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
           :data-tag-prompt-index="i"
           @click="emit('pick-prompt', p.content)"
         >
-          <SparklesIcon class="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <SparklesIcon class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span class="min-w-0">{{ p.title }}</span>
         </button>
       </div>

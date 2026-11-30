@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import { useProjectStore } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { uiStubs, cancelModal, closeDialog, inDialog, installJsdomPolyfills, mountDialog, realDialogStubs } from '@/test/helpers'
-import GoFunctionModal from '@/components/modal/GoFunctionModal.vue'
+import GoFunctionModal from '@/components/gofunction/GoFunctionModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

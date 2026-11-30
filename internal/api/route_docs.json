@@ -1,0 +1,1253 @@
+{
+  "modules": [
+    {
+      "key": "kv",
+      "match": [
+        "/v1/projects/{projectID}/kv"
+      ]
+    },
+    {
+      "key": "data",
+      "match": [
+        "/v1/projects/{projectID}/databases/{databaseID}/data/**",
+        "/v1/projects/{projectID}/databases/{databaseID}/schema/**",
+        "/v1/projects/{projectID}/databases/{databaseID}/query",
+        "/v1/projects/{projectID}/databases/{databaseID}/execute",
+        "/v1/projects/{projectID}/databases/{databaseID}/batch",
+        "/v1/projects/{projectID}/realtime",
+        "/v1/projects/{projectID}/realtime/**"
+      ]
+    },
+    {
+      "key": "database",
+      "match": [
+        "/v1/projects/{projectID}/databases",
+        "/v1/projects/{projectID}/databases/{databaseID}"
+      ]
+    },
+    {
+      "key": "files",
+      "match": [
+        "/v1/projects/{projectID}/s3/**",
+        "/v1/files/**",
+        "/v1/system/projects/{projectID}/site/**"
+      ]
+    },
+    {
+      "key": "automation",
+      "match": [
+        "/v1/projects/{projectID}/gofunctions/**",
+        "/v1/projects/{projectID}/function-triggers/**",
+        "/v1/projects/{projectID}/cron-jobs/**",
+        "/go/**"
+      ]
+    },
+    {
+      "key": "agent",
+      "match": [
+        "/v1/projects/{projectID}/agents/**",
+        "/v1/projects/{projectID}/agents",
+        "/v1/projects/{projectID}/agent-runs/**",
+        "/v1/projects/{projectID}/agent-runs/active",
+        "/v1/projects/{projectID}/agent-tags/**",
+        "/v1/projects/{projectID}/agent-tags",
+        "/v1/projects/{projectID}/agent-tasks/**",
+        "/v1/projects/{projectID}/agent-threads/**",
+        "/v1/projects/{projectID}/agent-threads",
+        "/v1/projects/{projectID}/agent-turns/**",
+        "/v1/projects/{projectID}/agent-approvals",
+        "/v1/projects/{projectID}/agent-human-tasks",
+        "/v1/projects/{projectID}/agent-workspace-capabilities",
+        "/v1/projects/{projectID}/mcp/**",
+        "/v1/projects/{projectID}/mcp"
+      ]
+    },
+    {
+      "key": "llm",
+      "match": [
+        "/v1/projects/{projectID}/v1/**",
+        "/v1/projects/{projectID}/llm/**"
+      ]
+    },
+    {
+      "key": "sandbox",
+      "match": [
+        "/v1/projects/{projectID}/sandboxes/**",
+        "/v1/sandboxes/**"
+      ]
+    },
+    {
+      "key": "iam",
+      "match": [
+        "/v1/auth/**",
+        "/v1/users/**",
+        "/v1/users",
+        "/v1/projects/{projectID}/api-keys/**",
+        "/v1/projects/{projectID}/api-keys",
+        "/v1/projects/{projectID}/end-users/**"
+      ]
+    },
+    {
+      "key": "ops",
+      "match": [
+        "/v1/projects/{projectID}/backups/**",
+        "/v1/projects/{projectID}/backups",
+        "/v1/projects/{projectID}/logs/**",
+        "/v1/projects/{projectID}/logs",
+        "/v1/projects/{projectID}/metrics/**",
+        "/v1/projects/{projectID}/audit",
+        "/v1/projects/{projectID}/quota",
+        "/v1/projects/{projectID}/migrations/**",
+        "/v1/projects/{projectID}/rate-limits"
+      ]
+    },
+    {
+      "key": "project",
+      "match": [
+        "/v1/projects",
+        "/v1/projects/{projectID}",
+        "/v1/projects/{projectID}/settings",
+        "/v1/settings"
+      ]
+    },
+    {
+      "key": "system",
+      "match": [
+        "/v1/system/**",
+        "/health/**",
+        "/v1/openapi.json",
+        "/v1/capabilities"
+      ]
+    }
+  ],
+  "operations": {
+    "GET /health/live": {
+      "summary": "存活探针",
+      "description": "返回进程是否存活，不做任何 I/O，供负载均衡与容器编排使用。",
+      "en": {
+        "summary": "Liveness probe",
+        "description": "Returns whether the process is alive without any I/O; intended for load balancers and orchestrators."
+      }
+    },
+    "GET /health/ready": {
+      "summary": "就绪探针",
+      "description": "检查系统库与存储等关键依赖是否就绪；全部就绪返回 200，否则返回 503。",
+      "en": {
+        "summary": "Readiness probe",
+        "description": "Checks critical dependencies such as the system database and storage; returns 200 when all are ready, otherwise 503."
+      }
+    },
+    "GET /v1/openapi.json": {
+      "summary": "获取 OpenAPI 文档",
+      "description": "由当前路由表实时生成的 OpenAPI 3.0 文档，包含模块标签、参数来源与接口描述，控制台「API 预览」据此渲染。",
+      "en": {
+        "summary": "Get OpenAPI document",
+        "description": "OpenAPI 3.0 document generated from the live route table, including module tags, parameter sources and descriptions; used by the console API Preview."
+      }
+    },
+    "GET /v1/projects": {
+      "summary": "列出项目",
+      "description": "列出当前身份可见的全部项目，含存储模式、创建时间等元数据。",
+      "en": {
+        "summary": "List projects",
+        "description": "Lists all projects visible to the current identity with storage mode, creation time and other metadata."
+      }
+    },
+    "POST /v1/projects": {
+      "summary": "创建项目",
+      "description": "创建一个新项目；每个项目对应一个用户数据库，并自动初始化 KV 存储与默认集合元数据。",
+      "en": {
+        "summary": "Create project",
+        "description": "Creates a new project; each project owns one user database and gets its KV store and collection metadata initialized automatically."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases": {
+      "summary": "列出数据库",
+      "description": "列出项目内的数据库及其类型（SQL / 集合 / KV）、状态与数据量估算。",
+      "en": {
+        "summary": "List databases",
+        "description": "Lists databases in the project with their kind (SQL / collection / KV), status and estimated size."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases": {
+      "summary": "创建数据库",
+      "description": "在项目内创建一个新的数据库（单文件 DuckDB 或 SQLite）。",
+      "en": {
+        "summary": "Create database",
+        "description": "Creates a new database (single-file DuckDB or SQLite) inside the project."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}": {
+      "summary": "数据库详情",
+      "description": "返回单个数据库的元数据、状态、行数估算与最近快照信息。",
+      "en": {
+        "summary": "Get database",
+        "description": "Returns metadata, status, estimated row counts and the latest snapshot information of a single database."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/databases/{databaseID}": {
+      "summary": "删除数据库",
+      "description": "删除数据库：只清空用户表、视图与集合并清理集合元数据，保留 KV、项目文件与备份。需要项目管理员权限。",
+      "en": {
+        "summary": "Delete database",
+        "description": "Deletes the database: drops user tables, views and collections and clears collection metadata while keeping KV, project files and backups. Requires project admin."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/query": {
+      "summary": "执行只读 SQL",
+      "description": "对数据库执行一条只读 SQL 查询，返回列与行；受 SQL 守卫（拒绝清单、只读检测、多语句拦截）与行列上限约束。",
+      "en": {
+        "summary": "Run read-only SQL",
+        "description": "Runs a single read-only SQL query against the database and returns columns and rows; guarded by the SQL guard and row/column limits."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/execute": {
+      "summary": "执行写 SQL",
+      "description": "对数据库执行一条写入或 DDL 语句（INSERT / UPDATE / DELETE / CREATE 等），需要写权限，只读实例返回 503。",
+      "en": {
+        "summary": "Run write SQL",
+        "description": "Runs a write or DDL statement (INSERT / UPDATE / DELETE / CREATE ...) against the database; requires write permission and returns 503 on a read-only instance."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/batch": {
+      "summary": "批量执行 SQL",
+      "description": "在一个事务内按顺序执行多条 SQL 语句，任一失败整体回滚；条数受 max_batch_statements 限制。",
+      "en": {
+        "summary": "Run SQL batch",
+        "description": "Executes multiple SQL statements sequentially inside one transaction and rolls back on any failure; the count is bounded by max_batch_statements."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/schema": {
+      "summary": "数据库 Schema 概览",
+      "description": "返回数据库内的表、视图与列清单，用于控制台表结构面板。",
+      "en": {
+        "summary": "Database schema overview",
+        "description": "Returns tables, views and columns in the database for the console schema panel."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/schema/tables": {
+      "summary": "列出表",
+      "description": "列出数据库中的表与视图及其列定义、主键与行数估算。",
+      "en": {
+        "summary": "List tables",
+        "description": "Lists tables and views with column definitions, primary keys and estimated row counts."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/schema/columns": {
+      "summary": "列出列",
+      "description": "返回指定表的列定义（名称、类型、可空、默认值）。",
+      "en": {
+        "summary": "List columns",
+        "description": "Returns column definitions (name, type, nullability, default) of a given table."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/schema/tables/{table}/rows": {
+      "summary": "浏览表数据",
+      "description": "分页浏览指定表的数据行，支持按列排序；只读。",
+      "en": {
+        "summary": "Browse table rows",
+        "description": "Paginates rows of a table with optional column ordering; read-only."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/schema/tables/{table}/aggregate": {
+      "summary": "表聚合查询",
+      "description": "对指定表执行聚合（group by / count / sum 等）并返回结果，用于数据看板。",
+      "en": {
+        "summary": "Aggregate table",
+        "description": "Runs an aggregation (group by / count / sum ...) over a table and returns the result for dashboards."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections": {
+      "summary": "列出集合",
+      "description": "列出数据库内的文档集合及其字段定义与文档数量。",
+      "en": {
+        "summary": "List collections",
+        "description": "Lists document collections in the database with field definitions and document counts."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/data/collections": {
+      "summary": "创建集合",
+      "description": "创建一个文档集合并定义字段 Schema（名称、类型、必填、默认值）。",
+      "en": {
+        "summary": "Create collection",
+        "description": "Creates a document collection with its field schema (name, type, required, default)."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}": {
+      "summary": "集合详情",
+      "description": "返回集合的元数据与字段 Schema。",
+      "en": {
+        "summary": "Get collection",
+        "description": "Returns the collection metadata and field schema."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}": {
+      "summary": "删除集合",
+      "description": "删除集合及其全部文档与字段定义，需要写权限。",
+      "en": {
+        "summary": "Delete collection",
+        "description": "Deletes the collection with all its documents and field definitions; requires write permission."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents": {
+      "summary": "查询文档",
+      "description": "按 filter 条件分页查询集合文档，支持排序、字段投影与 limit / offset。",
+      "en": {
+        "summary": "Query documents",
+        "description": "Queries collection documents with a filter, sorting, field projection and limit / offset pagination."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents": {
+      "summary": "插入文档",
+      "description": "向集合插入一篇文档；服务端校验字段 Schema，忽略客户端传入的 id 并生成新 id。",
+      "en": {
+        "summary": "Insert document",
+        "description": "Inserts a document into the collection; the server validates the field schema, ignores client ids and generates a new one."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents/batch": {
+      "summary": "批量写入文档",
+      "description": "在一个请求内批量插入 / 更新 / 删除多篇文档，单次条数受限额约束。",
+      "en": {
+        "summary": "Batch write documents",
+        "description": "Inserts, updates or deletes multiple documents in one request; the batch size is bounded by limits."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents/{id}": {
+      "summary": "读取文档",
+      "description": "按 id 读取一篇文档。",
+      "en": {
+        "summary": "Get document",
+        "description": "Reads a single document by id."
+      }
+    },
+    "PUT /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents/{id}": {
+      "summary": "替换文档",
+      "description": "用请求体整体替换指定 id 的文档；不存在时按 upsert 语义创建。",
+      "en": {
+        "summary": "Replace document",
+        "description": "Replaces the document with the given id using the request body; creates it when missing (upsert)."
+      }
+    },
+    "PATCH /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents/{id}": {
+      "summary": "更新文档字段",
+      "description": "只更新请求体中出现的字段，其余字段保持不变。",
+      "en": {
+        "summary": "Patch document",
+        "description": "Updates only the fields present in the request body and leaves the rest unchanged."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents/{id}": {
+      "summary": "删除文档",
+      "description": "按 id 删除一篇文档。",
+      "en": {
+        "summary": "Delete document",
+        "description": "Deletes a single document by id."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/aggregate": {
+      "summary": "集合聚合",
+      "description": "对集合执行聚合管道（match / group / sort / limit 等），用于统计与看板。",
+      "en": {
+        "summary": "Aggregate collection",
+        "description": "Runs an aggregation pipeline (match / group / sort / limit ...) over the collection for statistics and dashboards."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/access": {
+      "summary": "读取行级访问规则",
+      "description": "返回集合的行级访问规则（按角色 / 终端用户过滤可见行）。",
+      "en": {
+        "summary": "Get row-level access rules",
+        "description": "Returns the collection's row-level access rules that filter visible rows by role or end user."
+      }
+    },
+    "PUT /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/access": {
+      "summary": "设置行级访问规则",
+      "description": "整体替换集合的行级访问规则；规则以 JSON 表达式描述，需要项目管理员权限。",
+      "en": {
+        "summary": "Set row-level access rules",
+        "description": "Replaces the collection's row-level access rules; rules are JSON expressions and require project admin."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/access": {
+      "summary": "清除行级访问规则",
+      "description": "删除集合的全部行级访问规则，恢复为不做行过滤。",
+      "en": {
+        "summary": "Clear row-level access rules",
+        "description": "Removes all row-level access rules of the collection so no row filtering applies."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/export": {
+      "summary": "导出集合",
+      "description": "以 NDJSON 流式导出集合文档，可选 filter；不支持在 API 预览中试跑。",
+      "en": {
+        "summary": "Export collection",
+        "description": "Streams collection documents as NDJSON with an optional filter; not tryable in API Preview."
+      }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/import": {
+      "summary": "导入集合",
+      "description": "以 NDJSON 批量导入文档到集合，按 id 去重 upsert；受 max_import_bytes 限制。",
+      "en": {
+        "summary": "Import collection",
+        "description": "Bulk imports NDJSON documents into the collection with id-based upsert; bounded by max_import_bytes."
+      }
+    },
+    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/meta/dry-run-view": {
+      "summary": "试算集合视图",
+      "description": "在不落库的情况下试算集合视图（join / 计算字段）的结果结构。",
+      "en": {
+        "summary": "Dry-run collection view",
+        "description": "Computes the result shape of a collection view (joins / computed fields) without persisting anything."
+      }
+    },
+    "GET /v1/projects/{projectID}/realtime": {
+      "summary": "订阅实时事件",
+      "description": "以 SSE 长连接订阅项目的数据变更事件（集合写入、KV 变更等）；不支持在 API 预览中试跑。",
+      "en": {
+        "summary": "Subscribe realtime events",
+        "description": "Subscribes to project data change events (collection writes, KV changes ...) over an SSE stream; not tryable in API Preview."
+      }
+    },
+    "POST /v1/projects/{projectID}/realtime/subscriptions": {
+      "summary": "更新实时订阅",
+      "description": "调整当前连接订阅的集合 / 事件类型，不影响其他连接。",
+      "en": {
+        "summary": "Update realtime subscription",
+        "description": "Adjusts the collections / event types subscribed by the current connection without affecting others."
+      }
+    },
+    "POST /go/{projectID}/{name}/{functionName}": {
+      "summary": "调用云函数",
+      "description": "以 HTTP 方式调用项目内的 Go 云函数，请求体作为输入、响应体作为输出；可被委托令牌访问。",
+      "en": {
+        "summary": "Invoke cloud function",
+        "description": "Invokes a Go cloud function in the project over HTTP; the request body is the input and the response body is the output. Delegated tokens are allowed."
+      }
+    },
+    "GET /go/{projectID}/{name}/{functionName}": {
+      "summary": "云函数 405 占位",
+      "description": "对云函数调用面返回 405，避免浏览器 GET 落入前端 SPA 页面。",
+      "en": {
+        "summary": "Cloud function 405 stub",
+        "description": "Returns 405 for the cloud function invocation path so browser GETs do not fall through to the SPA."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-approvals": {
+      "summary": "列出待审批项",
+      "description": "列出当前用户在项目中待处理的审批（工具调用 / 计划确认）。",
+      "en": {
+        "summary": "List pending approvals",
+        "description": "Lists approvals (tool calls / plan confirmations) pending for the current user in the project."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-human-tasks": {
+      "summary": "列出待办人工任务",
+      "description": "列出等待人工处理的助手任务。",
+      "en": {
+        "summary": "List human tasks",
+        "description": "Lists assistant tasks waiting for human handling."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-runs/active": {
+      "summary": "列出活动 run",
+      "description": "列出项目内正在执行的助手 run。",
+      "en": {
+        "summary": "List active runs",
+        "description": "Lists assistant runs currently executing in the project."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-runs/{runID}/cancel": {
+      "summary": "取消 run",
+      "description": "请求取消指定的助手 run；等待人工的轮次不受影响。",
+      "en": {
+        "summary": "Cancel run",
+        "description": "Requests cancellation of an assistant run; turns waiting for humans are left untouched."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-runs/{runID}/confirmations/{callID}": {
+      "summary": "回复工具确认",
+      "description": "对某次工具调用回复同意或拒绝，run 据此继续或中止。",
+      "en": {
+        "summary": "Resolve tool confirmation",
+        "description": "Approves or rejects a pending tool call so the run continues or stops."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-runs/{runID}/events": {
+      "summary": "订阅 run 事件",
+      "description": "以 SSE 订阅某个 run 的事件流（消息、工具调用、状态变化）；不支持在 API 预览中试跑。",
+      "en": {
+        "summary": "Stream run events",
+        "description": "Subscribes to a run's event stream (messages, tool calls, status changes) over SSE; not tryable in API Preview."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-tags": {
+      "summary": "列出助手分组",
+      "description": "列出项目内的助手分组（工作区标签）及其成员。",
+      "en": {
+        "summary": "List agent tags",
+        "description": "Lists agent groups (workspace tags) in the project with their members."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-tags": {
+      "summary": "创建助手分组",
+      "description": "创建一个助手分组，可指定协作模式。",
+      "en": {
+        "summary": "Create agent tag",
+        "description": "Creates an agent group with an optional collaboration mode."
+      }
+    },
+    "PATCH /v1/projects/{projectID}/agent-tags/{tagID}": {
+      "summary": "更新助手分组",
+      "description": "更新分组名称、协作模式等可变字段。",
+      "en": {
+        "summary": "Update agent tag",
+        "description": "Updates mutable fields of an agent group such as name and collaboration mode."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/agent-tags/{tagID}": {
+      "summary": "删除助手分组",
+      "description": "软删除一个助手分组。",
+      "en": {
+        "summary": "Delete agent tag",
+        "description": "Soft-deletes an agent group."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-tags/{tagID}/events": {
+      "summary": "订阅分组事件",
+      "description": "以 SSE 订阅某个协作群的轮次事件；不支持在 API 预览中试跑。",
+      "en": {
+        "summary": "Stream group events",
+        "description": "Subscribes to a collaboration group's turn events over SSE; not tryable in API Preview."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-tags/{tagID}/members": {
+      "summary": "添加分组成员",
+      "description": "把一个助手加入协作群。",
+      "en": {
+        "summary": "Add group member",
+        "description": "Adds an agent to a collaboration group."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/agent-tags/{tagID}/members/{agentID}": {
+      "summary": "移除分组成员",
+      "description": "把一个助手移出协作群。",
+      "en": {
+        "summary": "Remove group member",
+        "description": "Removes an agent from a collaboration group."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-tasks/{taskID}/replies": {
+      "summary": "回复人工任务",
+      "description": "对一条待办人工任务提交回复。",
+      "en": {
+        "summary": "Reply to human task",
+        "description": "Submits a reply to a human task."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-threads": {
+      "summary": "列出会话",
+      "description": "列出项目内的助手会话。",
+      "en": {
+        "summary": "List threads",
+        "description": "Lists assistant threads in the project."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-threads": {
+      "summary": "创建会话",
+      "description": "创建一个助手会话，可指定协作模式与参与助手。",
+      "en": {
+        "summary": "Create thread",
+        "description": "Creates an assistant thread with optional collaboration mode and participants."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-threads/{threadID}": {
+      "summary": "会话详情",
+      "description": "返回会话元数据。",
+      "en": {
+        "summary": "Get thread",
+        "description": "Returns thread metadata."
+      }
+    },
+    "PATCH /v1/projects/{projectID}/agent-threads/{threadID}": {
+      "summary": "更新会话",
+      "description": "更新会话标题等可变字段。",
+      "en": {
+        "summary": "Update thread",
+        "description": "Updates mutable thread fields such as the title."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/agent-threads/{threadID}": {
+      "summary": "删除会话",
+      "description": "删除会话及其消息。",
+      "en": {
+        "summary": "Delete thread",
+        "description": "Deletes a thread with its messages."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-threads/{threadID}/messages": {
+      "summary": "列出会话消息",
+      "description": "分页返回会话中的消息。",
+      "en": {
+        "summary": "List thread messages",
+        "description": "Returns messages in a thread with pagination."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-threads/{threadID}/runs": {
+      "summary": "列出会话 run",
+      "description": "列出会话内发起过的 run。",
+      "en": {
+        "summary": "List thread runs",
+        "description": "Lists runs started in a thread."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-threads/{threadID}/runs": {
+      "summary": "发起单助手 run",
+      "description": "在固定助手会话中发起一次 run（非协作群）。",
+      "en": {
+        "summary": "Start run",
+        "description": "Starts a run in a fixed-assistant thread (not a collaboration group)."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-threads/{threadID}/turns": {
+      "summary": "列出轮次",
+      "description": "列出协作群会话的轮次。",
+      "en": {
+        "summary": "List turns",
+        "description": "Lists turns of a collaboration thread."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-threads/{threadID}/turns": {
+      "summary": "发起协作轮次",
+      "description": "在协作群会话中发起一轮对话。",
+      "en": {
+        "summary": "Start turn",
+        "description": "Starts a turn in a collaboration thread."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-turns/{turnID}": {
+      "summary": "轮次详情",
+      "description": "返回轮次状态、参与助手与结果摘要。",
+      "en": {
+        "summary": "Get turn",
+        "description": "Returns turn status, participating agents and a result summary."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-turns/{turnID}/actions": {
+      "summary": "执行轮次动作",
+      "description": "对轮次执行取消 / 重试等动作。",
+      "en": {
+        "summary": "Turn action",
+        "description": "Performs an action on a turn such as cancel or retry."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-turns/{turnID}/events": {
+      "summary": "订阅轮次事件",
+      "description": "以 SSE 订阅某个轮次的事件流；不支持在 API 预览中试跑。",
+      "en": {
+        "summary": "Stream turn events",
+        "description": "Subscribes to a turn's event stream over SSE; not tryable in API Preview."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-turns/{turnID}/plan-confirmations": {
+      "summary": "确认计划",
+      "description": "对轮次产出的计划回复确认或拒绝。",
+      "en": {
+        "summary": "Confirm plan",
+        "description": "Approves or rejects the plan produced by a turn."
+      }
+    },
+    "GET /v1/projects/{projectID}/agent-workspace-capabilities": {
+      "summary": "工作区能力",
+      "description": "返回当前项目对助手开放的工作区能力清单。",
+      "en": {
+        "summary": "Workspace capabilities",
+        "description": "Returns the workspace capabilities available to agents in the project."
+      }
+    },
+    "GET /v1/projects/{projectID}/agents": {
+      "summary": "列出助手",
+      "description": "列出项目内的云助手配置。",
+      "en": {
+        "summary": "List agents",
+        "description": "Lists cloud agent configurations in the project."
+      }
+    },
+    "POST /v1/projects/{projectID}/agents": {
+      "summary": "创建助手",
+      "description": "创建一个云助手（模型、提示词、工具、技能等）。",
+      "en": {
+        "summary": "Create agent",
+        "description": "Creates a cloud agent with model, prompt, tools and skills."
+      }
+    },
+    "GET /v1/projects/{projectID}/agents/models": {
+      "summary": "可用模型列表",
+      "description": "返回助手可选择的模型清单。",
+      "en": {
+        "summary": "List agent models",
+        "description": "Returns the models available to agents."
+      }
+    },
+    "GET /v1/projects/{projectID}/agents/modules": {
+      "summary": "可用模块列表",
+      "description": "返回助手可加载的能力模块清单。",
+      "en": {
+        "summary": "List agent modules",
+        "description": "Returns the capability modules available to agents."
+      }
+    },
+    "GET /v1/projects/{projectID}/agents/{agentID}": {
+      "summary": "助手详情",
+      "description": "返回助手配置详情。",
+      "en": {
+        "summary": "Get agent",
+        "description": "Returns an agent's configuration."
+      }
+    },
+    "PATCH /v1/projects/{projectID}/agents/{agentID}": {
+      "summary": "更新助手",
+      "description": "更新助手的可变配置。",
+      "en": {
+        "summary": "Update agent",
+        "description": "Updates an agent's mutable configuration."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/agents/{agentID}": {
+      "summary": "删除助手",
+      "description": "软删除一个助手。",
+      "en": {
+        "summary": "Delete agent",
+        "description": "Soft-deletes an agent."
+      }
+    },
+    "GET /v1/projects/{projectID}/mcp/servers": {
+      "summary": "列出 MCP Server",
+      "description": "列出项目内配置的外部 MCP Server（凭据不回显）。",
+      "en": {
+        "summary": "List MCP servers",
+        "description": "Lists external MCP servers configured in the project; credentials are never returned."
+      }
+    },
+    "POST /v1/projects/{projectID}/mcp/servers": {
+      "summary": "添加 MCP Server",
+      "description": "添加一个外部 MCP Server 配置，含传输方式、地址与工具策略。",
+      "en": {
+        "summary": "Add MCP server",
+        "description": "Adds an external MCP server with transport, URL and tool policy."
+      }
+    },
+    "PATCH /v1/projects/{projectID}/mcp/servers/{serverID}": {
+      "summary": "更新 MCP Server",
+      "description": "更新 MCP Server 的地址、凭据或工具策略。",
+      "en": {
+        "summary": "Update MCP server",
+        "description": "Updates a server's URL, credentials or tool policy."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/mcp/servers/{serverID}": {
+      "summary": "删除 MCP Server",
+      "description": "软删除一个 MCP Server。",
+      "en": {
+        "summary": "Delete MCP server",
+        "description": "Soft-deletes an MCP server."
+      }
+    },
+    "POST /v1/projects/{projectID}/mcp/servers/{serverID}/test": {
+      "summary": "测试 MCP 连接",
+      "description": "对 MCP Server 发起一次连接测试并返回结果。",
+      "en": {
+        "summary": "Test MCP server",
+        "description": "Performs a connectivity test against the MCP server and returns the result."
+      }
+    },
+    "GET /v1/projects/{projectID}/gofunctions": {
+      "summary": "列出云函数",
+      "description": "列出项目内的 Go 云函数及其当前版本与激活状态。",
+      "en": {
+        "summary": "List cloud functions",
+        "description": "Lists Go cloud functions with their current version and activation state."
+      }
+    },
+    "POST /v1/projects/{projectID}/gofunctions": {
+      "summary": "创建云函数",
+      "description": "创建一个云函数并上传首个版本源码。",
+      "en": {
+        "summary": "Create cloud function",
+        "description": "Creates a cloud function and uploads its first source version."
+      }
+    },
+    "GET /v1/projects/{projectID}/gofunctions/{name}": {
+      "summary": "云函数详情",
+      "description": "返回云函数元数据与版本列表。",
+      "en": {
+        "summary": "Get cloud function",
+        "description": "Returns a cloud function's metadata and versions."
+      }
+    },
+    "PATCH /v1/projects/{projectID}/gofunctions/{name}": {
+      "summary": "更新云函数",
+      "description": "更新云函数的描述等可变字段。",
+      "en": {
+        "summary": "Update cloud function",
+        "description": "Updates a cloud function's mutable fields such as description."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/gofunctions/{name}": {
+      "summary": "删除云函数",
+      "description": "删除云函数及其全部版本。",
+      "en": {
+        "summary": "Delete cloud function",
+        "description": "Deletes a cloud function with all its versions."
+      }
+    },
+    "GET /v1/projects/{projectID}/gofunctions/{name}/versions": {
+      "summary": "列出函数版本",
+      "description": "列出云函数的版本。",
+      "en": {
+        "summary": "List function versions",
+        "description": "Lists a cloud function's versions."
+      }
+    },
+    "POST /v1/projects/{projectID}/gofunctions/{name}/versions": {
+      "summary": "上传新版本",
+      "description": "上传一份新的函数源码作为新版本。",
+      "en": {
+        "summary": "Upload function version",
+        "description": "Uploads new source code as a new version."
+      }
+    },
+    "GET /v1/projects/{projectID}/gofunctions/{name}/versions/{ver}": {
+      "summary": "版本详情",
+      "description": "返回某个版本的源码与元数据。",
+      "en": {
+        "summary": "Get function version",
+        "description": "Returns a version's source and metadata."
+      }
+    },
+    "POST /v1/projects/{projectID}/gofunctions/{name}/versions/{ver}/activate": {
+      "summary": "激活版本",
+      "description": "把某个版本设为当前生效版本。",
+      "en": {
+        "summary": "Activate version",
+        "description": "Sets a version as the active one."
+      }
+    },
+    "POST /v1/projects/{projectID}/gofunctions/{name}/versions/{ver}/test": {
+      "summary": "试跑版本",
+      "description": "用给定输入试跑某个版本，不触发触发器。",
+      "en": {
+        "summary": "Test version",
+        "description": "Runs a version with the given input without firing triggers."
+      }
+    },
+    "GET /v1/projects/{projectID}/cron-jobs": {
+      "summary": "列出定时任务",
+      "description": "列出项目内的定时任务及其调度表达式与状态。",
+      "en": {
+        "summary": "List cron jobs",
+        "description": "Lists cron jobs with their schedules and status."
+      }
+    },
+    "POST /v1/projects/{projectID}/cron-jobs": {
+      "summary": "创建定时任务",
+      "description": "创建一个定时任务（目标为云函数或助手）。",
+      "en": {
+        "summary": "Create cron job",
+        "description": "Creates a cron job targeting a cloud function or an agent."
+      }
+    },
+    "GET /v1/projects/{projectID}/cron-jobs/{jobID}": {
+      "summary": "定时任务详情",
+      "description": "返回定时任务配置。",
+      "en": {
+        "summary": "Get cron job",
+        "description": "Returns a cron job's configuration."
+      }
+    },
+    "PATCH /v1/projects/{projectID}/cron-jobs/{jobID}": {
+      "summary": "更新定时任务",
+      "description": "更新调度表达式、目标或启停状态。",
+      "en": {
+        "summary": "Update cron job",
+        "description": "Updates the schedule, target or enabled state."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/cron-jobs/{jobID}": {
+      "summary": "删除定时任务",
+      "description": "软删除一个定时任务。",
+      "en": {
+        "summary": "Delete cron job",
+        "description": "Soft-deletes a cron job."
+      }
+    },
+    "GET /v1/projects/{projectID}/cron-jobs/{jobID}/runs": {
+      "summary": "列出执行记录",
+      "description": "列出定时任务的执行记录。",
+      "en": {
+        "summary": "List cron runs",
+        "description": "Lists a cron job's execution records."
+      }
+    },
+    "POST /v1/projects/{projectID}/cron-jobs/{jobID}/trigger": {
+      "summary": "手动触发",
+      "description": "立即触发一次定时任务。",
+      "en": {
+        "summary": "Trigger cron job",
+        "description": "Triggers a cron job immediately."
+      }
+    },
+    "GET /v1/projects/{projectID}/api-keys": {
+      "summary": "列出 API Key",
+      "description": "列出项目内的 API Key（只返回摘要 ID、名称与权限，不返回密钥原文）。",
+      "en": {
+        "summary": "List API keys",
+        "description": "Lists the project's API keys by digest id, name and permissions; the secret is never returned."
+      }
+    },
+    "POST /v1/projects/{projectID}/api-keys": {
+      "summary": "签发 API Key",
+      "description": "签发一个新的项目 API Key，响应中一次性返回密钥原文。",
+      "en": {
+        "summary": "Issue API key",
+        "description": "Issues a new project API key; the secret is returned exactly once in the response."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/api-keys/{keyID}": {
+      "summary": "吊销 API Key",
+      "description": "吊销一个 API Key，之后用它的请求全部拒绝。",
+      "en": {
+        "summary": "Revoke API key",
+        "description": "Revokes an API key; requests using it are rejected afterwards."
+      }
+    },
+    "GET /v1/projects/{projectID}/audit": {
+      "summary": "查询审计记录",
+      "description": "分页查询项目的操作审计记录；只含 SHA-256 与元数据，不含请求内容。",
+      "en": {
+        "summary": "List audit events",
+        "description": "Queries the project's audit events with pagination; only SHA-256 digests and metadata, never request content."
+      }
+    },
+    "GET /v1/projects/{projectID}/logs": {
+      "summary": "查询日志",
+      "description": "按时间、级别、关键字分页查询项目日志。",
+      "en": {
+        "summary": "Query logs",
+        "description": "Queries project logs by time, level and keyword with pagination."
+      }
+    },
+    "GET /v1/projects/{projectID}/logs/export": {
+      "summary": "导出日志",
+      "description": "导出项目日志；不支持在 API 预览中试跑。",
+      "en": {
+        "summary": "Export logs",
+        "description": "Exports project logs; not tryable in API Preview."
+      }
+    },
+    "GET /v1/projects/{projectID}/logs/stats": {
+      "summary": "日志统计",
+      "description": "返回日志按级别 / 时间的统计分布。",
+      "en": {
+        "summary": "Log stats",
+        "description": "Returns log distribution by level and time."
+      }
+    },
+    "GET /v1/projects/{projectID}/logs/retention": {
+      "summary": "读取日志保留策略",
+      "description": "返回日志保留天数等策略。",
+      "en": {
+        "summary": "Get log retention",
+        "description": "Returns the log retention policy such as keep days."
+      }
+    },
+    "PUT /v1/projects/{projectID}/logs/retention": {
+      "summary": "设置日志保留策略",
+      "description": "更新日志保留策略；需要项目管理员权限。",
+      "en": {
+        "summary": "Set log retention",
+        "description": "Updates the log retention policy; requires project admin."
+      }
+    },
+    "GET /v1/projects/{projectID}/metrics/summary": {
+      "summary": "指标摘要",
+      "description": "返回项目的请求量、延迟、错误率等指标摘要。",
+      "en": {
+        "summary": "Metrics summary",
+        "description": "Returns request volume, latency and error rate summaries for the project."
+      }
+    },
+    "GET /v1/projects/{projectID}/metrics/trend": {
+      "summary": "指标趋势",
+      "description": "返回项目指标的时间序列趋势。",
+      "en": {
+        "summary": "Metrics trend",
+        "description": "Returns time-series trends of project metrics."
+      }
+    },
+    "GET /v1/projects/{projectID}/migrations/status": {
+      "summary": "迁移状态",
+      "description": "返回系统库表结构的存在 / 缺失状态。",
+      "en": {
+        "summary": "Migration status",
+        "description": "Returns which system tables are present or missing."
+      }
+    },
+    "GET /v1/projects/{projectID}/migrations/plan": {
+      "summary": "迁移计划",
+      "description": "返回把系统库补齐到最终态需要执行的语句。",
+      "en": {
+        "summary": "Migration plan",
+        "description": "Returns the statements needed to bring the system database to its final state."
+      }
+    },
+    "GET /v1/projects/{projectID}/quota": {
+      "summary": "配额状态",
+      "description": "返回项目在 LLM / 数据库 / 存储等维度的配额与已用量。",
+      "en": {
+        "summary": "Quota status",
+        "description": "Returns quotas and usage for the project across LLM, database and storage."
+      }
+    },
+    "GET /v1/projects/{projectID}/rate-limits": {
+      "summary": "读取限频规则",
+      "description": "返回按 API 限频的开关、全局默认值、可配置上限与当前项目的覆盖规则。",
+      "en": {
+        "summary": "Get rate limit rules",
+        "description": "Returns the API rate-limit switch, global defaults, allowed maximums and the project's override rules."
+      }
+    },
+    "PUT /v1/projects/{projectID}/rate-limits": {
+      "summary": "设置单个 API 限频",
+      "description": "为指定 API（method + 路由模板）设置每个调用令牌的每秒 / 每分钟上限，保存后立即生效。",
+      "en": {
+        "summary": "Set API rate limit",
+        "description": "Sets the per-token per-second / per-minute limit for one API (method + route template); takes effect immediately."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/rate-limits": {
+      "summary": "恢复默认限频",
+      "description": "删除指定 API 的覆盖规则，恢复为全局默认值。",
+      "en": {
+        "summary": "Reset API rate limit",
+        "description": "Deletes the override rule of an API so the global defaults apply again."
+      }
+    },
+    "GET /v1/projects/{projectID}/s3/objects": {
+      "summary": "列出对象",
+      "description": "列出项目文件（对象存储）中的文件与目录。",
+      "en": {
+        "summary": "List objects",
+        "description": "Lists files and directories in the project's object storage."
+      }
+    },
+    "POST /v1/projects/{projectID}/s3/objects": {
+      "summary": "上传对象",
+      "description": "上传一个文件到项目对象存储。",
+      "en": {
+        "summary": "Upload object",
+        "description": "Uploads a file to the project's object storage."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/s3/objects": {
+      "summary": "删除对象",
+      "description": "删除指定的对象。",
+      "en": {
+        "summary": "Delete object",
+        "description": "Deletes an object."
+      }
+    },
+    "GET /v1/projects/{projectID}/s3/objects/content": {
+      "summary": "下载对象",
+      "description": "流式下载对象内容；不支持在 API 预览中试跑。",
+      "en": {
+        "summary": "Download object",
+        "description": "Streams an object's content; not tryable in API Preview."
+      }
+    },
+    "GET /v1/projects/{projectID}/s3/presign": {
+      "summary": "生成预签名链接",
+      "description": "为对象生成一个有时效的直传 / 下载预签名 URL。",
+      "en": {
+        "summary": "Presign URL",
+        "description": "Generates a time-limited presigned URL for direct upload or download."
+      }
+    },
+    "POST /v1/projects/{projectID}/s3/link": {
+      "summary": "生成私有下载链接",
+      "description": "为私有对象生成带 HMAC 签名、有时效的下载链接。",
+      "en": {
+        "summary": "Create private link",
+        "description": "Creates a signed, time-limited download link for a private object."
+      }
+    },
+    "GET /v1/projects/{projectID}/s3/public": {
+      "summary": "列出公开路径",
+      "description": "列出标记为公开访问的对象路径。",
+      "en": {
+        "summary": "List public paths",
+        "description": "Lists object paths marked as publicly accessible."
+      }
+    },
+    "PUT /v1/projects/{projectID}/s3/public": {
+      "summary": "设置公开路径",
+      "description": "整体替换公开访问路径清单。",
+      "en": {
+        "summary": "Set public paths",
+        "description": "Replaces the list of publicly accessible paths."
+      }
+    },
+    "GET /v1/projects/{projectID}/s3/site": {
+      "summary": "站点配置",
+      "description": "返回对象存储发布站点的配置与状态。",
+      "en": {
+        "summary": "Site config",
+        "description": "Returns the object-storage site configuration and status."
+      }
+    },
+    "PUT /v1/system/projects/{projectID}/site/quota": {
+      "summary": "设置站点配额",
+      "description": "系统管理员设置某项目站点的流量配额。",
+      "en": {
+        "summary": "Set site quota",
+        "description": "Lets a system admin set a project site's traffic quota."
+      }
+    },
+    "POST /v1/system/projects/{projectID}/site/takedown": {
+      "summary": "下线站点",
+      "description": "系统管理员关闭某项目的全部公开路径并记录审计。",
+      "en": {
+        "summary": "Take down site",
+        "description": "Lets a system admin close all public paths of a project site and record an audit event."
+      }
+    },
+    "GET /v1/system/storage": {
+      "summary": "读取存储配置",
+      "description": "返回当前持久层配置及其来源（env / yaml / 默认）。",
+      "en": {
+        "summary": "Get storage settings",
+        "description": "Returns the current storage configuration and where each value comes from (env / yaml / default)."
+      }
+    },
+    "PUT /v1/system/storage": {
+      "summary": "修改存储配置",
+      "description": "修改 config.yaml 中的 storage.*；需要停服 reset 后生效，仅超级管理员可用。",
+      "en": {
+        "summary": "Update storage settings",
+        "description": "Updates storage.* in config.yaml; takes effect after a stop and reset. Super admin only."
+      }
+    },
+    "GET /v1/projects/{projectID}/settings": {
+      "summary": "读取项目设置",
+      "description": "返回项目级设置键值。",
+      "en": {
+        "summary": "Get project settings",
+        "description": "Returns the project-level settings key/values."
+      }
+    },
+    "PUT /v1/projects/{projectID}/settings": {
+      "summary": "写入项目设置",
+      "description": "整体替换或更新项目级设置；需要项目管理员权限。",
+      "en": {
+        "summary": "Set project settings",
+        "description": "Replaces or updates project-level settings; requires project admin."
+      }
+    },
+    "GET /v1/settings": {
+      "summary": "读取全局设置",
+      "description": "返回全局设置键值；需要项目管理员权限。",
+      "en": {
+        "summary": "Get global settings",
+        "description": "Returns global settings key/values; requires project admin."
+      }
+    },
+    "PUT /v1/settings": {
+      "summary": "写入全局设置",
+      "description": "更新全局设置；需要项目管理员权限。",
+      "en": {
+        "summary": "Set global settings",
+        "description": "Updates global settings; requires project admin."
+      }
+    },
+    "GET /v1/projects/{projectID}/llm/settings": {
+      "summary": "读取 LLM 设置",
+      "description": "返回项目默认 LLM 供应商与模型（API Key 不回显）。",
+      "en": {
+        "summary": "Get LLM settings",
+        "description": "Returns the project's default LLM provider and model; the API key is never returned."
+      }
+    },
+    "PUT /v1/projects/{projectID}/llm/settings": {
+      "summary": "写入 LLM 设置",
+      "description": "更新项目默认 LLM 设置。",
+      "en": {
+        "summary": "Set LLM settings",
+        "description": "Updates the project's default LLM settings."
+      }
+    },
+    "GET /v1/projects/{projectID}/llm/traces": {
+      "summary": "查询 LLM Trace",
+      "description": "分页查询模型调用追踪记录。",
+      "en": {
+        "summary": "List LLM traces",
+        "description": "Queries model invocation traces with pagination."
+      }
+    },
+    "GET /v1/projects/{projectID}/llm/trace-groups": {
+      "summary": "列出 Trace 分组",
+      "description": "按会话 / 请求分组列出 trace。",
+      "en": {
+        "summary": "List trace groups",
+        "description": "Lists traces grouped by session or request."
+      }
+    },
+    "GET /v1/projects/{projectID}/llm/trace-groups/{traceId}": {
+      "summary": "Trace 分组详情",
+      "description": "返回某个 trace 分组的 span 时间线。",
+      "en": {
+        "summary": "Get trace group",
+        "description": "Returns the span timeline of a trace group."
+      }
+    },
+    "POST /v1/projects/{projectID}/v1/chat/completions": {
+      "summary": "Chat Completions",
+      "description": "OpenAI 兼容的对话补全接口，按项目默认或请求指定的模型转发到供应商。",
+      "en": {
+        "summary": "Chat completions",
+        "description": "OpenAI-compatible chat completions endpoint forwarded to the provider using the project default or a requested model."
+      }
+    },
+    "POST /v1/projects/{projectID}/v1/responses": {
+      "summary": "Responses",
+      "description": "OpenAI 兼容的 Responses 接口（子集），用于一次性或流式的模型响应。",
+      "en": {
+        "summary": "Responses",
+        "description": "OpenAI-compatible Responses endpoint (subset) for one-shot or streaming model responses."
+      }
+    },
+    "GET /v1/projects/{projectID}/v1/models": {
+      "summary": "列出模型",
+      "description": "返回当前配置下可用的模型列表。",
+      "en": {
+        "summary": "List models",
+        "description": "Returns the models available under the current configuration."
+      }
+    },
+    "POST /v1/projects/{projectID}/agent-tags/{tagID}/events": {
+      "summary": "发布分组事件",
+      "description": "向协作群发布一条事件，供群内助手消费。",
+      "en": {
+        "summary": "Publish group event",
+        "description": "Publishes an event to a collaboration group for its agents to consume."
+      }
+    },
+    "POST /v1/projects/{projectID}/kv": {
+      "summary": "执行 KV 命令",
+      "description": "对项目内置 KV 存储执行一条 Redis 风格命令（GET/SET/DEL/INCR/EXPIRE 等），返回命令结果；只读权限只能执行读命令。",
+      "en": {
+        "summary": "Run a KV command",
+        "description": "Executes one Redis-style command (GET/SET/DEL/INCR/EXPIRE ...) against the project KV store and returns the result; read-only keys may only run read commands."
+      }
+    }
+  }
+}

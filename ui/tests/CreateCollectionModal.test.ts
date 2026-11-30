@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { readyDb, uiStubs, cancelModal, inDialog, installJsdomPolyfills, modalOkDisabled, mountDialog, okModal, realDialogStubs } from '@/test/helpers'
-import CreateCollectionModal from '@/components/modal/CreateCollectionModal.vue'
+import CreateCollectionModal from '@/components/databases/CreateCollectionModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

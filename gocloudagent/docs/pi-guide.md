@@ -588,16 +588,16 @@ durable 另有 `packages/durable/src/testing/`：`runner.ts`、`assertions.ts`�
 | 工具开始 | `tool_execution_start` 在校验和 `beforeToolCall` 之后、`execute` 之前 | `tool_call` 在 assistant 消息收齐后发出；`tool_start` 只在 `execSimplebase` 确认通过之后 | 只读工具没有 `tool_start`。CLI 工具的 `tool_start` 晚于 `tool_call` |
 | 工具结果 | `tool_execution_end` 再加 `message_end` 的 toolResult | `tool_result`，正文截到 4000 个 rune，带 `duration_ms`、`truncated`、`is_error` | 结果事件已有。缺执行中的 `tool_execution_update`。API 层另有 `tool_progress`（`agent_handler.go` 每 2 秒按已开始的 call 补一帧）和空闲时的 `thinking` |
 | 思考 | `thinking_delta` | handler 的 `thinking` 只表示「2 秒没有 token 也没有工具」，不是模型推理增量 | 名字撞车。模型推理如果要暴露，需要另一个 type，并且仍不得把推理正文写入审计 |
-| 结束 | `agent_end`，失败也补齐 | handler 在 `StartRun` 返回后写 `usage` 和 `end`，失败写 `error` | SSE 的 `end.reason` 有 `stop`、`max_iterations`、`canceled` |
+| 结束 | `agent_end`，失败也补齐 | handler 在 `StartRun` 返回后写 `usage` 和 `end`，失败写 `error` | SSE 的 `end.reason` 有 `stop`、`max_iterations`、`canceled`、`timeout`；`max_iterations` 时 Runtime 用工具卡片纪要再做一次不带工具的收尾生成，让助手给出结论与下一步 |
 | 工具校验 | TypeBox `validateToolArguments`，失败变成错误结果 | `utils.InferTool` 用 jsonschema 标签。CLI 另有 `AllowArgv`、长度上限、禁止 argv 含 token | 两套校验。CLI 的允许表是安全边界，Pi 的 schema 校验不能代替它 |
 | 执行前钩子 | `beforeToolCall` 可 `block` | 没有通用钩子。破坏性判断在 `destructiveArgv` | 确认逻辑嵌在 `simplebase` 这一个工具里 |
-| 确认 | 核心没有。扩展可 `tool_call` + `ctx.ui.confirm` | `ConfirmationWaiter.Wait`。事件 `confirmation_required` / `confirmation_resolved`。拒绝或超时返回 `confirmation_denied`。`Headless` 直接 `confirmation_unavailable` | SimpleBase 更严，而且是产品要求。不该改成 Pi 的「默认放行」 |
+| 确认 | 核心没有。扩展可 `tool_call` + `ctx.ui.confirm` | `ConfirmationWaiter.Wait`。事件 `confirmation_required` / `confirmation_resolved`。拒绝返回 `confirmation_denied`，超时返回 `confirmation_timeout`（Waiter 返回 `ErrConfirmationTimeout` 哨兵）。调用点按白名单处理：只有 `ConfirmationApproved` 才执行。`Headless` 直接 `confirmation_unavailable` | SimpleBase 更严，而且是产品要求。不该改成 Pi 的「默认放行」 |
 | `callGate` | 无对应物 | `execSimplebase` 开头 `gate.wait(callID, 5s)`，`StartRun` 在发出 `tool_call` 之后 `gate.release` | 用来保证 UI 先拿到 `tool_call` 再看到确认。等待发生在工具 goroutine 里，和 loop 事件顺序耦在一起。5 秒到了也会继续 |
 | 并行工具 | 默认 parallel，preflight 仍顺序 | ADK `ToolsNode` 按 Eino 默认调度 | 确认必须顺序：同一轮两笔删除不能交错弹窗。设计里把确认工具标成 sequential |
 | Steering / follow-up | `steer` 与 `followUp`，模式 `one-at-a-time` | 一次 `RunRequest` 一条 `UserText`。同 thread 用 `claimThread` 拒绝并发 | 用户在运行中插话今天做不到。线程锁要保留 |
 | 技能发现 | 提示里只有 name、description、路径；正文靠 `read` 或 `/skill:name` | `//go:embed skills/simplebase`。`SkillPrompt` 把选中技能的全文注入指令，`truncateSkill` 上限 8192 个 rune。未选中时只注入顶层 `SKILL.md` | 选中的子技能正文进了上下文。Pi 的「目录 + 按需读」更省，但云 Agent 没有通用 `read` 去读 embed |
 | `@` | 不存在。显式调用是 `/skill:name` | 只点名助手：`@` 候选与解析都在前端，后端不解析正文。技能完全由助手 module 决定（`SkillsForModule`），`@` 不能选技能 | `@` 是控制台协议，要保留。Pi 的斜杠命令不能替换它 |
-| 技能授权 | 信任项目之后，技能文件可被模型读 | `skillPrefixes` 限制 `argv[0]`。`AllowArgv` 失败返回 `skill_not_loaded`。embed 里的 `<!-- allow: ... -->` 与前缀表对账 | 这是写保护，比 Pi 的技能模型更接近需要保留的部分 |
+| 技能授权 | 信任项目之后，技能文件可被模型读 | `skillPrefixes` 限制 `argv[0]`。`AllowArgv` 失败按原因分流：模块未加载返回 `skill_not_loaded`，命令名不存在返回 `usage`，两者都在消息里列出可用项。embed 里的 `<!-- allow: ... -->` 与前缀表对账 | 这是写保护，比 Pi 的技能模型更接近需要保留的部分 |
 | 删除确认 | 无 | `destructiveArgv` 覆盖 `database delete`、`document delete`、`object delete`、`function delete`、`cron delete`、`cron trigger`、`sandbox delete`、`user delete`、`user disable`、`apikey revoke`、`settings set`、`log retention set`、`kv exec --command DEL`，以及 `sql exec` / `sql batch` / `database create --init-sql` 里 `sqlguard` 判定的破坏性语句 | 规则要留在 Go 里，不能交给模型或技能 Markdown 自称 |
 | 提示词 | 基础指令 + 上下文文件 + 技能目录 + 扩展 | `AssembleInstruction`：平台规则 → `ModuleTemplate` → agent prompt → skill 正文 → project env → snapshot。`RedactSecrets` 去掉密钥样字符串。历史 `maxHistoryChars = 12000`，用户文本 `maxUserChars = 8000` | 分层可以保持。技能段改成目录之后，正文不要再全量拼进 Instruction |
 | 会话 | JSONL 树，`parentId`，`leafId`，fork / branch | `systemdb.AgentThread` + `AgentMessage` + `AgentRun`。消息按 thread 线性排列，没有 `parentId` | 没有分支，也没有压缩条目。历史只靠字符截断 |
@@ -713,7 +713,7 @@ type BeforeTool func(ctx context.Context, call PreparedCall) (BeforeDecision, er
 
 type BeforeDecision struct {
     Block     bool
-    Code      string // skill_not_loaded, confirmation_denied, confirmation_unavailable
+    Code      string // skill_not_loaded, confirmation_denied, confirmation_timeout, confirmation_unavailable
     Reason    string
     Terminate bool
 }
@@ -800,7 +800,7 @@ Steering 先不做。运行中的第二条用户消息仍然遇到 thread 忙。
 
 1. 参数必须是 `{ "argv": []string }`，1 到 64 段，单段与总和上限保持 `execSimplebase` 现在的常数。
 2. argv 不得包含 `SIMPLEBASE_TOKEN` 或本轮令牌。
-3. `AllowArgv(skills, argv)` 失败则 `Block`，结果 JSON 的 code 为 `skill_not_loaded`。
+3. `AllowArgv(skills, argv)` 失败则 `Block`：命令属于某个未加载模块时 code 为 `skill_not_loaded`，否则为 `usage`；消息分别列出已加载模块、本轮可用命令。
 4. `destructiveArgv` 为假则放行。
 5. `Headless` 则 `Block`，并发 `confirmation_resolved`（`Approve: false`），code 为 `confirmation_unavailable`。
 6. 否则 `confirmation_required`，`Confirm.Wait`，再 `confirmation_resolved`。未批准则 code 为 `confirmation_denied`。

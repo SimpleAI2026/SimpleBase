@@ -24,6 +24,7 @@
 //	TestExecSimplebase_StdinLimit(t *testing.T)
 //	TestSafeCLIFailureResponse(t *testing.T)
 //	TestSubprocessCLI_DatabaseListReadOnly(t *testing.T)
+//	TestExecSimplebase_RejectionDistinguishesUnknownCommandFromUnloadedModule(t *testing.T)
 
 package agentbridge
 
@@ -49,6 +50,7 @@ import (
 	"time"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
+	agentskills "github.com/linkxzhou/SimpleBase/internal/agentbridge/agentskills"
 )
 
 // text 协议跳过 gate：同一工具调用不再等待收束信号。
@@ -154,5 +156,64 @@ func TestSubprocessCLI_DatabaseListReadOnly(t *testing.T) {
 	out, err := rt.execSimplebase(context.Background(), cloudagent.RunRequest{RunID: "r", Context: RunContext{ProjectID: "p", Skills: []string{"database"}}}, []string{"database", "list"}, "")
 	if err != nil || !strings.Contains(out, `"ok":true`) || !strings.Contains(out, `"databases"`) {
 		t.Fatalf("CLI list: out=%s err=%v", out, err)
+	}
+}
+
+type countingRunner struct{ runs int32 }
+
+func (c *countingRunner) Run(context.Context, []string, []string, string) (string, string, int, error) {
+	atomic.AddInt32(&c.runs, 1)
+	return "{}", "", 0, nil
+}
+
+// A3：模块已加载但命令名写错 → usage 并列出可用命令；模块未加载 → skill_not_loaded 并列出已加载模块。
+// 两种拒绝都不得启动 CLI。
+func TestExecSimplebase_RejectionDistinguishesUnknownCommandFromUnloadedModule(t *testing.T) {
+	runner := &countingRunner{}
+	rt := &RuntimeProvider{CLI: runner, APIBaseURL: "http://127.0.0.1:1", Policy: NewCommandPolicy()}
+	run := func(skills []string, argv ...string) string {
+		out, err := rt.execSimplebase(context.Background(), cloudagent.RunRequest{RunID: "r", Context: RunContext{ProjectID: "p", Skills: skills}}, argv, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	general := agentskills.IDs()
+	if out := run(general, "s3", "list"); !strings.Contains(out, "\"usage\"") || !strings.Contains(out, "object") || strings.Contains(out, "skill_not_loaded") {
+		t.Fatalf("unknown command must be usage with allowed list: %s", out)
+	}
+	if out := run(general, "--help"); !strings.Contains(out, "\"usage\"") {
+		t.Fatalf("--help must be usage: %s", out)
+	}
+	out := run([]string{"database"}, "kv", "get", "k")
+	if !strings.Contains(out, "\"skill_not_loaded\"") || !strings.Contains(out, "kv 模块") || !strings.Contains(out, "database") || strings.Contains(out, "object") {
+		t.Fatalf("unloaded module must be skill_not_loaded with loaded list: %s", out)
+	}
+	if out := run(nil, "database", "list"); !strings.Contains(out, "\"skill_not_loaded\"") || !strings.Contains(out, "未加载任何模块") {
+		t.Fatalf("no skills: %s", out)
+	}
+	if out := run(nil, "s3", "list"); !strings.Contains(out, "\"usage\"") || !strings.Contains(out, "未加载任何技能") {
+		t.Fatalf("no skills, unknown command: %s", out)
+	}
+	if atomic.LoadInt32(&runner.runs) != 0 {
+		t.Fatal("rejected commands must not start the CLI")
+	}
+}
+
+// 真实 run 观察：模型把「资源 + 子命令」写进 argv[0]；首段按空白拆开后照常执行，取值参数不受影响。
+func TestSplitLeadingCommand(t *testing.T) {
+	got := splitLeadingCommand([]string{"database list --limit", "20"})
+	if strings.Join(got, " ") != "database list --limit 20" {
+		t.Fatalf("got %v", got)
+	}
+	got = splitLeadingCommand([]string{"sql", "query", "--statement", "SELECT count(*) FROM t"})
+	if strings.Join(got, "|") != "sql|query|--statement|SELECT count(*) FROM t" {
+		t.Fatalf("value args must not be split: %v", got)
+	}
+	if got = splitLeadingCommand([]string{"--help all"}); strings.Join(got, " ") != "--help all" {
+		t.Fatalf("flag-like first segment must stay: %v", got)
+	}
+	if got = splitLeadingCommand([]string{"database", "list"}); len(got) != 2 {
+		t.Fatalf("already split: %v", got)
 	}
 }

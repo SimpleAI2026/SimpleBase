@@ -114,7 +114,7 @@ func dirStats(dirPath string) (int64, time.Time, error) {
 	}
 	if latest.IsZero() {
 		if st, serr := os.Stat(dirPath); serr == nil {
-				latest = st.ModTime()
+			latest = st.ModTime()
 		}
 	}
 	return total, latest, nil

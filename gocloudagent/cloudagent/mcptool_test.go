@@ -477,11 +477,12 @@ func TestMCPConfirmArgvTruncates(t *testing.T) {
 type mcpTestWaiter struct {
 	approve bool
 	calls   int
+	err     error
 }
 
 func (w *mcpTestWaiter) Wait(context.Context, string, string, string, time.Duration) (bool, error) {
 	w.calls++
-	return w.approve, nil
+	return w.approve, w.err
 }
 
 func (w *mcpTestWaiter) Prepare(string, string, string) {}
@@ -494,5 +495,33 @@ func TestSkillFailEnvelopeIsJSON(t *testing.T) {
 	}
 	if v["ok"] != false {
 		t.Fatalf("envelope=%v", v)
+	}
+}
+
+// H1：确认超时返回 confirmation_timeout（不是「已取消」），工具不调用；未知 outcome 也不调用。
+func TestMCPToolConfirmationTimeoutDoesNotCall(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{{ErrConfirmationTimeout, mcp.CodeConfirmationTimeout}, {errors.New("boom"), mcp.CodeConfirmationDenied}, {nil, mcp.CodeConfirmationDenied}} {
+		sess := &fakeSession{id: "s", tools: []mcp.ToolInfo{{Name: "search", InputSchema: objectSchema()}}, result: mcp.CallResult{Text: "done"}}
+		waiter := &mcpTestWaiter{err: tc.err}
+		tools, set, _, err := buildMCPTools(context.Background(), mcpBuildParams{
+			Req:       mcpTestReq("mcp:s"),
+			Connector: &fakeConnector{sessions: []mcp.Session{sess}},
+			Policy:    &fakePolicy{decision: ToolDecision{Destructive: true}},
+			Confirm:   waiter,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := tools[0].(tool.InvokableTool).InvokableRun(context.Background(), `{}`)
+		set.Close()
+		if err != nil || !strings.Contains(out, tc.code) {
+			t.Fatalf("%v: out=%q err=%v", tc.err, out, err)
+		}
+		if len(sess.calls) != 0 {
+			t.Fatalf("%v: tool must not run without approval", tc.err)
+		}
 	}
 }

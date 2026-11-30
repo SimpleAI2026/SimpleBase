@@ -282,6 +282,12 @@ func defaultBenchConfig() config.Config {
 			MaxConcurrentQueries: 64,
 			MaxBatchStatements:   100,
 			MaxSQLBytes:          65536,
+			// 压测流量远超默认阈值：显式关闭按 API 限频（与 config.Load 默认值一致）。
+			RateLimit: config.RateLimitConfig{
+				Burst:     2,
+				ExemptSSE: true,
+				API:       config.RateLimitAPIConfig{Enabled: false, DefaultPerSecond: 60, DefaultPerMinute: 300},
+			},
 		},
 		Observability: config.ObservabilityConfig{
 			LogLevel:    "error",

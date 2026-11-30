@@ -5,9 +5,9 @@ import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { uiStubs, mountWithApp, installJsdomPolyfills, pickSelectOption, realSelectStubs, selectTriggers, closeDialog, realDialogStubs, waitDialog, inDialog } from '@/test/helpers'
 import { useAuthStore } from '@/stores/auth'
-import UserFormModal from '@/components/modal/UserFormModal.vue'
+import UserFormModal from '@/components/platform/UserFormModal.vue'
 import type { AuthUser } from '@/services/types'
-import LoginModal from '@/components/modal/LoginModal.vue'
+import LoginModal from '@/components/platform/LoginModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

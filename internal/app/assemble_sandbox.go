@@ -16,6 +16,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/gosandbox/netx"
 	"github.com/linkxzhou/SimpleBase/gosandbox/snapshot"
 	"github.com/linkxzhou/SimpleBase/gosandbox/vm"
+	"github.com/linkxzhou/SimpleBase/gosandbox/vm/applevm"
 	boxvm "github.com/linkxzhou/SimpleBase/gosandbox/vm/box"
 	"github.com/linkxzhou/SimpleBase/gosandbox/vm/fake"
 	"github.com/linkxzhou/SimpleBase/gosandbox/vm/local"
@@ -51,6 +52,13 @@ func (a *App) assembleSandbox(ctx context.Context, cfg config.Config, logger obs
 				a.imageStore = store
 			} else if logger != nil {
 				logger.Warn("sandbox disabled: box backend unavailable (no unisolated fallback)", zap.Error(boxErr))
+			}
+		case config.SandboxBackendAppleVM:
+			appleDrv, err := applevm.New(ctx, sandboxAppleVMOptions(cfg, driverLog))
+			if err == nil {
+				driver = appleDrv
+			} else if logger != nil {
+				logger.Warn("sandbox disabled: applevm backend unavailable (no unisolated fallback)", zap.Error(err))
 			}
 		}
 		if driver != nil {
@@ -158,6 +166,23 @@ func sandboxLocalOptions(cfg config.Config, log vm.LogFunc) local.Options {
 	}
 	opts.ProtectFiles = []string{cfgPath, ".env"}
 	return opts
+}
+
+func sandboxAppleVMOptions(cfg config.Config, log vm.LogFunc) applevm.Options {
+	root := cfg.Sandbox.Root
+	if root == "" {
+		root = filepath.Join(cfg.Storage.DataDir, "sandboxes")
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	return applevm.Options{
+		Root: root, Kernel: cfg.Sandbox.AppleVM.Kernel, Initrd: cfg.Sandbox.AppleVM.Initrd,
+		Rootfs: cfg.Sandbox.AppleVM.Rootfs, CPUs: cfg.Sandbox.AppleVM.CPUs,
+		MemoryMiB: cfg.Sandbox.AppleVM.MemoryMiB, DiskMiB: cfg.Sandbox.AppleVM.DiskMiB,
+		Workdir: cfg.Sandbox.Workdir, MaxFileBytes: cfg.Sandbox.MaxFileBytes,
+		MaxOutputBytes: cfg.Sandbox.MaxOutputBytes, Log: log,
+	}
 }
 
 // newBoxDriver 建常驻沙盒驱动；配置了镜像目录时同时接上镜像来源。

@@ -9,6 +9,11 @@ import type { EChartsOption, SeriesOption } from 'echarts'
 import type { AggregateResult, BiChartType, BiWidget } from '@/services/types'
 import type { ResolvedType } from '@/utils/bi-auto'
 import { isAdditiveMetrics, metricAlias, parseGroupBy, parseMetric } from '@/utils/bi-compat'
+import { compact, withAlpha } from './chart-theme'
+
+// B-01：cssVar / withAlpha / compact 收敛到 utils/chart-theme；compact 在此重导出，
+// 保持既有 `import { compact } from '@/utils/bi-chart'` 调用方不变。
+export { compact }
 
 export interface BiTheme {
   /** --chart-1..5；系列超过 5 个时在 palette 上循环并降低透明度。 */
@@ -53,13 +58,6 @@ export type BiRender =
   | { kind: 'kpi'; value: number | string | null; label: string }
   | { kind: 'empty' }
 
-function withAlpha(color: string, alpha: number): string {
-  const m = /^#([0-9a-f]{6})$/i.exec(color)
-  if (!m) return color
-  const n = parseInt(m[1], 16)
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
-}
-
 /** 系列配色：前 5 色原样，之后循环并依次降低透明度，不引入新的色值字面量。 */
 export function seriesColor(palette: string[], index: number): string {
   if (palette.length === 0) return '#64748b'
@@ -67,13 +65,6 @@ export function seriesColor(palette: string[], index: number): string {
   const round = Math.floor(index / palette.length)
   if (round === 0) return base
   return withAlpha(base, round === 1 ? 0.65 : 0.4)
-}
-
-/** 纵轴刻度：1200 → 1.2k。 */
-export function compact(v: number): string {
-  if (Math.abs(v) >= 1e6) return `${+(v / 1e6).toFixed(1)}M`
-  if (Math.abs(v) >= 1e3) return `${+(v / 1e3).toFixed(1)}k`
-  return String(v)
 }
 
 /** KPI 数值：千分位，小数最多 2 位；null / 非数字（如 avg 无数据）显示破折号；日期等文本原样显示。 */

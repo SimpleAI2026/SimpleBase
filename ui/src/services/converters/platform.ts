@@ -21,6 +21,10 @@ import type {
   MetricsSummary,
   MetricsSummaryWire,
   ProjectItem,
+  RateLimitRule,
+  RateLimitRuleWire,
+  RateLimitSettings,
+  RateLimitSettingsWire,
   SandboxFileEntry,
   SandboxItem,
   S3FolderMeta,
@@ -116,6 +120,28 @@ export function sandboxPath(id: string, suffix = ''): string {
 export function num(v: unknown): number {
   const n = Number(v)
   return Number.isFinite(n) ? n : 0
+}
+
+/** 单条限频覆盖规则 wire → UI。 */
+export function rateLimitRule(raw: RateLimitRuleWire): RateLimitRule {
+  return {
+    method: String(raw.method ?? ''),
+    path: String(raw.path ?? ''),
+    perSecond: num(raw.per_second),
+    perMinute: num(raw.per_minute),
+    updatedAt: String(raw.updated_at ?? '')
+  }
+}
+
+/** 项目限频配置 wire → UI。 */
+export function rateLimitSettings(raw: RateLimitSettingsWire): RateLimitSettings {
+  return {
+    enabled: Boolean(raw.enabled),
+    defaults: { perSecond: num(raw.defaults?.per_second), perMinute: num(raw.defaults?.per_minute) },
+    max: { perSecond: num(raw.max?.per_second), perMinute: num(raw.max?.per_minute) },
+    rules: Array.isArray(raw.rules) ? raw.rules.map(rateLimitRule) : [],
+    canManage: Boolean(raw.can_manage)
+  }
 }
 
 export function toSandboxItem(raw: Record<string, unknown>): SandboxItem {

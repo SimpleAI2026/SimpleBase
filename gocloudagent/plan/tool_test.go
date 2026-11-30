@@ -327,3 +327,89 @@ func TestParseDecisionTolerant(t *testing.T) {
 		t.Fatal("plain text must fail")
 	}
 }
+
+// fix-agent-skill-rejection-and-plan-output B1：单助手（无群约束）路径对常见写法容错。
+func TestPlanToolSingleAgentToleratesCommonPhrasing(t *testing.T) {
+	pt := &planTool{&Tools{Store: &MemoryStore{}}}
+	out := runTool(t, pt, `{"action":"create","goal":"搭建订单应用","complexity":"complex","steps":[
+		{"title":"schema","status":"completed"},{"name":"page","status":"in-progress"},{"title":"deploy","status":"todo"}]}`)
+	if !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("tolerant create: %s", out)
+	}
+	d, ok, _ := pt.t.store().LoadDecision(context.Background())
+	if !ok || len(d.Steps) != 3 {
+		t.Fatalf("steps: %+v", d)
+	}
+	if d.Steps[0].ID != "s1" || d.Steps[0].Status != StepDone || d.Steps[1].ID != "s2" || d.Steps[1].Title != "page" || d.Steps[1].Status != StepInProgress || d.Steps[2].Status != StepPending {
+		t.Fatalf("normalized steps: %+v", d.Steps)
+	}
+	// 无目标的分派在单助手路径被忽略。
+	pt2 := &planTool{&Tools{Store: &MemoryStore{}}}
+	out = runTool(t, pt2, `{"action":"create","goal":"g","dispatches":[{"ref":"d1","target_kind":"agent","message":"do it"}]}`)
+	if !strings.Contains(out, `"ok":true`) || !strings.Contains(out, `"dispatches":0`) {
+		t.Fatalf("targetless dispatch must be dropped: %s", out)
+	}
+	// 自动编号不与模型已给的 id 冲突。
+	pt3 := &planTool{&Tools{Store: &MemoryStore{}}}
+	runTool(t, pt3, `{"action":"create","goal":"g","steps":[{"id":"s1","title":"a"},{"id":"s3","title":"b"},{"title":"c"}]}`)
+	d, _, _ = pt3.t.store().LoadDecision(context.Background())
+	if d.Steps[2].ID != "s2" {
+		t.Fatalf("auto id must skip taken ids: %+v", d.Steps)
+	}
+	// 单助手已有计划时再次 create：允许替换（同会话换目标）。
+	out = runTool(t, pt3, `{"action":"create","goal":"new goal"}`)
+	if !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("single-agent re-create: %s", out)
+	}
+}
+
+// B2：群约束下口径不变；已有计划重复 create 提示改用 update / replan。
+func TestPlanToolStrictRejectsTargetlessDispatchAndDuplicateCreate(t *testing.T) {
+	tools := &Tools{Store: &MemoryStore{}, Constraints: func() (Constraints, bool) { return baseConstraints(), true }}
+	pt := &planTool{tools}
+	if out := runTool(t, pt, `{"action":"create","goal":"g","dispatches":[{"ref":"d1","target_kind":"agent","message":"m"}]}`); !strings.Contains(out, `"ok":false`) {
+		t.Fatalf("strict targetless dispatch: %s", out)
+	}
+	runTool(t, pt, `{"action":"create","goal":"g","dispatches":[{"ref":"d1","target_kind":"agent","target_id":"a1","message":"m"}]}`)
+	out := runTool(t, pt, `{"action":"create","goal":"again","dispatches":[{"ref":"d1","target_kind":"agent","target_id":"a1","message":"m"}]}`)
+	if !strings.Contains(out, "invalid_plan") || !strings.Contains(out, "action=update") || !strings.Contains(out, "replan") {
+		t.Fatalf("duplicate create in strict mode: %s", out)
+	}
+	if out := runTool(t, pt, `{"action":"replan","goal":"again","dispatches":[{"ref":"d1","target_kind":"agent","target_id":"a1","message":"m2"}]}`); !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("replan still allowed: %s", out)
+	}
+}
+
+// B2：失败消息列出允许取值。
+func TestPlanToolErrorsListAllowedValues(t *testing.T) {
+	pt := &planTool{&Tools{Store: &MemoryStore{}}}
+	out := runTool(t, pt, `{"action":"create","goal":"g","steps":[{"id":"s1","title":"a","status":"someday"}]}`)
+	if !strings.Contains(out, "pending, in_progress, done, blocked, skipped") {
+		t.Fatalf("status error must list allowed values: %s", out)
+	}
+	out = runTool(t, pt, `{"action":"create","goal":"g","steps":[{"id":"s1","title":""}]}`)
+	if !strings.Contains(out, "name or description") {
+		t.Fatalf("title error must mention aliases: %s", out)
+	}
+}
+
+// 群任务里已有计划时，助手用 create 只记步骤（不带 dispatches）按 update 处理（真实 run 里的首个失败原因）。
+func TestPlanToolStrictCreateWithoutDispatchesBecomesUpdate(t *testing.T) {
+	tools := &Tools{Store: &MemoryStore{}, Constraints: func() (Constraints, bool) { return baseConstraints(), true }}
+	pt := &planTool{tools}
+	runTool(t, pt, `{"action":"create","goal":"g","dispatches":[{"ref":"d1","target_kind":"agent","target_id":"a1","message":"m"}]}`)
+	out := runTool(t, pt, `{"action":"create","complexity":"complex","goal":"ignored",
+		"steps":[{"id":"s1","title":"inspect","status":"completed"}],"progress":{"percent":10}}`)
+	if !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("create without dispatches over an existing plan must be treated as update: %s", out)
+	}
+	d, _, _ := tools.Store.LoadDecision(context.Background())
+	if len(d.Dispatches) != 1 || d.Goal != "g" || len(d.Steps) != 1 || d.Steps[0].Status != StepDone || d.Progress.Percent != 10 {
+		t.Fatalf("merged as update: %+v", d)
+	}
+	// 带 dispatches 的重复 create 仍然提示改用 replan。
+	out = runTool(t, pt, `{"action":"create","goal":"g","dispatches":[{"ref":"d1","target_kind":"agent","target_id":"a1","message":"m"}]}`)
+	if !strings.Contains(out, "replan") {
+		t.Fatalf("duplicate create with dispatches: %s", out)
+	}
+}

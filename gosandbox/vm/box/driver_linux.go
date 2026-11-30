@@ -135,6 +135,9 @@ func (d *Driver) session(name string) *gosandboxbox.Session {
 
 // ensure 拿到会话，必要时拉起。
 func (d *Driver) ensure(ctx context.Context, t vm.Target) (*gosandboxbox.Session, error) {
+	if err := vm.RejectMounts(t.Spec.ReadOnlyMounts); err != nil {
+		return nil, err
+	}
 	l := d.lock(t.Name)
 	l.Lock()
 	defer l.Unlock()

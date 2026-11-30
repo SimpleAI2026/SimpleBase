@@ -111,7 +111,7 @@ type FileSyncer struct {
 	stateRoot string
 
 	mu       sync.Mutex
-	projects   map[string]*projectState
+	projects map[string]*projectState
 	// flushLocks 是每项目 Flush 互斥（B6：两个并发 Flush 会捕获相同的
 	// last/g0/epoch，复用同一 staging 路径、snapshot key 与 manifest seq，
 	// 互相删除/覆盖 staging 并把后一个条件写冲突误判为失租）。
@@ -131,12 +131,12 @@ func NewFileSyncer(blobs blob.Store, keys blob.KeyBuilder, cacheDir string, inte
 		keep = 10
 	}
 	return &FileSyncer{
-		blobs:     blobs,
-		keys:      keys,
-		interval:  interval,
-		keep:      keep,
-		logger:    logger,
-		stateRoot: filepath.Join(cacheDir, "projects"),
+		blobs:      blobs,
+		keys:       keys,
+		interval:   interval,
+		keep:       keep,
+		logger:     logger,
+		stateRoot:  filepath.Join(cacheDir, "projects"),
 		projects:   map[string]*projectState{},
 		flushLocks: map[string]*sync.Mutex{},
 		stopCh:     make(chan struct{}),

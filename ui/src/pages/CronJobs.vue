@@ -183,8 +183,8 @@ import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import SbRefreshButton from '@/components/SbRefreshButton.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
-import CronJobModal from '@/components/modal/CronJobModal.vue'
-import CronJobRunsModal from '@/components/modal/CronJobRunsModal.vue'
+import CronJobModal from '@/components/cronjob/CronJobModal.vue'
+import CronJobRunsModal from '@/components/cronjob/CronJobRunsModal.vue'
 
 const projectStore = useProjectStore()
 const { t } = useI18n()

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -89,7 +90,9 @@ type streamPump struct {
 	stream TokenStream
 	sw     *schema.StreamWriter[*schema.Message]
 
-	pending  strings.Builder
+	pending strings.Builder
+	// hold 是普通文本末尾可能是被切断的 TOOL_CALL 前缀的部分。
+	hold     string
 	textMode bool
 	toolMode bool
 	calls    map[int]*ChatToolCall
@@ -165,27 +168,107 @@ func (p *streamPump) nativeToolCall(tc *ToolCallDelta) {
 	}}}, nil)
 }
 
-// content 处理一段正文增量：已判定为普通文本则直通，否则继续缓冲判定。
+// content 处理一段正文增量。
+//
+// 未定型时缓冲到能判定「普通文本还是 TOOL_CALL 前缀」；判定为工具调用后整段缓冲到结束再解析；
+// 判定为普通文本后逐帧直通，但继续在帧里寻找「空白之后的 TOOL_CALL 标记」——模型常先写一句
+// 说明再调用工具，标记之前的内容照常输出，标记起转入工具缓冲（fix-agent-skill-rejection-and-plan-output D1）。
 func (p *streamPump) content(text string) {
-	if p.textMode {
-		p.sw.Send(schema.AssistantMessage(text, nil), nil)
+	switch {
+	case p.toolMode:
+		p.pending.WriteString(text)
+	case p.textMode:
+		p.prose(text)
+	default:
+		p.pending.WriteString(text)
+		trimmed := strings.TrimLeft(p.pending.String(), " \t\r\n")
+		switch {
+		case strings.HasPrefix(trimmed, toolCallMarker):
+			p.toolMode = true
+		case !strings.HasPrefix(toolCallMarker, trimmed):
+			p.textMode = true
+			buf := p.pending.String()
+			p.pending.Reset()
+			p.prose(buf)
+		}
+	}
+}
+
+// prose 转发一段已判定为普通文本的内容：标记之前直通，标记起转入工具缓冲；
+// 末尾可能是被帧切断的标记前缀，留到下一帧再判定。
+func (p *streamPump) prose(text string) {
+	buf := p.hold + text
+	p.hold = ""
+	if i := markerIndex(buf); i >= 0 {
+		if i > 0 {
+			p.sw.Send(schema.AssistantMessage(buf[:i], nil), nil)
+		}
+		p.textMode = false
+		p.toolMode = true
+		p.pending.WriteString(buf[i:])
 		return
 	}
-	p.pending.WriteString(text)
-	trimmed := strings.TrimLeft(p.pending.String(), " \t\r\n")
-	switch {
-	case !strings.HasPrefix(toolCallMarker, trimmed) && !strings.HasPrefix(trimmed, toolCallMarker):
-		p.textMode = true
-		p.sw.Send(schema.AssistantMessage(p.pending.String(), nil), nil)
-		p.pending.Reset()
-	case strings.HasPrefix(trimmed, toolCallMarker):
-		p.toolMode = true
+	k := holdback(buf)
+	p.hold = buf[len(buf)-k:]
+	if len(buf)-k > 0 {
+		p.sw.Send(schema.AssistantMessage(buf[:len(buf)-k], nil), nil)
 	}
+}
+
+// markerIndex 返回 TOOL_CALL 标记下标：标记前必须是开头、空白或非 ASCII 字符
+// （中文标点后紧跟标记很常见），其后必须紧跟空白、`{` 或结尾。
+func markerIndex(s string) int {
+	for i := 0; ; {
+		j := strings.Index(s[i:], toolCallMarker)
+		if j < 0 {
+			return -1
+		}
+		i += j
+		if markerStarts(s, i) {
+			after := s[i+len(toolCallMarker):]
+			if after == "" || isSpace(after[0]) || after[0] == '{' {
+				return i
+			}
+		}
+		i += len(toolCallMarker)
+	}
+}
+
+// holdback 返回末尾需要留到下一帧的长度：最后一个空白之后的那段是标记的前缀（或空白本身）。
+func holdback(s string) int {
+	j := strings.LastIndexAny(s, " \t\r\n")
+	tail := s[j+1:]
+	if strings.HasPrefix(toolCallMarker, tail) {
+		return len(tail)
+	}
+	return 0
+}
+
+// markerStarts 报告 s[i:] 位置的标记是否处在「可开始一次调用」的位置。
+// 中间 ASCII 字符（如 xTOOL_CALL）不算，避免把正文里的词当成调用。
+func markerStarts(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	b := s[i-1]
+	return isSpace(b) || b >= utf8.RuneSelf
+}
+
+func isSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
 // flush 在流结束时处理仍缓冲的文本协议内容。
 func (p *streamPump) flush() {
-	if len(p.calls) != 0 || p.textMode {
+	if len(p.calls) != 0 {
+		return
+	}
+	if p.textMode {
+		// 留住的尾巴只是普通文本的开头。
+		if p.hold != "" {
+			p.sw.Send(schema.AssistantMessage(p.hold, nil), nil)
+			p.hold = ""
+		}
 		return
 	}
 	msg := ParseAssistant(p.pending.String())

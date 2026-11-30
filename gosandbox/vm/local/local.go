@@ -145,6 +145,10 @@ func (d *Driver) logf(level, msg string, kv ...any) {
 }
 
 func (d *Driver) fail(op, name string, err error, kv ...any) error {
+	// 能力缺失是调用方可处理的分类错误，不脱敏成 ErrBackend。
+	if errors.Is(err, vm.ErrNotSupported) {
+		return err
+	}
 	d.logf("error", "sandbox local call failed", append([]any{"op", op, "vm", name, "error", err.Error()}, kv...)...)
 	return fmt.Errorf("%w: %s", vm.ErrBackend, op)
 }
@@ -158,6 +162,9 @@ func (d *Driver) vmDir(name string) (string, error) {
 
 // ensure 懒创建工作区并清除 stopped 标记，返回真实工作区路径。
 func (d *Driver) ensure(t vm.Target) (string, error) {
+	if err := vm.RejectMounts(t.Spec.ReadOnlyMounts); err != nil {
+		return "", err
+	}
 	if t.Spec.Network == "public" {
 		return "", errors.New("network=public is not supported by the local backend")
 	}

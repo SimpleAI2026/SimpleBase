@@ -101,6 +101,7 @@ import { errorMessage } from '@/utils/format'
 import { useLoadState } from '@/composables/useLoadState'
 import { useCanWrite } from '@/composables/useCanWrite'
 import { useProjectReload } from '@/composables/useProjectReload'
+import { useRowAction } from '@/composables/useRowAction'
 import { usePagination } from '@/composables/usePagination'
 import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
@@ -108,7 +109,7 @@ import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import SbRefreshButton from '@/components/SbRefreshButton.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
-import FunctionTriggerModal from '@/components/modal/FunctionTriggerModal.vue'
+import FunctionTriggerModal from '@/components/gofunction/FunctionTriggerModal.vue'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
@@ -119,9 +120,9 @@ const project = useProjectStore()
 const { projectId, isAdmin } = storeToRefs(project)
 const canWrite = useCanWrite()
 const records = ref<FunctionTrigger[]>([])
-const toggling = ref(new Set<string>())
-const invoking = ref(new Set<string>())
-const removing = ref(new Set<string>())
+const toggling = useRowAction()
+const invoking = useRowAction()
+const removing = useRowAction()
 const modalOpen = ref(false)
 let listRequest = 0
 
@@ -151,42 +152,39 @@ function openCreate() {
   modalOpen.value = true
 }
 async function toggle(item: FunctionTrigger, enabled: boolean) {
-  if (!canWrite.value || toggling.value.has(item.id)) return
-  toggling.value.add(item.id)
-  try {
-    const updated = await api.triggers.patch(projectId.value, item.id, { enabled })
-    Object.assign(item, updated)
-    toast.success(t(updated.enabled ? 'pages.functionTriggers.enabledToast' : 'pages.functionTriggers.pausedToast'))
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.functionTriggers.toggleFailed')))
-  } finally {
-    toggling.value.delete(item.id)
-  }
+  if (!canWrite.value) return
+  await toggling.run(item.id, async () => {
+    try {
+      const updated = await api.triggers.patch(projectId.value, item.id, { enabled })
+      Object.assign(item, updated)
+      toast.success(t(updated.enabled ? 'pages.functionTriggers.enabledToast' : 'pages.functionTriggers.pausedToast'))
+    } catch (error) {
+      toast.error(errorMessage(error, t('pages.functionTriggers.toggleFailed')))
+    }
+  })
 }
 async function invoke(item: FunctionTrigger) {
-  if (!canWrite.value || invoking.value.has(item.id)) return
-  invoking.value.add(item.id)
-  try {
-    await api.triggers.invoke(projectId.value, item.id, {})
-    toast.success(t('pages.functionTriggers.invoked'))
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.functionTriggers.invokeFailed')))
-  } finally {
-    invoking.value.delete(item.id)
-  }
+  if (!canWrite.value) return
+  await invoking.run(item.id, async () => {
+    try {
+      await api.triggers.invoke(projectId.value, item.id, {})
+      toast.success(t('pages.functionTriggers.invoked'))
+    } catch (error) {
+      toast.error(errorMessage(error, t('pages.functionTriggers.invokeFailed')))
+    }
+  })
 }
 async function remove(item: FunctionTrigger) {
-  if (!canWrite.value || removing.value.has(item.id)) return
-  removing.value.add(item.id)
-  try {
-    await api.triggers.remove(projectId.value, item.id)
-    toast.success(t('pages.functionTriggers.deleted'))
-    await load()
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.functionTriggers.deleteFailed')))
-  } finally {
-    removing.value.delete(item.id)
-  }
+  if (!canWrite.value) return
+  await removing.run(item.id, async () => {
+    try {
+      await api.triggers.remove(projectId.value, item.id)
+      toast.success(t('pages.functionTriggers.deleted'))
+      await load()
+    } catch (error) {
+      toast.error(errorMessage(error, t('pages.functionTriggers.deleteFailed')))
+    }
+  })
 }
 
 useProjectReload(projectId, load, { onSwitch: () => { modalOpen.value = false; page.value = 1 } })

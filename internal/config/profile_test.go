@@ -104,7 +104,7 @@ func TestValidateProduction_TrustedProxiesAllRange(t *testing.T) {
 	cfg := prodConfig()
 	cfg.Limits = LimitsConfig{
 		MaxRequestBytes: 1, MaxQueryRows: 1, QueryTimeout: time.Second, MaxConcurrentQueries: 1,
-		MaxBatchStatements: 1, MaxSQLBytes: 1,
+		MaxBatchStatements: 1, MaxSQLBytes: 1, RateLimit: defaultLimitsConfig().RateLimit,
 	}
 	cfg.Observability.MetricsToken = "tok"
 	cfg.Auth.BootstrapPassword = "a-strong-enough-bootstrap-password"

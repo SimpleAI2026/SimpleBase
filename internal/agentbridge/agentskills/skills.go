@@ -4,7 +4,9 @@
 //
 //	skills.IDs()                              // 已登记子技能 id（排序后）
 //	skills.AllowArgv(ids, argv)               // argv[0] 是否落在已加载技能的前缀表内
-//	skills.Prompt(ids)                        // 注入 prompt 的正文（已剥离 frontmatter）
+//	skills.Commands(ids)                      // 已加载技能放行的命令名（去重、排序）
+//	skills.ModuleOf(resource)                 // 命令名所属的模块 id
+//	skills.Prompt(ids)                        // 注入 prompt 的正文：索引 + 已加载模块文档（已剥离 frontmatter）
 //
 // 文档注释解析（allow / readonly 对账）只在 skills_test.go 中，不属于生产 API。
 //
@@ -21,8 +23,14 @@ import (
 
 var skillFS = Simplebase
 
-// MaxChars 是单次注入 prompt 的技能正文字符上限（超限会被截断，尾部示例丢失）。
-const MaxChars = 8192
+// MaxChars 是单次注入 prompt 的技能正文字符上限，只是最后防线：
+// 全部模块 + 索引的总量由 TestPromptWithEveryModuleFitsBudgetAndIncludesIndex 守住，
+// 超限时调这里或拆文档，不允许线上静默截断（截断会让模块文档对模型不可见，
+// 而宿主仍放行其命令）。
+const MaxChars = 32768
+
+// maxDocChars 是单个模块文档的字符上限，防止一份文档挤占整体预算。
+const maxDocChars = 8192
 
 // skillPrefixes 是宿主拒绝表。Markdown 里的 allow 注释必须与这里一致。
 // planv6.0 D4：users 下线（助手不再管理用户）；project 收缩为 quota/audit，
@@ -55,6 +63,34 @@ func AllowArgv(skills []string, argv []string) bool {
 	return false
 }
 
+// Commands 返回 ids 放行的命令名（去重、排序），供拒绝消息告诉模型「本轮能用什么」。
+func Commands(ids []string) []string {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		for _, p := range skillPrefixes[id] {
+			seen[p] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ModuleOf 返回命令名所属的模块 id；未登记的命令名返回 false。
+func ModuleOf(resource string) (string, bool) {
+	for id, prefixes := range skillPrefixes {
+		for _, p := range prefixes {
+			if p == resource {
+				return id, true
+			}
+		}
+	}
+	return "", false
+}
+
 // skillIndexPath 是顶层 skill（含 YAML frontmatter）；子模块文档位于 references/<id>.md。
 const skillIndexPath = "simplebase/SKILL.md"
 
@@ -73,12 +109,11 @@ func IDs() []string {
 	return out
 }
 
-// Prompt 返回本轮要注入的 skill 正文。空 skills 只有顶层索引。
+// Prompt 返回本轮要注入的 skill 正文：顶层索引（调用约定、结果协议、模块→命令对照）
+// 加上已加载模块的参考文档。空 skills 只有索引。
 func Prompt(ids []string) string {
-	if len(ids) == 0 {
-		return readSkill(skillIndexPath)
-	}
 	var b strings.Builder
+	b.WriteString(readSkill(skillIndexPath))
 	for _, id := range ids {
 		body := readSkill(skillDocPath(id))
 		if body == "" {

@@ -53,12 +53,14 @@ import (
 
 var memoryDBSeqKernel atomic.Uint64
 
-// openMemoryDB 打开本测试独占的 sqlite 内存库。
-// 裸 `:memory:` 下每个连接都是一份空库。流式 run 占着第一条连接时，
-// 轮询 ListAgentRuns 会另开连接，于是永远看不到刚写入的 run。
+// openMemoryDB 打开本测试独占的 sqlite 临时库（多连接可见同一份数据：流式 run
+// 占着第一条连接时，轮询另开连接也能看到刚写入的行）。
+// 用 t.TempDir() 下的 WAL 文件库而不是 `mode=memory&cache=shared`：共享缓存下
+// 表冲突返回 SQLITE_LOCKED，busy_timeout 不生效，后台 turn 写入与轮询读重叠时偶发
+// `database table is locked`。WAL + busy_timeout 让读写并发、写写排队等待。
 func openMemoryDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := fmt.Sprintf("file:sbktest%d?mode=memory&cache=shared", memoryDBSeqKernel.Add(1))
+	dsn := fmt.Sprintf("file:%s/sbktest%d.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate", t.TempDir(), memoryDBSeqKernel.Add(1))
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, resetApiMocks } from '@/test/api-mock'
+import { api, cmdArg, cmdArgs, resetApiMocks, type KvExecBody } from '@/test/api-mock'
 import { uiStubs, cancelModal, installJsdomPolyfills, okModal, realDialogStubs, confirmAction, realAlertDialogStubs } from '@/test/helpers'
 import KvPanel from '@/components/databases/kv/KvPanel.vue'
 import KvKeyListPanel from '@/components/databases/kv/KvKeyListPanel.vue'
@@ -13,8 +13,8 @@ vi.mock('@/services/api', async () => {
 
 // SCAN 第一页：两个 key；随后 execBatch 返回 [TYPE, PTTL]，非 string 再取长度
 function mockScanPage(keys: string[], cursor = '0') {
-  api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
-    const argvs = body.argvs ?? []
+  api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+    const argvs = cmdArgs(body)
     const cmd = argvs[0]?.toUpperCase()
     if (cmd === 'SCAN') return [cursor, keys]
     if (cmd === 'TYPE') return 'string'
@@ -22,10 +22,10 @@ function mockScanPage(keys: string[], cursor = '0') {
     if (cmd === 'DBSIZE') return keys.length
     return null
   })
-  api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
+  api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
     Promise.all(
       bodies.map(async (b) => {
-        const cmd = b.argvs?.[0]?.toUpperCase()
+        const cmd = cmdArg(b, 0)?.toUpperCase()
         if (cmd === 'TYPE') return 'string'
         if (cmd === 'PTTL') return -1
         return null
@@ -123,8 +123,8 @@ describe('KvPanel (项目级 Key-Value 列表)', () => {
   })
 
   it('游标分页：hasMore 时加载更多并追加', async () => {
-    api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
-      const argvs = body.argvs ?? []
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+      const argvs = cmdArgs(body)
       if (argvs[0]?.toUpperCase() === 'SCAN') {
         return argvs[1] === '0' ? ['user:1', ['session:1']] : ['0', ['user:1']]
       }
@@ -132,10 +132,10 @@ describe('KvPanel (项目级 Key-Value 列表)', () => {
       if (argvs[0]?.toUpperCase() === 'PTTL') return -1
       return null
     })
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
       Promise.all(
         bodies.map(async (b) => {
-          const cmd = b.argvs?.[0]?.toUpperCase()
+          const cmd = cmdArg(b, 0)?.toUpperCase()
           if (cmd === 'TYPE') return 'string'
           if (cmd === 'PTTL') return -1
           return null
@@ -220,8 +220,8 @@ const sampleKeys = [
 
 /** SCAN 第一页 + execBatch(TYPE/PTTL) + 类型长度命令的联动 mock */
 function mockScanPage(keys = sampleKeys, cursor = '0') {
-  api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
-    const argvs = body.argvs ?? []
+  api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+    const argvs = cmdArgs(body)
     const cmd = argvs[0]?.toUpperCase()
     if (cmd === 'SCAN') return [cursor, keys.map((k) => k.key)]
     if (cmd === 'TYPE') return 'string'
@@ -229,10 +229,10 @@ function mockScanPage(keys = sampleKeys, cursor = '0') {
     if (cmd === 'DBSIZE') return keys.length
     return null
   })
-  api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
+  api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
     Promise.all(
       bodies.map((b) => {
-        const cmd = b.argvs?.[0]?.toUpperCase()
+        const cmd = cmdArg(b, 0)?.toUpperCase()
         if (cmd === 'TYPE') return 'string'
         if (cmd === 'PTTL') return -1
         return null
@@ -371,8 +371,8 @@ describe('KvPanel 模板交互', () => {
     const vm = w.vm as any
     expect(vm.rows).toHaveLength(2)
     // DEL 失败
-    api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
-      const argvs = body.argvs ?? []
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+      const argvs = cmdArgs(body)
       if (argvs[0]?.toUpperCase() === 'DEL') throw new Error('denied')
       return null
     })
@@ -387,8 +387,8 @@ describe('KvPanel 模板交互', () => {
 
   it('加载更多：带游标追加且 hasMore 归零后隐藏', async () => {
     // 第一页带游标
-    api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
-      const argvs = body.argvs ?? []
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+      const argvs = cmdArgs(body)
       if (argvs[0]?.toUpperCase() === 'SCAN') {
         return argvs[1] === '0' ? ['c1', ['session:1']] : ['0', ['tag:1']]
       }
@@ -396,8 +396,8 @@ describe('KvPanel 模板交互', () => {
       if (argvs[0]?.toUpperCase() === 'PTTL') return -1
       return null
     })
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
-      Promise.all(bodies.map((b) => (b.argvs?.[0]?.toUpperCase() === 'TYPE' ? 'string' : -1)))
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
+      Promise.all(bodies.map((b) => (cmdArg(b, 0)?.toUpperCase() === 'TYPE' ? 'string' : -1)))
     )
     const w = await mountPanel()
     const vm = w.vm as any
@@ -440,13 +440,13 @@ describe('KvPanel 模板交互', () => {
   it('非 string 类型按类型取长度；点击行打开详情', async () => {
     const types: Record<string, string> = { h: 'hash', l: 'list', s: 'set', z: 'zset', x: 'stream' }
     const lens: Record<string, number> = { HLEN: 2, LLEN: 3, SCARD: 4, ZCARD: 5 }
-    api.kv.exec.mockImplementation(async (_pid: string, body: { argvs?: string[] }) => {
-      const cmd = body.argvs?.[0]?.toUpperCase() ?? ''
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+      const cmd = cmdArg(body, 0)?.toUpperCase() ?? ''
       if (cmd === 'SCAN') return ['0', Object.keys(types)]
       return lens[cmd] ?? null
     })
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
-      bodies.map((b) => (b.argvs?.[0] === 'TYPE' ? types[b.argvs[1]] : -1))
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
+      bodies.map((b) => (cmdArg(b, 0) === 'TYPE' ? types[cmdArg(b, 1) ?? ''] : -1))
     )
     const w = await mountPanel()
     const vm = w.vm as any
@@ -482,20 +482,20 @@ describe('KvPanel 模板交互', () => {
 
   it('TTL 全消失后定时器清理', async () => {
     // 第一页带 TTL；第二页不带
-    api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
-      const argvs = body.argvs ?? []
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+      const argvs = cmdArgs(body)
       const call = argvs[0]?.toUpperCase()
       if (call === 'SCAN') return ['0', ['k1']]
-      if (call === 'PTTL') return body.argvs?.[1] === 'k1' ? 60000 : -1
+      if (call === 'PTTL') return cmdArg(body, 1) === 'k1' ? 60000 : -1
       if (call === 'TYPE') return 'string'
       return null
     })
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
       Promise.all(
         bodies.map((b) => {
-          const cmd = b.argvs?.[0]?.toUpperCase()
+          const cmd = cmdArg(b, 0)?.toUpperCase()
           if (cmd === 'TYPE') return 'string'
-          if (cmd === 'PTTL') return b.argvs?.[1] === 'k1' ? 60000 : -1
+          if (cmd === 'PTTL') return cmdArg(b, 1) === 'k1' ? 60000 : -1
           return null
         })
       )
@@ -504,16 +504,16 @@ describe('KvPanel 模板交互', () => {
     const vm = w.vm as any
     expect(vm.timer).toBeTruthy()
     // 重载后无 TTL → 定时器清理
-    api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
-      const argvs = body.argvs ?? []
+    api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+      const argvs = cmdArgs(body)
       const call = argvs[0]?.toUpperCase()
       if (call === 'SCAN') return ['0', ['k2']]
       if (call === 'TYPE') return 'string'
       if (call === 'PTTL') return -1
       return null
     })
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
-      Promise.all(bodies.map((b) => (b.argvs?.[0]?.toUpperCase() === 'TYPE' ? 'string' : -1)))
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
+      Promise.all(bodies.map((b) => (cmdArg(b, 0)?.toUpperCase() === 'TYPE' ? 'string' : -1)))
     )
     await vm.reload()
     await flushPromises()

@@ -13,13 +13,24 @@ function plan(): AgentPlanDecision {
       { ref: 'd1', targetKind: 'agent', targetId: 'a1', message: '原任务一', dependsOn: [], contextFrom: [], stepId: 's1', risk: 'destructive', expectedOutput: '' },
       { ref: 'd2', targetKind: 'agent', targetId: 'a2', message: '原任务二', dependsOn: ['d1'], contextFrom: ['d1'], stepId: 's1', risk: '', expectedOutput: '' }
     ],
-    confirm: { required: true, reasons: ['包含破坏性操作'] },
+    confirm: { required: true, reason: '', reasons: ['包含破坏性操作'], question: '', options: [], editable: true },
     progress: { percent: 0, note: '' }, findings: [], unknowns: [],
-    shouldContinue: false, shouldSummarize: false, sources: []
+    shouldSummarize: false
   }
 }
 
 describe('PlanConfirmDialog', () => {
+  it('计划声明不可编辑：禁用指令输入与移除按钮，并说明原因', async () => {
+    const wrapper = await mountDialog(PlanConfirmDialog, {
+      props: { open: true, plan: { ...plan(), confirm: { ...plan().confirm, editable: false } }, names: { a1: 'a', a2: 'b' } },
+      global: { stubs: { ...uiStubs, ...realDialogStubs } }
+    })
+    expect(inDialog().get('[data-plan-message="d1"]').attributes('disabled')).toBeDefined()
+    expect(inDialog().get('[data-plan-drop="d2"]').attributes('disabled')).toBeDefined()
+    expect(inDialog().get('[data-plan-readonly]').text()).toContain('不支持编辑')
+    wrapper.unmount()
+  })
+
   it('编辑 message 并删除任务后提交 edits', async () => {
     const wrapper = await mountDialog(PlanConfirmDialog, {
       props: { open: true, plan: plan(), names: { a1: '数据库', a2: '文件' } },
@@ -32,7 +43,7 @@ describe('PlanConfirmDialog', () => {
     await inDialog().get('[data-plan-approve]').trigger('click')
     expect(wrapper.emitted('submit')?.[0]).toEqual([true, [
       { ref: 'd1', message: '编辑后的任务' },
-      { ref: 'd2', drop: true }
+      { ref: 'd2', remove: true }
     ]])
     wrapper.unmount()
   })

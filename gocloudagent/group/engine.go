@@ -10,6 +10,7 @@ package group
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -242,9 +243,23 @@ func mergeCompletedTasks(turnID string, d plan.Decision, old []Task) []Task {
 		previous[task.Ref] = task
 	}
 	for i := range tasks {
-		if oldTask, ok := previous[tasks[i].Ref]; ok && oldTask.Status == TaskCompleted {
+		// 已完成且不是阶段性结果的任务按 ref 保留；阶段性结果的任务允许栅栏重新派发。
+		if oldTask, ok := previous[tasks[i].Ref]; ok && oldTask.Status == TaskCompleted && !IsPartialResult(oldTask) {
 			tasks[i] = oldTask
 		}
 	}
 	return tasks
+}
+
+// partialResultMarker 是阶段性任务结果的前缀（仅存于 Task.Result，展示与转发时剥离）。
+const partialResultMarker = "[partial] "
+
+// IsPartialResult 报告任务结果是否为阶段性结论（助手请求再规划或子 run 达到迭代上限）。
+func IsPartialResult(t Task) bool {
+	return strings.HasPrefix(t.Result, partialResultMarker)
+}
+
+// DisplayResult 返回去掉阶段性标记后的结果文本。
+func DisplayResult(t Task) string {
+	return strings.TrimPrefix(t.Result, partialResultMarker)
 }

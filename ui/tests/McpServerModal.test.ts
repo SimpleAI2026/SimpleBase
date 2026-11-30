@@ -1,6 +1,6 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import McpServerModal from '@/components/modal/McpServerModal.vue'
+import McpServerModal from '@/components/settings/McpServerModal.vue'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { mountWithApp, closeDialog, installJsdomPolyfills, realDialogStubs, inDialog } from '@/test/helpers'
 

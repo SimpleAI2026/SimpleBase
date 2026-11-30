@@ -146,9 +146,9 @@ import { copyText } from '@/utils/clipboard'
 import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
-import GoFunctionModal from '@/components/modal/GoFunctionModal.vue'
-import GoFuncTestModal from '@/components/modal/GoFuncTestModal.vue'
-import GoFuncVersionsModal from '@/components/modal/GoFuncVersionsModal.vue'
+import GoFunctionModal from '@/components/gofunction/GoFunctionModal.vue'
+import GoFuncTestModal from '@/components/gofunction/GoFuncTestModal.vue'
+import GoFuncVersionsModal from '@/components/gofunction/GoFuncVersionsModal.vue'
 
 const projectStore = useProjectStore()
 const { projectId, isAdmin: isAdminProject } = storeToRefs(projectStore)

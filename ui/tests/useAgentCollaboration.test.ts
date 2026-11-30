@@ -46,9 +46,9 @@ function planDecision(): AgentPlanDecision {
       ref: 'd1', targetKind: 'agent', targetId: 'a1', message: '查订单',
       dependsOn: [], contextFrom: [], stepId: '', risk: 'destructive', expectedOutput: ''
     }],
-    confirm: { required: true, reasons: ['destructive'] },
+    confirm: { required: true, reason: '', reasons: ['destructive'], question: '', options: [], editable: true },
     progress: { percent: 0, note: '' }, findings: [], unknowns: [],
-    shouldContinue: false, shouldSummarize: false, sources: []
+    shouldSummarize: false
   }
 }
 
@@ -57,7 +57,7 @@ function planDecisionTwo(): AgentPlanDecision {
   const one = planDecision()
   return {
     ...one,
-    confirm: { required: false, reasons: [] },
+    confirm: { required: false, reason: '', reasons: [], question: '', options: [], editable: true },
     dispatches: [
       { ...one.dispatches[0], ref: 'd1', targetId: 'a1', message: '查订单', risk: 'read' },
       { ...one.dispatches[0], ref: 'd2', targetId: 'a2', message: '核对文件', risk: 'read' }
@@ -106,6 +106,35 @@ describe('useAgentCollaboration', () => {
     collab.start('th-1', 'a', [])
     const second = api.agentThreads.streamTurn.mock.calls[1][2].idempotencyKey
     expect(second).toBe(first)
+  })
+
+  it('clear 只清理前台状态，另一个会话可用新幂等键独立发送', () => {
+    const collab = setup()
+    collab.start('th-a', 'A', [])
+    const firstKey = api.agentThreads.streamTurn.mock.calls[0][2].idempotencyKey
+    const firstClose = api.agentThreads.streamTurn.mock.results[0].value.close as ReturnType<typeof vi.fn>
+    const h = streamHandlers()
+    h.onPlan?.({ turnId: 'turn-a', decision: planDecisionTwo(), confirmRequired: false })
+    h.onFrameContext?.({ runId: 'run-a', agentId: 'a1' })
+    h.onConfirmationRequired?.('call-a', ['site', 'publish'], '确认')
+    expect(collab.running.value).toBe(true)
+    expect(collab.confirmationList.value).toHaveLength(1)
+
+    collab.clear()
+
+    expect(firstClose).toHaveBeenCalled()
+    expect(collab.running.value).toBe(false)
+    expect(collab.turn.value).toBeNull()
+    expect(collab.pendingPlan.value).toBeNull()
+    expect(collab.confirmationList.value).toHaveLength(0)
+    expect(Object.keys(collab.runtimes)).toHaveLength(0)
+    expect(api.agentTurns.act).not.toHaveBeenCalled()
+
+    collab.start('th-b', 'B', [])
+    const secondKey = api.agentThreads.streamTurn.mock.calls[1][2].idempotencyKey
+    expect(secondKey).not.toBe(firstKey)
+    expect(collab.running.value).toBe(true)
+    expect(api.agentThreads.streamTurn).toHaveBeenLastCalledWith('p1', 'th-b', expect.objectContaining({ content: 'B' }), expect.any(Object))
   })
 
   it('Plan 帧生成任务并把 token 落到各自气泡；气泡按 taskId 绑定，不覆盖同助手的历史气泡', () => {
@@ -164,6 +193,37 @@ describe('useAgentCollaboration', () => {
     collab.syncTasks([task('k-run', 1, 'a1', 'running'), task('k-done', 2, 'a2', 'completed')])
     expect(messages.filter((m) => m.taskId === 'k-run')).toHaveLength(1)
     expect(messages.filter((m) => m.taskId === 'k-done')).toHaveLength(0)
+  })
+
+  it('syncTasks 增量合并：快照覆盖任务列表后保留已流式正文与工具卡', () => {
+    const collab = setup()
+    collab.start('th-1', '核对', [])
+    const h = streamHandlers()
+    h.onPlan?.({ turnId: 'turn-1', decision: planDecisionTwo(), confirmRequired: false })
+    h.onFrameContext?.({ runId: 'r1', agentId: 'a1' })
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', index: 1, total: 2, status: 'running' })
+    h.onToken?.('已流式的正文')
+    h.onToolStart?.('sql', 'c1')
+    h.onToolResult?.('sql', 'ok', 'c1', 5)
+    // 服务端快照覆盖任务列表（以服务端状态为准），runtime 里的正文与工具卡不能丢。
+    collab.syncTasks([task('turn-1-d1', 1, 'a1', 'running'), task('turn-1-d2', 2, 'a2', 'pending')])
+    const rt = collab.runtimes['turn-1-d1']
+    expect(rt?.content).toBe('已流式的正文')
+    expect(rt?.toolCalls).toHaveLength(1)
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.content).toBe('已流式的正文')
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.toolCalls).toHaveLength(1)
+  })
+
+  it('同帧重放不重复应用：同一 task 帧发两遍，任务与气泡都不重复', () => {
+    const collab = setup()
+    collab.start('th-1', '核对', [])
+    const h = streamHandlers()
+    h.onPlan?.({ turnId: 'turn-1', decision: planDecisionTwo(), confirmRequired: false })
+    const frame = { taskId: 'turn-1-d1', agentId: 'a1', index: 1, total: 2, status: 'running' as const }
+    h.onTask?.(frame)
+    h.onTask?.(frame)
+    expect(collab.tasks.value.filter((t) => t.id === 'turn-1-d1')).toHaveLength(1)
+    expect(messages.filter((m) => m.taskId === 'turn-1-d1')).toHaveLength(1)
   })
 
   it('Plan 决策中：turn 帧 planning 置 planning，run 帧后清除', () => {
@@ -313,5 +373,133 @@ describe('useAgentCollaboration', () => {
       h.onConfirmationRequired?.('ghost', ['x'], '?')
       expect(cards()).toHaveLength(1)
     })
+  })
+})
+
+// fix-agent-skill-rejection-and-plan-output：二级续接、结果回填、任务内 plan 帧、progress 帧、轮次结束刷新。
+describe('useAgentCollaboration · 子 run 续接与进度', () => {
+  let messages: ChatMsg[]
+
+  beforeEach(() => {
+    resetApiMocks()
+    api.agentThreads.streamTurn.mockReturnValue({ close: vi.fn() })
+    api.agentThreads.attachRun.mockReturnValue({ close: vi.fn() })
+    api.agentTurns.get.mockResolvedValue(turnOf([], 'completed'))
+    messages = []
+  })
+
+  function setup(reload?: () => void) {
+    return useAgentCollaboration({ projectId: () => 'p1', messages: () => messages, reloadMessages: reload })
+  }
+
+  /** 最近一次 /turns 的 handlers（mock 调用记录跨用例保留，不能取 calls[0]）。 */
+  function lastStreamHandlers(): AgentStreamHandlers {
+    const calls = api.agentThreads.streamTurn.mock.calls
+    return calls[calls.length - 1][3] as AgentStreamHandlers
+  }
+
+  function startTwo(reload?: () => void) {
+    const collab = setup(reload)
+    collab.start('th-1', '核对', [])
+    const h = streamHandlers()
+    h.onPlan?.({ turnId: 'turn-1', decision: planDecisionTwo(), confirmRequired: false })
+    return { collab, h }
+  }
+
+  it('task 帧带 run_id 时为该子 run 打开续接连接，帧写进对应任务气泡；同一 run 只开一次', () => {
+    const { h } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    expect(api.agentThreads.attachRun).toHaveBeenCalledTimes(1)
+    expect(api.agentThreads.attachRun.mock.calls[0][1]).toBe('run-1')
+    const sub = api.agentThreads.attachRun.mock.calls[0][2] as AgentStreamHandlers
+    sub.onFrameContext?.({ runId: 'run-1', agentId: 'a1' })
+    sub.onToken?.('实时')
+    sub.onToolCall?.('readonly_sql', '{"sql":"SELECT 1"}', 'c9')
+    sub.onToolResult?.('readonly_sql', '{"rows":[]}', 'c9', 3)
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.content).toBe('实时')
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.toolCalls).toHaveLength(1)
+    // 另一个任务的气泡不受影响。
+    expect(messages.find((m) => m.taskId === 'turn-1-d2')?.content).toBe('')
+    // run 结束只关闭自己的续接；轮次流仍可继续。
+    const close = api.agentThreads.attachRun.mock.results[0].value.close as ReturnType<typeof vi.fn>
+    sub.onEnd?.('stop')
+    expect(close).toHaveBeenCalled()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', index: 1, total: 2, status: 'completed', result: '实时' })
+  })
+
+  it('任务完成但没收到流式帧：用完成帧的结果回填气泡', () => {
+    const { h } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', index: 1, total: 2, status: 'completed', result: '最终结果' })
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.content).toBe('最终结果')
+    // 已有流式正文时不覆盖。
+    h.onTask?.({ taskId: 'turn-1-d2', agentId: 'a2', index: 2, total: 2, status: 'running' })
+    h.onFrameContext?.({ runId: 'r2', agentId: 'a2' })
+    h.onToken?.('已流式')
+    h.onTask?.({ taskId: 'turn-1-d2', agentId: 'a2', index: 2, total: 2, status: 'completed', result: '服务端结果' })
+    expect(messages.find((m) => m.taskId === 'turn-1-d2')?.content).toBe('已流式')
+  })
+
+  it('任务内助手的 plan 帧只更新进度与步骤，不重建任务列表', () => {
+    const { h, collab } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'r1', index: 1, total: 2, status: 'running' })
+    const before = collab.tasks.value.map((t) => [t.id, t.status])
+    h.onPlan?.({
+      turnId: 'turn-1',
+      taskId: 'turn-1-d1',
+      confirmRequired: false,
+      decision: { ...planDecision(), action: 'update', dispatches: [], steps: [{ id: 's1', title: 'schema', status: 'done', note: 'sql ok' }], progress: { percent: 50, note: '一半' } }
+    })
+    expect(collab.tasks.value.map((t) => [t.id, t.status])).toEqual(before)
+    expect(collab.turn.value?.plan?.decision.progress.percent).toBe(50)
+    expect(collab.turn.value?.plan?.decision.steps[0]?.status).toBe('done')
+    expect(collab.turn.value?.plan?.decision.dispatches).toHaveLength(2)
+    expect(collab.pendingPlan.value).toBeNull()
+  })
+
+  it('progress 帧更新进度条与步骤状态，即使助手没有调用 plan update', () => {
+    const { h, collab } = startTwo()
+    const decision = planDecisionTwo()
+    decision.steps = [{ id: 's1', title: 'schema', status: 'pending', note: '' }]
+    h.onPlan?.({ turnId: 'turn-1', decision, confirmRequired: false })
+    h.onProgress?.({ turnId: 'turn-1', percent: 60, summary: '一半完成', steps: [{ id: 's1', title: 'schema', status: 'in_progress', note: '' }] })
+    expect(collab.turn.value?.plan?.decision.progress).toEqual({ percent: 60, note: '一半完成' })
+    expect(collab.turn.value?.plan?.decision.steps[0]?.status).toBe('in_progress')
+  })
+
+  it('轮次结束：关闭全部续接、以落库消息刷新当前会话、再通知页面', () => {
+    const reload = vi.fn()
+    const { h, collab } = startTwo(reload)
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    const close = api.agentThreads.attachRun.mock.results[0].value.close as ReturnType<typeof vi.fn>
+    h.onEnd?.('done')
+    expect(close).toHaveBeenCalled()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(collab.running.value).toBe(false)
+  })
+
+  it('resolveConfirmation：放行成功后移除待办；接口失败时保留并交给 onError', async () => {
+    const onError = vi.fn()
+    const collab = useAgentCollaboration({ projectId: () => 'p1', messages: () => messages, onError })
+    collab.start('th-1', '核对', [])
+    const h = lastStreamHandlers()
+    h.onFrameContext?.({ runId: 'run-1', agentId: 'a1' })
+    h.onConfirmationRequired?.('c1', ['site', 'publish'], 'msg')
+    expect(collab.confirmationList.value).toHaveLength(1)
+    api.agentThreads.confirm.mockRejectedValueOnce(new Error('boom'))
+    await collab.resolveConfirmation(collab.confirmationList.value[0], true)
+    expect(onError).toHaveBeenCalled()
+    expect(collab.confirmationList.value).toHaveLength(1)
+    await collab.resolveConfirmation(collab.confirmationList.value[0], true)
+    expect(api.agentThreads.confirm).toHaveBeenLastCalledWith('p1', 'run-1', 'c1', true)
+    expect(collab.confirmationList.value).toHaveLength(0)
+  })
+
+  it('离开会话（detach）关闭全部续接连接', () => {
+    const { h, collab } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    const close = api.agentThreads.attachRun.mock.results[0].value.close as ReturnType<typeof vi.fn>
+    collab.detach()
+    expect(close).toHaveBeenCalled()
   })
 })

@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import FunctionTriggerModal from '@/components/modal/FunctionTriggerModal.vue'
+import FunctionTriggerModal from '@/components/gofunction/FunctionTriggerModal.vue'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { uiStubs, installJsdomPolyfills, pickSelectOption, realSelectStubs, selectTriggers, closeDialog, mountDialog, okModal, realDialogStubs, inDialog } from '@/test/helpers'
 import type { FunctionTriggerInput, GoFunctionItem } from '@/services/types'

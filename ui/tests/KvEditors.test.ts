@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
-import { api, resetApiMocks } from '@/test/api-mock'
+import { api, cmdArg, cmdArgs, resetApiMocks, type KvExecBody } from '@/test/api-mock'
 import { uiStubs, inDialog, installJsdomPolyfills, mountDialog, okModal, realDialogStubs } from '@/test/helpers'
 import KvStringEditor from '@/components/databases/kv/editors/KvStringEditor.vue'
 import KvHashEditor from '@/components/databases/kv/editors/KvHashEditor.vue'
@@ -24,9 +24,9 @@ const base = { projectId: 'p', kvKey: 'k' }
 
 /** exec mock 快捷方式：按命令名返回固定回复 */
 function mockExec(impl: (cmd: string, argvs: string[]) => unknown) {
-  api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
+  api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
     if (body.type !== 'cmd') return null
-    const argvs = body.argvs ?? []
+    const argvs = cmdArgs(body)
     return impl(argvs[0]?.toUpperCase() ?? '', argvs)
   })
 }
@@ -315,9 +315,9 @@ const meta = { key: 'k', type: 'string', len: null, ttl_ms: null, mtime_ms: 1, v
 const editorProps = { projectId: 'p', kvKey: 'k' }
 
 function mockExec(impl: (cmd: string, argvs: string[]) => unknown) {
-  api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
+  api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
     if (body.type !== 'cmd') return null
-    const argvs = body.argvs ?? []
+    const argvs = cmdArgs(body)
     return impl(argvs[0]?.toUpperCase() ?? '', argvs)
   })
 }
@@ -336,7 +336,7 @@ describe('KV 编辑器与 DetailSheet 分支补盲', () => {
     w0.unmount()
 
     // 未知类型 → 无编辑器渲染（空内容区）
-    api.kv.execBatch.mockImplementation(async (_p: string, bodies: { argvs?: string[] }[]) => Promise.all(bodies.map(() => null)))
+    api.kv.execBatch.mockImplementation(async (_p: string, bodies: KvExecBody[]) => Promise.all(bodies.map(() => null)))
     const w1 = await mountDialog(KvDetailModal, {
       props: { open: true, projectId: 'p', kvKey: { ...meta, type: 'unknown' as never } },
       global: { stubs: { ...uiStubs, ...realDialogStubs } }
@@ -346,8 +346,8 @@ describe('KV 编辑器与 DetailSheet 分支补盲', () => {
     w1.unmount()
 
     // readonly → 无 SheetFooter 删除
-    api.kv.execBatch.mockImplementation(async (_p: string, bodies: { argvs?: string[] }[]) =>
-      Promise.all(bodies.map((b) => (b.argvs?.[0]?.toUpperCase() === 'TYPE' ? 'string' : -1)))
+    api.kv.execBatch.mockImplementation(async (_p: string, bodies: KvExecBody[]) =>
+      Promise.all(bodies.map((b) => (cmdArg(b, 0)?.toUpperCase() === 'TYPE' ? 'string' : -1)))
     )
     const w2 = await mountDialog(KvDetailModal, {
       props: { open: true, projectId: 'p', kvKey: meta, readonly: true },
@@ -367,8 +367,8 @@ describe('KV 编辑器与 DetailSheet 分支补盲', () => {
       zset: 'KvZSetEditor'
     } as const
     for (const [t, name] of Object.entries(editors)) {
-      api.kv.execBatch.mockImplementation(async (_p: string, bodies: { argvs?: string[] }[]) =>
-        Promise.all(bodies.map((b) => (b.argvs?.[0]?.toUpperCase() === 'TYPE' ? t : b.argvs?.[0]?.toUpperCase() === 'PTTL' ? -1 : 3)))
+      api.kv.execBatch.mockImplementation(async (_p: string, bodies: KvExecBody[]) =>
+        Promise.all(bodies.map((b) => (cmdArg(b, 0)?.toUpperCase() === 'TYPE' ? t : cmdArg(b, 0)?.toUpperCase() === 'PTTL' ? -1 : 3)))
       )
       const w = await mountDialog(KvDetailModal, {
         props: { open: true, projectId: 'p', kvKey: { ...meta, type: t as never, len: 3 } },
@@ -517,9 +517,9 @@ describe('KV 编辑器与 DetailSheet 分支补盲', () => {
 const meta = { key: 'k', type: 'string', len: null, ttl_ms: null, mtime_ms: 1, version: 1 }
 
 function mockExec(impl: (cmd: string, argvs: string[]) => unknown) {
-  api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
+  api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
     if (body.type !== 'cmd') return null
-    const argvs = body.argvs ?? []
+    const argvs = cmdArgs(body)
     return impl(argvs[0]?.toUpperCase() ?? '', argvs)
   })
 }
@@ -567,8 +567,8 @@ describe('KV 模板内联回调与 v-model', () => {
   })
 
   it('KvPanel: pattern/typeFilter v-model 与各弹窗开合状态', async () => {
-    api.kv.exec.mockImplementation(async (_p, b) => (b.argvs?.[0] === 'SCAN' ? ['0', []] : null))
-    api.kv.execBatch.mockImplementation(async (_p: string, bodies: { argvs?: string[] }[]) => Promise.all(bodies.map(() => 'string')))
+    api.kv.exec.mockImplementation(async (_p, b) => (cmdArg(b, 0) === 'SCAN' ? ['0', []] : null))
+    api.kv.execBatch.mockImplementation(async (_p: string, bodies: KvExecBody[]) => Promise.all(bodies.map(() => 'string')))
     const w = await mountDialog(KvPanel, { props: { projectId: 'p' }, global: { stubs: { ...uiStubs, ...realDialogStubs } } })
     await flushPromises()
     const vm = w.vm as any
@@ -670,10 +670,10 @@ describe('KV 模板内联回调与 v-model', () => {
   })
 
   it('DetailSheet: 编辑器 changed 回调联动 meta 刷新', async () => {
-    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: { argvs?: string[] }[]) =>
+    api.kv.execBatch.mockImplementation(async (_pid: string, bodies: KvExecBody[]) =>
       Promise.all(
         bodies.map((b) => {
-          const cmd = b.argvs?.[0]?.toUpperCase()
+          const cmd = cmdArg(b, 0)?.toUpperCase()
           if (cmd === 'TYPE') return 'string'
           if (cmd === 'PTTL') return -1
           return 0
@@ -757,9 +757,9 @@ function findBtn(w: ReturnType<typeof mount>, text: string) {
 }
 
 function mockExec(impl: (cmd: string, argvs: string[]) => unknown) {
-  api.kv.exec.mockImplementation(async (_pid: string, body: { type: string; argvs?: string[] }) => {
+  api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
     if (body.type !== 'cmd') return null
-    const argvs = body.argvs ?? []
+    const argvs = cmdArgs(body)
     return impl(argvs[0]?.toUpperCase() ?? '', argvs)
   })
 }
@@ -902,9 +902,9 @@ describe('KV 模板 keydown/事件回调', () => {
 
   it('KvPanel: 重命名输入框回车提交（RENAME）', async () => {
     api.kv.exec.mockImplementation(async (_p, b) =>
-      b.argvs?.[0] === 'SCAN' ? ['0', []] : 'OK'
+      cmdArg(b, 0) === 'SCAN' ? ['0', []] : 'OK'
     )
-    api.kv.execBatch.mockImplementation(async (_p: string, bodies: { argvs?: string[] }[]) => Promise.all(bodies.map(() => 'string')))
+    api.kv.execBatch.mockImplementation(async (_p: string, bodies: KvExecBody[]) => Promise.all(bodies.map(() => 'string')))
     const w = await mountDialog(KvPanel, {
       props: { projectId: 'p', readonly: false },
       global: { stubs: keydownStubs }
@@ -915,7 +915,7 @@ describe('KV 模板 keydown/事件回调', () => {
     await flushPromises()
     await inDialog().find('#kv-rename').setValue('nk')
     api.kv.exec.mockImplementation(async (_p, b) =>
-      b.argvs?.[0] === 'SCAN' ? ['0', []] : 'OK'
+      cmdArg(b, 0) === 'SCAN' ? ['0', []] : 'OK'
     )
     await inDialog().find('#kv-rename').trigger('keydown', { key: 'Enter' })
     await flushPromises()

@@ -9,6 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/linkxzhou/SimpleBase/internal/config"
+	"github.com/linkxzhou/SimpleBase/internal/ratelimit"
 )
 
 func newHeadersApp(cfg config.Config) *echo.Echo {
@@ -145,8 +146,7 @@ func TestRateLimitStages(t *testing.T) {
 	}
 	now := time.Unix(0, 0)
 
-	pre := newRateLimiter(cfg, nil)
-	pre.now = func() time.Time { return now }
+	pre := newRateLimiterWithStore(cfg, nil, ratelimit.NewStore(0, func() time.Time { return now }))
 	e := echo.New()
 	e.Use(pre.middleware(preAuthStage))
 	e.GET("/v1/auth/login", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
@@ -169,8 +169,7 @@ func TestRateLimitStages(t *testing.T) {
 	}
 
 	// post_auth 只跑 principal/project 维度。
-	post := newRateLimiter(cfg, nil)
-	post.now = func() time.Time { return now }
+	post := newRateLimiterWithStore(cfg, nil, ratelimit.NewStore(0, func() time.Time { return now }))
 	e2 := echo.New()
 	e2.Use(post.middleware(postAuthStage))
 	e2.GET("/v1/projects", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
@@ -190,8 +189,6 @@ func TestRateLimitMaxBucketsFailOpen(t *testing.T) {
 		Rules:      []config.RateLimitRule{{Match: "/v1/x", Key: config.RateLimitKeyIP, Max: 1, Window: time.Minute}},
 	}
 	l := newRateLimiter(cfg, nil)
-	now := time.Unix(0, 0)
-	l.now = func() time.Time { return now }
 	rule := cfg.Rules[0]
 	// 第一个桶占满唯一名额。
 	if r := l.allow("a", rule); r != 0 {
@@ -201,10 +198,7 @@ func TestRateLimitMaxBucketsFailOpen(t *testing.T) {
 	if r := l.allow("b", rule); r != 0 {
 		t.Fatal("overflow must fail-open")
 	}
-	l.mu.Lock()
-	overflow := l.overflow
-	l.mu.Unlock()
-	if overflow != 1 {
+	if overflow := l.store.Overflow(); overflow != 1 {
 		t.Fatalf("overflow counter = %d want 1", overflow)
 	}
 }

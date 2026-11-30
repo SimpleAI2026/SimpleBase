@@ -172,7 +172,12 @@ func defaultLimitsConfig() LimitsConfig {
 		MaxFilterScanRows:    50000,
 		MaxImportBytes:       128 << 20,
 		RealtimeMaxConns:     200,
-		RateLimit:            RateLimitConfig{Burst: 2, ExemptSSE: true},
+		RateLimit: RateLimitConfig{
+			Burst:     2,
+			ExemptSSE: true,
+			// 按 API 限频默认关闭；开启后的全局默认值为每秒 60 次、每分钟 300 次。
+			API: RateLimitAPIConfig{Enabled: false, DefaultPerSecond: 60, DefaultPerMinute: 300},
+		},
 	}
 }
 

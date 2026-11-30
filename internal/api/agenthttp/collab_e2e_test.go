@@ -38,6 +38,7 @@ package agenthttp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -45,6 +46,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
@@ -56,7 +58,13 @@ import (
 // dispatcher 固定：需要模型路由时返回空 plan（让用例显式 @，避免依赖真实模型）。
 func newCollabEnv(t *testing.T) (*agentHarness, string, map[string]systemdb.CloudAgent) {
 	t.Helper()
-	h := newAgentHarness(t, nil, fakellm.Script{
+	return newCollabEnvWithScripts(t, nil)
+}
+
+// newCollabEnvWithScripts 同 newCollabEnv，但可注入按请求序号 / 关键字选用的模型剧本。
+func newCollabEnvWithScripts(t *testing.T, scripts []fakellm.Script) (*agentHarness, string, map[string]systemdb.CloudAgent) {
+	t.Helper()
+	h := newAgentHarness(t, scripts, fakellm.Script{
 		NonStreamContent: "ok",
 		Steps:            []fakellm.Step{{Content: "ok", FinishReason: "stop"}},
 	})
@@ -658,4 +666,153 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// fix-agent-skill-rejection-and-plan-output E1：子 run 的内容帧进 run 事件缓存，
+// task 帧带 run_id，客户端可二级续接（回放 run / token / tool_* / usage / end，无 stream_gap）。
+func TestCollabSubRunEventsReplayable(t *testing.T) {
+	h, threadID, agents := newCollabEnvWithScripts(t, []fakellm.Script{
+		// 请求 1–2 是栅栏（原生工具被 fake 拒绝后回退文本协议），请求 3 起是任务子 run：先调工具再作答。
+		{Seq: 3, Steps: []fakellm.Step{
+			{ToolID: "c1", ToolName: "readonly_sql", ToolIndex: 0, ToolArgs: `{"sql":"SELECT 1"}`},
+			{FinishReason: "tool_calls"},
+		}},
+		{Seq: 4, Steps: []fakellm.Step{{Content: "查询完成"}, {FinishReason: "stop"}}},
+	})
+	events := h.createTurn(t, threadID, "查一下订单表", []map[string]any{{"kind": "agent", "id": agents["database"].ID}}, "u1")
+	waitCollabTurnStatus(t, h, threadID, systemdb.TurnStatusCompleted)
+	_ = events
+	tasks, err := listTurnTasks(t, h, threadID)
+	if err != nil || len(tasks) != 1 || tasks[0].RunID == "" {
+		t.Fatalf("tasks: %v %+v", err, tasks)
+	}
+	rec := h.reqAs(http.MethodGet, "/agent-runs/"+tasks[0].RunID+"/events?after=0", nil, userPrincipal("u1"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("events: %d %s", rec.Code, rec.Body.String())
+	}
+	frames, err := parseSSE(rec.Body.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := make([]string, 0, len(frames))
+	for _, ev := range frames {
+		types = append(types, ev.Type)
+	}
+	joined := strings.Join(types, ",")
+	for _, want := range []string{"run", "tool_call", "tool_result", "token", "usage", "end"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("run event stream missing %s: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "error") || strings.Contains(joined, "stream_gap") {
+		t.Fatalf("unexpected gap: %s", joined)
+	}
+	if types[0] != "run" || types[len(types)-1] != "end" || frames[len(frames)-1].Reason != "stop" {
+		t.Fatalf("stream must start with run and end with end(stop): %s / %+v", joined, frames[len(frames)-1])
+	}
+	for _, ev := range frames {
+		if ev.RunID != tasks[0].RunID {
+			t.Fatalf("frame without run_id: %+v", ev)
+		}
+	}
+}
+
+// C1：子 run 以迭代上限结束 → 任务完成后回到栅栏再规划一次（预算 2 次），最终轮次完成。
+func TestCollabSubRunMaxIterationsTriggersReplan(t *testing.T) {
+	h, threadID, agents := newCollabEnvWithScripts(t, []fakellm.Script{
+		{Seq: 3, Steps: []fakellm.Step{
+			{ToolID: "c1", ToolName: "readonly_sql", ToolIndex: 0, ToolArgs: `{"sql":"SELECT 1"}`},
+			{FinishReason: "tool_calls"},
+		}},
+		// 收尾（不带工具）请求：给结论。
+		{Seq: 4, Steps: []fakellm.Step{{Content: "阶段性结论"}, {FinishReason: "stop"}}},
+	})
+	h.runtime.MaxIterations = 1
+	h.createTurn(t, threadID, "查一下订单表", []map[string]any{{"kind": "agent", "id": agents["database"].ID}}, "u1")
+	turn := waitCollabTurnStatus(t, h, threadID, systemdb.TurnStatusCompleted)
+	evs, _ := h.store.ListAgentTurnEvents(context.Background(), "testprj1", turn.ID, 0, 100)
+	plans := 0
+	for _, ev := range evs {
+		if ev.Kind == "plan" {
+			plans++
+		}
+	}
+	if plans != 2 {
+		t.Fatalf("sub run hitting max_iterations must trigger exactly one replan: plan frames=%d turn=%+v", plans, turn)
+	}
+	runs, _ := h.store.ListAgentRuns(context.Background(), "testprj1", threadID, 10)
+	if len(runs) != 2 {
+		t.Fatalf("expected the replanned task to run again: %d runs", len(runs))
+	}
+}
+
+// fix-agent-skill-rejection-and-plan-output G1：Plan 确认里「移除任务」走契约字段 remove，
+// 被移除的 dispatch 不建任务、不执行（锁定前后端字段名）。
+func TestCollabPlanConfirmRemoveDispatch(t *testing.T) {
+	// 栅栏给一份两个 dispatch、不依赖 @ 的计划。
+	planCall := `TOOL_CALL {"name":"plan","arguments":{"action":"create","goal":"核对","complexity":"simple","dispatches":[` +
+		`{"ref":"d1","target_kind":"agent","target_id":"%s","message":"查数据库"},` +
+		`{"ref":"d2","target_kind":"agent","target_id":"%s","message":"查对象存储"}]}}`
+	h, _, agents := newCollabEnv(t)
+	db, s3 := agents["database"], agents["s3"]
+	plannerScript := fakellm.Script{Steps: []fakellm.Step{{Content: fmt.Sprintf(planCall, db.ID, s3.ID)}, {FinishReason: "stop"}}}
+	// 栅栏请求的最后一条 user 消息含本轮请求原文；任务子 run 的最后一条 user 消息是 dispatch 指令，不会命中。
+	h.fake.Reset([]fakellm.Script{{MatchKeyword: "核对订单和文件", Steps: plannerScript.Steps}},
+		fakellm.Script{NonStreamContent: "ok", Steps: []fakellm.Step{{Content: "ok", FinishReason: "stop"}}})
+	rec := h.req(http.MethodPost, "/agent-tags", map[string]any{
+		"name": "需确认", "agent_ids": []string{db.ID, s3.ID}, "confirm_policy": "always",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create tag: %d %s", rec.Code, rec.Body.String())
+	}
+	var tag struct{ ID string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &tag)
+	newThread := func(title string) string {
+		rec := h.req(http.MethodPost, "/agent-threads", map[string]any{
+			"title": title, "tag_id": tag.ID, "dispatch_mode": "collaborative", "thread_kind": "chat",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create thread: %d %s", rec.Code, rec.Body.String())
+		}
+		var th struct{ ID string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &th)
+		return th.ID
+	}
+	// 旧字段名 drop 必须被忽略（回归对照）：两个任务都执行。
+	th1 := newThread("确认后执行")
+	h.createTurn(t, th1, "核对订单和文件", nil, "u1")
+	turn := waitCollabTurnStatus(t, h, th1, group.TurnAwaitingPlanConfirm)
+	if tasks, _ := listTurnTasks(t, h, th1); len(tasks) != 0 {
+		t.Fatalf("no task may be created before approval: %+v", tasks)
+	}
+	rec = h.reqAs(http.MethodPost, "/agent-turns/"+turn.ID+"/plan-confirmations", map[string]any{
+		"approve": true, "edits": []map[string]any{{"ref": "d2", "drop": true}},
+	}, userPrincipal("u1"))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("approve with legacy field: %d %s", rec.Code, rec.Body.String())
+	}
+	waitCollabTurnStatus(t, h, th1, systemdb.TurnStatusCompleted)
+	if tasks, _ := listTurnTasks(t, h, th1); len(tasks) != 2 {
+		t.Fatalf("legacy `drop` must not remove anything: %+v", tasks)
+	}
+
+	// 契约字段 remove → d2 不建任务、不执行。
+	th2 := newThread("移除后执行")
+	h.createTurn(t, th2, "核对订单和文件", nil, "u1")
+	turn2 := waitCollabTurnStatus(t, h, th2, group.TurnAwaitingPlanConfirm)
+	rec = h.reqAs(http.MethodPost, "/agent-turns/"+turn2.ID+"/plan-confirmations", map[string]any{
+		"approve": true, "edits": []map[string]any{{"ref": "d2", "remove": true}},
+	}, userPrincipal("u1"))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("approve with remove: %d %s", rec.Code, rec.Body.String())
+	}
+	waitCollabTurnStatus(t, h, th2, systemdb.TurnStatusCompleted)
+	tasks, _ := listTurnTasks(t, h, th2)
+	if len(tasks) != 1 || tasks[0].ID != turn2.ID+"-d1" || tasks[0].TargetID != db.ID {
+		t.Fatalf("removed dispatch must not become a task: %+v", tasks)
+	}
+	runs, _ := h.store.ListAgentRuns(context.Background(), "testprj1", th2, 10)
+	if len(runs) != 1 {
+		t.Fatalf("only the kept dispatch runs: %d runs", len(runs))
+	}
 }

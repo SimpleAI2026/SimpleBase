@@ -123,6 +123,7 @@ const zhCN: MessageTree = {
   error: {
     loadFailed: '加载失败',
     runFailed: '运行失败',
+    iterationLimited: '本轮已达到模型的调用轮数上限，发送「继续」可以接着完成',
     requestFailed: '请求失败',
     requestFailedWithStatus: '请求失败 ({status})',
     networkFailed: '网络请求失败',
@@ -262,6 +263,52 @@ const zhCN: MessageTree = {
       invalidJSON: '请求体必须是合法 JSON',
       paramDependsOn: '请先选择 {params}',
       paramOptionsFailed: '候选项加载失败，可直接输入',
+      endpointCount: '{count} 个接口',
+      tabs: {
+        try: '调用',
+        settings: '设置'
+      },
+      modules: {
+        kv: 'Key-Value',
+        data: '数据管理',
+        database: '数据库',
+        files: '文件与站点',
+        automation: '云函数与自动化',
+        agent: '云助手与 MCP',
+        llm: 'LLM 网关',
+        sandbox: '沙盒',
+        iam: '身份与访问',
+        ops: '运维治理',
+        project: '项目与设置',
+        system: '系统',
+        other: '其他'
+      },
+      rateLimit: {
+        title: '限频设置',
+        description: '限制每个调用令牌（API Key / 登录用户 / IP）对这个接口的调用频率，每秒与每分钟任一超限即返回 429。云助手的委托令牌不受限制。',
+        disabledHint: '当前实例未启用按 API 限频，这里保存的规则会在启用后生效。',
+        source: '来源',
+        sourceDefault: '全局默认',
+        sourceProject: '项目规则',
+        perSecond: '每秒上限',
+        perMinute: '每分钟上限',
+        effective: '当前生效',
+        save: '保存',
+        saved: '限频已保存并立即生效',
+        reset: '恢复默认',
+        resetTitle: '恢复默认限频',
+        resetDescription: '将删除 {method} {path} 的项目规则，恢复为全局默认值（每秒 {ps} 次、每分钟 {pm} 次）。',
+        resetDone: '已恢复默认限频',
+        notProjectScope: '该接口不属于当前项目，只受全局默认限频约束，不支持项目级设置。',
+        invalidPositive: '每秒与每分钟上限都必须是正整数',
+        invalidRange: '上限不能超过 {max}',
+        invalidOrder: '每分钟上限不能小于每秒上限',
+        loadFailed: '限频配置加载失败',
+        saveFailed: '限频保存失败',
+        resetFailed: '恢复默认失败',
+        readOnly: '当前账号或实例为只读，无法修改限频',
+        maxHint: '可设置范围 1 ~ {max}'
+      }
     },
     dataBrowser: {
       subtitle: '用图表查看集合数据，也可以让数据助手帮你生成',
@@ -801,6 +848,7 @@ const zhCN: MessageTree = {
       selectAgentFirst: "请先选择或 {'@'} 一个 Agent",
       multipleAgentsNotSupported: '每次只能点名一个助手，请删除多余的助手点名后重试',
       runFailed: '运行失败',
+      runFailedWithDetail: '运行失败: {detail}',
 
       /**
        * 空会话的提示词（planv6.0 §3.5）。key 与 constants/agent-prompts.ts 一致；
@@ -1171,6 +1219,8 @@ const zhCN: MessageTree = {
       planEditMessage: '编辑任务 {ref}',
       planDrop: '删除任务',
       planRestore: '恢复任务',
+      planNotEditable: '这份计划不支持编辑，只能整体批准或拒绝',
+      planDropHint: '移除该任务；依赖它的任务将无法执行',
       planApprove: '批准并执行',
       planReject: '拒绝整轮',
       retryTask: '重试这一步',
@@ -1225,7 +1275,26 @@ const zhCN: MessageTree = {
     agentWelcome: {
       greeting: '你好，我是{name}',
       subtitle: '直接描述你想做的事，我按项目权限调用工具；破坏性操作会先请你确认。',
-      defaultName: '云助手'
+      defaultName: '云助手',
+      openDataBrowser: '生成统计图表',
+      scenes: {
+        general: {
+          title: '通用云助手',
+          subtitle: '描述目标，我会选择合适的助手与工具协作完成。'
+        },
+        alerts: {
+          title: '告警与日志',
+          subtitle: '检索错误、统计日志级别并定位高频异常。'
+        },
+        stats: {
+          title: '数据统计',
+          subtitle: '查询项目数据，或打开数据浏览工具生成统计图表。'
+        },
+        scheduled: {
+          title: '定时任务',
+          subtitle: '创建任务、查看调度与检查最近运行记录。'
+        }
+      }
     },
 
     agentConfirm: {

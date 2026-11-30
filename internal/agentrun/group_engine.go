@@ -15,7 +15,7 @@
 //	[本文件] internal/agentrun/group_engine.go
 //	         │ 依赖
 //	         ▼
-//	[下游] gocloudagent/group, gocloudagent/plan, internal/agentbridge, internal/auth, internal/systemdb
+//	[下游] gocloudagent/group, gocloudagent/plan, internal/auth, internal/systemdb
 //	[同包] group_store.go, group_runner.go, service.go
 //
 // 主要符号
@@ -37,7 +37,6 @@ import (
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
-	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
@@ -202,10 +201,7 @@ func (s *Service) workspaceCandidates(ctx context.Context, projectID, tagID stri
 		if !ok {
 			continue
 		}
-		if (a.Module == agentbridge.ModuleKV || a.Module == agentbridge.ModuleGoFunction || a.Module == agentbridge.ModuleCron) && !s.cfg.SkillsCLI {
-			continue
-		}
-		if a.Module == agentbridge.ModuleSandbox && !s.cfg.Sandbox {
+		if !workspaceAgentAvailable(s.cfg, a) {
 			continue
 		}
 		out = append(out, a)

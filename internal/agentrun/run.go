@@ -59,6 +59,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/llmgateway"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 	"github.com/linkxzhou/SimpleBase/internal/usage"
+	"github.com/linkxzhou/SimpleBase/internal/utils/strutil"
 )
 
 // Mention 是固定助手会话的 @ 点名（与入口请求体同形：{"agent_id"}）。
@@ -320,7 +321,7 @@ func (s *Service) ExecuteRun(extra context.Context, d DirectRun, emit func(cloud
 	defer s.wg.Done()
 	out := RunOutcome{}
 	if s.runtime == nil {
-		_ = s.failRun(context.WithoutCancel(s.root), d.Run, "llm_not_configured")
+		_ = s.failRun(context.WithoutCancel(s.root), d.Run, "模型服务未配置")
 		out.RunErr = &cloudagent.RunError{Code: "llm_not_configured", Message: "模型服务未配置"}
 		return out
 	}
@@ -466,6 +467,9 @@ func (s *Service) recordApprovalEvent(ctx context.Context, run systemdb.AgentRun
 	}
 }
 
+// runErrorDetailLimit 是落库错误详情（sys_agent_runs.error）的截断长度（Unicode 字符数），与 cron 错误文本 300 口径一致。
+const runErrorDetailLimit = 300
+
 // failRun 把 run 直接标成失败（LLM 未配置等前置失败）。
 func (s *Service) failRun(ctx context.Context, run systemdb.AgentRun, msg string) error {
 	finished := time.Now().UTC()
@@ -487,28 +491,35 @@ var runTerminalTargets = map[string][]string{
 
 // transitionRun 是 run 状态迁移的唯一出口：按 run 的当前快照校验目标状态，
 // 非法迁移与「终态后重复写」都不落库（仓储另有 LIFE-04 条件更新兜底并发交错）。
-// 错误码规则由调用方给定：运行时取消为空码、用户取消为 canceled、失败为分类码。
-func (s *Service) transitionRun(ctx context.Context, run systemdb.AgentRun, to, code string, started, finished *time.Time) error {
+// error 列文本由调用方给定：用户取消为 canceled、失败为截断后的分类错误详情（错误码另经指标写入 error_code 列）。
+func (s *Service) transitionRun(ctx context.Context, run systemdb.AgentRun, to, detail string, started, finished *time.Time) error {
 	if run.Status == to {
 		return nil
 	}
 	if !slices.Contains(runTerminalTargets[run.Status], to) {
 		return nil
 	}
-	return s.ports.Runs.UpdateAgentRunStatus(ctx, run.ProjectID, run.ID, to, code, started, finished)
+	return s.ports.Runs.UpdateAgentRunStatus(ctx, run.ProjectID, run.ID, to, detail, started, finished)
 }
 
 // finishRun 是 run 的统一收尾：落 assistant 消息（正文或工具卡片）、run 状态与用量、
 // 工具 span，并写审计（只记元数据，不落 argv / stdin / LLM 正文）。
 // 固定助手会话、群任务与取消路径共用；仓储的单向迁移语义（终态不可覆盖）保证并发收尾幂等。
 func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent systemdb.CloudAgent, res cloudagent.RunResult, runErr error) error {
-	status, code := systemdb.AgentRunCompleted, ""
+	status, code, detail := systemdb.AgentRunCompleted, "", ""
 	if runErr != nil {
 		status = systemdb.AgentRunFailed
 		if errors.Is(runErr, context.Canceled) {
 			status = systemdb.AgentRunCanceled
 		} else {
-			code = agentbridge.ClassifyError(runErr).Code
+			classified := agentbridge.ClassifyError(runErr)
+			code = classified.Code
+			// 错误详情与 SSE error 帧同口径（最终出口的分类文案，非上游原始错误），
+			// 截断后落库，供历史消息还原「运行失败: <具体错误>」。
+			detail = strutil.TruncateRunes(classified.Message, runErrorDetailLimit)
+			if detail == "" {
+				detail = strutil.TruncateRunes(runErr.Error(), runErrorDetailLimit)
+			}
 		}
 	}
 	// 二期 trace（§10.3）：run 收尾时把工具卡片补写为 tool span（trace_id=run.ID）。
@@ -523,7 +534,7 @@ func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent sy
 		}
 	}
 	finished := time.Now().UTC()
-	if err := s.transitionRun(ctx, run, status, code, nil, &finished); err != nil {
+	if err := s.transitionRun(ctx, run, status, detail, nil, &finished); err != nil {
 		return err
 	}
 	if err := s.ports.Runs.UpdateAgentRunMetrics(ctx, run.ProjectID, run.ID, systemdb.AgentRun{

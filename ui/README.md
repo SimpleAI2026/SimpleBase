@@ -70,9 +70,12 @@ src/
 ├─ pages/              路由页面（Home、Dashboard、Databases、KeyValue 等）
 ├─ components/
 │  ├─ ui/              基础组件库（shadcn 风格，视为本地 fork 的库代码）
-│  ├─ databases/       数据库 / 集合 / 文档 / SQL / KV 相关
-│  ├─ modal/           业务弹窗（SbModal、GoFunctionModal、SqlWorkModal、LoginModal 等）
-│  ├─ ai/ chat/        AI 对话相关
+│  ├─ databases/       数据库 / 集合 / 文档 / SQL / KV 相关（含 CreateCollectionModal、SqlWorkModal 等弹窗）
+│  ├─ modal/           仅通用 SbModal；业务弹窗按域归位
+│  ├─ agent/           助手会话（AiChatComposer、MessageScroller、AgentTagModal、ThreadRenameModal 等）
+│  ├─ cronjob/         定时任务弹窗与表单
+│  ├─ gofunction/      云函数与触发器弹窗（GoFunctionModal、GoFuncTestModal、GoFuncVersionsModal、FunctionTriggerModal）
+│  ├─ platform/ s3/ sandbox/  项目 / 登录 / 用户弹窗，S3 预览，沙盒新建
 │  ├─ editor/          Monaco 编辑器封装
 │  ├─ settings/ docs/  设置面板 / 文档渲染
 │  └─ 顶层通用件        ConfirmAction、NavMenu、PageContainer、TablePager、
@@ -87,7 +90,7 @@ src/
 ├─ lib/                utils（cn 合并 class）
 ├─ utils/              format / status（状态映射）/ clipboard / api-errors / tool-cards 等纯函数
 ├─ router/             路由定义
-└─ test/               Vitest setup 与测试基建（setup.ts / helpers.ts / api-mock.ts）
+└─ test/               Vitest setup 与测试基建（setup.ts / helpers.ts / api-mock/{index,platform,data,agent}.ts）
 tests/                 全部单测（与 src/ 平级；import 经 `@/` 别名指回 src）
 ```
 
@@ -106,7 +109,7 @@ tests/                 全部单测（与 src/ 平级；import 经 `@/` 别名�
 - 后端 snake_case → camelCase 一律走映射函数（`toProjectItem` 风格），不透传 raw。
 - 路径构造函数模式：`xxxPath(projectId, …)` 统一 `encodeURIComponent`。
 - 页面/组件**禁止**直接 import axios 或 `http-api`，只能 `api.*`。
-- 新增接口：改 `types.ts` 契约 + 对应域的 `http-api/{platform,data,agent}.ts` 实现（`http-api.ts` 只做组装）；单测桩在 `src/test/api-mock.ts`。
+- 新增接口：改 `types.ts` 契约 + 对应域的 `http-api/{platform,data,agent}.ts` 实现（`http-api.ts` 只做组装）；单测桩在 `src/test/api-mock/<域>.ts`（入口 `api-mock/index.ts` 拼成单例 `api`）。
 - 三态区域：`useLoadState()` 的结果整个传给 `SbAsyncRegion` 的 `state`（类型 `AsyncRegionState` 在 `components/async-region-state.ts`），不再逐个透传 pending / show* / refreshing / error。
 
 ## 登录态与权限
@@ -118,7 +121,7 @@ tests/                 全部单测（与 src/ 平级；import 经 `@/` 别名�
 
 ## 测试
 
-测试位于 `ui/tests/`（155 个文件），与源码 `src/` 分离；import 通过 `@/` 别名指回 `src/`。技术栈：Vitest + jsdom + `@vue/test-utils`；coverage 用 v8 provider，语句/函数/分支 90% 阈值。不计入覆盖：`src/components/ui/**`、`*.d.ts`、`src/test/**`、`src/main.ts`、`src/services/types.ts`。
+测试位于 `ui/tests/`（165 个文件），与源码 `src/` 分离；import 通过 `@/` 别名指回 `src/`。技术栈：Vitest + jsdom + `@vue/test-utils`；coverage 用 v8 provider，语句/函数/分支 90% 阈值。不计入覆盖：`src/components/ui/**`、`*.d.ts`、`src/test/**`、`src/main.ts`、`src/services/types.ts`。
 
 ## 与后端的构建关系
 

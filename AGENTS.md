@@ -125,6 +125,7 @@ cmd/simplebase → app（唯一组合根：装配、启动收敛、关停、app 
 11. **dev 双实现一致**：`simplebase dev` 与 `sbdev.py` 的校验文案、动作序列、记账名（`<文件名>`、`seed:<路径>`、`seed-doc:<集合>/<id>`）必须一致，两端测试逐字比对 `internal/sbcli/testdata/dev/*/expect.json`。服务端忽略客户端文档 `id`，去重改用 `_migrations` 记账。
 12. **停机语义**：`App.Shutdown` 先 `agentrun.BeginShutdown()` 取消在途 run / 轮次，再 `agentrun.Wait(10s)` 收尾；之后新建 run / 轮次 / 群定时返回 503 `service_stopping`。`waiting_human` / `awaiting_plan_confirm` 轮次不动。
 13. **架构门禁是硬门禁**：改 `internal/` 后 `TestArchitectureGate` 必须通过；新增业务 handler 放 `api/<context>http`。
+14. **公开接口必须进入 API 预览**：新增公开路由时同步更新 `internal/api/route_docs.json`：按首个命中的 `modules` 规则归类，并在 `operations` 补中文 `summary` / `description` 与英文 `en` 翻译；删除路由时清理陈旧键。不得只挂路由或在控制台另写接口清单，`route_docs_test.go` 必须通过；新增模块 key 时同步两份语言包的 `pages.apiPreview.modules.*`。
 
 ## 4. 代码风格
 
@@ -185,6 +186,8 @@ go test ./packages/...                                     # Go SDK
 scripts/examples-verify/verify.sh --ports 18090,18091 [--only shop]   # 0 FAIL；无 profile 时 LLM 项 SKIP 属预期
 ./examples/run_all.sh --start --skip-build --skip-agent --api-port 18087 [--only 01-project,13-dev-replay] [--fresh]
 SIMPLEBASE_BACKUP_ENABLED=true ./examples/run_all.sh ...   # 11-backup 需要开备份，否则 SKIP
+tests/e2e/run.sh [--only m[/c]] [--fresh] [--headed] [--report <dir>]   # 控制台 UI E2E（109 条，隔离 :18088）
+tests/e2e/sandbox-run.sh [--only m[,m...]] [--shards 1-4] [--report <dir>] # applevm 沙盒内 UI E2E（需签名与 Linux arm64 产物）
 
 # 运维 / 压测
 ./build.sh reset [-y]                                      # 删本地 cache_dir，不动远程 S3

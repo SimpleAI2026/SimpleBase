@@ -9,7 +9,7 @@ vi.mock('@/services/api', async () => {
   return { api: m.api }
 })
 
-import SandboxCreateModal from '@/components/modal/SandboxCreateModal.vue'
+import SandboxCreateModal from '@/components/sandbox/SandboxCreateModal.vue'
 
 const capabilities: SandboxCapabilities = {
   available: true, backend: 'fake', images: ['python:3.12-slim'], defaultImage: 'python:3.12-slim',

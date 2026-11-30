@@ -259,7 +259,7 @@ func demo() int { return host.Add(20, 22) }
 ## 限制（按实现，不是完整 Go）
 
 1. **不是** `go build`。不能链接任意 Go 模块，只能调用已注册（或已作为 `*ssa.Package` 传入）的符号。
-2. **标准库不是全集**。`packages` 只注册下面清单中的函数/常量/变量/类型；未列出的（如 `fmt.Fprintf`、`strings.Builder`、`json.NewDecoder`、`http.ListenAndServe`）在类型检查阶段可能以空包/缺符号失败，或运行期 `no implementation for external function`。
+2. **标准库不是全集**。`packages` 按下面的清单注册符号，不会自动开放整个标准库；`os`、`os/exec`、`net.Dial`、`http.ListenAndServe` 等未开放。调用未注册符号可能在类型检查时失败，或在运行时返回 `no implementation for external function`。
 3. **单文件编译**。`BuildProgram` 只 `ParseFile` 一次，没有 `go.mod`、build tag、`//go:embed`、cgo、汇编。
 4. **宿主注册走全局表**。`RegisterPackage` 默认不可重复；测试 / 多例程共用进程时要注意路径唯一。
 5. **`complex` 常量**：`Importer.newObject` 对 `Complex64/128` 常量有 TODO，暂未生成 const value。
@@ -274,28 +274,54 @@ func demo() int { return host.Add(20, 22) }
 
 ## 已注册包清单
 
-由 `gofunction/packages` 的 `init()` 调用 `importer.RegisterPackage`。blank-import 后可用。覆盖原则是「测试与常见脚本够用」，不是标准库全集。
+宿主 blank-import `gofunction/packages` 后，脚本按原包路径导入即可。下表列出所有默认注册的包和常用符号；完整的显式符号白名单见链接源码，类型的导出方法经反射可用。运行时可用 `importer.GetAllPackages()` 查询注册的路径和符号。
 
-| import path | 包名 | 已注册对象 |
+| import path | 常用符号 | 白名单 |
 | --- | --- | --- |
-| `fmt` | `fmt` | 函数：`Sprintf` `Sprint` `Sprintln` `Printf` `Println` `Print` `Errorf` |
-| `strings` | `strings` | 函数：`ToUpper` `ToLower` `Contains` `HasPrefix` `HasSuffix` `Split` `Join` `Replace` `ReplaceAll` `TrimSpace` `Index` `Repeat` |
-| `math` | `math` | 函数：`Sqrt` `Abs` `Floor` `Ceil` `Round` `Max` `Min` `Pow` `Mod` `Trunc` `Log` `Log10` `Log2` `Exp` `Sin` `Cos` `Tan`；常量：`Pi` `E` `Ln10` `Ln2` `Sqrt2` `MaxInt` `MinInt` |
-| `time` | `time` | 类型：`Time` `Duration` `Location` `Weekday`；函数：`Now` `LoadLocation` `Date` `Parse` `Since` `Unix`；常量：`Second` `Millisecond` `Microsecond` `Nanosecond` `Minute` `Hour` `Saturday` `Sunday` `Monday` |
-| `regexp` | `regexp` | 类型：`Regexp`；函数：`MatchString` `QuoteMeta` `Compile` `MustCompile`（`*Regexp` 方法经反射可用） |
-| `encoding/json` | `json` | 函数：`Marshal` `Unmarshal` `Valid` |
-| `encoding/base64` | `base64` | 类型：`Encoding`；变量：`StdEncoding` `URLEncoding` `RawStdEncoding` `RawURLEncoding` |
-| `bytes` | `bytes` | 函数：`NewReader` `Compare` `Equal` `Contains` `Join` |
-| `net/http` | `http` | 函数：`Get` `Post` `PostForm` `Head` `NewRequest`；常量：`MethodGet` `MethodPost` `MethodPut` `MethodDelete`；变量：`DefaultClient`；类型：`Client` `Request` `Response` `Header` |
-| `errors` | `errors` | 函数：`New` `Is` `As` `Unwrap` |
-| `strconv` | `strconv` | 函数：`Itoa` `Atoi` `ParseInt` `ParseFloat` `ParseBool` `FormatInt` `FormatFloat` |
-| `sync/atomic` | `atomic` | 函数：`AddInt32` `AddInt64` `AddUint32` `AddUint64` `LoadInt32` `LoadInt64` `LoadUint32` `LoadUint64` `StoreInt32` `StoreInt64` `StoreUint32` `StoreUint64` `CompareAndSwapInt32` `CompareAndSwapInt64` |
-| `io` | `io` | 函数：`ReadAll` `Copy` `NopCloser`；变量：`EOF`；类型：`Reader` `Writer` `Closer` `ReadCloser` |
-| `io/ioutil` | `ioutil` | 函数：`ReadAll` `ReadFile` `NopCloser` `WriteFile` |
-| `encoding/binary` | `binary` | 函数：`Read` `Write` `Size`；变量：`BigEndian` `LittleEndian` |
-| `github.com/json-iterator/go` | `jsoniter` | 函数：`Get` `Marshal` `Unmarshal`；类型：`API` `Any` |
+| `archive/tar`、`archive/zip` | `NewReader`、`NewWriter`、`Header` / `FileHeader`（仅流式读写） | [`std_archive.go`](packages/std_archive.go) |
+| `bufio` | `NewReader`、`NewWriter`、`NewScanner`、`ScanWords` | [`std_stream.go`](packages/std_stream.go) |
+| `bytes` | `Buffer`、`NewBufferString`、`NewReader`、`Split`、`Cut` | [`std_http.go`](packages/std_http.go) |
+| `compress/gzip`、`compress/zlib` | `NewReader`、`NewWriter`、`NewWriterLevel` | [`std_stream.go`](packages/std_stream.go) |
+| `context` | `Context`、`Background`、`WithCancel`、`WithDeadline`、`WithTimeout`、`WithValue` | [`std_util.go`](packages/std_util.go) |
+| `crypto/hmac` | `New`、`Equal` | [`std_hash.go`](packages/std_hash.go) |
+| `crypto/md5`、`crypto/sha1` | `Sum`、`New`（仅适合兼容现有协议或非安全校验） | [`std_hash.go`](packages/std_hash.go) |
+| `crypto/sha256`、`crypto/sha512` | `Sum256` / `Sum512`、`New` | [`std_hash.go`](packages/std_hash.go) |
+| `encoding` | `TextMarshaler`、`TextUnmarshaler`、`BinaryMarshaler`、`BinaryUnmarshaler` | [`std_encoding_extra.go`](packages/std_encoding_extra.go) |
+| `encoding/ascii85`、`encoding/base32` | `NewEncoder`、`NewDecoder`；Base32 的 `StdEncoding`、`HexEncoding` | [`std_encoding_extra.go`](packages/std_encoding_extra.go) |
+| `encoding/asn1` | `Marshal`、`Unmarshal`、`RawValue`、`ObjectIdentifier` | [`std_encoding_extra.go`](packages/std_encoding_extra.go) |
+| `encoding/base64` | `StdEncoding`、`RawURLEncoding`、`NewEncoder`、`NewDecoder` | [`std_encoding.go`](packages/std_encoding.go) |
+| `encoding/binary` | `Read`、`Write`、`Append`、`Decode`、`Encode`、`BigEndian`、`Uvarint` | [`std_encoding.go`](packages/std_encoding.go) |
+| `encoding/csv` | `NewReader`、`NewWriter`、`ParseError`、`ErrFieldCount`、`ErrQuote` | [`std_encoding.go`](packages/std_encoding.go) |
+| `encoding/gob` | `NewEncoder`、`NewDecoder`（仅建议处理可信数据） | [`std_encoding_extra.go`](packages/std_encoding_extra.go) |
+| `encoding/hex` | `EncodeToString`、`DecodeString`、`NewEncoder`、`NewDecoder` | [`std_encoding.go`](packages/std_encoding.go) |
+| `encoding/json` | `Marshal`、`Unmarshal`、`NewDecoder`、`NewEncoder`、`Token`、`Delim`、`SyntaxError`、`UnmarshalTypeError` | [`std_encoding.go`](packages/std_encoding.go) |
+| `encoding/pem` | `Block`、`Decode`、`Encode`、`EncodeToMemory` | [`std_encoding_extra.go`](packages/std_encoding_extra.go) |
+| `encoding/xml` | `Marshal`、`Unmarshal`、`NewDecoder`、`NewTokenDecoder`、`NewEncoder`、`Token`、`CopyToken`、`SyntaxError` | [`std_encoding.go`](packages/std_encoding.go) |
+| `errors` | `New`、`Is`、`As`、`Unwrap`、`Join` | [`std_misc.go`](packages/std_misc.go) |
+| `fmt` | `Sprintf`、`Sscanf`、`Fprintf`、`Fscanf`、`Errorf` | [`std_fmt.go`](packages/std_fmt.go) |
+| `hash`、`hash/crc32` | `Hash`、`Hash32`；`ChecksumIEEE`、`MakeTable` | [`std_hash.go`](packages/std_hash.go) |
+| `html` | `EscapeString`、`UnescapeString` | [`std_text.go`](packages/std_text.go) |
+| `io` | `Reader`、`Writer`、`ReadAll`、`Copy`、`LimitReader`、`MultiReader` | [`std_http.go`](packages/std_http.go) |
+| `io/ioutil` | `ReadAll`、`ReadFile`、`NopCloser`、`WriteFile`（兼容旧脚本） | [`std_http.go`](packages/std_http.go) |
+| `math` | `Sqrt`、`Round`、`Pow`、`Log`、`Pi` | [`std_math.go`](packages/std_math.go) |
+| `math/big` | `Int`、`Rat`、`Float`、`NewInt`、`NewRat`、`NewFloat` | [`std_util.go`](packages/std_util.go) |
+| `math/rand` | `New`、`NewSource`、`Intn`、`Perm`、`Shuffle`（非密码学随机数） | [`std_util.go`](packages/std_util.go) |
+| `mime`、`mime/quotedprintable` | `ParseMediaType`、`FormatMediaType`、`WordDecoder`；`NewReader`、`NewWriter` | [`std_encoding_extra.go`](packages/std_encoding_extra.go) |
+| `net/http` | `Get`、`Post`、`NewRequest`、`Client`（已有真实 HTTP 请求能力） | [`std_http.go`](packages/std_http.go) |
+| `net/url` | `Parse`、`ParseQuery`、`QueryEscape`、`JoinPath`、`URL`、`Values` | [`std_text.go`](packages/std_text.go) |
+| `path`、`path/filepath` | `Base`、`Clean`、`Dir`、`Join`、`Match`（仅路径计算） | [`std_text.go`](packages/std_text.go) |
+| `regexp` | `Compile`、`MustCompile`、`MatchString`、`QuoteMeta` | [`std_time.go`](packages/std_time.go) |
+| `sort` | `Ints`、`Strings`、`Slice`、`SliceStable`、`Search` | [`std_util.go`](packages/std_util.go) |
+| `strconv` | `ParseInt`、`ParseUint`、`FormatUint`、`Quote`、`Unquote` | [`std_misc.go`](packages/std_misc.go) |
+| `strings` | `Builder`、`NewReader`、`NewReplacer`、`Fields`、`Cut`、`TrimPrefix` | [`std_strings.go`](packages/std_strings.go) |
+| `sync/atomic` | `AddInt32`、`LoadInt64`、`StoreUint64`、`CompareAndSwapInt32` | [`std_http.go`](packages/std_http.go) |
+| `time` | `Now`、`Parse`、`ParseDuration`、`UnixMilli`、`RFC3339` | [`std_time.go`](packages/std_time.go) |
+| `unicode`、`unicode/utf8` | `IsLetter`、`IsSpace`；`ValidString`、`RuneCountInString`、`DecodeRuneInString` | [`std_text.go`](packages/std_text.go) |
+| `github.com/json-iterator/go` | `Get`、`Marshal`、`Unmarshal` | [`std_encoding.go`](packages/std_encoding.go) |
 
-运行时可用 `importer.GetAllPackages()` 查看当前进程已注册的 path。
+ZIP 和 TAR 仅处理传入的字节流，不开放 `zip.OpenReader` 这类按文件名打开宿主文件的接口。解压不可信数据时，建议用 `io.LimitReader` 限制读取的解压内容大小。Gob 解码仅建议用于可信数据；脚本不能用 `gob.Register` 修改进程级类型表。
+
+新增绑定不开放宿主文件、环境、进程或网络连接 API；既有 `io/ioutil` 和 `net/http` 行为不变。脚本通过 `context.Background()` 创建的上下文独立于云函数调用的父上下文。
 
 ---
 

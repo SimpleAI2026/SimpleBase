@@ -150,6 +150,15 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 	}
 
 	assistant, toolCards, calls, runErr := r.consumeEvents(runCtx, req, agent, emit, tr, prep.OnToolCall)
+	if errors.Is(runErr, adk.ErrExceedMaxIterations) && runCtx.Err() == nil {
+		// 预算耗尽：模型没机会基于最后一轮工具结果作答，补一次不带工具的收尾生成。
+		if tail, werr := r.wrapUpBudget(runCtx, req, chatModel, assistant, toolCards, tr); werr == nil && tail != "" {
+			if strings.TrimSpace(assistant) != "" {
+				assistant += "\n\n"
+			}
+			assistant += tail
+		}
+	}
 	return finishRun(req, tr, started, runOutcome{
 		assistant: assistant, toolCards: toolCards, calls: calls, usage: *usage,
 		runErr: runErr, runCtx: runCtx, iterations: r.maxIterations(),
@@ -310,7 +319,7 @@ func finishRun(req RunRequest, tr Tracer, started time.Time, out runOutcome) (Ru
 	var err error
 	switch {
 	case errors.Is(out.runErr, adk.ErrExceedMaxIterations):
-		result.Content += fmt.Sprintf("\n已达到工具调用上限（%d 次），以上为当前结论", out.iterations)
+		result.Content += fmt.Sprintf("\n\n> %s", strings.TrimSpace(WrapUpNotice(out.iterations)))
 		result.Reason = "max_iterations"
 	case errors.Is(out.runErr, agentcore.ErrMaxTokensExceeded):
 		result.Content += "\n\n⚠️ 输出被 max_tokens 截断，内容可能不完整。可尝试拆分任务或提高 token 限额。"

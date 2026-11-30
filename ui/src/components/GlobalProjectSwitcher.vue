@@ -102,7 +102,7 @@ import { Separator } from '@/components/ui/separator'
 import { useAuthStore } from '../stores/auth'
 import { ADMIN_PROJECT_ID, useProjectStore } from '../stores/project'
 import type { ProjectItem } from '../services/types'
-import CreateProjectModal from './modal/CreateProjectModal.vue'
+import CreateProjectModal from './platform/CreateProjectModal.vue'
 
 const store = useProjectStore()
 const auth = useAuthStore()

@@ -52,6 +52,29 @@ res, err := d.Exec(ctx, vm.Target{Name: "sb1", Spec: vm.Spec{Image: "python:3.12
 
 `image=host`（或空）时不经过镜像，沙盒以宿主根只读运行——与 `vm/local` 的行为一致。两个后端都优先使用 `Target.Spec.Workdir`，命令、文件与目录监听路径统一经 `vm.CleanPath` 校验。
 
+## vm/applevm：macOS 虚拟机后端
+
+`vm/applevm` 仅支持 **macOS arm64**，用 Virtualization.framework 启动 Linux 虚拟机。每个沙盒有独立的稀疏 `disk.img`；guest PID 1 挂载可写盘与只读 virtiofs 共享后，经 vsock 回连宿主并复用 `box` 的帧协议。虚拟机不配置网卡，因此默认没有出网；沙盒内回环与宿主 `DialPort` 半关闭仍可用。
+
+```go
+d, err := applevm.New(ctx, applevm.Options{
+    Root: "/var/lib/gosandbox/vms", Kernel: "/opt/gosandbox/Image",
+    Initrd: "/opt/gosandbox/initrd.img", Rootfs: "/opt/gosandbox/rootfs.img",
+    CPUs: 6, MemoryMiB: 8192, DiskMiB: 16384,
+})
+err = d.Ensure(ctx, vm.Target{Name: "ui-e2e", Spec: vm.Spec{
+    ReadOnlyMounts: []vm.Mount{{Host: "/abs/repo", Guest: "/mnt/repo", ReadOnly: true}},
+}})
+```
+
+- 可执行文件必须签名并带 `com.apple.security.virtualization` entitlement。`Probe` 会区分 `virtualization unsupported`、`boot artifacts missing` 与 `insufficient disk`；失败返回 `vm.ErrUnavailable`，不会退回 Seatbelt 或裸执行。
+- 内核必须是未压缩的 arm64 Linux `Image`；initrd 与 rootfs 只接受本地绝对路径。rootfs 是只读 ext4，约定的 `/workspace` 挂载到稀疏可写盘。
+- `ReadOnlyMounts` 首版仅接受 `ReadOnly=true`、最多 16 条，guest 路径必须位于 `/mnt/` 下。宿主与 guest 两侧都施加只读约束；未显式共享的宿主路径不可见。`Remove` 删除对应 `disk.img`。
+- 支持交互进程 / PTY、落盘日志、端口隧道与磁盘实际用量；首版不声明目录监听、快照与冻结能力。
+- E2E 中 Chromium 通过包装器以 `--no-sandbox` 启动。此时浏览器的进程沙箱不是隔离边界，真正边界是 Linux 虚拟机与只读 virtiofs；不要在宿主裸跑场景复用这个降级设置。
+
+`tests/e2e/sandbox-run.sh` 是完整编排入口。除签名宿主二进制与引导产物外，还需提供 `SANDBOX_SIMPLEBASE_BIN` 和 `SANDBOX_AIBOXTESTER_CLI` 指向 **Linux arm64 ELF**，guest 内需提供 Chromium、Go 与 Python 3。
+
 ## vm：宿主与驱动共用的规则
 
 `vm` 定义驱动契约及跨宿主共用的边界规则；SimpleBase 的 `internal/sandbox` 只保留项目、线程和持久元数据业务。

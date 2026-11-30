@@ -55,6 +55,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/functionrun"
 	"github.com/linkxzhou/SimpleBase/internal/objectstore"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
+	"github.com/linkxzhou/SimpleBase/internal/ratelimit"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 	"github.com/linkxzhou/SimpleBase/internal/web"
 	"github.com/prometheus/client_golang/prometheus"
@@ -128,12 +129,24 @@ type Dependencies struct {
 	Users    *auth.UserService
 	// Delegations 校验助手 CLI 委托 JWT。nil 时不接受委托令牌。
 	Delegations *auth.DelegationRegistry
+	// RateLimits 是按 API × 调用令牌限频服务（app 构造并注入）。nil 或未开启时不挂载限频中间件；
+	// 其桶存储同时供路径规则限流复用（max_buckets 统一约束内存）。
+	RateLimits *ratelimit.Service
 }
 
 // sandboxDeps 把路由依赖收窄成沙盒 / E2B 入站需要的字段（路由级测试与 routes 装配共用）。
 func sandboxDeps(deps Dependencies) sandboxhttp.Deps {
 	return sandboxhttp.Deps{Config: deps.Config, Logger: deps.Logger, Auth: deps.Auth, Catalog: deps.Catalog, Images: deps.Images,
 		Terminal: deps.Terminal, Sandbox: deps.Sandbox, Audit: deps.Audit, System: deps.System, SandboxUsage: deps.SandboxUsage}
+}
+
+// sharedRateLimitStore 返回路径规则限流使用的桶存储：优先复用 API 限频服务的 Store，
+// 未注入时（测试 / 未装配）按 max_buckets 新建。
+func sharedRateLimitStore(deps *Dependencies) *ratelimit.Store {
+	if deps.RateLimits != nil {
+		return deps.RateLimits.Store()
+	}
+	return ratelimit.NewStore(deps.Config.Limits.RateLimit.MaxBuckets, nil)
 }
 
 // HealthChecker 由 App 提供；live 不做 I/O，ready 检查 catalog/S3。
@@ -242,7 +255,8 @@ func useGlobalMiddleware(e *echo.Echo, deps *Dependencies) bool {
 		e.Use(gzipMiddleware())
 	}
 	// §8.1.6：pre_auth 限流只跑 key=ip 的规则（全局挂载，认证前）。
-	e.Use(newRateLimiter(deps.Config.Limits.RateLimit, deps.Metrics).middleware(preAuthStage))
+	// 路径规则限流与 API 限频共用同一个桶存储（max_buckets 统一约束内存）。
+	e.Use(newRateLimiterWithStore(deps.Config.Limits.RateLimit, deps.Metrics, sharedRateLimitStore(deps)).middleware(preAuthStage))
 	e.Use(middleware.BodyLimitWithConfig(middleware.BodyLimitConfig{
 		// S3 上传单独放宽，见 s3UploadBodyLimit。全局 1MB 会让控制台允许的文件先 413，
 		// 开发代理再把未读完的请求体报成 500。

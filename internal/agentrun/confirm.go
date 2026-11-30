@@ -35,6 +35,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 )
 
 // ConfirmHub 是工具审批的进程内等待表：run 侧 Wait 登记等待，确认接口 Resolve 放行。
@@ -67,7 +69,8 @@ func (h *ConfirmHub) Wait(ctx context.Context, runID, callID, initiator string, 
 	case v := <-ch:
 		return v, nil
 	case <-timer.C:
-		return false, nil
+		// 超时与拒绝区分（fix-agent-skill-rejection-and-plan-output H1）：模型据此告诉用户「未处理」而不是「已取消」。
+		return false, cloudagent.ErrConfirmationTimeout
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}

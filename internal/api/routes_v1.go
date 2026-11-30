@@ -39,8 +39,10 @@ import (
 func mountV1Routes(e *echo.Echo, deps Dependencies) {
 	g := newRouteGuards(deps)
 	authMW := timedAuthMiddleware(deps.authMW())
-	// §8.1.6：post_auth 限流（authMW 之后才能拿到 principal）。
-	v1 := e.Group("/v1", authMW, newRateLimiter(deps.Config.Limits.RateLimit, deps.Metrics).middleware(postAuthStage))
+	// §8.1.6：post_auth 限流（authMW 之后才能拿到 principal）；随后是按 API × 调用令牌限频。
+	v1 := e.Group("/v1", authMW,
+		newRateLimiterWithStore(deps.Config.Limits.RateLimit, deps.Metrics, sharedRateLimitStore(&deps)).middleware(postAuthStage),
+		apiRateLimitMiddleware(deps.RateLimits, deps.Metrics, deps.Config.Limits.RateLimit.ExemptSSE))
 
 	mountAuthRoutes(v1, deps, g)
 	ph := NewProjectsHandler(deps.Catalog, deps.Users)
@@ -265,6 +267,13 @@ func mountSystemRoutes(e *echo.Echo, v1, p *echo.Group, deps Dependencies, g rou
 
 	// 云函数 + 定时任务 + 函数触发器管理面。
 	mountGoFunctionAndCronRoutes(p, deps, g)
+
+	// 按 API 限频的项目级规则（控制台「API 预览 → 设置」）：读需要 database:read，
+	// 写 / 删需要 project:admin；关闭限频时仍可读写规则，开启后生效。
+	rlh := opshttp.NewRateLimitHandler(deps.System, rateLimitServiceOf(deps), routeTemplateExists(e), deps.Config.Instance.Writable, deps.Audit)
+	p.GET("/rate-limits", rlh.Get, g.require(auth.DatabaseRead))
+	p.PUT("/rate-limits", rlh.Put, g.require(auth.ProjectAdmin), g.writeGate)
+	p.DELETE("/rate-limits", rlh.Remove, g.require(auth.ProjectAdmin), g.writeGate)
 
 	// 内置 MCP Server（planv6.7 §3）：对外暴露项目 API。工具调用以调用方自己的
 	// Authorization 头对本路由树发子请求，权限与审计沿用各路由原有逻辑。

@@ -63,6 +63,7 @@ cmd/simplebase → app → api → auth / catalog / dbbridge / objectstore
 - 写操作 handler 必须检查 `writable`（实例级只读返回 `ErrWriterUnavailable`）。
 - SQL handler 遵守 limits：并发 semaphore、行数上限、请求体上限；审计只记录 SHA-256 与元数据，不落原 SQL。
 - 所有带 `:projectID` 的路由经过 `projectContextMiddlewareEcho` 注入 ProjectContext。
+- 每次新增公开接口，必须同步 `internal/api/route_docs.json` 的 `modules` 归类与 `operations` 条目（中文 `summary` / `description`、英文 `en` 翻译），让控制台「API 预览」自动展示；删除接口同步清理。`route_docs_test.go` 负责拦截未归类、缺摘要和陈旧键，前端不得另维护手写接口列表。
 
 ### 对外兼容出口（OpenAI Chat Completions）
 

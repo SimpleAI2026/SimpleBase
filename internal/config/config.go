@@ -267,8 +267,8 @@ const (
 	AgentToolProtocolNative = "native"
 	AgentToolProtocolText   = "text"
 
-	defaultAgentMaxIterations = 8
-	defaultAgentRunTimeout    = 180 * time.Second
+	defaultAgentMaxIterations = 12
+	defaultAgentRunTimeout    = 300 * time.Second
 )
 
 // SandboxBackendLocal / SandboxBackendFake 是 sandbox.backend 的合法取值。
@@ -278,6 +278,9 @@ const (
 	// SandboxBackendBox 是常驻 agent 后端：每个沙盒一个 bwrap + 一个 PID 1 agent，
 	// 后台进程跨请求存活、热 exec 只是一帧往返、暂停能保留进程。
 	SandboxBackendBox = "box"
+	// SandboxBackendAppleVM 是 macOS 后端：Virtualization.framework 跑一台 Linux 虚拟机，
+	// 宿主目录只读共享进去，写只落在虚拟机磁盘。仅 darwin/arm64 可用。
+	SandboxBackendAppleVM = "applevm"
 	// SandboxDefaultImage 是 local 后端的镜像标签。
 	SandboxDefaultImage = "host"
 )

@@ -35,17 +35,19 @@
 | `changes/archive/2026-11-26-add-row-level-access-control` | `specs/identity-access`（+2）、`specs/data-service`（+2） |
 | `changes/archive/2026-11-26-add-object-storage-site-delivery` | `specs/file-sites`（+3）、`specs/dev-experience`（+2） |
 | `changes/archive/2026-11-26-refactor-module-simplification` | 无 delta（`skip_specs: true`，纯等价重构；实施记录与 Linux 上的对照验证见其 `design.md`） |
+| `changes/archive/2026-11-26-refactor-ui-simplification` | 无 delta（`skip_specs: true`，纯等价重构；A / B / C / D / T 各批实施记录、coverage 与 chunk 对比见其 `design.md`） |
 
-## 在途变更完成度（2026-11-26 核对）
+## 在途变更完成度（2026-11-27 核对）
 
 | 变更 | 进度 | 状态 |
 | --- | --- | --- |
+| `add-api-preview-modules-and-rate-limit` | 47/47 | API 预览分组与描述、统一限频、管理 API、设置页签、胶囊切换、间距与手机端适配及 AGENTS.md 维护规范全部完成；build/vet、`-race`、架构门禁、前端完整验证与 OpenSpec strict 通过。`go test ./...` 仅剩基线既有失败 `TestNewLocalStorageAppUsesSystemDatabase`（`catalog must not live in cache_dir`），与本变更无关；待归档 |
 | `add-ops-maturity` | 1/15 | 仅完成死表复核（`sys_metric_rollups_hourly` 仍零读写） |
 | `close-legacy-backlog` | 6/54 | 已关闭 D6 / E1 / E3 / K4 / K6 / K9 |
 | `add-godatabase-runtime-refactor` | 0/25 | 未开始 |
-| `refactor-ui-simplification` | 0/27 | 未开始（ui/ 等价重构：agent 大单元拆分、图表 / 复制 / 文案工具去重、modal 分域、列表页样板收敛；C / T 系列需先批准） |
 | `complete-home-starter-delivery` | 0/14 | 未开始（无 `starter_stage` / 交付卡） |
 | `complete-bi-dashboard` | 0/12 | 未开始（无导出 / 全屏 / 环比 / DataZoom） |
+| `fix-agent-skill-rejection-and-plan-output` | 51/51 | 全部实施并通过真实模型复跑；遗留事项（provider 超时默认值、再规划上下文、云函数访问 API 鉴权）见其 design 实施记录，待归档 |
 
 ## 维护规则
 

@@ -13,6 +13,8 @@
 
 package plan
 
+import "encoding/json"
+
 // 动作。
 const (
 	ActionCreate   = "create"
@@ -81,6 +83,33 @@ type Step struct {
 	Title    string `json:"title"`
 	Status   string `json:"status"`
 	Evidence string `json:"evidence,omitempty"`
+}
+
+// Step.UnmarshalJSON 接受模型对标题的常见别名（name / description / step），
+// 让「步骤写成了 name」不被当成缺标题拒绝；缺 id 的步骤由 Normalize 自动编号。
+func (s *Step) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		ID       string `json:"id"`
+		Title    string `json:"title"`
+		Name     string `json:"name"`
+		Descr    string `json:"description"`
+		Step     string `json:"step"`
+		Status   string `json:"status"`
+		Evidence string `json:"evidence"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*s = Step{ID: raw.ID, Title: raw.Title, Status: raw.Status, Evidence: raw.Evidence}
+	if s.Title == "" {
+		for _, alias := range []string{raw.Name, raw.Descr, raw.Step} {
+			if alias != "" {
+				s.Title = alias
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // Progress 是进度摘要（群头部与进度条展示）。

@@ -71,6 +71,8 @@ type Sandbox struct {
 	DeletedAt    *time.Time `json:"-"`
 	// Metadata 是用户自定义键值（E2B metadata）；不含 name 与 simplebase.* 保留键。
 	Metadata map[string]string `json:"metadata,omitempty"`
+	// ReadOnlyMounts 是创建时声明的宿主只读共享；由 app 经保留元数据键持久化。
+	ReadOnlyMounts []vm.Mount `json:"readonly_mounts,omitempty"`
 }
 
 // Store 由 app 适配 systemdb.Store，隔离业务层与 SQL。
@@ -105,9 +107,10 @@ type CreateInput struct {
 	// Metadata 是用户自定义键值，不含保留键。
 	Metadata map[string]string
 	// Start 为真时创建后立即启动（E2B 创建即运行）。
-	Start    bool
-	Source   string
-	ThreadID string
+	Start          bool
+	Source         string
+	ThreadID       string
+	ReadOnlyMounts []vm.Mount
 }
 
 type ExecInput struct {
@@ -160,6 +163,8 @@ type Capabilities struct {
 	Network string `json:"network"`
 	// DiskLimitMiB 是每沙盒可写部分的上限；0 = 不限。超限冻结而不是杀。
 	DiskLimitMiB int64 `json:"disk_limit_mib"`
+	// ReadOnlyMounts 为真表示后端支持把宿主目录只读共享进沙盒（vm.Mounter）。
+	ReadOnlyMounts bool `json:"readonly_mounts"`
 }
 
 // Manager 管理沙盒的元数据、串行访问、懒启动及清理；执行交给 vm.Driver（local / fake）。
@@ -234,6 +239,7 @@ func (m *Manager) Capabilities() Capabilities {
 		Pause: m.CanPause(), Metrics: m.CanMetrics(),
 		Network:      m.networkMode(),
 		DiskLimitMiB: m.cfg.DiskLimitMiB}
+	c.ReadOnlyMounts = c.Available && vm.SupportsReadOnlyMounts(m.driver)
 	if len(c.Images) == 0 {
 		c.Images = []string{m.cfg.Image}
 	}
@@ -293,6 +299,12 @@ func (m *Manager) withProjectLock(ctx context.Context, projectID string, fn func
 func (m *Manager) Create(ctx context.Context, projectID string, in CreateInput, actor string) (Sandbox, error) {
 	if !m.Available() {
 		return Sandbox{}, vm.ErrUnavailable
+	}
+	if err := vm.ValidateMounts(in.ReadOnlyMounts); err != nil {
+		return Sandbox{}, err
+	}
+	if len(in.ReadOnlyMounts) > 0 && !vm.SupportsReadOnlyMounts(m.driver) {
+		return Sandbox{}, vm.ErrNotSupported
 	}
 	if err := validateMetadata(in.Metadata); err != nil {
 		return Sandbox{}, err
@@ -355,7 +367,8 @@ func (m *Manager) Create(ctx context.Context, projectID string, in CreateInput, 
 			CloudName: CloudName(id), Source: source, ThreadID: in.ThreadID,
 			Image: in.Image, CPUs: m.cfg.CPUs, MemoryMiB: m.cfg.MemoryMiB, Network: "none",
 			IdleTimeoutS: idle, MaxDurationS: int64(m.cfg.MaxDuration.Seconds()),
-			Status: "pending", CreatedBy: actor, CreatedAt: m.now().UTC(), Metadata: in.Metadata})
+			Status: "pending", CreatedBy: actor, CreatedAt: m.now().UTC(), Metadata: in.Metadata,
+			ReadOnlyMounts: append([]vm.Mount(nil), in.ReadOnlyMounts...)})
 		return err
 	})
 	if err != nil {
@@ -535,8 +548,9 @@ const ReservedMetadataPrefix = "simplebase."
 func (m *Manager) target(r Sandbox) vm.Target {
 	return vm.Target{Name: r.CloudName, Spec: vm.Spec{Image: r.Image, CPUs: r.CPUs, MemoryMiB: r.MemoryMiB,
 		Network: r.Network, Workdir: m.workdir(), IdleTimeout: time.Duration(r.IdleTimeoutS) * time.Second,
-		MaxDuration: time.Duration(r.MaxDurationS) * time.Second,
-		Labels:      map[string]string{"simplebase": "1", "project_id": r.ProjectID, "sandbox_id": r.ID}}}
+		MaxDuration:    time.Duration(r.MaxDurationS) * time.Second,
+		ReadOnlyMounts: append([]vm.Mount(nil), r.ReadOnlyMounts...),
+		Labels:         map[string]string{"simplebase": "1", "project_id": r.ProjectID, "sandbox_id": r.ID}}}
 }
 func (m *Manager) workdir() string {
 	if m.cfg.Workdir != "" {

@@ -125,6 +125,7 @@ var commandSpecs = map[string]commandSpec{
 	"sandbox connect":       {cmdSandboxConnect, false},
 	"sandbox pause":         {idAction("id", (*gosdk.Client).PauseSandbox), false},
 	"log search":            {cmdLogSearch, true},
+	"log stats":             {cmdLogStats, true},
 	"log retention":         {cmdLogRetention, false},
 	"user list":             {cmdUserList, true},
 	"user get":              {idResult("id", (*gosdk.Client).GetUser), true},

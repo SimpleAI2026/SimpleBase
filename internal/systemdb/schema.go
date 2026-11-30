@@ -607,6 +607,18 @@ var systemTables = []systemTable{
 			expires_at TIMESTAMP,
 			created_at TIMESTAMP NOT NULL
 		)`},
+	// 按 API 限频的项目级覆盖值：每个（项目 + method + 路由模板）至多一行，
+	// 唯一性由应用层在单事务内「先删后插」保证。本期只表达「API × 调用令牌」一种维度，不预留维度列。
+	{name: "sys_rate_limit_rules", ddl: `CREATE TABLE IF NOT EXISTS sys_rate_limit_rules (
+		project_id VARCHAR NOT NULL,
+		method VARCHAR NOT NULL,
+		path VARCHAR NOT NULL,
+		per_second BIGINT NOT NULL,
+		per_minute BIGINT NOT NULL,
+		updated_by VARCHAR NOT NULL DEFAULT '',
+		created_at TIMESTAMP NOT NULL,
+		updated_at TIMESTAMP NOT NULL
+	)`},
 	{name: "sys_function_triggers", ddl: `CREATE TABLE IF NOT EXISTS sys_function_triggers (
 			id VARCHAR NOT NULL,
 			project_id VARCHAR NOT NULL,

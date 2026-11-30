@@ -41,6 +41,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/linkxzhou/SimpleBase/gosandbox/vm"
 	"github.com/linkxzhou/SimpleBase/gosandbox/vm/fake"
 	"strings"
 	"testing"
@@ -252,5 +253,34 @@ func TestC2_FailedCreateDoesNotConsumeQuota(t *testing.T) {
 	}
 	if store.count != 0 {
 		t.Fatalf("failed creates consumed quota: %d", store.count)
+	}
+}
+
+type mountCapableDriver struct{ *fake.Driver }
+
+func (mountCapableDriver) ReadOnlyMounts() bool { return true }
+
+func TestCreateReadOnlyMounts(t *testing.T) {
+	m, store := c2Manager(t)
+	mount := vm.Mount{Host: "/repo", Guest: "/mnt/repo", ReadOnly: true}
+	in := CreateInput{Name: "shared", ReadOnlyMounts: []vm.Mount{mount}}
+	if _, err := m.Create(context.Background(), "p1", in, "u"); !errors.Is(err, vm.ErrNotSupported) {
+		t.Fatalf("unsupported backend: %v", err)
+	}
+	if store.count != 0 {
+		t.Fatal("unsupported mounts must not leave a sandbox row")
+	}
+
+	m.driver = mountCapableDriver{fake.New()}
+	sb, err := m.Create(context.Background(), "p1", in, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.byID[sb.ID].ReadOnlyMounts) != 1 {
+		t.Fatalf("stored mounts: %+v", store.byID[sb.ID])
+	}
+	target := m.target(sb)
+	if len(target.Spec.ReadOnlyMounts) != 1 || target.Spec.ReadOnlyMounts[0] != mount {
+		t.Fatalf("target mounts: %+v", target.Spec.ReadOnlyMounts)
 	}
 }

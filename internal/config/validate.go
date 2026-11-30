@@ -309,8 +309,10 @@ func validateSandbox(s SandboxConfig) error {
 		if !allowFakeSandbox() {
 			errs = append(errs, errors.New("sandbox.backend=fake is only allowed when SIMPLEBASE_SANDBOX_ALLOW_FAKE=1 (e2e / unit tests)"))
 		}
+	case SandboxBackendAppleVM:
+		errs = append(errs, validateAppleVM(s)...)
 	default:
-		errs = append(errs, fmt.Errorf("sandbox.backend must be local or fake (got %q)", s.Backend))
+		errs = append(errs, fmt.Errorf("sandbox.backend must be local, box, applevm or fake (got %q)", s.Backend))
 	}
 	if s.PidsMax < 0 {
 		errs = append(errs, errors.New("sandbox.pids_max must not be negative"))

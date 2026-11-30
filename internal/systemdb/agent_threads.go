@@ -70,7 +70,9 @@ type AgentMessage struct {
 	RunID         string
 	RunStatus     string
 	ErrorCode     string
-	CreatedAt     time.Time
+	// ErrorMessage 是所属 run 的脱敏错误详情（sys_agent_runs.error），供历史消息展示具体失败原因。
+	ErrorMessage string
+	CreatedAt    time.Time
 }
 
 // CreateAgentThread 创建会话线程（不写工作台元数据，旧语义保留给
@@ -316,7 +318,7 @@ func (s *Store) ListAgentMessages(ctx context.Context, projectID, threadID strin
 	rows, err := sqlDB.QueryContext(ctx,
 		`SELECT recent.id, recent.thread_id, recent.project_id, recent.role, recent.content, recent.agent_id,
 		 recent.mentions_json, recent.tool_calls_json, recent.run_id, recent.created_at,
-		 COALESCE(r.status, ''), COALESCE(r.error_code, '')
+		 COALESCE(r.status, ''), COALESCE(r.error_code, ''), COALESCE(r.error, '')
 		 FROM (SELECT * FROM sys_agent_messages WHERE project_id = ? AND thread_id = ?
 		       ORDER BY created_at DESC, id DESC LIMIT ?) AS recent
 		 LEFT JOIN sys_agent_runs r ON r.id = recent.run_id AND r.project_id = recent.project_id
@@ -331,7 +333,7 @@ func (s *Store) ListAgentMessages(ctx context.Context, projectID, threadID strin
 	out := make([]AgentMessage, 0)
 	for rows.Next() {
 		var m AgentMessage
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.ProjectID, &m.Role, &m.Content, &m.AgentID, &m.MentionsJSON, &m.ToolCallsJSON, &m.RunID, &m.CreatedAt, &m.RunStatus, &m.ErrorCode); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.ProjectID, &m.Role, &m.Content, &m.AgentID, &m.MentionsJSON, &m.ToolCallsJSON, &m.RunID, &m.CreatedAt, &m.RunStatus, &m.ErrorCode, &m.ErrorMessage); err != nil {
 			s.observeReadPart("list_agent_messages", "scan", time.Since(scanStart), err)
 			s.observeRead("list_agent_messages", time.Since(start), len(out), err)
 			return nil, err

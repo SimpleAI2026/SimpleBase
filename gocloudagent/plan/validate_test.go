@@ -140,7 +140,7 @@ func TestValidateFirstErrorPrecedence(t *testing.T) {
 		{"steps before complex dispatch refs", func(d *Decision, _ *Constraints) {
 			d.Complexity = ComplexityComplex
 			d.Steps = []Step{{Status: "bad"}}
-		}, "plan is invalid: step 1 needs id and title"},
+		}, "plan is invalid: step 1 needs id and title (title may be given as title, name or description)"},
 		{"complex steps before dispatch step id", func(d *Decision, _ *Constraints) {
 			d.Complexity = ComplexityComplex
 		}, "plan is invalid: complex plan requires steps"},

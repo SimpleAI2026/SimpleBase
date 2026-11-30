@@ -9,6 +9,8 @@ import type {
   AgentMessage,
   AgentPlanDecision,
   AgentPlanSnapshot,
+  AgentPlanStep,
+  AgentProgressEvent,
   AgentRunMetrics,
   AgentTag,
   AgentTagInput,
@@ -225,17 +227,21 @@ export function toAgentRunMetrics(obj: AgentUsageEventWire): AgentRunMetrics {
   }
 }
 
+/**
+ * 后端 plan.Decision（snake_case）→ UI。字段对齐 gocloudagent/plan/types.go：
+ * 步骤证据是 evidence、进度摘要是 summary（next 另起一行）、确认原因是 confirm.reason。
+ */
 export function toAgentPlanDecision(raw: WireRecord): AgentPlanDecision {
   const confirm = raw?.confirm && typeof raw.confirm === 'object' ? raw.confirm as WireRecord : {}
   const progress = raw?.progress && typeof raw.progress === 'object' ? raw.progress as WireRecord : {}
+  const reason = String(confirm.reason ?? '')
+  const summary = String(progress.summary ?? '')
+  const next = String(progress.next ?? '')
   return {
     action: String(raw?.action ?? ''),
     goal: String(raw?.goal ?? ''),
     complexity: String(raw?.complexity ?? ''),
-    steps: listOf(raw?.steps, (step: WireRecord) => ({
-      id: String(step?.id ?? ''), title: String(step?.title ?? ''),
-      status: String(step?.status ?? ''), note: String(step?.note ?? '')
-    })),
+    steps: listOf(raw?.steps, toAgentPlanStep),
     dispatches: listOf(raw?.dispatches, (dispatch: WireRecord) => ({
       ref: String(dispatch?.ref ?? ''),
       targetKind: dispatch?.target_kind === 'human' ? 'human' : 'agent',
@@ -247,15 +253,37 @@ export function toAgentPlanDecision(raw: WireRecord): AgentPlanDecision {
       risk: String(dispatch?.risk ?? ''),
       expectedOutput: String(dispatch?.expected_output ?? '')
     })),
-    confirm: { required: Boolean(confirm.required), reasons: listOf(confirm.reasons, String) },
-    progress: { percent: Number(progress.percent || 0), note: String(progress.note || '') },
+    confirm: {
+      required: Boolean(confirm.required),
+      reason,
+      reasons: reason ? reason.split(/[；;（]/).map((part) => part.replace(/[）)]/g, '').trim()).filter(Boolean) : [],
+      question: String(confirm.question ?? ''),
+      options: listOf(confirm.options, String),
+      editable: confirm.editable !== false
+    },
+    progress: { percent: Number(progress.percent || 0), note: [summary, next].filter(Boolean).join('\n') },
     findings: listOf(raw?.findings, String),
     unknowns: listOf(raw?.unknowns, String),
-    shouldContinue: raw?.should_continue === true,
-    shouldSummarize: raw?.should_summarize === true,
-    sources: listOf(raw?.sources, (source: WireRecord) => ({
-      kind: String(source?.kind ?? ''), ref: String(source?.ref ?? ''), usedFor: String(source?.used_for ?? '')
-    }))
+    shouldSummarize: raw?.need_summary === true
+  }
+}
+
+export function toAgentPlanStep(step: WireRecord): AgentPlanStep {
+  return {
+    id: String(step?.id ?? ''),
+    title: String(step?.title ?? ''),
+    status: String(step?.status ?? ''),
+    note: String(step?.evidence ?? '')
+  }
+}
+
+/** progress 帧（{percent, summary, steps}）→ UI。 */
+export function toAgentProgress(raw: WireRecord, turnId: string): AgentProgressEvent {
+  return {
+    turnId,
+    percent: Number(raw?.percent || 0),
+    summary: String(raw?.summary ?? ''),
+    steps: listOf(raw?.steps, toAgentPlanStep)
   }
 }
 

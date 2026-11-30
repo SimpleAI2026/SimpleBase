@@ -629,16 +629,87 @@ export interface OpenAPIParameter {
   'x-sb-source'?: OpenAPIParamSource
 }
 
+export interface OpenAPIOperationI18n {
+  summary?: string
+  description?: string
+}
+
+export interface OpenAPITag {
+  name: string
+  description: string
+}
+
 export interface OpenAPIOperation {
   operationId: string
   'x-tryable': boolean
+  /** 模块标签（固定一个元素，如 data / kv / automation）。 */
+  tags?: string[]
+  /** 默认语言（中文）的一句话摘要与功能描述。 */
+  summary?: string
+  description?: string
+  /** 其他语言的摘要与描述，当前只有 en-US。 */
+  'x-sb-i18n'?: Record<string, OpenAPIOperationI18n>
   parameters?: OpenAPIParameter[]
   requestBody?: { required: boolean; content: Record<string, unknown> }
 }
 
 export interface OpenAPIDocument {
   openapi: string
+  /** 有序的模块标签列表：顺序即 API 预览的分组顺序。 */
+  tags?: OpenAPITag[]
   paths: Record<string, Record<string, OpenAPIOperation>>
+}
+
+/** GET /v1/projects/:id/rate-limits 响应中的单条覆盖规则（wire 形状）。 */
+export interface RateLimitRuleWire {
+  method: string
+  path: string
+  per_second: number
+  per_minute: number
+  updated_at: string
+}
+
+/** 限频值（wire 形状）。 */
+export interface RateLimitValueWire {
+  per_second: number
+  per_minute: number
+}
+
+/** GET /v1/projects/:id/rate-limits 响应（wire 形状）。 */
+export interface RateLimitSettingsWire {
+  enabled: boolean
+  defaults: RateLimitValueWire
+  max: RateLimitValueWire
+  rules: RateLimitRuleWire[]
+  can_manage: boolean
+}
+
+/** 限频值（UI 形状）。 */
+export interface RateLimitValue {
+  perSecond: number
+  perMinute: number
+}
+
+/** 单条限频覆盖规则（UI 形状）。 */
+export interface RateLimitRule extends RateLimitValue {
+  method: string
+  path: string
+  updatedAt: string
+}
+
+/** 项目限频配置（UI 形状）：开关、全局默认、可配置上限、项目规则与当前主体管理能力。 */
+export interface RateLimitSettings {
+  enabled: boolean
+  defaults: RateLimitValue
+  max: RateLimitValue
+  rules: RateLimitRule[]
+  canManage: boolean
+}
+
+/** PUT /rate-limits 请求体。 */
+export interface RateLimitRuleInput extends RateLimitValue {
+  method: string
+  path: string
 }
 
 export interface APIPreviewResult {

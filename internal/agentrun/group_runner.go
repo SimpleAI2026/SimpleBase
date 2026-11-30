@@ -104,8 +104,12 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 		userText += "\n\n" + in.Context
 	}
 	extraTools := s.turnPlanningTools(ctx, r.projectID, turn, in.TaskID, agent, emit)
+	agentSpec := agentbridge.Agent(agent)
+	if identity.headless {
+		agentSpec.Writable = false
+	}
 	req := cloudagent.RunRequest{
-		Agent: agentbridge.Agent(agent), ThreadID: turn.ThreadID, RunID: runID,
+		Agent: agentSpec, ThreadID: turn.ThreadID, RunID: runID,
 		UserText: userText, History: r.history(in, agent.ID), Stream: true,
 		Headless: identity.headless, Subject: identity.principal.Actor(),
 		Context: agentbridge.RunContext{
@@ -115,7 +119,17 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 		},
 	}
 	runCtx := llmgateway.WithTraceMeta(ctx, runID, "agent")
+	// 子 run 的内容帧（token / thinking / 工具帧）写入该 run 的事件环：界面用 task 帧里的 run_id
+	// 二级续接（GET /agent-runs/:id/events），断线可回放、缺口按既有 stream_gap 规则处理。
+	// 审批帧另外经轮次流下发并落库，确认页与重连方不依赖二级续接也能看到待办。
+	_ = s.AppendEvent(runID, cloudagent.Event{Type: "run", RunID: runID, AgentID: agent.ID})
 	onEvent := s.onRunEvent(runCtx, run, agent, func(event cloudagent.Event) {
+		if event.RunID == "" {
+			event.RunID = runID
+		}
+		if event.Type != "end" {
+			_ = s.AppendEvent(runID, event)
+		}
 		if event.Type != group.EventConfirmationRequired && event.Type != group.EventConfirmationResolved {
 			return
 		}
@@ -123,6 +137,15 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 		emit(group.Event{Type: event.Type, TaskID: in.TaskID, RunID: runID, AgentID: agent.ID, Data: data})
 	})
 	result, runErr := s.runtime.StartRun(runCtx, req, onEvent)
+	reason := result.Reason
+	if errors.Is(runErr, context.Canceled) {
+		reason = "canceled"
+	} else if runErr != nil {
+		reason = "error"
+	}
+	_ = s.AppendEvent(runID, cloudagent.Event{Type: "usage", RunID: runID, DurationMS: result.DurationMS, PromptTokens: result.PromptTokens,
+		CompletionTokens: result.CompletionTokens, ReasoningTokens: result.ReasoningTokens, ToolCalls: result.ToolCalls})
+	_ = s.AppendEvent(runID, cloudagent.Event{Type: "end", RunID: runID, Reason: reason})
 	if err := s.finishRun(context.WithoutCancel(ctx), run, agent, result, runErr); err != nil {
 		return group.TaskResult{}, err
 	}
@@ -135,7 +158,8 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 	_ = s.ports.Collab.AppendAgentTaskRun(context.WithoutCancel(ctx), systemdb.AgentTaskRun{
 		ProjectID: r.projectID, TaskID: in.TaskID, Attempt: task.Attempt, RunID: runID, Status: status,
 	})
-	out := group.TaskResult{Content: result.Content, RunID: runID, NeedReplan: requestsReplan(result.ToolCallsJSON)}
+	// 子 run 以迭代上限结束：结论是阶段性的，交给栅栏按预算再规划一次接着做（fix-agent-skill-rejection-and-plan-output C1）。
+	out := group.TaskResult{Content: result.Content, RunID: runID, NeedReplan: requestsReplan(result.ToolCallsJSON) || result.Reason == "max_iterations"}
 	if errors.Is(runErr, context.Canceled) || ctx.Err() != nil {
 		out.Canceled = true
 		return out, nil

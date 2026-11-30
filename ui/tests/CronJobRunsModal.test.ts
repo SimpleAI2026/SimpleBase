@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProjectStore } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { sampleCron, uiStubs, installJsdomPolyfills, pickSelectOption, realSelectStubs, selectTriggers } from '@/test/helpers'
-import CronJobRunsModal from '@/components/modal/CronJobRunsModal.vue'
+import CronJobRunsModal from '@/components/cronjob/CronJobRunsModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

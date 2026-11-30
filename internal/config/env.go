@@ -213,6 +213,9 @@ func applyEnvLimits(dst *LimitsConfig) {
 	setEnvInt64(&dst.MaxImportBytes, "SIMPLEBASE_LIMITS_MAX_IMPORT_BYTES")
 	setEnvInt(&dst.RealtimeMaxConns, "SIMPLEBASE_LIMITS_REALTIME_MAX_CONNS")
 	setEnvInt(&dst.RateLimit.MaxBuckets, "SIMPLEBASE_RATE_LIMIT_MAX_BUCKETS")
+	setEnvBool(&dst.RateLimit.API.Enabled, "SIMPLEBASE_RATE_LIMIT_API_ENABLED")
+	setEnvInt(&dst.RateLimit.API.DefaultPerSecond, "SIMPLEBASE_RATE_LIMIT_API_DEFAULT_PER_SECOND")
+	setEnvInt(&dst.RateLimit.API.DefaultPerMinute, "SIMPLEBASE_RATE_LIMIT_API_DEFAULT_PER_MINUTE")
 }
 
 func applyEnvObservability(dst *ObservabilityConfig) {
@@ -361,6 +364,19 @@ func applyEnvSandbox(cfg *Config) {
 	if v, ok := os.LookupEnv("SIMPLEBASE_SANDBOX_SSH_LISTEN"); ok {
 		cfg.Sandbox.SSH.Listen = v
 	}
+	// applevm 引导产物：E2E 宿主实例用环境变量注入，避免改 config.yaml。
+	for env, dst := range map[string]*string{
+		"SIMPLEBASE_SANDBOX_APPLEVM_KERNEL": &cfg.Sandbox.AppleVM.Kernel,
+		"SIMPLEBASE_SANDBOX_APPLEVM_INITRD": &cfg.Sandbox.AppleVM.Initrd,
+		"SIMPLEBASE_SANDBOX_APPLEVM_ROOTFS": &cfg.Sandbox.AppleVM.Rootfs,
+	} {
+		if v, ok := os.LookupEnv(env); ok {
+			*dst = v
+		}
+	}
+	setEnvInt(&cfg.Sandbox.AppleVM.CPUs, "SIMPLEBASE_SANDBOX_APPLEVM_CPUS")
+	setEnvInt(&cfg.Sandbox.AppleVM.MemoryMiB, "SIMPLEBASE_SANDBOX_APPLEVM_MEMORY_MIB")
+	setEnvInt(&cfg.Sandbox.AppleVM.DiskMiB, "SIMPLEBASE_SANDBOX_APPLEVM_DISK_MIB")
 }
 
 func applyEnvLLM(cfg *Config) {

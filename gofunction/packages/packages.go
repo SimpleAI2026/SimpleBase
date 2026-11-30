@@ -13,7 +13,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] gofunction/importer
-//	[同包] std_encoding.go, std_fmt.go, std_http.go, std_math.go, std_misc.go 等 7 个
+//	[同包] std_encoding.go, std_fmt.go, std_http.go, std_math.go, std_misc.go 等
 //	[关键引用] funcObj() ← std_encoding.go, std_fmt.go, std_http.go
 //
 // 主要符号
@@ -51,6 +51,41 @@ func init() {
 	mustRegister("io", "io", stdIO()...)
 	mustRegister("io/ioutil", "ioutil", stdIoutil()...)
 	mustRegister("github.com/json-iterator/go", "jsoniter", stdJSONIter()...)
+
+	mustRegister("bufio", "bufio", stdBufio()...)
+	mustRegister("compress/gzip", "gzip", stdGzip()...)
+	mustRegister("compress/zlib", "zlib", stdZlib()...)
+	mustRegister("context", "context", stdContext()...)
+	mustRegister("crypto/hmac", "hmac", stdHMAC()...)
+	mustRegister("crypto/md5", "md5", stdMD5()...)
+	mustRegister("crypto/sha1", "sha1", stdSHA1()...)
+	mustRegister("crypto/sha256", "sha256", stdSHA256()...)
+	mustRegister("crypto/sha512", "sha512", stdSHA512()...)
+	mustRegister("encoding/csv", "csv", stdCSV()...)
+	mustRegister("encoding/hex", "hex", stdHex()...)
+	mustRegister("encoding/xml", "xml", stdXML()...)
+	mustRegister("hash", "hash", stdHash()...)
+	mustRegister("hash/crc32", "crc32", stdCRC32()...)
+	mustRegister("html", "html", stdHTML()...)
+	mustRegister("math/big", "big", stdBig()...)
+	mustRegister("math/rand", "rand", stdRand()...)
+	mustRegister("net/url", "url", stdURL()...)
+	mustRegister("path", "path", stdPath()...)
+	mustRegister("path/filepath", "filepath", stdFilepath()...)
+	mustRegister("sort", "sort", stdSort()...)
+	mustRegister("unicode", "unicode", stdUnicode()...)
+	mustRegister("unicode/utf8", "utf8", stdUTF8()...)
+
+	mustRegister("archive/tar", "tar", stdTar()...)
+	mustRegister("archive/zip", "zip", stdZip()...)
+	mustRegister("encoding", "encoding", stdEncoding()...)
+	mustRegister("encoding/ascii85", "ascii85", stdASCII85()...)
+	mustRegister("encoding/asn1", "asn1", stdASN1()...)
+	mustRegister("encoding/base32", "base32", stdBase32()...)
+	mustRegister("encoding/gob", "gob", stdGob()...)
+	mustRegister("encoding/pem", "pem", stdPEM()...)
+	mustRegister("mime", "mime", stdMIME()...)
+	mustRegister("mime/quotedprintable", "quotedprintable", stdQuotedPrintable()...)
 }
 
 // mustRegister 注册包，失败时 panic（注册发生在启动期，属编程错误）
@@ -73,6 +108,11 @@ func constObj(name string, value interface{}) *importer.Object {
 // varObj 注册变量
 func varObj(name string, addr interface{}, typ reflect.Type) *importer.Object {
 	return importer.CreateVariable(name, addr, typ, "")
+}
+
+// varCopyObj 保留初始值的 Go 类型，不直接暴露标准库全局变量的地址。
+func varCopyObj[T any](name string, v T) *importer.Object {
+	return varObj(name, &v, reflect.TypeFor[T]())
 }
 
 // typeObj 注册类型

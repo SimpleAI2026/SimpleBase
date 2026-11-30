@@ -40,7 +40,7 @@ func taskJSON(t Task, index, total int) []byte {
 		"ref": t.Ref, "target_kind": t.TargetKind, "target_id": t.TargetID,
 		"message": agentcore.Truncate(t.Message, maxGroupContentChars), "depends_on": t.DependsOn, "context_from": t.ContextFrom,
 		"step_id": t.StepID, "risk": t.Risk, "expected_output": t.ExpectedOutput,
-		"result": t.Result, "error_code": t.ErrorCode, "run_id": t.RunID,
+		"result": DisplayResult(t), "error_code": t.ErrorCode, "run_id": t.RunID,
 		"attempt": t.Attempt, "version": t.Version,
 	})
 	return b

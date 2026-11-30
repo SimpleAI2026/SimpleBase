@@ -373,26 +373,26 @@ func (m *Manager) renewLoop(ctx context.Context, p *storeProxy, l *Lease, pl Pay
 		// B3：续约 I/O 不得在 l.mu 内执行——远端阻塞时 Stop 拿不到锁、
 		// cancel 无法送达。锁内只读写状态，PutIfAbsent 在锁外。
 		l.mu.Lock()
-			next := l.Epoch + 1
-			pl2 := pl
-			pl2.RenewedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			stopped := !l.held // Stop 已置 held=false：不再发起续约
+		next := l.Epoch + 1
+		pl2 := pl
+		pl2.RenewedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		stopped := !l.held // Stop 已置 held=false：不再发起续约
+		l.mu.Unlock()
+		if stopped {
+			return
+		}
+		err := p.putIfAbsent(ctx, next, pl2)
+		l.mu.Lock()
+		if !l.held {
+			// Stop 发生在 I/O 期间：不推进水位（Stop 后不得重新变为持租）。
 			l.mu.Unlock()
-			if stopped {
-				return
-			}
-			err := p.putIfAbsent(ctx, next, pl2)
-			l.mu.Lock()
-			if !l.held {
-				// Stop 发生在 I/O 期间：不推进水位（Stop 后不得重新变为持租）。
-				l.mu.Unlock()
-				return
-			}
-			if err == nil {
-				l.Epoch = next
-				l.mu.Unlock()
-				continue
-			}
+			return
+		}
+		if err == nil {
+			l.Epoch = next
+			l.mu.Unlock()
+			continue
+		}
 		// §3.4：任何续写失败（含网络错误）都无法再从远端权威水位证明
 		// 自己持租——fail closed：标失租并回调 onLost，而不是只在
 		// precondition 冲突时才处理（网络错误后旧 handle 继续写无保护）。

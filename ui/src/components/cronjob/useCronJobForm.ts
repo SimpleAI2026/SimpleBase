@@ -112,24 +112,14 @@ export function toRunAtISO(local: string): string {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString()
 }
 
-export function useCronJobForm(options: UseCronJobFormOptions): UseCronJobForm {
-  const { t } = useI18n()
+/*
+ * 以下三段工厂（调度 / 初始化 / 校验+提交）从 useCronJobForm 主体拆出（A-03），
+ * 经参数注入共享 form 与 refs；返回的引用直接进入 composable 返回面，
+ * CronJobModal 对 vm.form 的访问路径不变。
+ */
 
-  const form = reactive<CronJobForm>({
-    name: '',
-    description: '',
-    targetKind: 'function',
-    scheduleKind: 'cron',
-    cronExpr: '0 2 * * *',
-    runAtLocal: '',
-    funcFile: '',
-    funcExport: '',
-    inputJson: '',
-    agentId: '',
-    agentPrompt: ''
-  })
-
-  const isEdit = computed(() => Boolean(options.target.value))
+/** 调度字段段：interval 换算、preset 回写与提交载荷。 */
+function createScheduleFields(form: CronJobForm) {
   const intervalValue = ref(10)
   const intervalUnit = ref<IntervalUnit>('minute')
   const preset = ref<string>()
@@ -162,52 +152,41 @@ export function useCronJobForm(options: UseCronJobFormOptions): UseCronJobForm {
     }
   }
 
-  /* ---------- 云函数联动 ---------- */
-
-  const gofunctions = ref<GoFunctionItem[]>([])
-  const { pending, settled, showError, error, run } = useLoadState({
-    fallback: 'components.cronJobModal.loadFunctionsFailed'
-  })
-
-  const currentExports = computed(() => {
-    const g = gofunctions.value.find((x) => x.name === form.funcFile)
-    return g ? g.exports : []
-  })
-
-  function loadFunctions() {
-    const id = options.projectId.value
-    return run(async () => {
-      try {
-        const data = await api.gofunctions.list(id)
-        gofunctions.value = data
-        return data.length > 0
-      } catch (e) {
-        gofunctions.value = []
-        throw e
-      }
-    }, { replace: true })
+  /** 新建时重置调度字段。 */
+  function reset() {
+    intervalUnit.value = 'minute'
+    intervalValue.value = 10
   }
 
-  /* ---------- 助手联动 ---------- */
-
-  const agents = ref<CloudAgent[]>([])
-  const agentsPending = ref(false)
-  const agentsFailed = ref(false)
-
-  async function loadAgents() {
-    agentsPending.value = true
-    agentsFailed.value = false
-    try {
-      agents.value = await api.agents.list(options.projectId.value)
-    } catch {
-      agents.value = []
-      agentsFailed.value = true
-    } finally {
-      agentsPending.value = false
+  /** 编辑时从目标回填 interval 单位与数值。 */
+  function initFromTarget(target: CronJobItem) {
+    if (target.scheduleKind === 'interval' && target.intervalSeconds) {
+      const s = target.intervalSeconds
+      if (s % 86400 === 0) {
+        intervalUnit.value = 'day'
+        intervalValue.value = s / 86400
+      } else if (s % 3600 === 0) {
+        intervalUnit.value = 'hour'
+        intervalValue.value = s / 3600
+      } else {
+        intervalUnit.value = 'minute'
+        intervalValue.value = Math.ceil(s / 60)
+      }
     }
   }
 
-  /* ---------- 打开时初始化 ---------- */
+  return { intervalValue, intervalUnit, preset, intervalSeconds, schedulePayload, reset, initFromTarget }
+}
+
+type ScheduleFields = ReturnType<typeof createScheduleFields>
+
+/** 初始化段：isEdit 派生与打开时的新建重置 / 编辑回填。 */
+function createFormState(
+  options: UseCronJobFormOptions,
+  schedule: ScheduleFields,
+  form: CronJobForm
+) {
+  const isEdit = computed(() => Boolean(options.target.value))
 
   function resetForCreate() {
     form.name = ''
@@ -221,11 +200,10 @@ export function useCronJobForm(options: UseCronJobFormOptions): UseCronJobForm {
     form.inputJson = ''
     form.agentId = options.presetAgentId?.value ?? ''
     form.agentPrompt = ''
-    intervalUnit.value = 'minute'
-    intervalValue.value = 10
+    schedule.reset()
   }
 
-  function initFromTarget() {
+  function initForm() {
     const target = options.target.value
     if (!target) {
       resetForCreate()
@@ -242,34 +220,26 @@ export function useCronJobForm(options: UseCronJobFormOptions): UseCronJobForm {
     form.inputJson = target.inputJson
     form.agentId = target.agentId ?? ''
     form.agentPrompt = target.agentPrompt ?? ''
-    if (target.scheduleKind === 'interval' && target.intervalSeconds) {
-      const s = target.intervalSeconds
-      if (s % 86400 === 0) {
-        intervalUnit.value = 'day'
-        intervalValue.value = s / 86400
-      } else if (s % 3600 === 0) {
-        intervalUnit.value = 'hour'
-        intervalValue.value = s / 3600
-      } else {
-        intervalUnit.value = 'minute'
-        intervalValue.value = Math.ceil(s / 60)
-      }
-    }
+    schedule.initFromTarget(target)
   }
 
-  watch(
-    () => options.open.value,
-    (open) => {
-      if (!open) return
-      void loadFunctions()
-      void loadAgents()
-      initFromTarget()
-      preset.value = undefined
-    },
-    { immediate: true }
-  )
+  return { isEdit, initForm }
+}
 
-  /* ---------- 校验与保存 ---------- */
+/** 校验段：各字段校验与保存门槛。 */
+function createValidation(deps: {
+  form: CronJobForm
+  isEdit: ComputedRef<boolean>
+  intervalSeconds: ComputedRef<number>
+  gofunctions: Ref<GoFunctionItem[]>
+  t: ReturnType<typeof useI18n>['t']
+}) {
+  const { form, isEdit, intervalSeconds, gofunctions, t } = deps
+
+  const currentExports = computed(() => {
+    const g = gofunctions.value.find((x) => x.name === form.funcFile)
+    return g ? g.exports : []
+  })
 
   const inputJsonError = computed(() => {
     const s = form.inputJson.trim()
@@ -344,6 +314,23 @@ export function useCronJobForm(options: UseCronJobFormOptions): UseCronJobForm {
     }
   }
 
+  return {
+    currentExports, inputJsonError, nameError, availableFunctions, unpublishedCount,
+    agentPromptBytes, agentPromptError, canSave, targetPayload
+  }
+}
+
+/** 提交段：保存（编辑更新 / 新建）与成功失败提示。 */
+function createSubmit(deps: {
+  options: UseCronJobFormOptions
+  form: CronJobForm
+  isEdit: ComputedRef<boolean>
+  canSave: ComputedRef<boolean>
+  schedulePayload: () => ReturnType<ScheduleFields['schedulePayload']>
+  targetPayload: () => ReturnType<ReturnType<typeof createValidation>['targetPayload']>
+  t: ReturnType<typeof useI18n>['t']
+}) {
+  const { options, form, isEdit, canSave, schedulePayload, targetPayload, t } = deps
   const saving = ref(false)
 
   async function save() {
@@ -384,6 +371,114 @@ export function useCronJobForm(options: UseCronJobFormOptions): UseCronJobForm {
       saving.value = false
     }
   }
+
+  return { saving, save }
+}
+
+export function useCronJobForm(options: UseCronJobFormOptions): UseCronJobForm {
+  const { t } = useI18n()
+
+  /* ---------- 字段定义（状态树） ---------- */
+
+  const form = reactive<CronJobForm>({
+    name: '',
+    description: '',
+    targetKind: 'function',
+    scheduleKind: 'cron',
+    cronExpr: '0 2 * * *',
+    runAtLocal: '',
+    funcFile: '',
+    funcExport: '',
+    inputJson: '',
+    agentId: '',
+    agentPrompt: ''
+  })
+
+  /* ---------- 调度字段（cron / interval / once 的换算与提交载荷） ---------- */
+
+  const schedule = createScheduleFields(form)
+  const intervalValue = schedule.intervalValue
+  const intervalUnit = schedule.intervalUnit
+  const preset = schedule.preset
+  const intervalSeconds = schedule.intervalSeconds
+  const schedulePayload = schedule.schedulePayload
+
+  /* ---------- 初始化（新建重置 / 编辑回填） ---------- */
+
+  const { isEdit, initForm } = createFormState(options, schedule, form)
+
+  /* ---------- 云函数联动 ---------- */
+
+  const gofunctions = ref<GoFunctionItem[]>([])
+  const { pending, settled, showError, error, run } = useLoadState({
+    fallback: 'components.cronJobModal.loadFunctionsFailed'
+  })
+
+  function loadFunctions() {
+    const id = options.projectId.value
+    return run(async () => {
+      try {
+        const data = await api.gofunctions.list(id)
+        gofunctions.value = data
+        return data.length > 0
+      } catch (e) {
+        gofunctions.value = []
+        throw e
+      }
+    }, { replace: true })
+  }
+
+  /* ---------- 助手联动 ---------- */
+
+  const agents = ref<CloudAgent[]>([])
+  const agentsPending = ref(false)
+  const agentsFailed = ref(false)
+
+  async function loadAgents() {
+    agentsPending.value = true
+    agentsFailed.value = false
+    try {
+      agents.value = await api.agents.list(options.projectId.value)
+    } catch {
+      agents.value = []
+      agentsFailed.value = true
+    } finally {
+      agentsPending.value = false
+    }
+  }
+
+  /* ---------- 打开时初始化 ---------- */
+
+  watch(
+    () => options.open.value,
+    (open) => {
+      if (!open) return
+      void loadFunctions()
+      void loadAgents()
+      initForm()
+      preset.value = undefined
+    },
+    { immediate: true }
+  )
+
+  /* ---------- 校验与保存 ---------- */
+
+  const validation = createValidation({ form, isEdit, intervalSeconds, gofunctions, t })
+  const inputJsonError = validation.inputJsonError
+  const nameError = validation.nameError
+  const currentExports = validation.currentExports
+  const availableFunctions = validation.availableFunctions
+  const unpublishedCount = validation.unpublishedCount
+  const agentPromptBytes = validation.agentPromptBytes
+  const agentPromptError = validation.agentPromptError
+  const canSave = validation.canSave
+
+  const submit = createSubmit({
+    options, form, isEdit, canSave,
+    schedulePayload, targetPayload: validation.targetPayload, t
+  })
+  const saving = submit.saving
+  const save = submit.save
 
   return {
     form,

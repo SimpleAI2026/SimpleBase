@@ -31,8 +31,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import AiChatComposer from '../ai/AiChatComposer.vue'
-import type { MentionAgent, MentionSendTarget } from '../ai/AiChatComposer.vue'
+import AiChatComposer from './AiChatComposer.vue'
+import type { MentionAgent, MentionSendTarget } from './AiChatComposer.vue'
 
 const model = defineModel<string>({ default: '' })
 

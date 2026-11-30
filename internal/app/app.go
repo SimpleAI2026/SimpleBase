@@ -66,6 +66,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/llmgateway"
 	"github.com/linkxzhou/SimpleBase/internal/objectstore"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
+	"github.com/linkxzhou/SimpleBase/internal/ratelimit"
 	"github.com/linkxzhou/SimpleBase/internal/sandbox"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 	"github.com/linkxzhou/SimpleBase/internal/trigger"
@@ -96,11 +97,13 @@ type App struct {
 	fileFactory   *filedb.Factory
 	fileSyncer    filedb.Syncer
 	systemStore   *systemdb.Store
-	catalog       *catalog.Service
-	registry      *registry.Registry
-	auth          *auth.Service
-	users         *auth.UserService
-	sessions      *auth.SessionService
+	// rateLimits 是按 API × 调用令牌限频服务；router 与管理接口共用同一个实例。
+	rateLimits *ratelimit.Service
+	catalog    *catalog.Service
+	registry   *registry.Registry
+	auth       *auth.Service
+	users      *auth.UserService
+	sessions   *auth.SessionService
 	// endUsers 是终端用户服务（§8.2.6；独立密钥域 aud=enduser）。
 	endUsers   *auth.EndUserService
 	cacheMgr   *cache.Manager
@@ -298,6 +301,7 @@ func NewWithRegistry(ctx context.Context, cfg config.Config, reg prometheus.Regi
 		zap.String("schedule", cfg.Backup.Schedule),
 	)
 	a.startKVSweeper(cfg)
+	a.rateLimits = a.assembleRateLimit(cfg)
 
 	// 启动收敛：上一进程残留的 running 轮次落 interrupted；先于 HTTP 监听（Start 在 New 之后）。
 	h.agentRun.Converge(ctx)

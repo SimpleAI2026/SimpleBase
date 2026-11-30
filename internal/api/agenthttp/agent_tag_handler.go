@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
-	"github.com/linkxzhou/SimpleBase/internal/agentrun"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
@@ -50,11 +49,6 @@ func toAgentTagPromptDTOs(prompts []systemdb.AgentTagPrompt) []agentTagPromptDTO
 	return out
 }
 
-// builtinAgentTagDefaults 返回预置群的内置默认配置；规则归 agentrun（预置群解析与入口共用一份实现）。
-func builtinAgentTagDefaults() map[string]systemdb.AgentTagConfig {
-	return agentrun.BuiltinAgentTagDefaults()
-}
-
 // builtinAgentTagKeys 是预置群的固定顺序，通用群始终位于首位。
 func builtinAgentTagKeys() []string {
 	return []string{systemdb.AgentTagGeneral, systemdb.AgentTagAlerts, systemdb.AgentTagStats, systemdb.AgentTagScheduled}
@@ -73,11 +67,6 @@ func threadKindsForTag(tagID string) []string {
 		return []string{systemdb.ThreadKindChat, systemdb.ThreadKindAlert,
 			systemdb.ThreadKindStatistics, systemdb.ThreadKindScheduled}
 	}
-}
-
-// builtinAgentTagName 返回预置群的固定显示名（实际本地化由前端完成）。
-func builtinAgentTagName(key string) string {
-	return agentrun.BuiltinAgentTagName(key)
 }
 
 // agentTagDTOFrom 把仓储行转 DTO，并标记不可用助手。
@@ -121,67 +110,27 @@ func (h *CloudAgentHandler) ListAgentTags(c echo.Context) error {
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	// available 按助手 ID 判定可用；keyToID 把 builtin_key 解析为项目助手 ID。
 	available := make(map[string]bool, len(agents))
-	keyToID := make(map[string]string, len(agents))
 	for _, a := range agents {
 		available[a.ID] = true
-		if a.BuiltinKey != "" {
-			keyToID[a.BuiltinKey] = a.ID
-		}
 	}
 	rows, err := h.store.ListAgentTagRows(ctx, pc.ID)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	// 覆盖行按 builtin_key 索引（预置标签 ID 固定为 builtin_key）。
-	overrides := make(map[string]systemdb.AgentTag, len(rows))
 	custom := make([]systemdb.AgentTag, 0, len(rows))
 	for _, t := range rows {
-		if t.BuiltinKey != "" {
-			overrides[t.BuiltinKey] = t
-		} else {
+		if t.BuiltinKey == "" {
 			custom = append(custom, t)
 		}
 	}
 	out := make([]agentTagDTO, 0, len(rows)+len(builtinAgentTagKeys()))
 	for _, key := range builtinAgentTagKeys() {
-		if t, ok := overrides[key]; ok {
-			out = append(out, agentTagDTOFrom(t, available))
-			continue
+		tag, err := h.resolveAgentTag(ctx, pc.ID, key)
+		if err != nil {
+			return httpkit.WriteError(c, err)
 		}
-		if key == systemdb.AgentTagGeneral {
-			tag, err := h.resolveAgentTag(ctx, pc.ID, systemdb.AgentTagGeneral)
-			if err != nil {
-				return httpkit.WriteError(c, err)
-			}
-			out = append(out, agentTagDTOFrom(tag, available))
-			continue
-		}
-		// 内置默认：builtin_key 引用解析为本项目助手 ID，缺失的跳过。
-		cfg := builtinAgentTagDefaults()[key]
-		resolved := make([]string, 0, len(cfg.AgentIDs))
-		for _, id := range cfg.AgentIDs {
-			if available[id] {
-				resolved = append(resolved, id)
-				continue
-			}
-			if realID, ok := keyToID[id]; ok {
-				resolved = append(resolved, realID)
-			}
-		}
-		out = append(out, agentTagDTO{
-			ID:            key,
-			BuiltinKey:    key,
-			Name:          builtinAgentTagName(key),
-			AgentIDs:      resolved,
-			Prompts:       toAgentTagPromptDTOs(cfg.Prompts),
-			RoutingPrompt: cfg.RoutingPrompt,
-			HumanPolicy:   cfg.HumanPolicy,
-			ConfirmPolicy: cfg.ConfirmPolicy,
-			ThreadKinds:   threadKindsForTag(key),
-			Version:       0,
-		})
+		out = append(out, agentTagDTOFrom(tag, available))
 	}
 	for _, t := range custom {
 		out = append(out, agentTagDTOFrom(t, available))

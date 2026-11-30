@@ -35,6 +35,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/linkxzhou/SimpleBase/internal/config"
+	"github.com/linkxzhou/SimpleBase/internal/ratelimit"
 )
 
 func TestSecurityHeadersAndGzipSkip(t *testing.T) {
@@ -56,8 +57,8 @@ func TestSecurityHeadersAndGzipSkip(t *testing.T) {
 
 func TestRateLimiter429AndExpiry(t *testing.T) {
 	now := time.Unix(0, 0)
-	limiter := newRateLimiter(config.RateLimitConfig{Enabled: true, Rules: []config.RateLimitRule{{Match: "/v1/auth/login", Max: 1, Window: time.Minute}}}, nil)
-	limiter.now = func() time.Time { return now }
+	limiter := newRateLimiterWithStore(config.RateLimitConfig{Enabled: true, Rules: []config.RateLimitRule{{Match: "/v1/auth/login", Max: 1, Window: time.Minute}}}, nil,
+		ratelimit.NewStore(0, func() time.Time { return now }))
 	e := echo.New()
 	e.Use(limiter.middleware(preAuthStage))
 	e.POST("/v1/auth/login", func(c echo.Context) error { return c.NoContent(http.StatusNoContent) })
@@ -72,11 +73,16 @@ func TestRateLimiter429AndExpiry(t *testing.T) {
 			t.Fatal("missing Retry-After")
 		}
 	}
-	limiter.buckets["stale"] = &rateBucket{seen: now.Add(-time.Hour)}
-	limiter.calls = 255
-	limiter.allow("new", config.RateLimitRule{Max: 1, Window: time.Second})
-	if _, ok := limiter.buckets["stale"]; ok {
-		t.Fatal("stale bucket not removed")
+	// 空闲桶在 10 分钟后被回收：桶数触顶时先清理再判定。
+	store := limiter.store
+	// 预置一个过期桶：通过直接取令牌的方式创建，再把时钟拨到 1 小时后。
+	store.Take("stale", 1, 1)
+	now = now.Add(time.Hour)
+	for i := 0; i < 256; i++ {
+		store.Take("warm", 1000000, 1000000)
+	}
+	if store.Len() != 1 {
+		t.Fatalf("stale bucket not removed, len=%d", store.Len())
 	}
 }
 

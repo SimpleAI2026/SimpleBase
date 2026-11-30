@@ -100,12 +100,36 @@
                   <AgentWelcome
                     :agent-name="activeThreadAgentName"
                     :module="activeThreadAgentModule"
+                    :collaborative="isCollaborativeThread"
+                    :builtin-key="activeTag?.builtinKey"
+                    :tag-name="sectionDisplayName"
+                    :tag-prompts="activeTag?.prompts || []"
+                    :thread-kind="activeThread?.thread_kind"
                     mode="thread-empty"
                     @pick="pickPrompt"
+                    @open-data-browser="openDataBrowser"
                   />
                 </template>
               </ConversationView>
             </SbAsyncRegion>
+            <!-- 协作会话的行内工具确认卡：审批帧按 run + call 索引，逐条出现；此前只索引不渲染，
+                 破坏性命令在群轮次里永远等不到人确认，超时后被当成「已取消」。 -->
+            <AgentConfirmCard
+              v-if="collabConfirmation"
+              :key="collabConfirmation.callId"
+              class="mt-1"
+              :message="collabConfirmation.message"
+              :argv="collabConfirmation.argv"
+              data-collab-confirm
+              @confirm="resolveCollabConfirmation(true)"
+              @deny="resolveCollabConfirmation(false)"
+            />
+            <!-- 迭代上限：本轮以阶段性结论收尾，提示可以发「继续」接着做（不阻断输入框）。 -->
+            <p
+              v-if="conv.iterationLimited.value && !sending"
+              class="text-xs text-muted-foreground"
+              data-iteration-limited
+            >{{ t('agentPhase.iterationLimited') }}</p>
             <!-- v3：Plan 卡（目标 / 步骤 / 分工 / 进度）与人工待办卡。 -->
             <div v-if="activeTurnTasks.length" class="flex flex-col gap-2">
               <AgentPlanCard
@@ -122,6 +146,13 @@
                 @reply="replyHumanTask"
               />
             </div>
+            <!-- 固定助手会话：plan 帧叠加出的当前计划（没有任务，进度取计划自身百分比）。 -->
+            <AgentPlanCard
+              v-else-if="!isCollaborativeThread && directPlan"
+              :plan="directPlan"
+              :names="agentNamesById"
+              data-thread-plan-card
+            />
             <div class="flex min-h-4 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <p v-if="statusText" role="status" class="truncate">{{ statusText }}</p>
               <p v-else class="min-w-0 truncate">{{ toolsHint }}</p>
@@ -216,15 +247,16 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
-import ThreadRenameModal from '@/components/modal/ThreadRenameModal.vue'
+import ThreadRenameModal from '@/components/agent/ThreadRenameModal.vue'
 import AgentWelcome from '@/components/agent/AgentWelcome.vue'
-import AgentTagModal from '@/components/modal/AgentTagModal.vue'
-import AgentGroupMembersModal from '@/components/modal/AgentGroupMembersModal.vue'
+import AgentTagModal from '@/components/agent/AgentTagModal.vue'
+import AgentGroupMembersModal from '@/components/agent/AgentGroupMembersModal.vue'
 import AgentWorkspaceSidebar from '@/components/agent/AgentWorkspaceSidebar.vue'
 import AgentTagOverview from '@/components/agent/AgentTagOverview.vue'
 import AgentRosterBar from '@/components/agent/AgentRosterBar.vue'
 import ConversationView from '@/components/agent/ConversationView.vue'
 import AgentPlanCard from '@/components/agent/AgentPlanCard.vue'
+import AgentConfirmCard from '@/components/agent/AgentConfirmCard.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
 import { iconForAgentModule } from '@/components/nav-icons'
 import PlanConfirmDialog from '@/components/agent/PlanConfirmDialog.vue'
@@ -303,9 +335,29 @@ const { conv, collab, sending, activeRuns, refreshActiveRuns, runningAgentIds, r
     refreshThreadsForAgent()
     void loadHumanTasks()
   },
+  // 轮次结束后以落库消息刷新当前会话：正文与工具卡的最终形态以服务端为准。
+  reloadThread: () => reloadThreadMessages(),
   onTick: () => loadHumanTasks()
 })
 const { confirmation, statusText, failedRunId } = conv
+
+/** 协作会话当前待确认的工具调用（一次渲染一张，按到达顺序）。 */
+const collabConfirmation = computed(() => (isCollaborativeThread.value ? collab.confirmationList.value[0] ?? null : null))
+
+async function resolveCollabConfirmation(approve: boolean): Promise<void> {
+  const pending = collabConfirmation.value
+  if (!pending) return
+  try {
+    await collab.resolveConfirmation(pending, approve)
+  } catch (e) {
+    toast.error(errorMessage(e, t('pages.agents.confirmFailed')))
+  }
+}
+
+/** 固定助手会话的 Plan 快照：决策来自 plan 帧叠加或历史重放，没有整轮确认状态。 */
+const directPlan = computed(() => (conv.plan.value
+  ? { version: 0, decision: conv.plan.value, confirmState: '', replans: 0 }
+  : null))
 
 /** 只读衍生视图：当前群 / 会话 / 页头 / 助手条 / @ 候选。 */
 const view = useWorkspaceView({
@@ -359,6 +411,7 @@ const nav = useThreadNavigation({
 const {
   detachRun,
   loadThreadMessages,
+  reloadThreadMessages,
   selectThread,
   selectSection,
   loadSectionThreads,
@@ -487,6 +540,11 @@ function applyPickPromptTo(text: string) {
   draft.value = text
   composer.value?.focus()
 }
+
+function openDataBrowser() {
+  void router.push({ name: 'data-browser' })
+}
+
 watch(
   () => project.id,
   () => {

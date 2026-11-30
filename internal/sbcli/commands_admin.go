@@ -7,18 +7,66 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	gosdk "github.com/linkxzhou/SimpleBase/packages/go-sdk"
 )
 
 func cmdLogSearch(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "level", "q", "limit")
+	f, _, err := mustFlags(args, "level", "q", "limit", "since")
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now().UTC()
+	from, err := parseLogTimeFlag(*f["since"], "since", now)
+	if err != nil {
+		return nil, err
+	}
+	if from.After(now) {
+		return nil, usagef("--since must not be in the future")
+	}
 	limit, _ := strconv.Atoi(*f["limit"])
-	raw, err := c.SearchLogs(ctx, *f["level"], *f["q"], limit)
+	raw, err := c.SearchLogsWindow(ctx, *f["level"], *f["q"], limit, from, time.Time{})
 	return decodeRaw(raw), err
+}
+
+func cmdLogStats(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
+	f, _, err := mustFlags(args, "group-by", "since", "until")
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	from, err := parseLogTimeFlag(*f["since"], "since", now)
+	if err != nil {
+		return nil, err
+	}
+	to, err := parseLogTimeFlag(*f["until"], "until", now)
+	if err != nil {
+		return nil, err
+	}
+	if from.After(now) {
+		return nil, usagef("--since must not be in the future")
+	}
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		return nil, usagef("--since must not be after --until")
+	}
+	raw, err := c.LogStats(ctx, strings.TrimSpace(*f["group-by"]), from, to)
+	return decodeRaw(raw), err
+}
+
+func parseLogTimeFlag(value, name string, now time.Time) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, nil
+	}
+	if duration, err := time.ParseDuration(value); err == nil {
+		return now.Add(-duration), nil
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, usagef("--%s must be a duration (for example 1h) or RFC3339 time", name)
+	}
+	return parsed.UTC(), nil
 }
 
 func cmdUserList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {

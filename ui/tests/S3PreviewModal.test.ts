@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { realToggleStubs, uiStubs, dialogEl, installJsdomPolyfills, mountDialog, realDialogStubs, inDialog, waitDialog } from '@/test/helpers'
-import S3PreviewModal from '@/components/modal/S3PreviewModal.vue'
+import S3PreviewModal from '@/components/s3/S3PreviewModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

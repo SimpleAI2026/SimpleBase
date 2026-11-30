@@ -156,4 +156,178 @@ describe('agent turn v3 stream', () => {
     connection.close()
     expect(signal?.aborted).toBe(true)
   })
+
+  it('close 后到达的旧 token/end 不再分发，也不触发错误', async () => {
+    const held = heldResponse([{ type: 'run', run_id: 'run-old' }])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(held.response))
+    const onRun = vi.fn()
+    const onToken = vi.fn()
+    const onEnd = vi.fn()
+    const onError = vi.fn()
+    const connection = streamAgentRun('p1', 'thread-old', { content: 'go', mentions: [] }, { onRun, onToken, onEnd, onError })
+    await vi.waitFor(() => expect(onRun).toHaveBeenLastCalledWith('run-old', undefined))
+    connection.close()
+    held.push([{ type: 'token', content: 'late' }, { type: 'end', reason: 'done' }])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(onToken).not.toHaveBeenCalled()
+    expect(onEnd).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  // 以下钉住主分发的等价语义：去重、归属、顺序与终态短路。
+  it('帧归属：带 run_id / agent_id 的任意帧先回 onFrameContext', async () => {
+    const onFrameContext = vi.fn()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      { type: 'task', turn_id: 'turn-1', task_id: 't1', run_id: 'run-9', agent_id: 'a2', status: 'running' },
+      { type: 'token', run_id: 'run-9', agent_id: 'a2', content: 'x' }
+    ])))
+    connections.push(streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, { onFrameContext, onToken: vi.fn() }))
+    await vi.waitFor(() => expect(onFrameContext).toHaveBeenCalledTimes(2))
+    expect(onFrameContext).toHaveBeenNthCalledWith(1, { runId: 'run-9', agentId: 'a2' })
+    expect(onFrameContext).toHaveBeenNthCalledWith(2, { runId: 'run-9', agentId: 'a2' })
+  })
+
+  it('task 帧先 onTask 后 onRun（同一 run_id）', async () => {
+    const calls: string[] = []
+    const handlers: AgentStreamHandlers = {
+      onTask: () => calls.push('onTask'),
+      onRun: () => calls.push('onRun'),
+      onError: vi.fn()
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      { type: 'task', turn_id: 'turn-1', task_id: 't1', run_id: 'run-1', agent_id: 'a1', index: 1, total: 1, status: 'running' }
+    ])))
+    connections.push(streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, handlers))
+    await vi.waitFor(() => expect(calls).toEqual(['onTask', 'onRun']))
+  })
+
+  it('_sse_id 重复丢弃：数字 id 不倒退可重放，非数字 id 不参与去重', async () => {
+    const onToken = vi.fn()
+    const raw = [
+      'id: 5\ndata: {"type":"token","content":"a"}\n\n',
+      // 重连回放：同 id 重复下发，应被丢弃。
+      'id: 5\ndata: {"type":"token","content":"a"}\n\n',
+      'id: 4\ndata: {"type":"token","content":"b"}\n\n',
+      'id: 6\ndata: {"type":"token","content":"c"}\n\n',
+      // 非数字 id：不比较，照常分发。
+      'id: x1\ndata: {"type":"token","content":"d"}\n\n',
+      'id: x1\ndata: {"type":"token","content":"e"}\n\n',
+      'data: {"type":"end"}\n\n'
+    ].join('')
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(raw))
+        controller.close()
+      }
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+      status: 200, headers: { 'content-type': 'text/event-stream', 'x-turn-id': 'turn-1' }
+    })))
+    connections.push(streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, { onToken, onError: vi.fn() }))
+    await vi.waitFor(() => expect(onToken).toHaveBeenCalledTimes(4))
+    expect(onToken.mock.calls.map((c) => c[0])).toEqual(['a', 'c', 'd', 'e'])
+  })
+
+  it('end 短路：重复 end 只发一次 onEnd；结束后 close() 是空操作', async () => {
+    let signal: AbortSignal | undefined
+    const onEnd = vi.fn()
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      signal = init.signal as AbortSignal
+      return Promise.resolve(sseResponse([
+        { type: 'end', reason: 'done' },
+        { type: 'end', reason: 'done' },
+        { type: 'token', content: 'late' }
+      ]))
+    }))
+    const onToken = vi.fn()
+    const connection = streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, { onEnd, onToken, onError: vi.fn() })
+    connections.push(connection)
+    await vi.waitFor(() => expect(onEnd).toHaveBeenCalledTimes(1))
+    expect(onEnd).toHaveBeenCalledWith('done')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // 流体读完已 settled：close 不得再 abort。
+    connection.close()
+    expect(signal?.aborted).toBe(false)
+  })
+
+  it('progress 帧映射 onProgress；带 task_id 的 plan 帧透出 taskId 且不暂停', async () => {
+    const onProgress = vi.fn()
+    const onPlan = vi.fn()
+    const onEnd = vi.fn()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      { type: 'plan', turn_id: 'turn-1', task_id: 'turn-1-d1', confirm_required: true, decision: { action: 'update', steps: [], dispatches: [], confirm: {}, progress: { percent: 40, summary: '四成' }, findings: [], unknowns: [] } },
+      { type: 'progress', turn_id: 'turn-1', percent: 40, summary: '四成', steps: [{ id: 's1', title: 'a', status: 'done', evidence: 'ok' }] },
+      { type: 'end', reason: 'stop' }
+    ])))
+    const connection = streamAgentTurn('p1', 'th-1', { content: 'x', mentions: [] }, { onProgress, onPlan, onEnd })
+    connections.push(connection)
+    await vi.waitFor(() => expect(onEnd).toHaveBeenCalled())
+    expect(onPlan.mock.calls[0][0]).toMatchObject({ taskId: 'turn-1-d1', confirmRequired: true })
+    expect(onProgress.mock.calls[0][0]).toEqual({ turnId: 'turn-1', percent: 40, summary: '四成', steps: [{ id: 's1', title: 'a', status: 'done', note: 'ok' }] })
+    // 任务内的 confirm_required 不把流标成 paused：end 正常到达。
+    expect(onEnd).toHaveBeenCalledWith('stop')
+  })
+
+  it('各帧族正反路径：identity / plan / token / tool / meta 的映射与空值短路', async () => {
+    const seen: Array<[string, unknown[]]> = []
+    const rec = (name: string) => vi.fn((...args: unknown[]) => seen.push([name, args]))
+    const handlers: AgentStreamHandlers = {
+      onRun: rec('run'), onHuman: rec('human'), onTurn: rec('turn'), onThinking: rec('thinking'),
+      onUsage: rec('usage'), onToken: rec('token'), onToolCallDelta: rec('tool_call_delta'),
+      onToolStart: rec('tool_start'), onToolCall: rec('tool_call'), onToolProgress: rec('tool_progress'),
+      onToolResult: rec('tool_result'), onConfirmationRequired: rec('confirmation_required'),
+      onConfirmationResolved: rec('confirmation_resolved'), onPlanConfirmation: rec('plan_confirmation'),
+      onPlan: rec('plan'), onError: vi.fn(), onEnd: vi.fn()
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      // identity
+      { type: 'run', run_id: 'run-1', agent_id: 'a1' },
+      { type: 'human', task_id: 'h1', human_id: 'u1', human_name: '张三', index: 2, message: '来吧' },
+      { type: 'turn', turn_id: 'turn-1', status: 'running', index: 1, total: 3 },
+      // plan / plan_confirmation
+      { type: 'plan', turn_id: 'turn-1', confirm_required: true, decision: {} },
+      { type: 'plan_confirmation', turn_id: 'turn-1', state: 'required', edited: true, version: 4 },
+      // token：空文本不发；chunk 也走 onToken
+      { type: 'token', content: '' },
+      { type: 'chunk', delta: 'hi' },
+      // tool 家族
+      { type: 'tool_call_delta', name: 'sql', arguments: '{"a"', call_id: 'c1' },
+      { type: 'tool_start', name: 'sql' },
+      { type: 'tool_call', name: 'sql', arguments: '{}', call_id: 'c1' },
+      { type: 'tool_progress', name: 'sql', elapsed_ms: 12, call_id: 'c1' },
+      { type: 'tool_result', name: 'sql', content: 'ok', call_id: 'c1', duration_ms: 5, is_error: true, truncated: true },
+      { type: 'confirmation_required', call_id: 'c1', argv: ['rm', 'x'], message: '确认？' },
+      { type: 'confirmation_resolved', call_id: 'c1', approve: true },
+      // meta
+      { type: 'thinking', elapsed_ms: 9, content: '想' },
+      { type: 'usage', prompt_tokens: 10, completion_tokens: 20 },
+      // 未知类型：静默忽略
+      { type: 'mystery' },
+      { type: 'end' }
+    ])))
+    connections.push(streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, handlers))
+    await vi.waitFor(() => expect(handlers.onEnd).toHaveBeenCalledTimes(1))
+    const names = seen.map(([n]) => n)
+    expect(names).toEqual([
+      'run', 'human', 'turn', 'plan', 'plan_confirmation', 'token',
+      'tool_call_delta', 'tool_start', 'tool_call', 'tool_progress', 'tool_result',
+      'confirmation_required', 'confirmation_resolved', 'thinking', 'usage'
+    ])
+    const by = (name: string) => seen.filter(([n]) => n === name).map(([, a]) => a)
+    expect(by('run')[0]).toEqual(['run-1', 'a1'])
+    expect(by('human')[0][0]).toMatchObject({ taskId: 'h1', humanId: 'u1', humanName: '张三', index: 2, message: '来吧' })
+    expect(by('turn')[0][0]).toMatchObject({ turnId: 'turn-1', status: 'running', index: 1, total: 3 })
+    expect(by('plan')[0][0]).toMatchObject({ confirmRequired: true })
+    expect(by('plan_confirmation')[0][0]).toMatchObject({ state: 'required', edited: true, version: 4 })
+    expect(by('token')).toEqual([['hi']])
+    expect(by('tool_call_delta')[0]).toEqual(['sql', '{"a"', 'c1'])
+    expect(by('tool_start')[0]).toEqual(['sql', undefined])
+    expect(by('tool_call')[0]).toEqual(['sql', '{}', 'c1'])
+    expect(by('tool_progress')[0]).toEqual(['sql', 12, 'c1'])
+    expect(by('tool_result')[0]).toEqual(['sql', 'ok', 'c1', 5, true, true])
+    expect(by('confirmation_required')[0]).toEqual(['c1', ['rm', 'x'], '确认？'])
+    expect(by('confirmation_resolved')[0]).toEqual(['c1', true])
+    expect(by('thinking')[0]).toEqual([9, '想'])
+    expect(by('usage')[0][0]).toMatchObject({ prompt_tokens: 10, completion_tokens: 20 })
+  })
 })

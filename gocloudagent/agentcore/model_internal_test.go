@@ -24,8 +24,10 @@
 package agentcore
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 
@@ -67,5 +69,23 @@ func TestSingleMessageStreamYieldsOnceThenEOF(t *testing.T) {
 	}
 	if _, err = sr.Recv(); !errors.Is(err, io.EOF) {
 		t.Fatalf("eof=%v", err)
+	}
+}
+
+// fix-agent-skill-rejection-and-plan-output D3：历史里的助手工具调用按协议每行一个 TOOL_CALL {"name","arguments"}。
+func TestToolCallLinesUseProtocolShape(t *testing.T) {
+	got := ToolCallLines([]schema.ToolCall{
+		{ID: "c1", Type: "function", Function: schema.FunctionCall{Name: "simplebase", Arguments: `{"argv":["database","list"]}`}},
+		{ID: "c2", Type: "function", Function: schema.FunctionCall{Name: "plan", Arguments: ""}},
+	})
+	want := "TOOL_CALL {\"name\":\"simplebase\",\"arguments\":{\"argv\":[\"database\",\"list\"]}}\nTOOL_CALL {\"name\":\"plan\",\"arguments\":{}}"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+	if !json.Valid([]byte(got[len("TOOL_CALL ") : len("TOOL_CALL ")+strings.Index(got[len("TOOL_CALL "):], "\n")])) {
+		t.Fatal("each line must be valid JSON")
+	}
+	if strings.Contains(got, "\"function\"") || strings.Contains(got, "\"id\"") {
+		t.Fatal("provider-native shape must not leak")
 	}
 }

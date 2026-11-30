@@ -207,3 +207,32 @@ func TestTurnPlanningTools(t *testing.T) {
 		t.Fatalf("turn plan payload: %v %+v", err, payload)
 	}
 }
+
+// fix-agent-skill-rejection-and-plan-output B3：失败的 plan 调用不参与重放。
+func TestReplayPlanSkipsFailedCalls(t *testing.T) {
+	mk := func(content string, err bool, args map[string]any) systemdb.AgentMessage {
+		cards := planCards(t, planArgs(t, args))
+		var parsed []map[string]any
+		_ = json.Unmarshal([]byte(cards), &parsed)
+		for _, c := range parsed {
+			c["content"] = content
+			if err {
+				c["is_error"] = true
+			}
+		}
+		raw, _ := json.Marshal(parsed)
+		return systemdb.AgentMessage{Role: "assistant", ToolCallsJSON: string(raw)}
+	}
+	hist := []systemdb.AgentMessage{
+		mk(`{"ok":false,"error":{"code":"invalid_plan","message":"x"}}`, true, map[string]any{"action": "create", "goal": "failed goal"}),
+		mk(`{"ok":true,"action":"create"}`, false, map[string]any{"action": "create", "goal": "real goal", "steps": []map[string]any{{"id": "s1", "title": "a"}}}),
+		mk(`{"ok":false,"error":{"code":"store_failed"}}`, false, map[string]any{"action": "update", "progress": map[string]any{"percent": 90}}),
+	}
+	d, ok := replayPlan(hist)
+	if !ok || d.Goal != "real goal" || d.Progress.Percent != 0 {
+		t.Fatalf("failed calls must not be replayed: ok=%v %+v", ok, d)
+	}
+	if got := planCallArguments(hist[0].ToolCallsJSON); len(got) != 0 {
+		t.Fatalf("failed call args leaked: %v", got)
+	}
+}

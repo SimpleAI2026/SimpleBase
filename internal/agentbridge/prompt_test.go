@@ -21,13 +21,19 @@
 //	TestKnownModuleAndTools(t *testing.T)
 //	TestExtractToolCall(t *testing.T)
 //	TestPromptRedactAndTruncate(t *testing.T)
+//	TestBuildInstructionInjectsCompleteSkillDocs(t *testing.T)
 
 package agentbridge
 
 import (
-	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
+	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
+	agentskills "github.com/linkxzhou/SimpleBase/internal/agentbridge/agentskills"
 )
 
 func TestAssembleInstructionOrderAndRedact(t *testing.T) {
@@ -124,5 +130,52 @@ func TestPromptRedactAndTruncate(t *testing.T) {
 	empty := AssembleInstruction(PromptParts{})
 	if !strings.Contains(empty, "SimpleBase Cloud Agent") {
 		t.Fatal("platform prompt required")
+	}
+}
+
+// fix-agent-skill-rejection-and-plan-output A1/A2：通用助手指令必须含索引与全部模块文档，
+// 专用助手只含本模块；truncateSkill 只是最后防线，不得在正常文档规模下触发。
+func TestBuildInstructionInjectsCompleteSkillDocs(t *testing.T) {
+	p := &RuntimeProvider{SkillsCLI: true}
+	ctx := context.Background()
+	build := func(module string) string {
+		rc := RunContext{ProjectID: "p1", Skills: SkillsForModule(module)}
+		return p.buildInstruction(ctx, cloudagent.RunRequest{Agent: cloudagent.Agent{ID: "a", Name: "A", Module: module, Writable: true}}, rc)
+	}
+	general := build(ModuleGeneral)
+	if !strings.Contains(general, "# SimpleBase") || !strings.Contains(general, "## 模块与参考文档") {
+		t.Fatal("general instruction must start skills with the index")
+	}
+	for _, id := range agentskills.IDs() {
+		if !strings.Contains(general, "\n# "+id+"\n") {
+			t.Fatalf("general instruction missing docs of module %s", id)
+		}
+	}
+	if strings.Contains(general, "…[truncated]") {
+		t.Fatal("general skill text must not be truncated")
+	}
+	db := build(ModuleDatabase)
+	if !strings.Contains(db, "\n# database\n") {
+		t.Fatal("database instruction must contain the database doc")
+	}
+	if strings.Contains(db, "# kv") {
+		t.Fatal("database-only instruction must not contain other module docs")
+	}
+	if utf8.RuneCountInString(agentskills.Prompt(agentskills.IDs())) > agentskills.MaxChars {
+		t.Fatal("guard: all-module prompt exceeds MaxChars")
+	}
+}
+
+// I1：提示词与技能文档不再指向不存在的「允许写操作」开关，模块描述不再声称只读。
+func TestPromptsDoNotReferenceRemovedWriteSwitch(t *testing.T) {
+	for _, text := range []string{capabilityReadonly, capabilityWritable, writeNotAllowedMessage(), agentskills.Prompt(nil)} {
+		if strings.Contains(text, "允许写操作") || strings.Contains(text, "Allow write operations") {
+			t.Fatalf("stale switch reference: %.80q", text)
+		}
+	}
+	for _, m := range Modules(false) {
+		if strings.HasPrefix(m.Description, "Readonly") {
+			t.Fatalf("module %s still claims readonly: %q", m.ID, m.Description)
+		}
 	}
 }

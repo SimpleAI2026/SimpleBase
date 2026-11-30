@@ -28,13 +28,13 @@ import Databases from '@/pages/Databases.vue'
 import Users from '@/pages/Users.vue'
 import Logs from '@/pages/Logs.vue'
 import S3Manager from '@/pages/S3Manager.vue'
-import GoFuncVersionsModal from '@/components/modal/GoFuncVersionsModal.vue'
-import GoFuncTestModal from '@/components/modal/GoFuncTestModal.vue'
-import CronJobModal from '@/components/modal/CronJobModal.vue'
+import GoFuncVersionsModal from '@/components/gofunction/GoFuncVersionsModal.vue'
+import GoFuncTestModal from '@/components/gofunction/GoFuncTestModal.vue'
+import CronJobModal from '@/components/cronjob/CronJobModal.vue'
 import SandboxDrawer from '@/components/sandbox/SandboxDrawer.vue'
 import DocsArticle from '@/components/docs/DocsArticle.vue'
 import ModelDefaultsPanel from '@/components/settings/ModelDefaultsPanel.vue'
-import SqlWorkModal from '@/components/modal/SqlWorkModal.vue'
+import SqlWorkModal from '@/components/databases/SqlWorkModal.vue'
 
 interface Deferred<T> {
   promise: Promise<T>

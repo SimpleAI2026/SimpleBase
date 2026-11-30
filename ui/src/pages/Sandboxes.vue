@@ -153,6 +153,7 @@ import { useProjectStore } from '@/stores/project'
 import { useLoadState } from '@/composables/useLoadState'
 import { useCanWrite } from '@/composables/useCanWrite'
 import { useProjectReload } from '@/composables/useProjectReload'
+import { useRowAction } from '@/composables/useRowAction'
 import { formatTime } from '@/utils/format'
 import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
@@ -161,7 +162,7 @@ import SbRefreshButton from '@/components/SbRefreshButton.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import SbEmptyState from '@/components/SbEmptyState.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
-import SandboxCreateModal from '@/components/modal/SandboxCreateModal.vue'
+import SandboxCreateModal from '@/components/sandbox/SandboxCreateModal.vue'
 import SandboxDrawer from '@/components/sandbox/SandboxDrawer.vue'
 
 const { t } = useI18n()
@@ -179,9 +180,9 @@ const statusFilter = ref(FILTER_ALL)
 const sourceFilter = ref(FILTER_ALL)
 const createOpen = ref(false)
 const selected = ref<SandboxItem | null>(null)
-const starting = ref(new Set<string>())
-const stopping = ref(new Set<string>())
-const deleting = ref(new Set<string>())
+const starting = useRowAction()
+const stopping = useRowAction()
+const deleting = useRowAction()
 const loadState = useLoadState({
   fallback: 'pages.sandboxes.loadFailed'
 })
@@ -234,18 +235,8 @@ function load() {
   })
 }
 
-async function runRow(bucket: typeof starting, id: string, task: () => Promise<void>) {
-  if (bucket.value.has(id)) return
-  bucket.value.add(id)
-  try {
-    await task()
-  } finally {
-    bucket.value.delete(id)
-  }
-}
-
 async function resume(item: SandboxItem) {
-  await runRow(starting, item.id, async () => {
+  await starting.run(item.id, async () => {
     try {
       await api.sandboxes.connect(projectId.value, item.id)
       await load()
@@ -257,7 +248,7 @@ async function resume(item: SandboxItem) {
 }
 
 async function pause(item: SandboxItem) {
-  await runRow(stopping, item.id, async () => {
+  await stopping.run(item.id, async () => {
     try {
       await api.sandboxes.pause(projectId.value, item.id)
       await load()
@@ -269,7 +260,7 @@ async function pause(item: SandboxItem) {
 }
 
 async function remove(item: SandboxItem) {
-  await runRow(deleting, item.id, async () => {
+  await deleting.run(item.id, async () => {
     try {
       await api.sandboxes.remove(projectId.value, item.id)
       await load()

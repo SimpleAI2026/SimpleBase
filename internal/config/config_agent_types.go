@@ -40,7 +40,7 @@ type LLMConfig struct {
 	Providers map[string]ProviderConfig `yaml:"providers"`
 	// 云 Agent 运行参数（planv4.0 cloud-agent-optimization-plan §6）。零值表示默认。
 	AgentToolProtocol  string        `yaml:"agent_tool_protocol"`  // auto | native | text
-	AgentMaxIterations int           `yaml:"agent_max_iterations"` // 1–20
+	AgentMaxIterations int           `yaml:"agent_max_iterations"` // 1–20，模型调用轮数
 	AgentRunTimeout    time.Duration `yaml:"agent_run_timeout"`    // 10s–15m
 }
 
@@ -54,7 +54,7 @@ func (l LLMConfig) EffectiveAgentToolProtocol() string {
 	}
 }
 
-// EffectiveAgentMaxIterations 返回工具迭代上限，零值为 8。
+// EffectiveAgentMaxIterations 返回模型调用轮数上限，零值为 12（与 CLI 默认一致）。
 func (l LLMConfig) EffectiveAgentMaxIterations() int {
 	if l.AgentMaxIterations <= 0 {
 		return defaultAgentMaxIterations
@@ -62,7 +62,7 @@ func (l LLMConfig) EffectiveAgentMaxIterations() int {
 	return l.AgentMaxIterations
 }
 
-// EffectiveAgentRunTimeout 返回单次 run 总时限，零值为 180s。
+// EffectiveAgentRunTimeout 返回单次 run 总时限，零值为 300s。
 func (l LLMConfig) EffectiveAgentRunTimeout() time.Duration {
 	if l.AgentRunTimeout <= 0 {
 		return defaultAgentRunTimeout
@@ -197,7 +197,7 @@ type SandboxConfig struct {
 	DiskLimitMiB int64  `yaml:"disk_limit_mib"`
 	Workdir      string `yaml:"workdir"`
 
-	Backend        string        `yaml:"backend"`          // local | box | fake（fake 仅测试环境，须 SIMPLEBASE_SANDBOX_ALLOW_FAKE=1）
+	Backend        string        `yaml:"backend"`          // local | box | applevm | fake（fake 仅测试环境，须 SIMPLEBASE_SANDBOX_ALLOW_FAKE=1）
 	Images         []string      `yaml:"images"`           // 展示用标签白名单；空 = 仅 Image
 	ExecTimeoutMax time.Duration `yaml:"exec_timeout_max"` // API 可自定 timeout 的上限
 	MaxPerProject  int           `yaml:"max_per_project"`  // 项目内未删除沙盒上限
@@ -216,6 +216,20 @@ type SandboxConfig struct {
 	Terminal SandboxTerminalConfig `yaml:"terminal"`
 	SSH      SandboxSSHConfig      `yaml:"ssh"`
 	E2B      SandboxE2BConfig      `yaml:"e2b"`
+	// AppleVM 只在 backend=applevm（仅 macOS arm64）时读取，其余后端忽略。
+	AppleVM SandboxAppleVMConfig `yaml:"applevm"`
+}
+
+// SandboxAppleVMConfig 是 macOS Virtualization.framework 后端的引导产物与虚拟机规格。
+// 产物只接受本地路径，不做在线拉取；CPU / 内存是整台虚拟机的规格，与沙盒级
+// sandbox.cpus / memory_mib（cgroup 限额）相互独立。
+type SandboxAppleVMConfig struct {
+	Kernel    string `yaml:"kernel"`     // arm64 Linux Image，绝对路径
+	Initrd    string `yaml:"initrd"`     // initramfs，绝对路径
+	Rootfs    string `yaml:"rootfs"`     // ext4 根镜像，只读挂给虚拟机，绝对路径
+	CPUs      int    `yaml:"cpus"`       // 1–16；0 取 4
+	MemoryMiB int    `yaml:"memory_mib"` // 512–65536；0 取 4096
+	DiskMiB   int    `yaml:"disk_mib"`   // 每沙盒稀疏可写盘；512–262144；0 取 16384
 }
 
 // SandboxTerminalConfig 控制控制台的浏览器终端（WebSocket + 进程内 SSH，不占端口）。

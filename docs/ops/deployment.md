@@ -131,9 +131,18 @@ limits:
       - match: "/v1/*"
         max: 100
         window: 1m
+    # 按「项目 + API + 调用令牌」限频，与上面的路径规则独立。
+    api:
+      enabled: false
+      default_per_second: 60
+      default_per_minute: 300
 ```
 
 未配置可信代理时，`X-Forwarded-For` 不参与真实 IP 判定。限流返回 429 与 `Retry-After`；SSE 和文件下载不做 gzip。`SIMPLEBASE_*` 对应覆盖项见 `config.example.yaml`。
+
+API 限频默认关闭，可用 `SIMPLEBASE_RATE_LIMIT_API_ENABLED=true` 开启；默认值由 `SIMPLEBASE_RATE_LIMIT_API_DEFAULT_PER_SECOND` 和 `SIMPLEBASE_RATE_LIMIT_API_DEFAULT_PER_MINUTE` 覆盖。两个值都必须是正整数，每分钟值不得小于每秒值，显式配置 `0` 会拒绝启动。云助手委托令牌不参与 API 限频。
+
+控制台「API 预览 → 设置」或 `GET/PUT/DELETE /v1/projects/:projectID/rate-limits` 管理项目级单 API 覆盖规则；GET 返回当前实例已加载的规则及全局默认值，PUT 写入后立即生效，DELETE 恢复默认。规则只接受 `/v1/projects/{projectID}/...` 和 `/go/{projectID}/...` 的真实路由模板。`simplebase doctor` 只检查配置，不初始化系统库，因此显示开关与默认值，运行时规则通过上述 GET 接口查看。
 
 ## Docker 部署
 

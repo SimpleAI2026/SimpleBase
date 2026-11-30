@@ -175,10 +175,23 @@ func ConsumeAssistant(mv *adk.MessageVariant, emit func(ConsumeEvent), acc *stri
 	return nil, nil
 }
 
-// emitToken 累积并发出一条纯正文消息；带工具调用的消息不产生 token。
+// emitToken 累积并发出一条纯正文消息。
+//
+// 带工具调用的消息不产生 token，唯一例外是文本工具协议：回复形如「说明文字 + TOOL_CALL 行」
+// 时说明文字是助手正文，去掉调用行后照常发出并累积（fix-agent-skill-rejection-and-plan-output D2）。
+// 原生 function calling 的分片行为不变。
 func emitToken(msg *schema.Message, emit func(ConsumeEvent), acc *strings.Builder) {
-	if msg.Content == "" || len(msg.ToolCalls) > 0 {
+	if msg.Content == "" {
 		return
+	}
+	if len(msg.ToolCalls) > 0 {
+		if !strings.Contains(msg.Content, toolCallMarker) {
+			return
+		}
+		msg = &schema.Message{Role: msg.Role, Content: ProseWithoutToolCalls(msg.Content)}
+		if msg.Content == "" {
+			return
+		}
 	}
 	if acc != nil {
 		acc.WriteString(msg.Content)
@@ -186,4 +199,17 @@ func emitToken(msg *schema.Message, emit func(ConsumeEvent), acc *strings.Builde
 	if emit != nil {
 		emit(ConsumeEvent{Type: "token", Content: msg.Content})
 	}
+}
+
+// ProseWithoutToolCalls 去掉文本工具协议回复里的 TOOL_CALL 行，只留说明文字（按行裁剪，保留其余换行）。
+func ProseWithoutToolCalls(content string) string {
+	lines := strings.Split(content, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.Contains(line, toolCallMarker) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimRight(strings.Join(kept, "\n"), "\n")
 }

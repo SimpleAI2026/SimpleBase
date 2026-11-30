@@ -162,7 +162,7 @@ func scanAgentTag(sc rowScanner) (AgentTag, error) {
 const agentTagColumns = `id, project_id, builtin_key, name, config_json, version, created_by, created_at, updated_at, archived_at`
 
 // ListAgentTagRows 只读未归档标签行（含预置覆盖行），ORDER BY created_at, id。
-// 内置默认的合并在 api 层完成（需要 builtin_key → 本项目助手 ID 解析）。
+// 内置默认与 builtin_key → 本项目助手 ID 的解析由 agentrun 统一完成。
 func (s *Store) ListAgentTagRows(ctx context.Context, projectID string) ([]AgentTag, error) {
 	return queryList(ctx, s, scanAgentTag,
 		`SELECT `+agentTagColumns+` FROM sys_agent_workspace_tags WHERE project_id=? AND archived_at IS NULL ORDER BY created_at, id`,
@@ -170,7 +170,7 @@ func (s *Store) ListAgentTagRows(ctx context.Context, projectID string) ([]Agent
 }
 
 // GetAgentTagRow 按 ID 取未归档标签行；无行返回 sql.ErrNoRows。
-// 预置标签无覆盖行时由 api 层回落默认（AGC-NAV §2.2）。
+// 预置标签无覆盖行时由 agentrun 回落并解析默认（AGC-NAV §2.2）。
 func (s *Store) GetAgentTagRow(ctx context.Context, projectID, id string) (AgentTag, error) {
 	return queryOne(ctx, s, scanAgentTag,
 		`SELECT `+agentTagColumns+` FROM sys_agent_workspace_tags WHERE id=? AND project_id=? AND archived_at IS NULL`,

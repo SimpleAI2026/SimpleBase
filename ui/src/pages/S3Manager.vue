@@ -183,7 +183,7 @@ import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import SbRefreshButton from '@/components/SbRefreshButton.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
-import S3PreviewModal from '@/components/modal/S3PreviewModal.vue'
+import S3PreviewModal from '@/components/s3/S3PreviewModal.vue'
 
 const { t } = useI18n()
 const projectStore = useProjectStore()

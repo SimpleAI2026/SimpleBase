@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testClient(t *testing.T, handler http.HandlerFunc) *Client {
@@ -260,5 +261,55 @@ func TestStorageDeleteAndPresign(t *testing.T) {
 	deleted, err := c.DeleteObject(context.Background(), "dir/a b.txt")
 	if err != nil || !deleted.OK {
 		t.Fatalf("delete: %+v %v", deleted, err)
+	}
+}
+
+func TestLogSearchAndStatsProtocol(t *testing.T) {
+	from := time.Date(2026, 11, 27, 8, 0, 0, 0, time.FixedZone("CST", 8*60*60))
+	to := from.Add(time.Hour)
+	calls := 0
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		query := r.URL.Query()
+		switch calls {
+		case 1:
+			if r.URL.Path != "/v1/projects/project/one/logs" || query.Get("level") != "error" || query.Get("q") != "timeout" || query.Get("limit") != "50" || query.Has("from") || query.Has("to") {
+				t.Errorf("legacy search: %s", r.URL.String())
+			}
+			io.WriteString(w, `{"events":[]}`)
+		case 2:
+			if query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("to") != "2026-11-27T01:00:00Z" {
+				t.Errorf("search window: %s", r.URL.String())
+			}
+			io.WriteString(w, `{"events":[]}`)
+		case 3:
+			if r.URL.Path != "/v1/projects/project/one/logs/stats" || query.Get("group_by") != "level" || query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("to") != "2026-11-27T01:00:00Z" {
+				t.Errorf("stats: %s", r.URL.String())
+			}
+			io.WriteString(w, `{"items":[]}`)
+		case 4:
+			if query.Has("group_by") || query.Has("from") || query.Has("to") {
+				t.Errorf("default stats window: %s", r.URL.String())
+			}
+			io.WriteString(w, `{"items":[]}`)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.String())
+		}
+	})
+	ctx := context.Background()
+	if _, err := c.SearchLogs(ctx, "error", "timeout", 50); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SearchLogsWindow(ctx, "", "", 0, from, to); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.LogStats(ctx, "level", from, to); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.LogStats(ctx, "", time.Time{}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 4 {
+		t.Fatalf("calls=%d, want 4", calls)
 	}
 }

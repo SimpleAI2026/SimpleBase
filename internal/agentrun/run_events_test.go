@@ -30,6 +30,7 @@ package agentrun
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -88,8 +89,20 @@ func TestConfirmHub_PendingReleased(t *testing.T) {
 	h := NewConfirmHub()
 	// 超时路径。
 	ok, err := h.Wait(context.Background(), "run-1", "call-1", "u1", 20*time.Millisecond)
-	if ok || err != nil {
+	// 超时返回哨兵而不是 (false, nil)：与用户拒绝区分（H1）。
+	if ok || !errors.Is(err, cloudagent.ErrConfirmationTimeout) {
 		t.Fatalf("timeout wait approve=%v err=%v", ok, err)
+	}
+	// 放行与拒绝不受影响。
+	h.Prepare("run-2", "call-1", "u1")
+	go func() { _ = h.Resolve("run-2", "call-1", true, "u1") }()
+	if ok, err := h.Wait(context.Background(), "run-2", "call-1", "u1", time.Second); !ok || err != nil {
+		t.Fatalf("approve wait ok=%v err=%v", ok, err)
+	}
+	h.Prepare("run-3", "call-1", "u1")
+	go func() { _ = h.Resolve("run-3", "call-1", false, "u1") }()
+	if ok, err := h.Wait(context.Background(), "run-3", "call-1", "u1", time.Second); ok || err != nil {
+		t.Fatalf("deny wait ok=%v err=%v", ok, err)
 	}
 	if n := h.pendingCount(); n != 0 {
 		t.Fatalf("pending=%d after timeout, want 0", n)
@@ -171,7 +184,7 @@ func TestRunEventHubGapAndConfirmTimeout(t *testing.T) {
 	}
 	confirms := NewConfirmHub()
 	ok, err := confirms.Wait(context.Background(), "run", "call", "u1", 30*time.Millisecond)
-	if ok || err != nil {
+	if ok || !errors.Is(err, cloudagent.ErrConfirmationTimeout) {
 		t.Fatalf("timeout approve=%v err=%v", ok, err)
 	}
 }

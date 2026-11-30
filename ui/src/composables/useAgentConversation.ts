@@ -3,9 +3,10 @@ import { api } from '@/services/api'
 import { t } from '@/locales'
 import { toast } from 'vue-sonner'
 import { errorMessage } from '@/utils/format'
-import { agentErrorText } from '@/utils/agent-errors'
+import { agentRunFailureText } from '@/utils/agent-errors'
 import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolResult, applyToolStart } from '@/utils/tool-cards'
-import type { AgentRunMetrics, AgentStreamHandlers, ChatMsg, LlmStreamConnection } from '@/services/types'
+import type { AgentPlanDecision, AgentRunMetrics, AgentStreamHandlers, ChatMsg, LlmStreamConnection } from '@/services/types'
+import { applyPlanDecision, replayPlanDecisions } from '@/utils/plan-replay'
 
 /** 运行阶段：前端必须追踪流式回调，工具期间不回落。 */
 export type AgentPhase = 'idle' | 'thinking' | 'streaming' | 'tool' | 'awaiting_confirm' | 'done' | 'error' | 'canceled'
@@ -35,6 +36,13 @@ export function useAgentConversation(opts: ConversationOptions) {
   /** 待重试的失败 run id（空表示无失败 run）。 */
   const failedRunId = ref('')
   const confirmation = ref<{ callId: string; argv: string[]; message: string } | null>(null)
+  /**
+   * 当前计划（固定助手会话）：由 plan 帧叠加得到，打开会话时从历史 plan 调用重放。
+   * 单助手的 plan 帧不触发整轮确认，也不暂停流。
+   */
+  const plan = ref<AgentPlanDecision | null>(null)
+  /** 最近一次 run 是否以迭代上限结束（界面据此提示可发送「继续」）。 */
+  const iterationLimited = ref(false)
 
   let conn: LlmStreamConnection | null = null
   let timer: ReturnType<typeof setInterval> | null = null
@@ -69,6 +77,7 @@ export function useAgentConversation(opts: ConversationOptions) {
     lastError.value = null
     failedRunId.value = ''
     confirmation.value = null
+    iterationLimited.value = false
     started = Date.now()
     timer = setInterval(() => { elapsedMs.value = Date.now() - started }, 1000)
   }
@@ -181,9 +190,14 @@ export function useAgentConversation(opts: ConversationOptions) {
         handlers.onToolProgress?.(name, elapsed, callId)
       },
       onUsage: (value) => { metrics.value = value; handlers.onUsage?.(value) },
+      onPlan: (ev) => {
+        plan.value = applyPlanDecision(plan.value, ev.decision)
+        handlers.onPlan?.(ev)
+      },
       onEnd: (reason) => {
         phase.value = reason === 'canceled' ? 'canceled' : 'done'
         if (reason === 'canceled') reply.canceled = true
+        iterationLimited.value = reason === 'max_iterations'
         cleanup()
         handlers.onEnd?.(reason)
       },
@@ -199,7 +213,7 @@ export function useAgentConversation(opts: ConversationOptions) {
           handlers.onError?.(e)
           return
         }
-        const text = agentErrorText(err)
+        const text = agentRunFailureText(err)
         phase.value = 'error'
         lastError.value = { code: err?.code, text }
         failedRunId.value = runId.value
@@ -208,6 +222,16 @@ export function useAgentConversation(opts: ConversationOptions) {
         handlers.onError?.(e)
       }
     }
+  }
+
+  /** 打开会话时用历史消息里的 plan 调用重放当前计划（固定助手会话）。 */
+  function seedPlan(messages: Pick<ChatMsg, 'toolCalls'>[]) {
+    plan.value = replayPlanDecisions(messages)
+  }
+
+  /** 彻底清空计划（切换项目 / 新对话）。 */
+  function clearPlan() {
+    plan.value = null
   }
 
   function cleanup() {
@@ -264,5 +288,5 @@ export function useAgentConversation(opts: ConversationOptions) {
     confirmation.value = null
   }
 
-  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, start, attach, stop, clear, resolveConfirm }
+  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, plan, iterationLimited, start, attach, stop, clear, clearPlan, seedPlan, resolveConfirm }
 }

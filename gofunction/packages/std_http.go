@@ -60,11 +60,24 @@ func stdHTTP() []*importer.Object {
 // stdBytes bytes 包注册清单
 func stdBytes() []*importer.Object {
 	return []*importer.Object{
+		typeObj("Buffer", reflect.TypeFor[bytes.Buffer]()),
+		typeObj("Reader", reflect.TypeFor[bytes.Reader]()),
+		funcObj("NewBuffer", bytes.NewBuffer),
+		funcObj("NewBufferString", bytes.NewBufferString),
 		funcObj("NewReader", bytes.NewReader),
 		funcObj("Compare", bytes.Compare),
 		funcObj("Equal", bytes.Equal),
+		funcObj("EqualFold", bytes.EqualFold),
 		funcObj("Contains", bytes.Contains),
+		funcObj("HasPrefix", bytes.HasPrefix),
+		funcObj("HasSuffix", bytes.HasSuffix),
+		funcObj("Index", bytes.Index),
 		funcObj("Join", bytes.Join),
+		funcObj("Split", bytes.Split),
+		funcObj("Cut", bytes.Cut),
+		funcObj("TrimSpace", bytes.TrimSpace),
+		funcObj("ReplaceAll", bytes.ReplaceAll),
+		funcObj("Clone", bytes.Clone),
 	}
 }
 
@@ -92,13 +105,26 @@ func stdAtomic() []*importer.Object {
 func stdIO() []*importer.Object {
 	return []*importer.Object{
 		funcObj("ReadAll", io.ReadAll),
+		funcObj("ReadFull", io.ReadFull),
+		funcObj("ReadAtLeast", io.ReadAtLeast),
 		funcObj("Copy", io.Copy),
+		funcObj("CopyN", io.CopyN),
+		funcObj("CopyBuffer", io.CopyBuffer),
+		funcObj("LimitReader", io.LimitReader),
+		funcObj("MultiReader", io.MultiReader),
+		funcObj("MultiWriter", io.MultiWriter),
+		funcObj("TeeReader", io.TeeReader),
+		funcObj("WriteString", io.WriteString),
 		funcObj("NopCloser", io.NopCloser),
-		varObj("EOF", &io.EOF, reflect.TypeOf((*error)(nil)).Elem()),
-		typeObj("Reader", reflect.TypeOf((*io.Reader)(nil)).Elem()),
-		typeObj("Writer", reflect.TypeOf((*io.Writer)(nil)).Elem()),
-		typeObj("Closer", reflect.TypeOf((*io.Closer)(nil)).Elem()),
-		typeObj("ReadCloser", reflect.TypeOf((*io.ReadCloser)(nil)).Elem()),
+		varObj("EOF", &io.EOF, reflect.TypeFor[error]()),
+		typeObj("Reader", reflect.TypeFor[io.Reader]()),
+		typeObj("ReaderAt", reflect.TypeFor[io.ReaderAt]()),
+		typeObj("ByteReader", reflect.TypeFor[io.ByteReader]()),
+		typeObj("Writer", reflect.TypeFor[io.Writer]()),
+		typeObj("Closer", reflect.TypeFor[io.Closer]()),
+		typeObj("ReadCloser", reflect.TypeFor[io.ReadCloser]()),
+		typeObj("ReadWriter", reflect.TypeFor[io.ReadWriter]()),
+		typeObj("LimitedReader", reflect.TypeFor[io.LimitedReader]()),
 	}
 }
 

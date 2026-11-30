@@ -133,3 +133,30 @@ func TestAgentE2EPlanToolFrameAndReplay(t *testing.T) {
 		}
 	}
 }
+
+// fix-agent-skill-rejection-and-plan-output B1：模型把状态写成 completed、步骤不带 id，
+// 单助手路径仍要记录计划并下发 plan 帧（归一为 done / s1）。
+func TestAgentE2EPlanToolToleratesCommonStepPhrasing(t *testing.T) {
+	create := fakellm.Script{Seq: 1, Steps: []fakellm.Step{
+		{ToolID: "p1", ToolName: plan.ToolPlan, ToolIndex: 0, ToolArgs: `{"action":"create","goal":"ship it","complexity":"complex",
+			"steps":[{"title":"schema","status":"completed"},{"name":"page","status":"in-progress"}]}`},
+		{FinishReason: "tool_calls"},
+	}}
+	done := fakellm.Script{Seq: 2, Steps: []fakellm.Step{{Content: "已记录计划"}, {FinishReason: "stop"}}}
+	hs := newAgentHarness(t, []fakellm.Script{create, done}, done)
+	hs.runtime.ToolProtocol = "native"
+	events := hs.createRun(t, hs.createThread(t), "做个应用", nil)
+	frames := eventsOf(events, plan.ToolPlan)
+	if len(frames) != 1 {
+		t.Fatalf("plan frames: %+v", events)
+	}
+	d := planFrameDecision(t, frames[0])
+	if len(d.Steps) != 2 || d.Steps[0].ID != "s1" || d.Steps[0].Status != plan.StepDone || d.Steps[1].Title != "page" || d.Steps[1].Status != plan.StepInProgress {
+		t.Fatalf("normalized decision: %+v", d)
+	}
+	for _, ev := range eventsOf(events, "tool_result") {
+		if strings.Contains(ev.Content, "invalid_plan") {
+			t.Fatalf("plan call must not fail: %s", ev.Content)
+		}
+	}
+}

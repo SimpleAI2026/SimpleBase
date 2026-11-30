@@ -23,6 +23,7 @@
 package packages
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/linkxzhou/SimpleBase/gofunction/importer"
@@ -31,9 +32,16 @@ import (
 // stdStrings strings 包注册清单
 func stdStrings() []*importer.Object {
 	return []*importer.Object{
+		typeObj("Builder", reflect.TypeFor[strings.Builder]()),
+		typeObj("Reader", reflect.TypeFor[strings.Reader]()),
+		typeObj("Replacer", reflect.TypeFor[strings.Replacer]()),
+		funcObj("NewReader", strings.NewReader),
+		funcObj("NewReplacer", strings.NewReplacer),
 		funcObj("ToUpper", strings.ToUpper),
 		funcObj("ToLower", strings.ToLower),
 		funcObj("Contains", strings.Contains),
+		funcObj("ContainsAny", strings.ContainsAny),
+		funcObj("ContainsRune", strings.ContainsRune),
 		funcObj("HasPrefix", strings.HasPrefix),
 		funcObj("HasSuffix", strings.HasSuffix),
 		funcObj("Split", strings.Split),
@@ -44,8 +52,20 @@ func stdStrings() []*importer.Object {
 		funcObj("ReplaceAll", strings.ReplaceAll),
 		funcObj("TrimSpace", strings.TrimSpace),
 		funcObj("Trim", strings.Trim),
+		funcObj("TrimLeft", strings.TrimLeft),
+		funcObj("TrimRight", strings.TrimRight),
+		funcObj("TrimPrefix", strings.TrimPrefix),
+		funcObj("TrimSuffix", strings.TrimSuffix),
 		funcObj("Index", strings.Index),
+		funcObj("IndexByte", strings.IndexByte),
+		funcObj("IndexRune", strings.IndexRune),
+		funcObj("LastIndex", strings.LastIndex),
 		funcObj("Count", strings.Count),
 		funcObj("Repeat", strings.Repeat),
+		funcObj("Compare", strings.Compare),
+		funcObj("EqualFold", strings.EqualFold),
+		funcObj("Cut", strings.Cut),
+		funcObj("CutPrefix", strings.CutPrefix),
+		funcObj("CutSuffix", strings.CutSuffix),
 	}
 }

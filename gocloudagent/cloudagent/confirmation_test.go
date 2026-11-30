@@ -153,6 +153,29 @@ func TestAwaitConfirmationWaitErrorAndTimeoutDeny(t *testing.T) {
 	}
 }
 
+// H1：显式返回 ErrConfirmationTimeout 判为超时（不是拒绝）；拒绝、取消口径不变。
+func TestAwaitConfirmationDistinguishesTimeoutFromDenial(t *testing.T) {
+	var log []string
+	var resolved *Event
+	req := confirmReq(&log, &fakeWaiter{log: &log, err: ErrConfirmationTimeout})
+	req.Emit = func(ev Event) {
+		if ev.Type == "confirmation_resolved" {
+			resolved = &ev
+		}
+	}
+	out, err := AwaitConfirmation(context.Background(), req)
+	if err != nil || out != ConfirmationTimedOut || resolved == nil || resolved.Approve == nil || *resolved.Approve || resolved.Message == "" {
+		t.Fatalf("timeout: out=%v err=%v resolved=%+v", out, err, resolved)
+	}
+	log = nil
+	if out, err := AwaitConfirmation(context.Background(), confirmReq(&log, &fakeWaiter{log: &log})); err != nil || out != ConfirmationDenied {
+		t.Fatalf("denial: out=%v err=%v", out, err)
+	}
+	if out, err := AwaitConfirmation(context.Background(), confirmReq(&log, &fakeWaiter{log: &log, err: context.Canceled})); err == nil || out != ConfirmationDenied {
+		t.Fatalf("cancel: out=%v err=%v", out, err)
+	}
+}
+
 // Wait 报告取消、而父 ctx 仍有效时，必须返回非 nil 的取消错误（不再是 nil）。
 func TestAwaitConfirmationCancelNeverReturnsNilError(t *testing.T) {
 	var log []string

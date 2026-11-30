@@ -5,14 +5,9 @@
 
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { BiTheme } from '@/utils/bi-chart'
+import { cssVar } from '@/utils/chart-theme'
 
 const FALLBACK_PALETTE = ['#2563eb', '#dc2626', '#386582', '#8d5b15', '#15803d']
-
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === 'undefined') return fallback
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return v || fallback
-}
 
 /** 读当前主题。导出供测试直接断言。 */
 export function readBiTheme(): BiTheme {

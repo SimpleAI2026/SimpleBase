@@ -194,5 +194,12 @@ func RunDoctor(cfg config.Config) DoctorReport {
 	} else {
 		add("rate-limit", DoctorWarn, "限流未启用")
 	}
+
+	// 9. 按 API 限频（与路径规则限流相互独立；默认关闭，不算告警）。
+	if cfg.Limits.RateLimit.API.Enabled {
+		add("api-rate-limit", DoctorOK, fmt.Sprintf("%d/s %d/min（每个令牌对单个 API）", cfg.Limits.RateLimit.API.DefaultPerSecond, cfg.Limits.RateLimit.API.DefaultPerMinute))
+	} else {
+		add("api-rate-limit", DoctorWarn, "按 API 限频未启用")
+	}
 	return r
 }

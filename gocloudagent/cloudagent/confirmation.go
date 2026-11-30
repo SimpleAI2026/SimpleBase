@@ -14,6 +14,7 @@ package cloudagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -24,13 +25,20 @@ const DefaultConfirmTimeout = 2 * time.Minute
 type ConfirmationOutcome int
 
 const (
-	// ConfirmationDenied 表示用户拒绝、确认超时，或没有可用的确认通道。
+	// ConfirmationDenied 表示用户明确拒绝；没有确认通道（CallID 为空、无 Waiter）也按拒绝处理。
 	ConfirmationDenied ConfirmationOutcome = iota
 	// ConfirmationApproved 表示用户批准。
 	ConfirmationApproved
 	// ConfirmationUnavailable 表示无人值守（headless），不允许确认破坏性操作。
 	ConfirmationUnavailable
+	// ConfirmationTimedOut 表示确认窗口内无人处理；与用户明确拒绝区分，
+	// 让模型能告诉用户「超时未执行，需要就再说一次」而不是「你取消了」。
+	ConfirmationTimedOut
 )
+
+// ErrConfirmationTimeout 是 ConfirmationWaiter.Wait 在窗口内无人处理时返回的哨兵错误。
+// Waiter 仍可按旧契约返回 (false, nil) 表示拒绝；只有显式返回本哨兵才被判为超时。
+var ErrConfirmationTimeout = errors.New("confirmation timed out")
 
 // ConfirmationRequest 描述一次待确认的调用。
 type ConfirmationRequest struct {
@@ -78,28 +86,39 @@ func AwaitConfirmation(ctx context.Context, req ConfirmationRequest) (Confirmati
 	if req.OnRequested != nil {
 		req.OnRequested()
 	}
-	approved := false
+	approved, timedOut := false, false
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = DefaultConfirmTimeout
+	}
 	if req.Waiter != nil && req.CallID != "" {
-		timeout := req.Timeout
-		if timeout <= 0 {
-			timeout = DefaultConfirmTimeout
-		}
 		ok, err := req.Waiter.Wait(ctx, req.RunID, req.CallID, req.Subject, timeout)
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 			return ConfirmationDenied, canceledError(ctx)
 		}
+		if errors.Is(err, ErrConfirmationTimeout) {
+			timedOut = true
+		}
 		approved = err == nil && ok
 	}
+	resolved := ""
+	if timedOut {
+		resolved = fmt.Sprintf("确认超时（%s 内未处理），命令未执行", timeout)
+	}
 	if req.Emit != nil {
-		req.Emit(Event{Type: "confirmation_resolved", CallID: req.CallID, Name: req.Name, Approve: boolPtr(approved)})
+		req.Emit(Event{Type: "confirmation_resolved", CallID: req.CallID, Name: req.Name, Approve: boolPtr(approved), Message: resolved})
 	}
 	if req.OnResolved != nil {
 		req.OnResolved(approved)
 	}
-	if approved {
+	switch {
+	case approved:
 		return ConfirmationApproved, nil
+	case timedOut:
+		return ConfirmationTimedOut, nil
+	default:
+		return ConfirmationDenied, nil
 	}
-	return ConfirmationDenied, nil
 }
 
 func boolPtr(v bool) *bool { return &v }

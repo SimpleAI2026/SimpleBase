@@ -39,6 +39,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,15 +111,19 @@ func (d *skillData) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status, payload := skillPayload(r.Method, r.URL.Path)
-	d.record(r.Method, r.URL.Path, status)
+	d.record(r.Method, r.URL.Path, status, r.URL.RawQuery)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(payload))
 }
 
-func (d *skillData) record(method, path string, status int) {
+func (d *skillData) record(method, path string, status int, rawQuery ...string) {
 	d.mu.Lock()
-	d.hits = append(d.hits, skillHit{method, path, status})
+	hit := skillHit{Method: method, Path: path, Status: status}
+	if len(rawQuery) > 0 {
+		hit.RawQuery = rawQuery[0]
+	}
+	d.hits = append(d.hits, hit)
 	d.mu.Unlock()
 }
 
@@ -159,11 +164,18 @@ func skillPayload(method, path string) (int, string) {
 		return http.StatusAccepted, `{"status":"accepted"}`
 	case strings.Contains(path, "/cron-jobs"):
 		return http.StatusCreated, `{"id":"job1"}`
+	case method == http.MethodGet && strings.HasSuffix(path, "/logs/stats"):
+		return http.StatusOK, `{"items":[{"key":"error","count":3}]}`
+	case method == http.MethodGet && strings.HasSuffix(path, "/logs"):
+		return http.StatusOK, `{"events":[]}`
 	case strings.HasPrefix(path, "/go/"):
 		return http.StatusOK, `{"result":"hi"}`
 	case strings.Contains(path, "/gofunctions"):
 		return http.StatusCreated, `{"name":"hello"}`
 	case strings.Contains(path, "/s3/objects"):
+		if method == http.MethodGet {
+			return http.StatusOK, `[]`
+		}
 		return http.StatusCreated, `{"key":"readme","size":5}`
 	default:
 		return http.StatusOK, `{"ok":true}`
@@ -687,6 +699,60 @@ func TestAgentSkillsE2E(t *testing.T) {
 		}
 	})
 
+	t.Run("13b wrong command name is usage and model self-corrects", func(t *testing.T) {
+		// fix-agent-skill-rejection-and-plan-output A3：通用助手已加载 s3 模块，`s3 list` 是命令名写错，
+		// 必须返回 usage 并列出可用命令（不是 skill_not_loaded）；下一轮改用 object list 即成功。
+		_, resp := openRun(t, "列出对象", "general", "user", [][]cloudagent.StreamDelta{
+			toolDeltas("c1", []string{"s3", "list"}),
+			toolDeltas("c2", []string{"object", "list"}),
+			textDeltas("ok"),
+		})
+		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
+		results := joinResults(evs)
+		if !strings.Contains(results, `\"code\":\"usage\"`) || !strings.Contains(results, "object") ||
+			strings.Contains(results, "skill_not_loaded") {
+			t.Fatalf("wrong command must be usage with allowed commands: %s", results)
+		}
+		if resultIsError(evs, "usage") != true || strings.Count(results, "未知命令 s3") != 1 ||
+			data.count(http.MethodGet, "/s3/objects", true) != 1 || lastReason(evs) != "stop" {
+			t.Fatalf("exactly the first call is rejected, the corrected one executes: results=%s hits=%v", results, data.hits)
+		}
+	})
+
+	t.Run("13c log stats and search since", func(t *testing.T) {
+		_, resp := openRun(t, "按级别统计最近一天日志", "logs", "user", [][]cloudagent.StreamDelta{
+			toolDeltas("c1", []string{"log", "stats", "--group-by", "level", "--since", "24h"}),
+			textDeltas("error 共 3 条"),
+		})
+		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
+		if resultIsError(evs, "usage") || data.count(http.MethodGet, "/logs/stats", true) != 1 || lastReason(evs) != "stop" {
+			t.Fatalf("log stats: hits=%+v results=%s", data.hits, joinResults(evs))
+		}
+		if len(data.hits) != 1 {
+			t.Fatalf("log stats hits=%+v", data.hits)
+		}
+		query, err := url.ParseQuery(data.hits[0].RawQuery)
+		if err != nil || query.Get("group_by") != "level" || query.Get("from") == "" {
+			t.Fatalf("log stats query=%v err=%v", query, err)
+		}
+
+		_, resp = openRun(t, "检索指定时间后的错误日志", "logs", "user", [][]cloudagent.StreamDelta{
+			toolDeltas("c1", []string{"log", "search", "--level", "error", "--since", "2026-11-27T08:00:00+08:00"}),
+			textDeltas("ok"),
+		})
+		evs = readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
+		if resultIsError(evs, "usage") || data.count(http.MethodGet, "/logs", true) != 1 || lastReason(evs) != "stop" {
+			t.Fatalf("log search: hits=%+v results=%s", data.hits, joinResults(evs))
+		}
+		if len(data.hits) != 1 {
+			t.Fatalf("log search hits=%+v", data.hits)
+		}
+		query, err = url.ParseQuery(data.hits[0].RawQuery)
+		if err != nil || query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("level") != "error" {
+			t.Fatalf("log search query=%v err=%v", query, err)
+		}
+	})
+
 	t.Run("14 admin forbidden", func(t *testing.T) {
 		_, resp := openRun(t, "插入一行", "database", "admin", [][]cloudagent.StreamDelta{
 			toolDeltas("c1", []string{"sql", "exec", "--database", "shop", "--statement", "INSERT INTO orders VALUES (1, 10)"}),
@@ -774,7 +840,7 @@ func TestAgentSkillsE2E(t *testing.T) {
 			textDeltas("no"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
-		if data.count(http.MethodDelete, "/databases/", false) != 0 || !resultIsError(evs, "confirmation_denied") {
+		if data.count(http.MethodDelete, "/databases/", false) != 0 || !resultIsError(evs, "confirmation_timeout") {
 			t.Fatalf("%+v %s", data.hits, joinResults(evs))
 		}
 	})
@@ -870,9 +936,10 @@ func callAndRun(t *testing.T, evs []sseEv) (string, string) {
 }
 
 type skillHit struct {
-	Method string
-	Path   string
-	Status int
+	Method   string
+	Path     string
+	RawQuery string
+	Status   int
 }
 
 type skillData struct {

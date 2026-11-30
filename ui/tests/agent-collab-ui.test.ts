@@ -7,10 +7,10 @@ import type { Component } from 'vue'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia } from 'pinia'
 import { setI18nLocale } from '@/locales'
-import AgentGroupMembersModal from '@/components/modal/AgentGroupMembersModal.vue'
+import AgentGroupMembersModal from '@/components/agent/AgentGroupMembersModal.vue'
 import AgentPlanCard from '@/components/agent/AgentPlanCard.vue'
 import AgentHumanTaskCard from '@/components/agent/AgentHumanTaskCard.vue'
-import AgentTagModal from '@/components/modal/AgentTagModal.vue'
+import AgentTagModal from '@/components/agent/AgentTagModal.vue'
 import { Select } from '@/components/ui/select'
 import type { AgentPlanSnapshot, AgentModuleInfo, AgentTag, AgentTask } from '@/services/types'
 
@@ -152,8 +152,8 @@ function plan(over: Partial<AgentPlanSnapshot['decision']> = {}): AgentPlanSnaps
     replans: 0,
     decision: {
       action: 'create', goal: '核对订单', complexity: 'simple', steps: [], dispatches: [],
-      confirm: { required: false, reasons: [] }, progress: { percent: 0, note: '' },
-      findings: [], unknowns: [], shouldContinue: false, shouldSummarize: false, sources: [],
+      confirm: { required: false, reason: '', reasons: [], question: '', options: [], editable: true }, progress: { percent: 0, note: '' },
+      findings: [], unknowns: [], shouldSummarize: false,
       ...over
     }
   }
@@ -180,6 +180,16 @@ describe('AgentPlanCard', () => {
     expect(wrapper.find('[data-plan-complexity]').exists()).toBe(false)
     expect(wrapper.find('[data-plan-steps]').exists()).toBe(false)
     wrapper.unmount()
+
+    // 单助手计划没有任务：进度条取计划自己的百分比，摘要取 summary / next，步骤显示 evidence。
+    const solo = mountWithI18n(AgentPlanCard, {
+      plan: { ...plan(), decision: { ...plan().decision, complexity: 'complex', steps: [{ id: 's1', title: 'schema', status: 'done', note: 'sql ok' }], progress: { percent: 40, note: '四成\n下一步：页面' } } }
+    })
+    expect(solo.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('40')
+    expect(solo.get('[data-plan-progress-label]').text()).toBe('40%')
+    expect(solo.get('[data-plan-summary]').text()).toBe('四成\n下一步：页面')
+    expect(solo.get('[data-plan-step="s1"]').text()).toContain('sql ok')
+    solo.unmount()
 
     const empty = mountWithI18n(AgentPlanCard, { plan: null, tasks: [task()] })
     expect(empty.find('[data-agent-plan-card]').exists()).toBe(false)

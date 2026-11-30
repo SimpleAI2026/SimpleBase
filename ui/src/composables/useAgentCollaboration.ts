@@ -9,16 +9,16 @@
 //   - 子 run 的 token/tool 事件按 runId 归到对应任务，不再拼成一整段正文；
 //   - 审批按 `runId + callId` 索引，多个助手同时等确认时不会互相覆盖；
 //   - 事件按 seq 去重（重连会重放），保证任务状态单调前进。
+//
+// 结构（A-01 拆分）：事件应用在 agent-collab-events.ts、Plan 与确认在
+// agent-collab-plan.ts（工厂注入共享 refs）；本文件保留生命周期（连接、重连、
+// 发起 / 续接 / 取消 / 重试 / 回复）与 buildHandlers 的帧分发。
 import { computed, reactive, ref } from 'vue'
 import { api } from '@/services/api'
-import { applyToolConfirmation, applyToolDelta, applyToolResult, applyToolStart } from '@/utils/tool-cards'
+import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolResult, applyToolStart } from '@/utils/tool-cards'
 import type {
   AgentMentionTarget,
-  AgentPlanDecision,
-  AgentPlanEdit,
-  AgentPlanEvent,
   AgentTask,
-  AgentTaskEvent,
   AgentStreamHandlers,
   AgentTurn,
   AgentThreadKind,
@@ -26,37 +26,20 @@ import type {
   ChatMsg,
   LlmStreamConnection
 } from '@/services/types'
+import { createCollabEvents, type PendingConfirmation, type PendingPlan, type TaskRuntime } from './agent-collab-events'
+import { createCollabPlan } from './agent-collab-plan'
 
-/** 单个任务在界面上的运行态。 */
-export interface TaskRuntime {
-  task: AgentTask
-  /** 该任务的流式正文（多个子 run 会追加到同一任务）。 */
-  content: string
-  thinking: string
-  toolCalls: NonNullable<ChatMsg['toolCalls']>
-  runId?: string
-  error?: string
-}
-
-/** 待确认的工具调用（按 run + call 索引）。 */
-export interface PendingConfirmation {
-  runId: string
-  callId: string
-  argv: string[]
-  message: string
-}
-
-export interface PendingPlan {
-  turnId: string
-  decision: AgentPlanDecision
-}
+export type { PendingConfirmation, PendingPlan, TaskRuntime, CollabEventsDeps } from './agent-collab-events'
+export type { CollabPlanDeps } from './agent-collab-plan'
 
 export interface UseAgentCollaborationOptions {
   projectId: () => string
   /** 现有会话消息（由页面持有）：工具卡与正文仍写回这里。 */
   messages: () => ChatMsg[]
-  /** 轮次结束回调（页面据此刷新会话列表）。 */
+  /** 轮次结束回调（页面据此刷新会话列表与待办）。 */
   onTurnEnd?: () => void
+  /** 轮次结束后以落库消息刷新当前会话（正文与工具卡的最终形态）。 */
+  reloadMessages?: () => void
   onError?: (e: unknown) => void
 }
 
@@ -75,11 +58,38 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
   let lastSeq = 0
   /** 当前连接。 */
   let connection: LlmStreamConnection | null = null
+  /**
+   * 子 run 的二级续接（runId → 连接）：task 帧带 run_id 时为该 run 单独续接事件缓存，
+   * token / 工具帧实时写进对应任务气泡；run 结束、轮次结束或离开会话时关闭。
+   */
+  const subRuns = new Map<string, LlmStreamConnection>()
   /** 已发送的幂等键：同一次发送重试时复用，避免重复建轮次。 */
   let pendingKey = ''
   /** 当前帧归属（由 onFrameContext 维护）：多助手串行时定位任务。 */
   let currentRunId = ''
   let currentAgentId = ''
+
+  const events = createCollabEvents({
+    turn,
+    runtimes,
+    messages: opts.messages,
+    frameContext: () => ({ runId: currentRunId, agentId: currentAgentId })
+  })
+  const plan = createCollabPlan({
+    turn,
+    pendingPlan,
+    running,
+    confirmingPlan,
+    projectId: opts.projectId,
+    onError: opts.onError,
+    reloadMessages: () => opts.reloadMessages?.(),
+    ensureTurnContainer: events.ensureTurnContainer,
+    ensureRuntime: events.ensureRuntime,
+    ensureBubble: events.ensureBubble,
+    syncTasks: events.syncTasks,
+    detach: () => detach(),
+    attach: (turnId, after) => attach(turnId, after)
+  })
 
   const tasks = computed(() => turn.value?.tasks ?? [])
   /** Plan 栅栏决策中（输入区状态条显示「Plan 决策中…」）。 */
@@ -95,94 +105,6 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
   /** 任务对应的助手/人目标（页面用名称渲染身份）。 */
   function taskBySeq(seq: number): AgentTask | undefined {
     return tasks.value.find((t) => t.seq === seq)
-  }
-
-  function runtimeOf(taskId: string): TaskRuntime | undefined {
-    return runtimes[taskId]
-  }
-
-  function ensureRuntime(task: AgentTask): TaskRuntime {
-    if (!runtimes[task.id]) {
-      runtimes[task.id] = { task, content: '', thinking: '', toolCalls: [] }
-    }
-    runtimes[task.id].task = task
-    return runtimes[task.id]
-  }
-
-  /**
-   * 建立或更新一条任务（帧驱动的唯一入口）。
-   *
-   * 轮次快照是异步的，帧可能先到；这里用帧里的最小字段建占位任务，
-   * 后续 syncTasks 用服务端快照覆盖，内容（正文/工具卡）保留在 runtime 里。
-   */
-  function upsertTask(seed: Pick<AgentTask, 'id' | 'seq' | 'targetKind' | 'targetId' | 'instruction' | 'status'>): AgentTask {
-    const existing = tasks.value.find((t) => t.id === seed.id)
-    if (existing) {
-      // 只补空字段，不覆盖已由快照填好的状态。
-      if (!existing.targetId) existing.targetId = seed.targetId
-      if (!existing.instruction) existing.instruction = seed.instruction
-      ensureRuntime(existing)
-      return existing
-    }
-    const task: AgentTask = {
-      id: seed.id,
-      turnId: turn.value?.id ?? '',
-      seq: seed.seq,
-      targetKind: seed.targetKind,
-      targetId: seed.targetId,
-      instruction: seed.instruction,
-      status: seed.status,
-      attempt: 0,
-      dependsOn: [],
-      version: 0,
-      createdAt: new Date().toISOString()
-    }
-    ensureTurnContainer(task.turnId)
-    turn.value!.tasks.push(task)
-    ensureRuntime(task)
-    return task
-  }
-
-  /** 快照未到时建立最小轮次容器（拿到真实快照后由 syncTasks 覆盖）。 */
-  function ensureTurnContainer(turnId: string): void {
-    if (turn.value) return
-    turn.value = {
-      id: turnId,
-      threadId: '',
-      status: 'running',
-      version: 0,
-      createdAt: '',
-      updatedAt: '',
-      tasks: [],
-      lastEventSeq: 0
-    }
-  }
-
-  /** 由 SSE 帧更新任务状态（不依赖快照刷新）。 */
-  function applyTaskEvent(ev: AgentTaskEvent): void {
-    const target = ev.taskId
-      ? upsertTask({
-          id: ev.taskId,
-          seq: ev.index,
-          targetKind: ev.targetKind ?? 'agent',
-          targetId: ev.agentId ?? '',
-          instruction: ev.message ?? '',
-          status: ev.status
-        })
-      : tasks.value.find((t) => t.seq === ev.index)
-    if (!target) return
-    if (ev.agentId && !target.targetId) target.targetId = ev.agentId
-    if (ev.ref) target.ref = ev.ref
-    if (ev.dependsOn) target.dependsOn = ev.dependsOn
-    if (ev.result) target.result = ev.result
-    if (ev.runId) target.runId = ev.runId
-    target.status = ev.status as AgentTask['status']
-    const runtime = ensureRuntime(target)
-    runtime.task = target
-    if (ev.runId) runtime.runId = ev.runId
-    // 气泡在任务出现时即按 taskId 建好（applyPlan / 这里），token 实时写入；
-    // 任务结束不再另插一条「结果气泡」（修复 CB-FE-04 的重复气泡）。
-    if (target.targetKind === 'agent' && ev.status !== 'pending') ensureBubble(target)
   }
 
   /**
@@ -202,7 +124,8 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     pendingPlan.value = null
     currentRunId = ''
     currentAgentId = ''
-    clearRuntimes()
+    events.clearRuntimes()
+    for (const key of Object.keys(confirmations)) delete confirmations[key]
     const req: AgentTurnRequest = {
       content,
       mentions,
@@ -215,51 +138,99 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     connection = api.agentThreads.streamTurn(projectId, threadId, req, buildHandlers())
   }
 
-  function applyPlan(ev: AgentPlanEvent): void {
-    ensureTurnContainer(ev.turnId)
-    const current = turn.value!
-    if (!current.id) current.id = ev.turnId
-    const previous = current.tasks
-    current.plan = {
-      version: current.plan?.version ?? 0,
-      decision: ev.decision,
-      confirmState: ev.confirmRequired ? 'required' : '',
-      replans: current.plan?.replans ?? 0
-    }
-    if (ev.confirmRequired) {
-      current.status = 'awaiting_plan_confirm'
-      pendingPlan.value = { turnId: current.id, decision: ev.decision }
-      running.value = false
-    } else {
-      pendingPlan.value = null
-      if (current.status === 'awaiting_plan_confirm') current.status = 'running'
-    }
-    if (!ev.decision.dispatches.length && (ev.decision.action === 'update' || ev.decision.action === 'complete')) return
-    current.tasks = ev.decision.dispatches.map((dispatch, index) => {
-      const old = previous.find((task) => task.ref === dispatch.ref)
-      if (old?.status === 'completed') return old
-      const task: AgentTask = {
-        id: `${current.id}-${dispatch.ref}`,
-        turnId: current.id,
-        seq: index + 1,
-        ref: dispatch.ref,
-        targetKind: dispatch.targetKind,
-        targetId: dispatch.targetId,
-        instruction: dispatch.message,
-        status: 'pending',
-        attempt: 0,
-        dependsOn: dispatch.dependsOn,
-        contextFrom: dispatch.contextFrom,
-        stepId: dispatch.stepId,
-        risk: dispatch.risk,
-        expectedOutput: dispatch.expectedOutput,
-        version: 0,
-        createdAt: new Date().toISOString()
-      }
-      ensureRuntime(task)
-      if (task.targetKind === 'agent') ensureBubble(task)
-      return task
+  /**
+   * 为任务的子 run 打开续接连接（幂等）。帧一律按该 run 归属：内容写进任务气泡，
+   * 审批按 run + call 索引（与轮次流里的审批帧幂等）；run 结束或出错只关闭本连接，
+   * 最终正文以任务完成帧的结果与轮次结束后的消息刷新为准。
+   */
+  function attachTaskRun(runId: string): void {
+    if (!runId || subRuns.has(runId)) return
+    const rt = events.runtimeByRun(runId)
+    if (rt) rt.runId = runId
+    subRuns.set(runId, { close: () => undefined })
+    const conn = api.agentThreads.attachRun(opts.projectId(), runId, {
+      ...contentHandlers(),
+      onFrameContext: (ctx) => {
+        if (ctx.runId) currentRunId = ctx.runId
+        if (ctx.agentId) currentAgentId = ctx.agentId
+      },
+      onRun: (id) => {
+        const runtime = events.runtimeByRun(id) ?? rt
+        if (runtime) runtime.runId = id
+      },
+      onEnd: () => closeSubRun(runId),
+      onError: () => closeSubRun(runId)
     })
+    subRuns.set(runId, conn ?? { close: () => undefined })
+  }
+
+  function closeSubRun(runId: string): void {
+    const conn = subRuns.get(runId)
+    subRuns.delete(runId)
+    conn?.close()
+  }
+
+  function closeSubRuns(): void {
+    for (const runId of [...subRuns.keys()]) closeSubRun(runId)
+  }
+
+  /** token / 工具 / 审批帧的共用映射（轮次流与子 run 续接同一口径）。 */
+  function contentHandlers(): AgentStreamHandlers {
+    return {
+      onThinking: (_ms, text) => {
+        const rt = events.activeRuntime()
+        if (rt && text) rt.thinking += text
+      },
+      onToken: (text) => {
+        const rt = events.activeRuntime()
+        if (!rt) return
+        rt.content += text
+        const bubble = events.bubbleOf(rt.task)
+        if (bubble) bubble.content = rt.content
+      },
+      onToolCall: (name, args, callId) => {
+        const rt = events.activeRuntime()
+        if (!rt) return
+        rt.toolCalls = applyToolCall(rt.toolCalls, name, args, callId)
+        events.syncToolCards(rt)
+      },
+      onToolCallDelta: (name, argsDelta, callId) => {
+        const rt = events.activeRuntime()
+        if (!rt) return
+        rt.toolCalls = applyToolDelta(rt.toolCalls, name, argsDelta, callId)
+        events.syncToolCards(rt)
+      },
+      onToolStart: (name, callId) => {
+        const rt = events.activeRuntime()
+        if (!rt) return
+        rt.toolCalls = applyToolStart(rt.toolCalls, name, callId)
+        events.syncToolCards(rt)
+      },
+      onToolResult: (name, content, callId, durationMs, isError, truncated) => {
+        const rt = events.activeRuntime()
+        if (!rt) return
+        rt.toolCalls = applyToolResult(rt.toolCalls, name, { content, durationMs, isError, truncated }, callId)
+        events.syncToolCards(rt)
+      },
+      onConfirmationRequired: (callId, argv, message) => {
+        // 审批按 run + call 索引：多个助手同时等确认时互不覆盖。
+        const rt = events.activeRuntime()
+        const runId = rt?.runId || currentRunId || ''
+        confirmations[`${runId}:${callId}`] = { runId, callId, argv, message }
+        if (rt) {
+          const next = applyToolConfirmation(rt.toolCalls, callId, argv)
+          if (next !== rt.toolCalls) {
+            rt.toolCalls = next
+            events.syncToolCards(rt)
+          }
+        }
+      },
+      onConfirmationResolved: (callId) => {
+        for (const key of Object.keys(confirmations)) {
+          if (confirmations[key].callId === callId) delete confirmations[key]
+        }
+      }
+    }
   }
 
   /** buildHandlers 把 SSE 帧映射到「轮次 / 任务 / 子 run」三层状态。 */
@@ -270,26 +241,16 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
         if (ctx.runId) currentRunId = ctx.runId
         if (ctx.agentId) currentAgentId = ctx.agentId
       },
-      onPlan: (ev) => applyPlan(ev),
-      onPlanConfirmation: (ev) => {
-        if (ev.turnId) ensureTurnContainer(ev.turnId)
-        if (ev.state === 'required') {
-          running.value = false
-          if (turn.value) {
-            turn.value.status = 'awaiting_plan_confirm'
-            if (turn.value.plan) {
-              turn.value.plan.confirmState = 'required'
-              pendingPlan.value = { turnId: turn.value.id, decision: turn.value.plan.decision }
-            }
-          }
-        } else {
-          pendingPlan.value = null
-          if (turn.value?.plan) turn.value.plan.confirmState = ev.state
-        }
+      onPlan: (ev) => plan.applyPlan(ev),
+      onPlanConfirmation: (ev) => plan.applyPlanConfirmation(ev),
+      onProgress: (ev) => plan.applyProgress(ev),
+      onTask: (ev) => {
+        events.applyTaskEvent(ev)
+        // 任务开始执行且带 run_id：为该子 run 续接内容帧（断线重连回放时同样触发）。
+        if (ev.runId && ev.status === 'running') attachTaskRun(ev.runId)
       },
-      onTask: (ev) => applyTaskEvent(ev),
       onHuman: (ev) => {
-        const task = upsertTask({
+        const task = events.upsertTask({
           id: ev.taskId ?? `seq-${ev.index}`,
           seq: ev.index,
           targetKind: 'human',
@@ -297,11 +258,11 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
           instruction: ev.message ?? '',
           status: 'waiting_human'
         })
-        ensureRuntime(task).task = task
+        events.ensureRuntime(task).task = task
         running.value = false
       },
       onTurn: (ev) => {
-        if (ev.turnId) ensureTurnContainer(ev.turnId)
+        if (ev.turnId) events.ensureTurnContainer(ev.turnId)
         if (!turn.value) return
         turn.value.status = ev.status as AgentTurn['status']
         running.value = ev.status === 'running' || ev.status === 'planning'
@@ -309,63 +270,16 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
           pendingPlan.value = { turnId: turn.value.id, decision: turn.value.plan.decision }
         }
       },
-      onThinking: (_ms, text) => {
-        const rt = activeRuntime()
-        if (rt && text) rt.thinking += text
-      },
-      onToken: (text) => {
-        const rt = activeRuntime()
-        if (!rt) return
-        rt.content += text
-        const bubble = bubbleOf(rt.task)
-        if (bubble) bubble.content = rt.content
-      },
-      onToolCallDelta: (name, argsDelta, callId) => {
-        const rt = activeRuntime()
-        if (!rt) return
-        rt.toolCalls = applyToolDelta(rt.toolCalls, name, argsDelta, callId)
-        syncToolCards(rt)
-      },
-      onToolStart: (name, callId) => {
-        const rt = activeRuntime()
-        if (!rt) return
-        rt.toolCalls = applyToolStart(rt.toolCalls, name, callId)
-        syncToolCards(rt)
-      },
-      onToolResult: (name, content, callId, durationMs, isError, truncated) => {
-        const rt = activeRuntime()
-        if (!rt) return
-        rt.toolCalls = applyToolResult(rt.toolCalls, name, { content, durationMs, isError, truncated }, callId)
-        syncToolCards(rt)
-      },
-      onConfirmationRequired: (callId, argv, message) => {
-        // 审批按 run + call 索引：多个助手同时等确认时互不覆盖。
-        const rt = activeRuntime()
-        const runId = rt?.runId || ''
-        confirmations[`${runId}:${callId}`] = { runId, callId, argv, message }
-        if (rt) {
-          const next = applyToolConfirmation(rt.toolCalls, callId, argv)
-          if (next !== rt.toolCalls) {
-            rt.toolCalls = next
-            syncToolCards(rt)
-          }
-        }
-      },
-      onConfirmationResolved: (callId) => {
-        for (const key of Object.keys(confirmations)) {
-          if (confirmations[key].callId === callId) delete confirmations[key]
-        }
-      },
-      onRun: (runId) => {
-        const rt = activeRuntime()
-        if (rt) rt.runId = runId
-      },
+      ...contentHandlers(),
       onEnd: () => {
         running.value = false
         pendingKey = ''
         // 结束后拉一次快照：以服务端任务状态为准（含 failed/blocked）。
         const id = turn.value?.id
         if (id) void refresh(id)
+        closeSubRuns()
+        // 以落库消息刷新当前会话（正文与工具卡的最终形态），再做页面级的收尾。
+        opts.reloadMessages?.()
         opts.onTurnEnd?.()
       },
       onError: (e) => {
@@ -378,69 +292,41 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
   }
 
   /**
-   * activeRuntime 返回当前帧所属任务的运行态。
-   *
-   * 优先用帧上下文（agentId / runId）精确匹配；都没有时才回退到
-   * 「最后一个 running 任务」，保证单助手/无上下文的旧帧仍能工作。
+   * 放行 / 拒绝一条待确认的工具调用（协作会话的行内确认卡）。
+   * 成功后从待办表移除；失败交给页面提示，卡片保留让用户重试。
    */
-  function activeRuntime(): TaskRuntime | undefined {
-    if (currentRunId) {
-      const byRun = Object.values(runtimes).find((rt) => rt.runId === currentRunId)
-      if (byRun) return byRun
+  async function resolveConfirmation(pending: PendingConfirmation, approve: boolean): Promise<void> {
+    const projectId = opts.projectId()
+    if (!projectId || !pending.runId) return
+    try {
+      await api.agentThreads.confirm(projectId, pending.runId, pending.callId, approve)
+      delete confirmations[`${pending.runId}:${pending.callId}`]
+    } catch (e) {
+      // 放行失败：卡片保留让用户重试，错误交给页面统一提示。
+      opts.onError?.(e)
     }
-    if (currentAgentId) {
-      const list = tasks.value.filter((t) => t.targetId === currentAgentId && t.targetKind === 'agent')
-      const candidate = list[list.length - 1]
-      if (candidate) return ensureRuntime(candidate)
-    }
-    const runningTasks = tasks.value.filter((t) => t.status === 'running')
-    const last = runningTasks[runningTasks.length - 1]
-    if (last) return ensureRuntime(last)
-    const all = Object.values(runtimes)
-    return all[all.length - 1]
-  }
-
-  /**
-   * bubbleOf 找到任务对应的会话气泡：按 taskId 绑定（修复 CB-FE-03）。
-   * 不能按 agentId 找：同一助手在历史里回答过、或同一轮有两个任务指向同一助手时，
-   * 按 agentId 会把新 token 写进旧气泡。
-   */
-  function bubbleOf(task: AgentTask): ChatMsg | undefined {
-    return opts.messages().find((m) => m.role === 'assistant' && m.taskId === task.id)
-  }
-
-  /** ensureBubble 为任务补一条 assistant 气泡（没有就建）；已流式到达的正文 / 工具卡一并带上。 */
-  function ensureBubble(task: AgentTask): ChatMsg {
-    const found = bubbleOf(task)
-    if (found) return found
-    const rt = runtimes[task.id]
-    const bubble: ChatMsg = {
-      role: 'assistant',
-      content: rt?.content ?? '',
-      toolCalls: rt?.toolCalls.length ? [...rt.toolCalls] : undefined,
-      agentId: task.targetId,
-      taskId: task.id,
-      turnId: task.turnId
-    }
-    opts.messages().push(bubble)
-    return bubble
-  }
-
-  /** syncToolCards 把任务内的工具卡同步到气泡（触发重渲染）。 */
-  function syncToolCards(rt: TaskRuntime): void {
-    const bubble = bubbleOf(rt.task)
-    if (bubble) bubble.toolCalls = [...rt.toolCalls]
-  }
-
-  function clearRuntimes(): void {
-    for (const key of Object.keys(runtimes)) delete runtimes[key]
-    for (const key of Object.keys(confirmations)) delete confirmations[key]
   }
 
   /** 清理连接（切换会话/页面卸载）。只断开 SSE，不取消后端轮次。 */
   function detach(): void {
     connection?.close()
     connection = null
+    closeSubRuns()
+  }
+
+  /** 导航边界：清理当前前台状态，后台轮次继续由服务端执行。 */
+  function clear(): void {
+    detach()
+    running.value = false
+    turn.value = null
+    pendingPlan.value = null
+    confirmingPlan.value = false
+    lastSeq = 0
+    pendingKey = ''
+    currentRunId = ''
+    currentAgentId = ''
+    events.clearRuntimes()
+    for (const key of Object.keys(confirmations)) delete confirmations[key]
   }
 
   /** 从最新已消费序号续接后台轮次。 */
@@ -450,30 +336,6 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     detach()
     running.value = true
     connection = api.agentThreads.attachTurn(projectId, turnId, after, buildHandlers())
-  }
-
-  /** 批准 / 编辑后批准 / 拒绝整轮 Plan；与单次工具确认完全分离。 */
-  async function confirmPlan(approve: boolean, edits: AgentPlanEdit[] = []): Promise<void> {
-    const current = turn.value
-    const projectId = opts.projectId()
-    if (!current || !projectId || confirmingPlan.value) return
-    confirmingPlan.value = true
-    detach()
-    try {
-      const fresh = await api.agentTurns.confirmPlan(projectId, current.id, {
-        approve, edits, expectedVersion: current.version
-      })
-      turn.value = fresh
-      syncTasks(fresh.tasks)
-      pendingPlan.value = fresh.status === 'awaiting_plan_confirm' && fresh.plan
-        ? { turnId: fresh.id, decision: fresh.plan.decision }
-        : null
-      if (fresh.status === 'running') attach(fresh.id, fresh.lastEventSeq)
-    } catch (e) {
-      opts.onError?.(e)
-    } finally {
-      confirmingPlan.value = false
-    }
   }
 
   /** 停止整轮：断开连接并请求服务端取消。 */
@@ -502,7 +364,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     detach()
     try {
       turn.value = await api.agentTurns.act(projectId, t.id, { action: 'retry_task', taskId, expectedVersion: taskVersion(taskId) })
-      syncTasks(turn.value.tasks)
+      events.syncTasks(turn.value.tasks)
       running.value = true
       attach(t.id, turn.value.lastEventSeq)
       opts.onTurnEnd?.()
@@ -523,7 +385,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
         text,
         expectedVersion: task?.version
       })
-      syncTasks(turn.value.tasks)
+      events.syncTasks(turn.value.tasks)
       running.value = turn.value.status === 'running' || turn.value.status === 'planning'
       if (running.value) attach(turn.value.id, turn.value.lastEventSeq)
       opts.onTurnEnd?.()
@@ -539,7 +401,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     try {
       const fresh = await api.agentTurns.get(projectId, turnId)
       turn.value = fresh
-      syncTasks(fresh.tasks)
+      events.syncTasks(fresh.tasks)
       pendingPlan.value = fresh.status === 'awaiting_plan_confirm' && fresh.plan
         ? { turnId: fresh.id, decision: fresh.plan.decision }
         : null
@@ -549,35 +411,6 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     } catch (e) {
       opts.onError?.(e)
       return null
-    }
-  }
-
-  /**
-   * 用快照覆盖本地任务（以服务端为准，保留已流式正文）。
-   *
-   * 轮次快照可能还没拉到（/turns 是异步的），但任务帧已经先到：
-   * 这种情况下按任务建一个最小轮次容器，保证 tasks / progress 派生立即可用。
-   */
-  function syncTasks(list: AgentTask[]): void {
-    const current = turn.value
-    if (!current) {
-      turn.value = {
-        id: list[0]?.turnId || '',
-        threadId: '',
-        status: 'running',
-        version: 0,
-        createdAt: '',
-        updatedAt: '',
-        tasks: list,
-        lastEventSeq: 0
-      }
-    } else {
-      current.tasks = list
-    }
-    for (const task of list) {
-      ensureRuntime(task)
-      // 切回会话 / 重连后，仍在执行的任务没有服务端消息（run 未结束），补回它的实时气泡。
-      if (task.targetKind === 'agent' && task.status !== 'pending' && task.status !== 'completed') ensureBubble(task)
     }
   }
 
@@ -600,20 +433,22 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     tasks,
     waitingHuman,
     confirmationList,
+    resolveConfirmation,
     progress,
     start,
     detach,
+    clear,
     attach,
     cancel,
-    confirmPlan,
+    confirmPlan: plan.confirmPlan,
     retryTask,
     replyHuman,
     refresh,
-    syncTasks,
-    applyTaskEvent,
-    runtimeOf,
+    syncTasks: events.syncTasks,
+    applyTaskEvent: events.applyTaskEvent,
+    runtimeOf: events.runtimeOf,
     taskBySeq,
     acceptSeq,
-    ensureRuntime
+    ensureRuntime: events.ensureRuntime
   }
 }

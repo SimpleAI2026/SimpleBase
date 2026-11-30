@@ -70,6 +70,8 @@ func TestWriteGate_AllWriteRoutesBlockedOnReadOnly(t *testing.T) {
 		{http.MethodPut, "/v1/projects/proj-1/s3/public"},
 		{http.MethodPut, "/v1/projects/proj-1/logs/retention"},
 		{http.MethodPut, "/v1/projects/proj-1/settings"},
+		{http.MethodPut, "/v1/projects/proj-1/rate-limits"},
+		{http.MethodDelete, "/v1/projects/proj-1/rate-limits"},
 		{http.MethodPut, "/v1/settings"},
 		{http.MethodPut, "/v1/projects/proj-1/llm/settings"},
 		{http.MethodPost, "/v1/projects/proj-1/agents"},

@@ -62,6 +62,9 @@ type Spec struct {
 	IdleTimeout time.Duration
 	MaxDuration time.Duration
 	Labels      map[string]string
+	// ReadOnlyMounts 把宿主目录只读共享进沙盒（见 mount.go）。不支持的后端
+	// 必须返回 ErrNotSupported，不得静默忽略。
+	ReadOnlyMounts []Mount
 }
 
 // Target 定位一个 VM：云端名 + 懒创建所需规格。

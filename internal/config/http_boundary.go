@@ -38,6 +38,14 @@ import (
 	"time"
 )
 
+// 按 API 限频（limits.rate_limit.api）的取值上限；前端与接口校验共用同一口径。
+const (
+	// RateLimitAPIMaxPerSecond 是每个调用令牌对单个 API 的每秒上限最大值。
+	RateLimitAPIMaxPerSecond = 100000
+	// RateLimitAPIMaxPerMinute 是每分钟上限最大值。
+	RateLimitAPIMaxPerMinute = 6000000
+)
+
 type CORSConfig struct {
 	Enabled          bool     `yaml:"enabled"`
 	AllowedOrigins   []string `yaml:"allowed_origins"`
@@ -54,6 +62,16 @@ type RateLimitConfig struct {
 	Burst      int             `yaml:"burst"`
 	ExemptSSE  bool            `yaml:"exempt_sse"`
 	MaxBuckets int             `yaml:"max_buckets"`
+	// API 是「API × 调用令牌」限频（每秒 + 每分钟双窗口），与上面的路径规则限流相互独立。
+	API RateLimitAPIConfig `yaml:"api"`
+}
+
+// RateLimitAPIConfig 是按 API 限频的开关与全局默认值；默认关闭，由运维显式开启。
+type RateLimitAPIConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// DefaultPerSecond / DefaultPerMinute 是每个调用令牌对单个 API 的默认上限。
+	DefaultPerSecond int `yaml:"default_per_second"`
+	DefaultPerMinute int `yaml:"default_per_minute"`
 }
 
 // RateLimitKey 取值：规则计数的维度。
@@ -123,6 +141,17 @@ func validateHTTPBoundary(c Config) []error {
 	}
 	if c.Limits.RateLimit.MaxBuckets < 0 {
 		errs = append(errs, errors.New("limits.rate_limit.max_buckets must not be negative"))
+	}
+	// 未配置时 defaults 已填入 60 / 300；最终配置中的零值只能来自显式 YAML 或 env。
+	api := c.Limits.RateLimit.API
+	if api.DefaultPerSecond <= 0 || api.DefaultPerSecond > RateLimitAPIMaxPerSecond {
+		errs = append(errs, fmt.Errorf("limits.rate_limit.api.default_per_second must be in [1, %d], got %d", RateLimitAPIMaxPerSecond, api.DefaultPerSecond))
+	}
+	if api.DefaultPerMinute <= 0 || api.DefaultPerMinute > RateLimitAPIMaxPerMinute {
+		errs = append(errs, fmt.Errorf("limits.rate_limit.api.default_per_minute must be in [1, %d], got %d", RateLimitAPIMaxPerMinute, api.DefaultPerMinute))
+	}
+	if api.DefaultPerSecond > 0 && api.DefaultPerMinute > 0 && api.DefaultPerMinute < api.DefaultPerSecond {
+		errs = append(errs, fmt.Errorf("limits.rate_limit.api.default_per_minute (%d) must not be less than default_per_second (%d)", api.DefaultPerMinute, api.DefaultPerSecond))
 	}
 	// production 下 trusted_proxies 含全网段等于信任任意来源的 X-Forwarded-For。
 	if c.IsProduction() {

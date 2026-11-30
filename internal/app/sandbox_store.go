@@ -34,6 +34,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gosandbox/vm"
+	"github.com/linkxzhou/SimpleBase/internal/ratelimit"
 	"github.com/linkxzhou/SimpleBase/internal/sandbox"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
@@ -41,11 +43,19 @@ import (
 // sandboxStoreAdapter 在 app 装配层隔离 sandbox.Manager 与系统库具体实现。
 type sandboxStoreAdapter struct{ s *systemdb.Store }
 
+const sandboxReadOnlyMountsMetadata = "simplebase.readonly_mounts"
+
 func toSandbox(r systemdb.SandboxRow) sandbox.Sandbox {
+	metadata := decodeMetadata(r.Metadata)
+	var mounts []vm.Mount
+	if raw := metadata[sandboxReadOnlyMountsMetadata]; raw != "" {
+		_ = json.Unmarshal([]byte(raw), &mounts)
+		delete(metadata, sandboxReadOnlyMountsMetadata)
+	}
 	out := sandbox.Sandbox{ID: r.ID, ProjectID: r.ProjectID, Name: r.Name, CloudName: r.CloudName, Source: r.Source,
 		ThreadID: r.ThreadID, Image: r.Image, CPUs: r.CPUs, MemoryMiB: r.MemoryMiB, Network: r.Network,
 		IdleTimeoutS: r.IdleTimeoutS, MaxDurationS: r.MaxDurationS, Status: r.Status, LastError: r.LastError,
-		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, Metadata: decodeMetadata(r.Metadata)}
+		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, Metadata: metadata, ReadOnlyMounts: mounts}
 	if !r.StartedAt.IsZero() {
 		t := r.StartedAt
 		out.StartedAt = &t
@@ -65,10 +75,19 @@ func toSandbox(r systemdb.SandboxRow) sandbox.Sandbox {
 	return out
 }
 func toSandboxRow(r sandbox.Sandbox) systemdb.SandboxRow {
+	metadata := make(map[string]string, len(r.Metadata)+1)
+	for k, v := range r.Metadata {
+		metadata[k] = v
+	}
+	if len(r.ReadOnlyMounts) > 0 {
+		if raw, err := json.Marshal(r.ReadOnlyMounts); err == nil {
+			metadata[sandboxReadOnlyMountsMetadata] = string(raw)
+		}
+	}
 	out := systemdb.SandboxRow{ID: r.ID, ProjectID: r.ProjectID, Name: r.Name, CloudName: r.CloudName, Source: r.Source,
 		ThreadID: r.ThreadID, Image: r.Image, CPUs: r.CPUs, MemoryMiB: r.MemoryMiB, Network: r.Network,
 		IdleTimeoutS: r.IdleTimeoutS, MaxDurationS: r.MaxDurationS, Status: r.Status, LastError: r.LastError,
-		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, Metadata: encodeMetadata(r.Metadata)}
+		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, Metadata: encodeMetadata(metadata)}
 	if r.StartedAt != nil {
 		out.StartedAt = *r.StartedAt
 	}
@@ -177,4 +196,25 @@ func encodeMetadata(m map[string]string) string {
 		return "{}"
 	}
 	return string(b)
+}
+
+// rateLimitRuleLoader 把 systemdb.Store 适配为 ratelimit.RuleLoader（app 私有，避免 ratelimit 引用 systemdb）。
+type rateLimitRuleLoader struct {
+	store *systemdb.Store
+}
+
+func (l rateLimitRuleLoader) ListRateLimitRules(ctx context.Context) ([]ratelimit.Rule, error) {
+	rows, err := l.store.ListRateLimitRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rules := make([]ratelimit.Rule, 0, len(rows))
+	for _, row := range rows {
+		rules = append(rules, ratelimit.Rule{
+			APIKey:    ratelimit.APIKey{ProjectID: row.ProjectID, Method: row.Method, Path: row.Path},
+			Limit:     ratelimit.Limit{PerSecond: row.PerSecond, PerMinute: row.PerMinute},
+			UpdatedAt: row.UpdatedAt,
+		})
+	}
+	return rules, nil
 }

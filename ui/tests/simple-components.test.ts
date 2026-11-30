@@ -12,7 +12,7 @@ import ConfirmAction from '@/components/ConfirmAction.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
 import { useProjectStore } from '@/stores/project'
 import NavMenu from '@/components/NavMenu.vue'
-import MessageScroller from '@/components/chat/MessageScroller.vue'
+import MessageScroller from '@/components/agent/MessageScroller.vue'
 import { uiStubs } from '@/test/helpers'
 
 vi.mock('@/services/api', async () => {
@@ -238,7 +238,7 @@ describe('low-branch component coverage', () => {
   })
 
   it('MessageScroller scroll and follow', async () => {
-    const { default: MessageScroller } = await import('@/components/chat/MessageScroller.vue')
+    const { default: MessageScroller } = await import('@/components/agent/MessageScroller.vue')
     const w = mount(MessageScroller, {
       props: { followKey: 1 },
       slots: { default: '<div style="height:800px">msg</div>' },

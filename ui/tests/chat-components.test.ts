@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { uiStubs } from '@/test/helpers'
-import MessageScroller from '@/components/chat/MessageScroller.vue'
+import MessageScroller from '@/components/agent/MessageScroller.vue'
 
 describe('chat primitives', () => {
   it('sticks to the bottom until the user scrolls away', async () => {

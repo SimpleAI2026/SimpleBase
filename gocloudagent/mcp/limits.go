@@ -68,5 +68,6 @@ const (
 	CodePolicyUnavailable       = "mcp_policy_unavailable"
 	CodeWriteNotAllowed         = "write_not_allowed"
 	CodeConfirmationDenied      = "confirmation_denied"
+	CodeConfirmationTimeout     = "confirmation_timeout"
 	CodeConfirmationUnavailable = "confirmation_unavailable"
 )

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // Raw performs a JSON request and returns the raw JSON body (nil when the body is empty).
@@ -184,6 +185,11 @@ func (c *Client) TriggerCronJob(ctx context.Context, id string) (json.RawMessage
 
 // SearchLogs queries project log events.
 func (c *Client) SearchLogs(ctx context.Context, level, q string, limit int) (json.RawMessage, error) {
+	return c.SearchLogsWindow(ctx, level, q, limit, time.Time{}, time.Time{})
+}
+
+// SearchLogsWindow queries project log events within an optional time window.
+func (c *Client) SearchLogsWindow(ctx context.Context, level, q string, limit int, from, to time.Time) (json.RawMessage, error) {
 	query := url.Values{}
 	if level != "" {
 		query.Set("level", level)
@@ -194,7 +200,27 @@ func (c *Client) SearchLogs(ctx context.Context, level, q string, limit int) (js
 	if limit > 0 {
 		query.Set("limit", strconv.Itoa(limit))
 	}
+	setLogTimeQuery(query, from, to)
 	return c.Raw(ctx, http.MethodGet, c.projectPath("/logs"), query, nil)
+}
+
+// LogStats returns project log aggregates within an optional time window.
+func (c *Client) LogStats(ctx context.Context, groupBy string, from, to time.Time) (json.RawMessage, error) {
+	query := url.Values{}
+	if groupBy != "" {
+		query.Set("group_by", groupBy)
+	}
+	setLogTimeQuery(query, from, to)
+	return c.Raw(ctx, http.MethodGet, c.projectPath("/logs/stats"), query, nil)
+}
+
+func setLogTimeQuery(query url.Values, from, to time.Time) {
+	if !from.IsZero() {
+		query.Set("from", from.UTC().Format(time.RFC3339))
+	}
+	if !to.IsZero() {
+		query.Set("to", to.UTC().Format(time.RFC3339))
+	}
 }
 
 // GetLogRetention reads the project log retention.
