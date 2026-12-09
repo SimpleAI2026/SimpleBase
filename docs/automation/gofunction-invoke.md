@@ -74,6 +74,18 @@ curl -X POST "$BASE/go/$PID/basic/Upper" -H "Authorization: Bearer $KEY" \
 # → "abc!"
 ```
 
+## 调用中的数据 SDK 权限
+
+`/go` 入口本身要求 `database:read`，函数内数据操作还会按同一主体再次判定：
+
+- `sdk.Query`、`sdk.KVGet`、`sdk.GetObject` 需要 `database:read`。
+- `sdk.Exec`、`sdk.KVSet`、`sdk.PutObject` 需要 `database:write`；因此只读 Key 虽可调用函数，写入会返回 `simplebase/sdk: permission denied`，不会降级为系统权限。
+- `database:admin` 隐含读写；`database:write` 不隐含读。cron 与 trigger 分别以 `system:cron`、`system:trigger` 获得项目内读写权限。
+- 绑定按调用注入并固定项目，不能跨项目，不向脚本暴露 API Key/JWT；SQL 经统一守卫，拒绝多语句与 NUL。
+- 未配置宿主绑定、访问宿主文件/进程/环境或不存在的 SDK 能力不会成功返回空值，而会报绑定不可用或符号不存在。
+
+数据 SDK 与标准库子集是两套能力：前者只提供项目数据访问，后者以注册清单为准；两者都不应被当作任意宿主系统访问入口。
+
 ## 错误码
 
 | HTTP | code | 场景 |

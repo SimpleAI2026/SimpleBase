@@ -33,6 +33,24 @@ type importRecord struct {
 	index int
 }
 
+type importResult struct {
+	DryRun   bool `json:"dry_run"`
+	Scanned  int  `json:"scanned"`
+	Imported int  `json:"imported"`
+}
+
+type importState struct {
+	lease     SQLLease
+	tx        *sql.Tx
+	table     string
+	schema    *collection.Collection
+	dryRun    bool
+	unique    map[string]map[string]int
+	buffer    []importRecord
+	committed []importRecord
+	result    importResult
+}
+
 type importDecoder interface {
 	Next() (map[string]any, int, error)
 }
@@ -214,80 +232,82 @@ func (h *DataHandler) Import(c echo.Context) error {
 		}
 		defer tx.Rollback()
 	}
-	unique := map[string]map[string]int{}
-	result := struct {
-		DryRun   bool `json:"dry_run"`
-		Scanned  int  `json:"scanned"`
-		Imported int  `json:"imported"`
-	}{DryRun: dryRun}
-	buffer := make([]importRecord, 0, 100)
-	committed := make([]importRecord, 0)
-	flush := func() error {
-		if len(buffer) == 0 {
-			return nil
-		}
-		for _, record := range buffer {
-			if err := checkImportUnique(c.Request().Context(), lease, tx, name, schema, record.doc, unique, record.index); err != nil {
-				return err
-			}
-			if dryRun {
-				continue
-			}
-			body, _ := json.Marshal(record.doc)
-			if _, err := tx.ExecContext(c.Request().Context(), "INSERT INTO "+sqlx.Ident(name)+" (id, data, created_at, updated_at) VALUES (?, ?, ?, ?)", record.id, string(body), record.now, record.now); err != nil {
-				return err
-			}
-		}
-		if !dryRun {
-			result.Imported += len(buffer)
-			committed = append(committed, buffer...)
-		}
-		buffer = buffer[:0]
-		return nil
+	state := importState{
+		lease: lease, tx: tx, table: name, schema: schema, dryRun: dryRun,
+		unique: map[string]map[string]int{}, buffer: make([]importRecord, 0, 100),
+		result: importResult{DryRun: dryRun},
 	}
-	for {
-		doc, index, nextErr := decoder.Next()
-		if errors.Is(nextErr, io.EOF) {
-			break
-		}
-		if nextErr != nil {
-			return importAPIError(c, nextErr)
-		}
-		result.Scanned++
-		delete(doc, "id")
-		delete(doc, "created_at")
-		delete(doc, "updated_at")
-		if validation := protectReadonlyFields(schema, doc, nil); validation != nil {
-			validation.Index = &index
-			return validationAPIError(c, validation)
-		}
-		validated, validation := collection.ValidateDocument(schema, doc, true)
-		if validation != nil {
-			validation.Index = &index
-			return validationAPIError(c, validation)
-		}
-		rule.StampOwner(validated, actor, admin)
-		buffer = append(buffer, importRecord{id: uuid.NewString(), now: time.Now().UTC().Format(time.RFC3339Nano), doc: validated, index: index})
-		if len(buffer) == 100 {
-			if err := flush(); err != nil {
-				return importAPIError(c, err)
-			}
-		}
-	}
-	if err := flush(); err != nil {
+	if err := streamImport(c.Request().Context(), decoder, rule, actor, admin, &state); err != nil {
 		return importAPIError(c, err)
 	}
 	if dryRun {
-		return c.JSON(http.StatusOK, result)
+		return c.JSON(http.StatusOK, state.result)
 	}
 	if err := tx.Commit(); err != nil {
 		return httpkit.WriteError(c, err)
 	}
 	lease.NotifyWrite(c.Request().Context())
-	for _, record := range committed {
+	for _, record := range state.committed {
 		h.publish(c, collection.RecordEvent{Collection: name, RecordID: record.id, Action: "create", Data: record.doc})
 	}
-	return c.JSON(http.StatusCreated, result)
+	return c.JSON(http.StatusCreated, state.result)
+}
+
+func streamImport(ctx context.Context, decoder importDecoder, rule collection.AccessRule, actor string, admin bool, state *importState) error {
+	for {
+		doc, index, err := decoder.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		state.result.Scanned++
+		delete(doc, "id")
+		delete(doc, "created_at")
+		delete(doc, "updated_at")
+		if validation := protectReadonlyFields(state.schema, doc, nil); validation != nil {
+			validation.Index = &index
+			return validation
+		}
+		validated, validation := collection.ValidateDocument(state.schema, doc, true)
+		if validation != nil {
+			validation.Index = &index
+			return validation
+		}
+		rule.StampOwner(validated, actor, admin)
+		state.buffer = append(state.buffer, importRecord{id: uuid.NewString(), now: time.Now().UTC().Format(time.RFC3339Nano), doc: validated, index: index})
+		if len(state.buffer) == 100 {
+			if err := flushImportBatch(ctx, state); err != nil {
+				return err
+			}
+		}
+	}
+	return flushImportBatch(ctx, state)
+}
+
+func flushImportBatch(ctx context.Context, state *importState) error {
+	if len(state.buffer) == 0 {
+		return nil
+	}
+	for _, record := range state.buffer {
+		if err := checkImportUnique(ctx, state.lease, state.tx, state.table, state.schema, record.doc, state.unique, record.index); err != nil {
+			return err
+		}
+		if state.dryRun {
+			continue
+		}
+		body, _ := json.Marshal(record.doc)
+		if _, err := state.tx.ExecContext(ctx, "INSERT INTO "+sqlx.Ident(state.table)+" (id, data, created_at, updated_at) VALUES (?, ?, ?, ?)", record.id, string(body), record.now, record.now); err != nil {
+			return err
+		}
+	}
+	if !state.dryRun {
+		state.result.Imported += len(state.buffer)
+		state.committed = append(state.committed, state.buffer...)
+	}
+	state.buffer = state.buffer[:0]
+	return nil
 }
 
 func checkImportUnique(ctx context.Context, lease SQLLease, tx *sql.Tx, table string, schema *collection.Collection, doc map[string]any, seen map[string]map[string]int, index int) error {
@@ -377,14 +397,25 @@ func (h *DataHandler) Export(c echo.Context) error {
 	if err != nil {
 		return validationAPIError(c, err)
 	}
-	if rule.RestrictsRead() && !admin {
-		condition := query.OwnerCondition(dialect, rule.OwnerField)
-		if filterSQL == "" {
-			filterSQL = condition
-		} else {
-			filterSQL = "(" + filterSQL + ") AND " + condition
+	if !admin {
+		condition := ""
+		var conditionArgs []any
+		if cond, ok, cerr := h.expressionCondition(c, rule, name, collection.AccessOpList, dialect); cerr != nil {
+			return h.ruleError(c, cerr)
+		} else if ok {
+			condition, conditionArgs = cond.SQL, cond.Args
+		} else if rule.RestrictsRead() {
+			condition = query.OwnerCondition(dialect, rule.OwnerField)
+			conditionArgs = []any{actor}
 		}
-		args = append(args, actor)
+		if condition != "" {
+			if filterSQL == "" {
+				filterSQL = condition
+			} else {
+				filterSQL = "(" + filterSQL + ") AND " + condition
+			}
+			args = append(args, conditionArgs...)
+		}
 	}
 	where := ""
 	if filterSQL != "" {

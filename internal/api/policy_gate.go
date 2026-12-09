@@ -1,8 +1,8 @@
-// 文件说明：policy_gate.go — internal/api 的内部实现（policyGate、policyResource 等）
+// 文件说明：policy_gate.go — internal/api 的内部实现（policyGate、policyResource）
 //
 // 用法
 //
-//	同包调用：scopedPolicy() → ；policyGate() → router.go
+//	同包调用：policyGate() → router.go
 //
 // 调用架构
 //
@@ -12,26 +12,24 @@
 //	[本文件] internal/api/policy_gate.go
 //	         │ 依赖
 //	         ▼
-//	[下游] internal/auth
+//	[下游] internal/api/httpkit
 //	[同包] backup_handler.go, data_compat.go, error.go, file_compat.go, function_compat.go, health.go, mcp_builtin.go, mcp_builtin_admin.go 等 28 个
-//	[关键引用] scopedPolicy() ←（见各子包）
 //
 // 主要符号
 //
 //	policyGate(next echo.HandlerFunc) echo.HandlerFunc
 //	policyResource(c echo.Context) string
-//	scopedPolicy(c echo.Context) *auth.KeyPolicy
 
 package api
 
 import (
-	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
-	"github.com/linkxzhou/SimpleBase/internal/auth"
+
+	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 )
 
 func policyGate(next echo.HandlerFunc) echo.HandlerFunc {
@@ -86,9 +84,4 @@ func policyResource(c echo.Context) string {
 	default:
 		return "project:*"
 	}
-}
-
-func scopedPolicy(c echo.Context) *auth.KeyPolicy {
-	principal := httpkit.PrincipalOf(c)
-	return principal.Scope
 }

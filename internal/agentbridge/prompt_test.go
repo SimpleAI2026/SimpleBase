@@ -179,3 +179,16 @@ func TestPromptsDoNotReferenceRemovedWriteSwitch(t *testing.T) {
 		}
 	}
 }
+
+// 平台提示词不为「每次先规划」背书：单步查询直接做，只有多步 / 需确认时才记录计划。
+func TestPlatformPromptDoesNotForcePlanning(t *testing.T) {
+	lower := strings.ToLower(platformBasePrompt)
+	for _, bad := range []string{"always call plan", "always plan", "first call plan", "before doing anything, call plan"} {
+		if strings.Contains(lower, bad) {
+			t.Fatalf("platform prompt must not force planning: %q", bad)
+		}
+	}
+	if strings.Contains(lower, "plan") && !strings.Contains(lower, "multi-step") && !strings.Contains(lower, "multi step") {
+		t.Fatalf("any plan mention must be scoped to multi-step work: %s", platformBasePrompt)
+	}
+}

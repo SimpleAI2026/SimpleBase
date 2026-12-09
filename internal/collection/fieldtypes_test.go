@@ -25,6 +25,7 @@ package collection
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -56,5 +57,38 @@ func TestValidationError(t *testing.T) {
 	var target *ValidationError
 	if !errors.As(&ValidationError{Code: "x"}, &target) {
 		t.Fatal("error type mismatch")
+	}
+}
+
+func TestVectorFieldValidation(t *testing.T) {
+	field := Field{Name: "embedding", Type: "vector", Options: FieldOptions{Dimensions: 3}}
+	if err := ValidateSchema(Collection{Name: "notes", Fields: []Field{field}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, dimensions := range []int{0, -1, MaxVectorDimensions + 1} {
+		invalid := field
+		invalid.Options.Dimensions = dimensions
+		if err := ValidateSchema(Collection{Name: "notes", Fields: []Field{invalid}}); err == nil {
+			t.Fatalf("dimensions=%d must be rejected", dimensions)
+		}
+	}
+	if _, validation := ValidateDocument(&Collection{Name: "notes", Fields: []Field{field}}, map[string]any{
+		"embedding": []any{0.1, 0.2, 0.3},
+	}, true); validation != nil {
+		t.Fatalf("valid vector rejected: %v", validation)
+	}
+	for _, test := range []struct {
+		value any
+		code  string
+	}{
+		{value: []any{0.1, 0.2}, code: "vector_dimension_mismatch"},
+		{value: []any{0.1, "bad", 0.3}, code: "field_type_mismatch"},
+		{value: []any{0.1, math.NaN(), 0.3}, code: "field_type_mismatch"},
+		{value: []any{0.1, math.Inf(1), 0.3}, code: "field_type_mismatch"},
+		{value: "0.1,0.2,0.3", code: "field_type_mismatch"},
+	} {
+		if validation := ValidateField(field, test.value); validation == nil || validation.Code != test.code {
+			t.Fatalf("value=%v: want %s, got %v", test.value, test.code, validation)
+		}
 	}
 }

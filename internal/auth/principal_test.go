@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] internal/agentbridge, internal/agentrun, internal/api, internal/api/perfbench 等 9 个
+//	[上游] internal/agentbridge, internal/agentrun, internal/api, bench/perfbench 等 9 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/auth/principal_test.go
@@ -57,5 +57,12 @@ func TestActorConstants(t *testing.T) {
 	}
 	if ActorScheduler == ActorTrigger || ActorTrigger == ActorCron || ActorScheduler == ActorCron {
 		t.Fatal("system actors must be distinct")
+	}
+}
+
+func TestPrincipalActorEndUserDomain(t *testing.T) {
+	p := Principal{UserID: "eu-1", Role: Role("enduser")}
+	if got := p.Actor(); got != "enduser:eu-1" {
+		t.Fatalf("Actor()=%q", got)
 	}
 }

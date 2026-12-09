@@ -75,7 +75,7 @@ type FuncInfo struct {
 
 // ValidateHTTPFuncs 编译源码并校验全部包级导出函数符合 HTTP 约定：
 // Params==1 且 Results==1，且参数/返回类型可通过 typeChange 预演
-// （拦截未导出 struct 字段、解释器不支持的类型），把问题提前到保存时。
+// （拦截解释器不支持的类型），把问题提前到保存时。
 // 错误信息列出每个不合规函数的名字与原因，可原样透传给前端。
 func ValidateHTTPFuncs(source string) ([]FuncInfo, error) {
 	program, err := BuildProgram(newSequenceID(), "main", source)
@@ -255,6 +255,12 @@ func sha256Sum(s string) [32]byte {
 // B2：编译产物按 (fname, source) LRU 缓存（默认 128，SetProgramCacheLimit
 // 可调/关闭）；命中时 fork + 重放 init，语义与全量编译一致。
 func RunJSON(ctx context.Context, seqid, fname, source, funcName string, body []byte) ([]byte, error) {
+	return RunJSONWithOptions(ctx, seqid, fname, source, funcName, body, RunOptions{})
+}
+
+// RunJSONWithOptions 与 RunJSON 相同，但会注入宿主数据绑定（simplebase/sdk）。
+// 绑定挂在本次 Context 上，编译缓存命中时不会跨请求共享。
+func RunJSONWithOptions(ctx context.Context, seqid, fname, source, funcName string, body []byte, opts RunOptions) ([]byte, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -298,7 +304,7 @@ func RunJSON(ctx context.Context, seqid, fname, source, funcName string, body []
 	}
 	// GF-RUN-01/02：父 ctx 贯穿执行——取消时脚本在块边界中断，
 	// goroutine 等待纳入同一截止时间；签名不变。
-	result, runErr := program.RunInParentContext(ctx, seqid, funcName, arg)
+	result, runErr := program.RunInParentContextWithOptions(ctx, seqid, funcName, opts, arg)
 	// 调用方取消优先（§6 要点 8）：解释器返回后若 ctx 已取消且非超时，返回调用方取消
 	if ctx != nil {
 		if cerr := ctx.Err(); cerr != nil && !errors.Is(cerr, context.DeadlineExceeded) {
@@ -318,7 +324,7 @@ func RunJSON(ctx context.Context, seqid, fname, source, funcName string, body []
 	return out, nil
 }
 
-// safeTypeChange 带 recover 的 typeChange：未导出字段等会 panic，转为 error。
+// safeTypeChange 带 recover 的 typeChange：不支持的类型导致 panic 时转为 error。
 func safeTypeChange(typ types.Type) (rt reflect.Type, err error) {
 	defer func() {
 		if re := recover(); re != nil {

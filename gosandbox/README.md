@@ -11,7 +11,7 @@ vm/                    云沙盒的执行后端：Driver 接口，以及 local /
   local/               Driver 的本机实现：每个沙盒是一个工作区目录，命令经 host 隔离执行
   box/                 常驻 agent 后端：每沙盒一个 bwrap + 一个 PID 1 agent（后台进程存活、热 exec）
   fake/                内存假后端（仅测试）
-proto/                 宿主 ↔ 沙盒 agent 的帧协议（len|kind|payload，块数据走裸字节）
+proto/                 宿主 ↔ 沙盒 agent 的帧协议（len|kind|payload，块数据走裸字节；codecLayouts 表驱动分发，全 Kind 金标锁定）
 stream/                进程输出的单读者多订阅广播（回放缓冲 + 背压语义）
 agent/                 沙盒内 PID 1：进程表、PTY、信号、rlimits、文件服务、观测、入站中继
 box/                   宿主侧：拉起 agent、单写者帧通道、进程句柄、日志落盘
@@ -21,9 +21,10 @@ snapshot/              快照与 fork：文件系统归档（内容寻址）
 internal/executil/     模块私有的进程输出限额与环境工具
 internal/fsx/          模块私有的原子写与目录树删除
 internal/ptyx/         模块私有的伪终端打开与窗口大小设置；host 与 agent 共用（linux / darwin 各一份实现，其它平台返回 ErrUnsupported）
+vm/internal/boxvm/       vm/box 与 vm/applevm 共用的 box.Session 进程 / 文件适配；错误脱敏策略仍由各后端传入
 ```
 
-依赖方向只有 `vm/* → box → {proto, netx, host}`，`vm/box` 另直接用 `image`、`snapshot`；`host` 与 `stream` 除 `internal/` 外不 import 模块内其它包。模块私有的内部实现都在 `internal/`，不是对外 API，也都不 import 模块内其它包：`executil`（host、vm 使用）与 `fsx`（image、snapshot、vm 使用）是平台无关的；`ptyx`（host、agent 使用）按平台分文件实现，是其中唯一带平台分支的。`vm/local` 与 `vm/box` 在隔离不可用时都返回 `ErrUnavailable` / `ErrBackend`，**不会退回裸执行**。云沙盒不依赖任何第三方沙盒服务或 SDK；镜像拉取直接实现 registry 协议，不引入 `go-containerregistry`。
+依赖方向只有 `vm/* → box → {proto, netx, host}`，`vm/box` 另直接用 `image`、`snapshot`；`host` 与 `stream` 除 `internal/` 外不 import 模块内其它包。模块私有的根 `internal/` 实现不是对外 API，也不 import 模块内其它包：`executil`（host、vm 使用）与 `fsx`（image、snapshot、vm 使用）是平台无关的；`ptyx`（host、agent 使用）按平台分文件实现，是其中唯一带平台分支的。`vm/internal/boxvm` 是 VM 私有的共享适配例外，只依赖 `box`、`internal/executil` 与 `vm`，供 `vm/box`、`vm/applevm` 使用。`vm/local` 与 `vm/box` 在隔离不可用时都返回 `ErrUnavailable` / `ErrBackend`，**不会退回裸执行**。云沙盒不依赖任何第三方沙盒服务或 SDK；镜像拉取直接实现 registry 协议，不引入 `go-containerregistry`。
 
 ## vm/box：常驻 agent 后端
 

@@ -117,6 +117,34 @@ func (s *Store) FlushLogs(ctx context.Context) error {
 	return s.flushLogsBatch(ctx, s.drainLogs())
 }
 
+func appendLogFilters(sqlStr string, args []any, q LogQuery) (string, []any) {
+	if q.ProjectID != "" && !IsAdminProject(q.ProjectID) {
+		sqlStr += " AND (project_id = ? OR project_id IS NULL)"
+		args = append(args, q.ProjectID)
+	}
+	if q.Level != "" {
+		sqlStr += " AND level = ?"
+		args = append(args, q.Level)
+	}
+	if q.Q != "" {
+		sqlStr += " AND message LIKE ?"
+		args = append(args, "%"+q.Q+"%")
+	}
+	return sqlStr, args
+}
+
+func scanLogEvent(rows rowScanner) (LogEvent, error) {
+	var e LogEvent
+	var project sql.NullString
+	if err := rows.Scan(&e.ID, &project, &e.Level, &e.Logger, &e.Message, &e.FieldsJSON, &e.RequestID, &e.OccurredAt); err != nil {
+		return LogEvent{}, err
+	}
+	if project.Valid {
+		e.ProjectID = project.String
+	}
+	return e, nil
+}
+
 // QueryLogs 按条件查询运行日志。ProjectID 为 admin 系统项目时查询全系统。
 // perf §1 P1-D：From 为空时默认取最近 24h（不超过 retention），
 // 让 DuckLake 有机会按 occurred_at 做文件剪枝，避免全表扫描。
@@ -132,27 +160,8 @@ func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogEvent, error) {
 	}
 	sqlStr := `SELECT id, project_id, level, logger, message, fields_json, request_id, occurred_at
 	           FROM sys_log_events WHERE 1=1`
-	args := []any{}
-	if q.ProjectID != "" && !IsAdminProject(q.ProjectID) {
-		sqlStr += " AND (project_id = ? OR project_id IS NULL)"
-		args = append(args, q.ProjectID)
-	}
-	if q.Level != "" {
-		sqlStr += " AND level = ?"
-		args = append(args, q.Level)
-	}
-	if q.Q != "" {
-		sqlStr += " AND message LIKE ?"
-		args = append(args, "%"+q.Q+"%")
-	}
-	if !q.From.IsZero() {
-		sqlStr += " AND occurred_at >= ?"
-		args = append(args, q.From.UTC())
-	}
-	if !q.To.IsZero() {
-		sqlStr += " AND occurred_at <= ?"
-		args = append(args, q.To.UTC())
-	}
+	sqlStr, args := appendLogFilters(sqlStr, nil, q)
+	sqlStr, args = addTimeRange(sqlStr, args, "occurred_at", q.From, q.To, nil)
 	sqlStr += " ORDER BY occurred_at DESC LIMIT ?"
 	args = append(args, int64(q.Limit))
 	start := time.Now()
@@ -166,15 +175,11 @@ func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogEvent, error) {
 	scanStart := time.Now()
 	out := make([]LogEvent, 0)
 	for rows.Next() {
-		var e LogEvent
-		var project sql.NullString
-		if err := rows.Scan(&e.ID, &project, &e.Level, &e.Logger, &e.Message, &e.FieldsJSON, &e.RequestID, &e.OccurredAt); err != nil {
+		e, err := scanLogEvent(rows)
+		if err != nil {
 			s.observeReadPart("query_logs", "scan", time.Since(scanStart), err)
 			s.observeRead("query_logs", time.Since(start), len(out), err)
 			return nil, err
-		}
-		if project.Valid {
-			e.ProjectID = project.String
 		}
 		out = append(out, e)
 	}
@@ -192,28 +197,13 @@ type LogLevelCount struct {
 
 // LogLevelStats 按 level 计数当前项目（含 project_id 为空的全局行）。
 func (s *Store) LogLevelStats(ctx context.Context, projectID string) ([]LogLevelCount, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	rows, err := sqlDB.QueryContext(ctx,
-		`SELECT level, COUNT(*) FROM sys_log_events
+	return queryList(ctx, s, func(rows rowScanner) (LogLevelCount, error) {
+		var c LogLevelCount
+		err := rows.Scan(&c.Level, &c.Count)
+		return c, err
+	}, `SELECT level, COUNT(*) FROM sys_log_events
 		 WHERE project_id = ? OR project_id IS NULL
 		 GROUP BY level ORDER BY level`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]LogLevelCount, 0)
-	for rows.Next() {
-		var c LogLevelCount
-		if err := rows.Scan(&c.Level, &c.Count); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
 }
 
 // GetRetention 读取保留策略；缺省 14 天。
@@ -246,30 +236,28 @@ func (s *Store) GetRetention(ctx context.Context, projectID string) (Retention, 
 
 // PutRetention 写入项目保留天数。
 func (s *Store) PutRetention(ctx context.Context, projectID string, keepDays int) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if keepDays <= 0 {
-		keepDays = s.defaultKeep()
-	}
-	now := time.Now().UTC()
-	var existing string
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT scope FROM sys_log_retention WHERE scope = 'project' AND project_id = ?`, projectID).Scan(&existing)
-	if err == nil {
-		_, err = sqlDB.ExecContext(ctx,
-			`UPDATE sys_log_retention SET keep_days=?, updated_at=? WHERE scope='project' AND project_id=?`,
-			int64(keepDays), now, projectID)
-	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = sqlDB.ExecContext(ctx,
-			`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('project', ?, ?, ?)`,
-			projectID, int64(keepDays), now)
-	}
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+		if keepDays <= 0 {
+			keepDays = s.defaultKeep()
+		}
+		now := time.Now().UTC()
+		var existing string
+		err := sqlDB.QueryRowContext(ctx,
+			`SELECT scope FROM sys_log_retention WHERE scope = 'project' AND project_id = ?`, projectID).Scan(&existing)
+		if err == nil {
+			_, err = sqlDB.ExecContext(ctx,
+				`UPDATE sys_log_retention SET keep_days=?, updated_at=? WHERE scope='project' AND project_id=?`,
+				int64(keepDays), now, projectID)
+		} else if errors.Is(err, sql.ErrNoRows) {
+			_, err = sqlDB.ExecContext(ctx,
+				`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('project', ?, ?, ?)`,
+				projectID, int64(keepDays), now)
+		}
+		if err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }

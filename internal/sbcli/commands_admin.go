@@ -27,7 +27,7 @@ func cmdLogSearch(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []s
 	}
 	limit, _ := strconv.Atoi(*f["limit"])
 	raw, err := c.SearchLogsWindow(ctx, *f["level"], *f["q"], limit, from, time.Time{})
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdLogStats(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
@@ -51,7 +51,7 @@ func cmdLogStats(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []st
 		return nil, usagef("--since must not be after --until")
 	}
 	raw, err := c.LogStats(ctx, strings.TrimSpace(*f["group-by"]), from, to)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func parseLogTimeFlag(value, name string, now time.Time) (time.Time, error) {
@@ -76,18 +76,17 @@ func cmdUserList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []st
 	}
 	limit, _ := strconv.Atoi(*f["limit"])
 	raw, err := c.ListUsers(ctx, limit, *f["cursor"])
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdUserCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, stdin io.Reader) (any, error) {
 	if strings.Contains(strings.Join(args, " "), "--password") && !strings.Contains(strings.Join(args, " "), "--password-stdin") {
 		return nil, usagef("passwords must be passed with --password-stdin")
 	}
-	f, _, err := mustFlags(args, "username", "role", "display-name", "email")
-	if err != nil {
-		return nil, err
+	var in struct {
+		Username string `flag:"username,required"`
 	}
-	user, err := need(f, "username")
+	f, err := decodeFlags(args, &in, "role", "display-name", "email")
 	if err != nil {
 		return nil, err
 	}
@@ -96,23 +95,20 @@ func cmdUserCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []
 		return nil, err
 	}
 	raw, err := c.CreateUser(ctx, gosdk.UserInput{
-		Username: user, Password: strings.TrimSpace(string(pw)), Role: *f["role"],
+		Username: in.Username, Password: strings.TrimSpace(string(pw)), Role: *f["role"],
 		DisplayName: *f["display-name"], Email: *f["email"],
 	})
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdUserUpdate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "id", "role", "display-name", "email")
+	var in requiredIDFlags
+	f, err := decodeFlags(args, &in, "role", "display-name", "email")
 	if err != nil {
 		return nil, err
 	}
-	id, err := need(f, "id")
-	if err != nil {
-		return nil, err
-	}
-	raw, err := c.UpdateUser(ctx, id, gosdk.UserInput{Role: *f["role"], DisplayName: *f["display-name"], Email: *f["email"]})
-	return decodeRaw(raw), err
+	raw, err := c.UpdateUser(ctx, in.ID, gosdk.UserInput{Role: *f["role"], DisplayName: *f["display-name"], Email: *f["email"]})
+	return resultOf(raw), err
 }
 
 func cmdUserDisable(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
@@ -122,30 +118,27 @@ func cmdUserDisable(ctx context.Context, c *gosdk.Client, _ loadedConfig, args [
 	}
 	st := "disabled"
 	raw, err := c.UpdateUser(ctx, id, gosdk.UserInput{Status: &st})
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdProjectList(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
 	raw, err := c.ListProjects(ctx)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdProjectCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "name", "engine", "id")
+	var in databaseNameFlags
+	f, err := decodeFlags(args, &in, "engine", "id")
 	if err != nil {
 		return nil, err
 	}
-	name, err := need(f, "name")
-	if err != nil {
-		return nil, err
-	}
-	raw, err := c.CreateProjectWithID(ctx, strings.TrimSpace(*f["id"]), name, strings.TrimSpace(*f["engine"]))
-	return decodeRaw(raw), err
+	raw, err := c.CreateProjectWithID(ctx, strings.TrimSpace(*f["id"]), in.Name, strings.TrimSpace(*f["engine"]))
+	return resultOf(raw), err
 }
 
 func cmdAPIKeyList(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
 	raw, err := c.ListAPIKeys(ctx)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdAPIKeyCreate(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, _ io.Reader) (any, error) {
@@ -174,7 +167,7 @@ func cmdAPIKeyCreate(ctx context.Context, c *gosdk.Client, cfg loadedConfig, arg
 
 func cmdSettingsGet(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
 	raw, err := c.GetSettings(ctx)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdSettingsSet(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
@@ -183,12 +176,12 @@ func cmdSettingsSet(ctx context.Context, c *gosdk.Client, _ loadedConfig, args [
 		return nil, err
 	}
 	raw, err := c.PutSettings(ctx, json.RawMessage(rawJSON))
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdQuotaGet(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
 	raw, err := c.GetQuota(ctx)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdAuditList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
@@ -198,5 +191,5 @@ func cmdAuditList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []s
 	}
 	limit, _ := strconv.Atoi(*f["limit"])
 	raw, err := c.ListAudit(ctx, limit)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }

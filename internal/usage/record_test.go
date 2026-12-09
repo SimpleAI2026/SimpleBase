@@ -54,8 +54,21 @@ func (s *stubRepo) CreateTenant(context.Context, catalog.Tenant) error { return 
 func (s *stubRepo) CreateProject(context.Context, catalog.Project) error {
 	return nil
 }
+func (s *stubRepo) CreateOwnedProject(_ context.Context, p catalog.Project, _ string, _ int) (catalog.Project, error) {
+	return p, nil
+}
+func (s *stubRepo) CreatePersonalProject(_ context.Context, p catalog.Project, _ string) (catalog.Project, error) {
+	p.Personal = true
+	return p, nil
+}
 func (s *stubRepo) GetProject(context.Context, string) (catalog.Project, error) {
 	return catalog.Project{}, catalog.ErrNotFound
+}
+func (s *stubRepo) GetPersonalProject(context.Context, string) (catalog.Project, error) {
+	return catalog.Project{}, catalog.ErrNotFound
+}
+func (s *stubRepo) CountNonPersonalProjects(context.Context, string) (int, error) {
+	return 0, nil
 }
 func (s *stubRepo) ListProjectsByTenant(context.Context, string) ([]catalog.Project, error) {
 	return nil, nil

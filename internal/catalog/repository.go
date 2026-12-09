@@ -42,7 +42,11 @@ import (
 type Repository interface {
 	CreateTenant(ctx context.Context, tenant Tenant) error
 	CreateProject(ctx context.Context, project Project) error
+	CreateOwnedProject(ctx context.Context, project Project, ownerUserID string, maxNonPersonal int) (Project, error)
+	CreatePersonalProject(ctx context.Context, project Project, ownerUserID string) (Project, error)
 	GetProject(ctx context.Context, projectID string) (Project, error)
+	GetPersonalProject(ctx context.Context, ownerUserID string) (Project, error)
+	CountNonPersonalProjects(ctx context.Context, ownerUserID string) (int, error)
 	// ListProjectsByTenant 列出租户下全部项目（按 created_at）。
 	ListProjectsByTenant(ctx context.Context, tenantID string) ([]Project, error)
 	CreateDatabase(ctx context.Context, db Database) error

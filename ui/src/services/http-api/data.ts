@@ -1,7 +1,7 @@
 // 文件说明：http-api/data.ts — `httpApi` 的数据面（数据库、SQL、集合文档、KV）部分；只在这里出现对应的 URL 与 wire → UI 转换。
 // 与 http-api.ts、其余域文件共同组成 `Api` 的唯一实现，不要在页面里直接 import 本文件。
 import { http } from '@/services/http'
-import type { CreateDatabaseInput, ViewDryRunResult, CollectionImportResult } from '@/services/types'
+import type { CreateDatabaseInput, ViewDryRunResult, CollectionImportResult, ExternalDataSourceInput } from '@/services/types'
 import { toS3FolderMeta, toS3PublicResult, toS3SiteInfo } from '@/services/converters/platform'
 import {
   toCollectionAccessRule,
@@ -11,6 +11,8 @@ import {
   toDatabaseSchema,
   toDocumentItem,
   toDocumentPage,
+  toExternalDataSource,
+  toExternalDataSourceTables,
   toAggregateParams,
   toAggregateResult,
   toExecuteResult,
@@ -82,6 +84,34 @@ export const dataApi = {
           nullable: column.nullable
         })
         .then((r) => toSchemaColumn(r.data))
+  },
+
+  dataSources: {
+    list: (projectId) => http.get(projectPath(projectId, 'data-sources'))
+      .then((r) => listOf(r.data?.items, toExternalDataSource)),
+    attach: (projectId, input: ExternalDataSourceInput) => http.post(projectPath(projectId, 'data-sources'), {
+      kind: input.kind,
+      host: input.host,
+      port: input.port,
+      database: input.database,
+      username: input.username,
+      password: input.password || undefined,
+      credential_ref: input.credentialRef || undefined,
+      read_only: input.readOnly
+    }).then((r) => toExternalDataSource(r.data)),
+    probe: (projectId, input: ExternalDataSourceInput) => http.post(projectPath(projectId, 'data-sources', 'probe'), {
+      kind: input.kind,
+      host: input.host,
+      port: input.port,
+      database: input.database || undefined,
+      username: input.username,
+      password: input.password || undefined,
+      credential_ref: input.credentialRef || undefined,
+      read_only: input.readOnly
+    }).then((r) => listOf<unknown, string>(r.data?.databases, (name) => String(name ?? ''))),
+    remove: (projectId, id) => http.delete(projectPath(projectId, 'data-sources', id)).then(() => undefined),
+    metadata: (projectId, id) => http.get(projectPath(projectId, 'data-sources', id, 'schema'))
+      .then((r) => toExternalDataSourceTables(r.data))
   },
 
   sql: {
@@ -163,6 +193,14 @@ export const dataApi = {
       http
         .get(dataCollectionsPath(projectId, databaseId, collection), { params: query })
         .then((r) => toDocumentPage(r.data)),
+    vectorSearch: (projectId, databaseId, collection, input) =>
+      http.post(dataCollectionsPath(projectId, databaseId, collection) + '/vector-search', {
+        field: input.field,
+        vector: input.vector,
+        metric: input.metric || 'cosine',
+        top_k: input.topK,
+        include_vector: input.includeVector
+      }).then((r) => ({ items: listOf(r.data?.items), metric: String(r.data?.metric ?? 'cosine') })),
     document: (projectId, databaseId, collection, id) =>
       http
         .get(
@@ -211,7 +249,8 @@ export const dataApi = {
                 max_size: field.options.maxSize,
                 only_int: field.options.onlyInt,
                 except_domains: field.options.exceptDomains,
-                only_domains: field.options.onlyDomains
+                only_domains: field.options.onlyDomains,
+                dimensions: field.options.dimensions
               }
             }))
           },
@@ -228,7 +267,8 @@ export const dataApi = {
       http
         .put(dataCollectionsPath(projectId, databaseId, collection) + '/access', {
           mode: rule.mode,
-          owner_field: rule.ownerField
+          owner_field: rule.ownerField,
+          rules: rule.rules
         })
         .then((r) => toCollectionAccessRule(r.data)),
     deleteCollectionAccess: (projectId, databaseId, collection) =>

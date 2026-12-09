@@ -26,7 +26,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/linkxzhou/SimpleBase/gosandbox/box"
@@ -286,32 +285,6 @@ func (d *Driver) Remove(ctx context.Context, name string) error {
 	delete(d.locks, name)
 	d.mu.Unlock()
 	return nil
-}
-
-func (d *Driver) commandEnv(workdir string, extra map[string]string) []string {
-	env := []string{"PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + workdir, "TMPDIR=/tmp", "LANG=C.UTF-8"}
-	for k, v := range extra {
-		env = append(env, k+"="+v)
-	}
-	return env
-}
-
-func resolveArgv(shell, cmd string, args []string) ([]string, bool) {
-	if shell != "" {
-		return []string{"/bin/sh", "-c", shell}, true
-	}
-	return append([]string{cmd}, args...), cmd != ""
-}
-
-func resolveCwd(workdir, cwd string) (string, error) {
-	if cwd == "" {
-		return workdir, nil
-	}
-	return vm.CleanPath(workdir, cwd, true)
-}
-
-func isNotExist(err error) bool {
-	return errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), "no such file")
 }
 
 var (

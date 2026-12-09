@@ -96,10 +96,16 @@
               <FieldLabel>{{ t('pages.apiPreview.query') }}</FieldLabel>
               <Input v-model="query" placeholder="limit=20&amp;offset=0" />
             </Field>
-            <Field v-if="selected.operation.requestBody">
-              <FieldLabel>{{ t('pages.apiPreview.body') }}</FieldLabel>
-              <Textarea v-model="body" class="min-h-28 font-mono text-sm" spellcheck="false" />
-            </Field>
+            <template v-if="selected.operation.requestBody">
+              <Field v-for="field in selected.operation['x-sb-password-fields'] || []" :key="field" class="mb-4">
+                <FieldLabel>{{ field }}</FieldLabel>
+                <Input v-model="passwordValues[field]" type="password" autocomplete="new-password" :placeholder="`<${field}>`" />
+              </Field>
+              <Field>
+                <FieldLabel>{{ t('pages.apiPreview.body') }}</FieldLabel>
+                <Textarea v-model="body" class="min-h-28 font-mono text-sm" spellcheck="false" />
+              </Field>
+            </template>
             <div class="mt-5 flex items-center gap-3">
               <Button size="sm" :disabled="!selected.operation['x-tryable'] || running" @click="requestRun">
                 {{ running ? t('common.loading') : t('pages.apiPreview.run') }}
@@ -122,6 +128,10 @@
           <section v-if="result" class="rounded-xl border bg-card p-4 sm:p-5">
             <p class="mb-3 text-sm font-medium">{{ t('pages.apiPreview.response') }} · {{ result.status }}</p>
             <SbCodeBlock :value="result.body" max-height="24rem" />
+          </section>
+          <section v-else-if="selected.operation['x-sb-response-example'] !== undefined" class="rounded-xl border bg-card p-4 sm:p-5">
+            <p class="mb-3 text-sm font-medium">{{ t('pages.apiPreview.responseExample') }}</p>
+            <SbCodeBlock :value="formatExample(selected.operation['x-sb-response-example'])" max-height="24rem" />
           </section>
 
           <section class="grid gap-6 xl:grid-cols-3">
@@ -211,6 +221,7 @@ const selectedKey = ref('')
 const search = ref('')
 const query = ref('')
 const body = ref('{}')
+const passwordValues = ref<Record<string, string>>({})
 const parameters = ref<Record<string, string>>({})
 const running = ref(false)
 const result = ref<APIPreviewResult | null>(null)
@@ -311,11 +322,36 @@ const resolvedPath = computed(() => {
   }
   return path + (query.value.trim() ? `?${query.value.trim()}` : '')
 })
+function formatExample(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+}
+
+function requestObject(operation: OpenAPIOperation, includePasswords: boolean): Record<string, unknown> {
+  const example = operation['x-sb-request-example']
+  const output = example && typeof example === 'object' && !Array.isArray(example)
+    ? { ...(example as Record<string, unknown>) }
+    : {}
+  for (const field of operation['x-sb-password-fields'] || []) {
+    delete output[field]
+    if (includePasswords && passwordValues.value[field]) output[field] = passwordValues.value[field]
+  }
+  return output
+}
+
+function editorBody(operation?: OpenAPIOperation): string {
+  if (!operation || operation['x-sb-request-example'] === undefined) return '{}'
+  return formatExample(requestObject(operation, false))
+}
+
 const snippets = computed(() => {
   if (!selected.value) return []
   const path = resolvedPath.value
   const method = selected.value.method
-  const payload = selected.value.operation.requestBody ? body.value : ''
+  const payload = selected.value.operation.requestBody
+    ? selected.value.operation['x-sb-request-example'] !== undefined
+      ? formatExample(selected.value.operation['x-sb-request-example'])
+      : body.value
+    : ''
   const curlBody = payload ? ` -d '${payload.replaceAll("'", "'\\''")}'` : ''
   const jsBody = payload ? `,\n  body: ${JSON.stringify(payload)}` : ''
   const goBody = payload ? `strings.NewReader(${JSON.stringify(payload)})` : 'nil'
@@ -432,7 +468,8 @@ watch(selectedKey, () => {
   parameters.value = Object.fromEntries((selected.value?.operation.parameters || []).map((parameter) => [parameter.name, '']))
   for (const key of Object.keys(paramOptionState)) delete paramOptionState[key]
   query.value = ''
-  body.value = '{}'
+  body.value = editorBody(selected.value?.operation)
+  passwordValues.value = {}
   result.value = null
   validationError.value = ''
   void injectDefaults()
@@ -491,7 +528,21 @@ async function runRequest() {
   running.value = true
   validationError.value = ''
   try {
-    const payload = selected.value.operation.requestBody ? JSON.parse(body.value) as unknown : undefined
+    let payload: unknown
+    if (selected.value.operation.requestBody) {
+      const parsed = JSON.parse(body.value) as unknown
+      if ((selected.value.operation['x-sb-password-fields'] || []).length) {
+        const merged = requestObject(selected.value.operation, true)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) Object.assign(merged, parsed)
+        for (const field of selected.value.operation['x-sb-password-fields'] || []) {
+          delete merged[field]
+          if (passwordValues.value[field]) merged[field] = passwordValues.value[field]
+        }
+        payload = merged
+      } else {
+        payload = parsed
+      }
+    }
     result.value = await api.preview.request(selected.value.method, resolvedPath.value, payload)
   } catch (error) {
     validationError.value = error instanceof Error ? error.message : t('common.loadFailed')

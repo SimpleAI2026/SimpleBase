@@ -203,8 +203,9 @@ auth:
 llm:
   enabled: true               # false = 不构造 gateway。SIMPLEBASE_LLM_ENABLED
   agent_tool_protocol: auto   # auto | native | text。SIMPLEBASE_LLM_AGENT_TOOL_PROTOCOL
-  agent_max_iterations: 12    # 1–20；模型调用轮数上限（达到后追加一次不带工具的收尾）。SIMPLEBASE_LLM_AGENT_MAX_ITERATIONS
-  agent_run_timeout: 300s     # 10s–15m；含确认等待时间。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT
+  agent_max_iterations: 36    # 1–96；模型调用轮数上限（达到后追加一次不带工具的收尾）。SIMPLEBASE_LLM_AGENT_MAX_ITERATIONS
+  agent_run_timeout: 300s     # 10s–15m；空闲超时：连续这么久没有模型输出或工具事件才中断（工具执行期间暂停计时）。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT
+  agent_run_timeout_max: 30m  # 1m–2h，且 ≥ agent_run_timeout；run 的硬上限，到点无论有无进展都中断。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT_MAX
   # 支持 OpenAI 兼容网关（SiliconFlow、DeepSeek 等）：
   #   base_url: https://api.siliconflow.cn/v1
   #   default_model: deepseek-ai/DeepSeek-V4-Flash

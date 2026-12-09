@@ -2,7 +2,6 @@
 //
 // 用法
 //
-//	ParseAggregateQuery(values url.Values, source string, schema *collection.Collection, dialect godatabase.Dialect) (AggregateQuery, error)
 //	ParseAggregateEnv(values url.Values, source string, env AggregateEnv) (AggregateQuery, error) // SQL 表出图：字段环境由调用方给出
 //	FoldSeries(rows [][]any, seriesIdx int)   // 稀疏序列补齐
 //
@@ -22,7 +21,6 @@
 //	type AggregateQuery struct {…}
 //	type AggregateMetric struct {…}
 //	type AggregateField struct {…}
-//	ParseAggregateQuery(values url.Values, source string, schema *collection.Collection, dialect godatabase.Dialect) (AggregateQuery, error)
 //	ParseAggregateEnv(values url.Values, source string, env AggregateEnv) (AggregateQuery, error)
 //	FoldSeries(rows [][]any, seriesIdx int)
 //	... 另有 14 个顶层符号
@@ -85,11 +83,6 @@ type AggregateMetric struct {
 type AggregateField struct {
 	field collection.Field
 	expr  string
-}
-
-// ParseAggregateQuery 把 query string 编译成 SQL。source 来自 collectionSource。
-func ParseAggregateQuery(values url.Values, source string, schema *collection.Collection, dialect godatabase.Dialect) (AggregateQuery, error) {
-	return ParseAggregateEnv(values, source, CollectionEnv(schema, dialect))
 }
 
 // ParseAggregateQueryFiltered 在用户过滤之外追加服务端条件（如 owner 行级过滤）。

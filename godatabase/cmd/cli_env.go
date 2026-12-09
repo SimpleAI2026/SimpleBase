@@ -23,6 +23,7 @@
 //	(e env) spec(projectID string) (godatabase.Spec, error)
 //	(e env) engine() string
 //	(e env) openReg(ctx context.Context, projectID string, rw bool) (*registry.Registry, *registry.Lease, func(), ...
+//	openHandle(ctx context.Context, projectID string, rw, jsonOut bool)
 //	dbFilePath(e env, h *registry.Handle) string
 
 package main
@@ -123,6 +124,15 @@ func (e env) openReg(ctx context.Context, projectID string, rw bool) (*registry.
 		_ = reg.Shutdown(context.Background())
 	}
 	return reg, lease, cleanup, nil
+}
+
+func openHandle(ctx context.Context, projectID string, rw, jsonOut bool) (env, *registry.Handle, func(), error) {
+	e := parseEnv(jsonOut)
+	_, lease, cleanup, err := e.openReg(ctx, projectID, rw)
+	if err != nil {
+		return e, nil, nil, err
+	}
+	return e, lease.Handle, cleanup, nil
 }
 
 // dbFilePath 返回项目主文件的绝对路径（DataRoot + Spec.DatabasePath）。

@@ -19,7 +19,7 @@
 
 ## 为什么不能用 `cmd/perfbench`
 
-`internal/api/perfbench` 测 HTTP 端到端（含 echo / 认证 / registry），噪声源多，
+`bench/perfbench` 测 HTTP 端到端（含 echo / 认证 / registry），噪声源多，
 且跑在本地内联形态（`DataInliningRowLimit: 100`），无法量化「存活文件数 → 读取耗时」。
 
 当前生产内联阈值为 **1000**，不是 0；同步前 `ducklake_flush_inlined_data` 仍会生成小文件。

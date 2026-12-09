@@ -26,7 +26,6 @@ package systemdb
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"time"
 )
@@ -87,43 +86,9 @@ func (s *Store) LogStats(ctx context.Context, projectID, groupBy string, from, t
 }
 
 func (s *Store) ExportLogs(ctx context.Context, query LogQuery) ([]LogEvent, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	query.Limit = 100000
 	sqlText := `SELECT id, project_id, level, logger, message, fields_json, request_id, occurred_at FROM sys_log_events WHERE occurred_at >= ? AND occurred_at <= ?`
-	args := []any{query.From.UTC(), query.To.UTC()}
-	if query.ProjectID != "" && !IsAdminProject(query.ProjectID) {
-		sqlText += ` AND (project_id = ? OR project_id IS NULL)`
-		args = append(args, query.ProjectID)
-	}
-	if query.Level != "" {
-		sqlText += ` AND level = ?`
-		args = append(args, query.Level)
-	}
-	if query.Q != "" {
-		sqlText += ` AND message LIKE ?`
-		args = append(args, "%"+query.Q+"%")
-	}
+	sqlText, args := appendLogFilters(sqlText, []any{query.From.UTC(), query.To.UTC()}, query)
 	sqlText += ` ORDER BY occurred_at DESC LIMIT 100000`
-	rows, err := sqlDB.QueryContext(ctx, sqlText, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []LogEvent{}
-	for rows.Next() {
-		var event LogEvent
-		var project sql.NullString
-		if err := rows.Scan(&event.ID, &project, &event.Level, &event.Logger, &event.Message, &event.FieldsJSON, &event.RequestID, &event.OccurredAt); err != nil {
-			return nil, err
-		}
-		if project.Valid {
-			event.ProjectID = project.String
-		}
-		out = append(out, event)
-	}
-	return out, rows.Err()
+	return queryList(ctx, s, scanLogEvent, sqlText, args...)
 }

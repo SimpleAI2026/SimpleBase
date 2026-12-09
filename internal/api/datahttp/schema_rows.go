@@ -30,6 +30,36 @@ const (
 	schemaColumnScanLimit  = 2000
 )
 
+// readSchemaTable 共用表名校验、只读租约、列元数据与方言解析；失败时释放已获取租约。
+func (h *SchemaHandler) readSchemaTable(c echo.Context, ctx context.Context, db catalog.Database) (SQLLease, []schemaColumnJSON, godatabase.Dialect, error) {
+	tableName := strings.TrimSpace(c.Param("table"))
+	if godatabase.IsInternalTableName(tableName) {
+		return nil, nil, nil, tableNotFound(c)
+	}
+	tableName, err := normalizeSchemaIdent(tableName)
+	if err != nil {
+		return nil, nil, nil, httpkit.BadRequest(c, "表名不合法")
+	}
+	lease, err := h.svc.Acquire(ctx, db, godatabase.ReadOnly)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cols, err := h.loadTableColumns(ctx, db, lease, tableName)
+	if err != nil {
+		lease.Release()
+		if errors.Is(err, ErrSchemaTableNotFound) {
+			return nil, nil, nil, tableNotFound(c)
+		}
+		return nil, nil, nil, err
+	}
+	dialect, err := dialectForDatabase(db)
+	if err != nil {
+		lease.Release()
+		return nil, nil, nil, err
+	}
+	return lease, cols, dialect, nil
+}
+
 // ListTableRows: GET /v1/projects/:projectID/databases/:databaseID/schema/tables/:table/rows
 func (h *SchemaHandler) ListTableRows(c echo.Context) error {
 	db, err := h.ensureSQL(c, false)
@@ -40,34 +70,14 @@ func (h *SchemaHandler) ListTableRows(c echo.Context) error {
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	tableName := strings.TrimSpace(c.Param("table"))
-	if godatabase.IsInternalTableName(tableName) {
-		return httpkit.WriteError(c, tableNotFound(c))
-	}
-	tableName, err = normalizeSchemaIdent(tableName)
-	if err != nil {
-		return httpkit.WriteError(c, httpkit.BadRequest(c, "表名不合法"))
-	}
-
 	ctx, cancel := h.withQueryTimeout(c.Request().Context())
 	defer cancel()
-	lease, err := h.svc.Acquire(ctx, db, godatabase.ReadOnly)
+	lease, cols, dialect, err := h.readSchemaTable(c, ctx, db)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
 	defer lease.Release()
-
-	cols, err := h.loadTableColumns(ctx, db, lease, tableName)
-	if err != nil {
-		if errors.Is(err, ErrSchemaTableNotFound) {
-			return httpkit.WriteError(c, tableNotFound(c))
-		}
-		return httpkit.WriteError(c, err)
-	}
-	dialect, err := dialectForDatabase(db)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
+	tableName := strings.TrimSpace(c.Param("table"))
 	system := catalog.IsSystemDatabase(db)
 	if system {
 		for i := range cols {

@@ -213,6 +213,9 @@ func (f *fakeGW) ListProviders(context.Context, string) ([]string, error) {
 func (f *fakeGW) ProviderModels(context.Context, string) (map[string][]string, error) {
 	return map[string][]string{"openai": {"gpt-4o-mini"}}, nil
 }
+func (f *fakeGW) Embeddings(context.Context, string, llmgateway.EmbeddingsRequest) (llmgateway.EmbeddingsResponse, error) {
+	return llmgateway.EmbeddingsResponse{}, nil
+}
 
 type fakeGWStream struct {
 	chunks []*providers.StreamChunk

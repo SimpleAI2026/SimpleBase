@@ -51,9 +51,9 @@ func (f *fence) decide(ctx context.Context, in TurnInput, g Group, cands []plan.
 		}
 	}
 
-	// 规则短路：单成员且未 @人 → 原文直发（决策仍落库，前端展示一致）。
-	if len(g.MemberIDs) == 1 && len(in.Mentions) == 0 && !in.MentionedHuman {
-		return fenceResult{decision: ruleDecision(in, g, []string{g.MemberIDs[0]}, nil), rule: true}, nil
+	// 规则短路：确定性条件命中时不调用规划模型。
+	if d, ok := ruleShortcut(in, g); ok {
+		return fenceResult{decision: d, rule: true}, nil
 	}
 
 	// 模型决策（Planner 强制 plan 工具输出）。
@@ -79,29 +79,104 @@ func (f *fence) decide(ctx context.Context, in TurnInput, g Group, cands []plan.
 			d.Source = plan.SourceModel
 			return fenceResult{decision: d}, nil
 		}
-		// 回退 1：被 @ 的目标各收原文（显式点名时）。
-		if len(in.Mentions) > 0 || in.MentionedHuman {
-			return fenceResult{decision: ruleDecision(in, g, in.Mentions, humanTargets(in, g)), rule: true}, nil
-		}
-		// 回退 2：群配置的兜底助手。
-		if g.Policy.FallbackAgent != "" && memberOf(g, g.Policy.FallbackAgent) {
-			return fenceResult{decision: ruleDecision(in, g, []string{g.Policy.FallbackAgent}, nil), rule: true}, nil
-		}
-		// 回退 3：无兜底但有当前人 → 请人澄清（不静默选成员）。
-		if g.HumanID != "" && !g.HumanDisabled {
-			return fenceResult{decision: ruleDecision(in, g, nil, []string{g.HumanID}), rule: true}, nil
+		if result, ok := fallbackDecision(in, g, true); ok {
+			return result, nil
 		}
 		return fenceResult{}, fmt.Errorf("%w: %v", ErrRoutingFailed, err)
 	}
 
 	// 无模型：显式 @ 直接分派；否则 fallback；再否则 routing_failed（保持现有语义）。
-	if len(in.Mentions) > 0 || in.MentionedHuman {
-		return fenceResult{decision: ruleDecision(in, g, in.Mentions, humanTargets(in, g)), rule: true}, nil
-	}
-	if g.Policy.FallbackAgent != "" && memberOf(g, g.Policy.FallbackAgent) {
-		return fenceResult{decision: ruleDecision(in, g, []string{g.Policy.FallbackAgent}, nil), rule: true}, nil
+	if result, ok := fallbackDecision(in, g, false); ok {
+		return result, nil
 	}
 	return fenceResult{}, fmt.Errorf("%w: no model and no fallback agent", ErrRoutingFailed)
+}
+
+func fallbackDecision(in TurnInput, g Group, humanFallback bool) (fenceResult, bool) {
+	// 回退 1：被 @ 的目标各收原文（显式点名时）。
+	if len(in.Mentions) > 0 || in.MentionedHuman {
+		return fenceResult{decision: ruleDecision(in, g, in.Mentions, humanTargets(in, g)), rule: true}, true
+	}
+	// 回退 2：群配置的兜底助手。
+	if g.Policy.FallbackAgent != "" && memberOf(g, g.Policy.FallbackAgent) {
+		return fenceResult{decision: ruleDecision(in, g, []string{g.Policy.FallbackAgent}, nil), rule: true}, true
+	}
+	// 回退 3：仅模型失败路径允许在无兜底时请人澄清；无模型仍维持 routing_failed。
+	if humanFallback && g.HumanID != "" && !g.HumanDisabled {
+		return fenceResult{decision: ruleDecision(in, g, nil, []string{g.HumanID}), rule: true}, true
+	}
+	return fenceResult{}, false
+}
+
+// ruleShortcut 判断能否用确定性规则决定分工；命中返回决策与 true。
+//
+// 条件（按优先级）：
+//  1. 单成员群且未点名他人 → 原文直发；
+//  2. 显式点名去重后只有 1 个成员、且未点名他人 → 直接派给该成员；
+//  3. 只点名了当前人 → 直接派给该人；
+//  4. 纯寒暄（你好 / 谢谢 / 在吗等）且群配置了兜底助手 → 派给兜底助手。
+//
+// 条件 4 只认寒暄，不认「短业务请求」：多成员群里「统计对象文件」这类短语仍需
+// 规划模型判断该派给谁（规则没有成员职责信息，静默给兜底助手会路由错人）。
+func ruleShortcut(in TurnInput, g Group) (plan.Decision, bool) {
+	mentions := dedupIDs(in.Mentions)
+	switch {
+	case len(g.MemberIDs) == 1 && len(mentions) == 0 && !in.MentionedHuman:
+		return ruleDecision(in, g, []string{g.MemberIDs[0]}, nil), true
+	case len(mentions) == 1 && !in.MentionedHuman && memberOf(g, mentions[0]):
+		return ruleDecision(in, g, mentions, nil), true
+	}
+	if in.MentionedHuman && len(mentions) == 0 {
+		if g.HumanID != "" && !g.HumanDisabled {
+			return ruleDecision(in, g, nil, []string{g.HumanID}), true
+		}
+		return plan.Decision{}, false
+	}
+	if len(mentions) > 0 || in.MentionedHuman {
+		return plan.Decision{}, false
+	}
+	fallback := strings.TrimSpace(g.Policy.FallbackAgent)
+	if fallback == "" || !memberOf(g, fallback) || !isGreeting(in.UserText) {
+		return plan.Decision{}, false
+	}
+	return ruleDecision(in, g, []string{fallback}, nil), true
+}
+
+// greetingPrefixes 是寒暄 / 单句确认的开头（命中的短句不需要选人）。
+var greetingPrefixes = []string{
+	"你好", "您好", "hi", "hello", "hey", "谢谢", "thanks", "在吗", "早上好", "晚上好",
+}
+
+// greetingMaxRunes 是寒暄的长度上限：超过就该当业务请求交给规划模型。
+const greetingMaxRunes = 12
+
+// isGreeting 报告文本是否是纯寒暄（前缀命中且不超过长度上限）。
+func isGreeting(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if lower == "" || len([]rune(lower)) > greetingMaxRunes {
+		return false
+	}
+	for _, prefix := range greetingPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// dedupIDs 去重并去空白，保持输入顺序。
+func dedupIDs(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // humanTargets 返回规则短路时人类任务的目标（仅显式 @ 人且人可用）。
@@ -123,29 +198,22 @@ func ruleDecision(in TurnInput, g Group, agentIDs []string, humanIDs []string) p
 		Source:     plan.SourceRule,
 	}
 	i := 1
-	for _, id := range agentIDs {
-		if !memberOf(g, id) {
-			continue
-		}
+	add := func(kind, id string) {
 		d.Dispatches = append(d.Dispatches, plan.Dispatch{
-			Ref:        fmt.Sprintf("d%d", i),
-			TargetKind: plan.TargetAgent,
-			TargetID:   id,
-			Message:    strings.TrimSpace(in.UserText),
+			Ref: fmt.Sprintf("d%d", i), TargetKind: kind, TargetID: id,
+			Message: strings.TrimSpace(in.UserText),
 		})
 		i++
 	}
-	for _, id := range humanIDs {
-		if g.HumanID == "" || g.HumanDisabled || id != g.HumanID {
-			continue
+	for _, id := range agentIDs {
+		if memberOf(g, id) {
+			add(plan.TargetAgent, id)
 		}
-		d.Dispatches = append(d.Dispatches, plan.Dispatch{
-			Ref:        fmt.Sprintf("d%d", i),
-			TargetKind: plan.TargetHuman,
-			TargetID:   id,
-			Message:    strings.TrimSpace(in.UserText),
-		})
-		i++
+	}
+	for _, id := range humanIDs {
+		if g.HumanID != "" && !g.HumanDisabled && id == g.HumanID {
+			add(plan.TargetHuman, id)
+		}
 	}
 	return d
 }

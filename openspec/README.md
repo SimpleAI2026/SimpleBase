@@ -25,7 +25,7 @@
 | `console-ui` | 三态、i18n、reka-ui、路由权限、工作台、看板、首页引导 |
 | `dev-experience` | CLI 信封与退出码、SDK、示例清单、文档站 |
 
-## 已归档变更（2026-11-26）
+## 已归档变更
 
 | 归档目录 | 合入规范 |
 | --- | --- |
@@ -36,6 +36,8 @@
 | `changes/archive/2026-11-26-add-object-storage-site-delivery` | `specs/file-sites`（+3）、`specs/dev-experience`（+2） |
 | `changes/archive/2026-11-26-refactor-module-simplification` | 无 delta（`skip_specs: true`，纯等价重构；实施记录与 Linux 上的对照验证见其 `design.md`） |
 | `changes/archive/2026-11-26-refactor-ui-simplification` | 无 delta（`skip_specs: true`，纯等价重构；A / B / C / D / T 各批实施记录、coverage 与 chunk 对比见其 `design.md`） |
+| `changes/archive/2026-12-01-add-console-onboarding-tour` | `specs/console-ui`（+4 requirements；引入 driver.js `~1.5.0`，实施记录与手测见其 `design.md`） |
+| `changes/archive/2026-12-02-add-console-page-tours` | `specs/console-ui`（+2 requirements、修改「引导进度持久化与重放」；8 条页面引导，复用 driver.js 封装，实施记录与手测见其 `design.md`） |
 
 ## 在途变更完成度（2026-11-27 核对）
 
@@ -47,7 +49,9 @@
 | `add-godatabase-runtime-refactor` | 0/25 | 未开始 |
 | `complete-home-starter-delivery` | 0/14 | 未开始（无 `starter_stage` / 交付卡） |
 | `complete-bi-dashboard` | 0/12 | 未开始（无导出 / 全屏 / 环比 / DataZoom） |
+| `fix-agent-run-timeout-and-replan` | 19/20 | 空闲超时 + 硬上限、`run_timeout` 错误码、群轮次瞬时错误不再自动再规划、前端按码本地化均已实施；build / vet / test、架构门禁、gocloudagent 全量、前端 typecheck / test / build 与 OpenSpec strict 通过；剩本机实例手工冒烟，待归档 |
 | `fix-agent-skill-rejection-and-plan-output` | 51/51 | 全部实施并通过真实模型复跑；遗留事项（provider 超时默认值、再规划上下文、云函数访问 API 鉴权）见其 design 实施记录，待归档 |
+| `fix-console-page-tour-feedback` | 5/5 | 页面引导定位、空数据过滤、菜单图标与重开重置已完成；前端全量测试、构建、OpenSpec strict 与页面引导 E2E 通过，待归档 |
 
 ## 维护规则
 

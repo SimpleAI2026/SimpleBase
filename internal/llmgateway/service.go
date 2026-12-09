@@ -166,6 +166,7 @@ func TraceMetaFrom(ctx context.Context) TraceMeta {
 type Service interface {
 	Chat(ctx context.Context, projectID string, req Request) (Response, error)
 	Stream(ctx context.Context, projectID string, req Request) (StreamReader, error)
+	Embeddings(ctx context.Context, projectID string, req EmbeddingsRequest) (EmbeddingsResponse, error)
 	ListProviders(ctx context.Context, projectID string) ([]string, error)
 	// ProviderModels 返回各 provider 的可用模型名列表（无密钥/URL），
 	// 供云 Agent 模型选择（planv4.1 BUG-07）。

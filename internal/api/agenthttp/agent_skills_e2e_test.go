@@ -375,7 +375,7 @@ func TestAgentSkillsE2E(t *testing.T) {
 			if c.Request().Header.Get("X-Test-Role") == "admin" {
 				role = auth.RoleAdmin
 			}
-			ctx := httpkit.WithProject(c.Request().Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
+			ctx := httpkit.WithProjectContext(c.Request().Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
 			ctx = httpkit.WithPrincipal(ctx, auth.Principal{
 				UserID: "u1", Username: "ada", Role: role, TenantID: catalog.ReservedTenantID,
 				Permissions: auth.PermissionsForRole(role),
@@ -748,7 +748,7 @@ func TestAgentSkillsE2E(t *testing.T) {
 			t.Fatalf("log search hits=%+v", data.hits)
 		}
 		query, err = url.ParseQuery(data.hits[0].RawQuery)
-		if err != nil || query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("level") != "error" {
+		if err != nil || query.Get("from") != "2026-11-27T00:00:00.000Z" || query.Get("level") != "error" {
 			t.Fatalf("log search query=%v err=%v", query, err)
 		}
 	})

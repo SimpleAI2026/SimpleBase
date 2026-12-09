@@ -5,11 +5,12 @@
         :title="t('pages.cronJobs.cardTitle')"
         :description="t('pages.cronJobs.cardDesc', { n: total })"
         :pager="{ page, pageSize, total, pageCount }"
+        :card-attrs="{ 'data-tour': 'cron-jobs-card' }"
         @update:page="page = $event"
       >
         <template #actions>
           <SbRefreshButton :pending="pending" @click="load" />
-          <Button v-if="canWrite" size="sm" @click="openCreate()">
+          <Button v-if="canWrite" size="sm" data-tour="cron-jobs-create" @click="openCreate()">
             <PlusIcon data-icon="inline-start" />
             {{ t('pages.cronJobs.create') }}
           </Button>
@@ -94,14 +95,14 @@
                     </span>
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell :data-tour="record === paged[0] ? 'cron-jobs-enabled' : undefined">
                   <Switch
                     :model-value="record.enabled"
                     :disabled="!canWrite || toggling.has(record.id)"
                     @update:model-value="toggleEnabled(record)"
                   />
                 </TableCell>
-                <TableCell>
+                <TableCell :data-tour="record === paged[0] ? 'cron-jobs-row-actions' : undefined">
                   <div class="flex flex-wrap items-center justify-center gap-1">
                     <Button variant="ghost" size="sm" @click="openRuns(record, { trigger: true })">
                       {{ t('pages.cronJobs.runNow') }}

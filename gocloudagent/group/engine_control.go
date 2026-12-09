@@ -166,8 +166,7 @@ func (e *Engine) RetryTask(ctx context.Context, taskID string) (Turn, error) {
 			return turn, err
 		}
 		t.Status = TaskPending
-		if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-			Data: taskJSON(t, indexTask(tasks, t), len(tasks))}); err != nil {
+		if err := publishTask(ctx, b, turn.ID, t, indexTask(tasks, t), len(tasks)); err != nil {
 			return turn, err
 		}
 	}
@@ -247,7 +246,11 @@ func (e *Engine) ReplyHuman(ctx context.Context, taskID string, reply Reply) (Tu
 	return turn, nil
 }
 
-// Resume 恢复中断轮次（interrupted/blocked 任务重新排队）。
+// Resume 恢复中断或失败的轮次：把 interrupted / failed / blocked / canceled 任务重新排队，
+// 终态轮次经显式复活回到 running。已完成任务保持不变（不重跑已成功的副作用）。
+//
+// 幂等：running / waiting_human / awaiting_plan_confirm 的轮次不会被强制推进，
+// 已在跑的轮次只唤醒等待中的执行循环。
 func (e *Engine) Resume(ctx context.Context, turnID string) (Turn, error) {
 	if e.reg.isClosed() {
 		return Turn{}, ErrEngineClosed
@@ -256,7 +259,15 @@ func (e *Engine) Resume(ctx context.Context, turnID string) (Turn, error) {
 	if err != nil || !ok {
 		return Turn{}, fmt.Errorf("group: turn %s not found", turnID)
 	}
-	if TerminalTurn(turn.Status) && turn.Status != TurnInterrupted {
+	switch turn.Status {
+	case TurnRunning, TurnWaitingHuman, TurnAwaitingPlanConfirm, TurnPlanning:
+		// 未终态：不重置任务，交给既有执行循环（waiting_human 需要人工回复而不是 resume）。
+		if err := e.ensureExecuting(ctx, turn); err != nil {
+			return turn, err
+		}
+		return turn, nil
+	case TurnCompleted, TurnRejected:
+		// 正常完成或计划被拒绝：没有可继续的工作。
 		return turn, nil
 	}
 	tasks, err := e.Store.LoadTasks(ctx, turnID)
@@ -265,22 +276,24 @@ func (e *Engine) Resume(ctx context.Context, turnID string) (Turn, error) {
 	}
 	b := e.brokerOf(turnID)
 	for _, t := range tasks {
-		if t.TargetKind == "human" {
+		if t.TargetKind == "human" || t.Status == TaskCompleted {
 			continue
 		}
-		if t.Status == TaskInterrupted || t.Status == TaskBlocked {
-			if err := e.reviveTask(ctx, t.ID, t.Status); err == nil {
-				_, _ = b.publish(ctx, turnID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-					Data: taskJSON(Task{ID: t.ID, Status: TaskPending, TargetID: t.TargetID}, 0, len(tasks))})
-			}
+		if !CanTaskRevive(t.Status, TaskPending) {
+			continue
 		}
-	}
-	if turn.Status == TurnInterrupted {
-		if err := e.reviveTurn(ctx, turnID, TurnInterrupted, TurnRunning); err == nil {
-			turn.Status = TurnRunning
+		if err := e.reviveTask(ctx, t.ID, t.Status); err != nil {
+			return turn, err
 		}
+		_ = publishTask(ctx, b, turnID, Task{ID: t.ID, Status: TaskPending, TargetID: t.TargetID}, 0, len(tasks))
 	}
-	e.ensureExecuting(ctx, turn)
+	if err := e.reviveTurn(ctx, turnID, turn.Status, TurnRunning); err != nil {
+		return turn, err
+	}
+	turn.Status = TurnRunning
+	if err := e.ensureExecuting(ctx, turn); err != nil {
+		return turn, err
+	}
 	return turn, nil
 }
 
@@ -376,6 +389,8 @@ func (e *Engine) Converge(ctx context.Context) error {
 		if _, active := e.reg.get(turn.ID); active {
 			continue
 		}
+		// 启动收敛同时清理上一进程残留的 broker：轮次已终态，缓冲没有订阅者。
+		e.brokers.Delete(turn.ID)
 		tasks, err := e.Store.LoadTasks(ctx, turn.ID)
 		if err != nil {
 			return err

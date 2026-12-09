@@ -23,11 +23,12 @@ export interface CollectionFieldOptions {
   onlyInt?: boolean
   exceptDomains?: string[]
   onlyDomains?: string[]
+  dimensions?: number
 }
 
 export interface CollectionField {
   name: string
-  type: 'text' | 'number' | 'bool' | 'date' | 'email' | 'url' | 'select' | 'json'
+  type: 'text' | 'number' | 'bool' | 'date' | 'email' | 'url' | 'select' | 'json' | 'vector'
   required: boolean
   unique: boolean
   default?: unknown
@@ -53,16 +54,19 @@ export interface CollectionSchemaInput {
 }
 
 export type CollectionAccessMode = 'off' | 'owner_read' | 'owner_write'
+export type CollectionAccessOperation = 'list' | 'view' | 'create' | 'update' | 'delete'
 
 export interface CollectionAccessRule {
   mode: CollectionAccessMode
   ownerField: string
+  rules?: Partial<Record<CollectionAccessOperation, string>>
   enforced?: boolean
 }
 
 export interface CollectionAccessRuleInput {
   mode: CollectionAccessMode
   ownerField: string
+  rules?: Partial<Record<CollectionAccessOperation, string>>
 }
 
 export interface ViewDryRunResult {
@@ -163,6 +167,19 @@ export interface DocumentPage {
   total?: number
 }
 
+export interface VectorSearchInput {
+  field: string
+  vector: number[]
+  metric?: 'cosine' | 'l2'
+  topK?: number
+  includeVector?: boolean
+}
+
+export interface VectorSearchResult {
+  items: DbRow[]
+  metric: string
+}
+
 export interface SchemaDryRunResult {
   invalid: { id: string; field: string; reason: string }[]
   scanned: number
@@ -219,6 +236,33 @@ export interface KvTypedBody {
 
 /** POST /v1/projects/:projectId/kv 的请求体 */
 export type KvExecBody = KvCmdBody | KvTypedBody
+
+export interface ExternalDataSource {
+  id: string
+  kind: 'postgres' | 'mysql'
+  host: string
+  port: number
+  database: string
+  username: string
+  readOnly: boolean
+  status: string
+}
+
+export interface ExternalDataSourceInput {
+  kind: 'postgres' | 'mysql'
+  host: string
+  port: number
+  database: string
+  username: string
+  password?: string
+  credentialRef?: string
+  readOnly: boolean
+}
+
+export interface ExternalDataSourceTable {
+  name: string
+  columns: { name: string; dataType: string }[]
+}
 
 /** 数据库资源。成功创建对 UI 是 ready。creating 只在创建过程中短暂出现。 */
 export interface DatabaseItem {

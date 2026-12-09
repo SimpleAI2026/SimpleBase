@@ -189,40 +189,32 @@ func SaveConfig(env []string, cfg Config) (string, error) {
 	return path, nil
 }
 
+func overlayString(dst *string, value string) {
+	if strings.TrimSpace(value) != "" {
+		*dst = value
+	}
+}
+
+func overlayPositive(dst *int, value int) {
+	if value > 0 {
+		*dst = value
+	}
+}
+
 // overlayConfig 用调用方显式提供的字段覆盖文件配置：零值视为「没传」。
 // 调用方（RunCommand / cmdRun / cmdResume）构造的 Options.Config 只带命令行给出的值，
 // 未给出的字段是零值，不能把文件里已配好的 endpoint/token 抹掉。
 func overlayConfig(base, override Config) Config {
-	if strings.TrimSpace(override.Endpoint) != "" {
-		base.Endpoint = override.Endpoint
-	}
-	if strings.TrimSpace(override.Token) != "" {
-		base.Token = override.Token
-	}
-	if strings.TrimSpace(override.Model) != "" {
-		base.Model = override.Model
-	}
-	if strings.TrimSpace(override.Output) != "" {
-		base.Output = override.Output
-	}
-	if strings.TrimSpace(override.SearchProvider) != "" {
-		base.SearchProvider = override.SearchProvider
-	}
-	if strings.TrimSpace(override.SearchAPIKey) != "" {
-		base.SearchAPIKey = override.SearchAPIKey
-	}
-	if override.MaxIterations > 0 {
-		base.MaxIterations = override.MaxIterations
-	}
-	if override.MaxRunSeconds > 0 {
-		base.MaxRunSeconds = override.MaxRunSeconds
-	}
-	if override.CompactTriggerTokens > 0 {
-		base.CompactTriggerTokens = override.CompactTriggerTokens
-	}
-	if override.CompactKeepTokens > 0 {
-		base.CompactKeepTokens = override.CompactKeepTokens
-	}
+	overlayString(&base.Endpoint, override.Endpoint)
+	overlayString(&base.Token, override.Token)
+	overlayString(&base.Model, override.Model)
+	overlayString(&base.Output, override.Output)
+	overlayString(&base.SearchProvider, override.SearchProvider)
+	overlayString(&base.SearchAPIKey, override.SearchAPIKey)
+	overlayPositive(&base.MaxIterations, override.MaxIterations)
+	overlayPositive(&base.MaxRunSeconds, override.MaxRunSeconds)
+	overlayPositive(&base.CompactTriggerTokens, override.CompactTriggerTokens)
+	overlayPositive(&base.CompactKeepTokens, override.CompactKeepTokens)
 	if override.Yolo {
 		base.Yolo = true
 	}
@@ -244,43 +236,35 @@ func overlayConfig(base, override Config) Config {
 
 // MergeEnv 叠加 GOCLOUDAGENT_* 环境变量覆盖。
 func MergeEnv(cfg Config, env []string) Config {
-	if v, ok := envGet(env, "GOCLOUDAGENT_ENDPOINT"); ok {
-		cfg.Endpoint = v
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_TOKEN"); ok {
-		cfg.Token = v
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_MODEL"); ok {
-		cfg.Model = v
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_OUTPUT"); ok {
-		cfg.Output = v
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_SEARCH_PROVIDER"); ok {
-		cfg.SearchProvider = v
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_SEARCH_API_KEY"); ok {
-		cfg.SearchAPIKey = v
-	}
+	envString(env, "GOCLOUDAGENT_ENDPOINT", &cfg.Endpoint)
+	envString(env, "GOCLOUDAGENT_TOKEN", &cfg.Token)
+	envString(env, "GOCLOUDAGENT_MODEL", &cfg.Model)
+	envString(env, "GOCLOUDAGENT_OUTPUT", &cfg.Output)
+	envString(env, "GOCLOUDAGENT_SEARCH_PROVIDER", &cfg.SearchProvider)
+	envString(env, "GOCLOUDAGENT_SEARCH_API_KEY", &cfg.SearchAPIKey)
 	if v, ok := envGet(env, "GOCLOUDAGENT_YOLO"); ok && (v == "1" || strings.EqualFold(v, "true")) {
 		cfg.Yolo = true
 	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_MAX_ITERATIONS"); ok {
-		setPositiveInt(&cfg.MaxIterations, v)
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_MAX_RUN_SECONDS"); ok {
-		setPositiveInt(&cfg.MaxRunSeconds, v)
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_COMPACT_TRIGGER_TOKENS"); ok {
-		setPositiveInt(&cfg.CompactTriggerTokens, v)
-	}
-	if v, ok := envGet(env, "GOCLOUDAGENT_COMPACT_KEEP_TOKENS"); ok {
-		setPositiveInt(&cfg.CompactKeepTokens, v)
-	}
+	envPositive(env, "GOCLOUDAGENT_MAX_ITERATIONS", &cfg.MaxIterations)
+	envPositive(env, "GOCLOUDAGENT_MAX_RUN_SECONDS", &cfg.MaxRunSeconds)
+	envPositive(env, "GOCLOUDAGENT_COMPACT_TRIGGER_TOKENS", &cfg.CompactTriggerTokens)
+	envPositive(env, "GOCLOUDAGENT_COMPACT_KEEP_TOKENS", &cfg.CompactKeepTokens)
 	if cfg.Output == "" {
 		cfg.Output = "text"
 	}
 	return cfg
+}
+
+func envString(env []string, key string, dst *string) {
+	if value, ok := envGet(env, key); ok {
+		*dst = value
+	}
+}
+
+func envPositive(env []string, key string, dst *int) {
+	if value, ok := envGet(env, key); ok {
+		setPositiveInt(dst, value)
+	}
 }
 
 // setPositiveInt 解析正整数配置；非法值保持原样（0 即用默认值），

@@ -101,36 +101,34 @@ func (h *builtinMCPHandler) Serve(c echo.Context) error {
 	if !h.deps.Config.Agent.MCP.Builtin {
 		return c.JSON(http.StatusNotFound, map[string]any{"status": 404, "message": "builtin mcp not enabled"})
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	// 系统项目禁止 MCP 暴露（§3.4 #3）。
-	if catalog.IsSystemProject(pc.ID) {
-		return c.JSON(http.StatusNotFound, map[string]any{"status": 404, "message": "builtin mcp not available for system project"})
-	}
-	spec, found := h.resolveSpec(name, pc)
-	if !found {
-		return c.JSON(http.StatusNotFound, map[string]any{"status": 404, "message": "builtin mcp not found"})
-	}
-	// 项目级开关（§3.4 #2）：`mcp.builtin.<name>.enabled`。
-	enabled, err := h.checkProjectSetting(c.Request().Context(), pc.ID, name)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if !enabled {
-		return c.JSON(http.StatusNotFound, map[string]any{"status": 404, "message": "builtin mcp disabled for this project"})
-	}
-	// 交给 SDK handler；主体来自子请求的 Authorization 头，不从 spec 闭包绑定。
-	req := c.Request()
-	caller := mcpCaller{
-		Authorization: req.Header.Get(echo.HeaderAuthorization),
-		RemoteAddr:    req.RemoteAddr,
-		RequestID:     c.Response().Header().Get(echo.HeaderXRequestID),
-	}
-	httpHandler := mcp.NewHTTPHandler(func(*http.Request) *mcp.ServerSpec { return spec })
-	httpHandler.ServeHTTP(c.Response(), req.WithContext(withMCPCaller(req.Context(), caller)))
-	return nil
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		// 系统项目禁止 MCP 暴露（§3.4 #3）。
+		if catalog.IsSystemProject(pc.ID) {
+			return c.JSON(http.StatusNotFound, map[string]any{"status": 404, "message": "builtin mcp not available for system project"})
+		}
+		spec, found := h.resolveSpec(name, pc)
+		if !found {
+			return c.JSON(http.StatusNotFound, map[string]any{"status": 404, "message": "builtin mcp not found"})
+		}
+		// 项目级开关（§3.4 #2）：`mcp.builtin.<name>.enabled`。
+		enabled, err := h.checkProjectSetting(c.Request().Context(), pc.ID, name)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if !enabled {
+			return c.JSON(http.StatusNotFound, map[string]any{"status": 404, "message": "builtin mcp disabled for this project"})
+		}
+		// 交给 SDK handler；主体来自子请求的 Authorization 头，不从 spec 闭包绑定。
+		req := c.Request()
+		caller := mcpCaller{
+			Authorization: req.Header.Get(echo.HeaderAuthorization),
+			RemoteAddr:    req.RemoteAddr,
+			RequestID:     c.Response().Header().Get(echo.HeaderXRequestID),
+		}
+		httpHandler := mcp.NewHTTPHandler(func(*http.Request) *mcp.ServerSpec { return spec })
+		httpHandler.ServeHTTP(c.Response(), req.WithContext(withMCPCaller(req.Context(), caller)))
+		return nil
+	})
 }
 
 // MethodNotAllowed 处理 GET / DELETE 返回 405 JSON。

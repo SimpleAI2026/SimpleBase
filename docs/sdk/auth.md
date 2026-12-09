@@ -29,9 +29,10 @@ Scoped Key 是资源与字段级收缩，**不是行级 RLS**。签发者已有 
 
 **浏览器暴露 Key = 拥有该 Key 的全部权限。**
 
-SimpleBase **当前没有行级 RLS**（与 Supabase「anon key + RLS」不同）。公开站点应：
+SimpleBase **没有引擎层行级 RLS**（与 Supabase「anon key + RLS」不同）；集合表达式与 owner 规则只约束集合文档 API，不会改写 SQL。公开站点应：
 
-- 使用**仅 Read** 的受限 Key，或
-- 只走后端 BFF，前端不持写权限 Key。
+- 需要按终端用户隔离时，使用项目 OAuth2 / 口令登录得到的终端用户会话，只调六个集合文档路由；
+- 仅需公开读取时，可使用**仅 Read** 的受限 Key；
+- 其余场景只走后端 BFF，前端不持写权限 Key。
 
-写操作、上传、删库的 Key **禁止**进前端生产包。
+写操作、上传、删库的 Key **禁止**进前端生产包。provider client secret 也只留服务端。终端用户 token 过期后重新登录，SDK 不自动 refresh；跨域浏览器直连需显式配置精确 CORS origin。

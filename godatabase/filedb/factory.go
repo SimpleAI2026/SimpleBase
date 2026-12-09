@@ -25,7 +25,6 @@
 //	var openFiles
 //	markOpen(filePath string) error
 //	unmarkOpen(filePath string)
-//	(f *Factory) filePath(meta godatabase.Spec) (string, error)
 //	(f *Factory) DatabaseFilePath(meta godatabase.Spec) (string, error)
 //	(f *Factory) Open(ctx context.Context, meta godatabase.Spec, mode godatabase.AccessMode) (*sql.DB, error)
 //	... 另有 20 个顶层符号
@@ -94,12 +93,8 @@ func unmarkOpen(filePath string) {
 	openFiles.Unlock()
 }
 
-func (f *Factory) filePath(meta godatabase.Spec) (string, error) {
-	return localDatabaseFile(f.DataRoot, f.CacheDir, meta.ProjectID, meta.DatabasePath, f.Remote)
-}
-
 func (f *Factory) DatabaseFilePath(meta godatabase.Spec) (string, error) {
-	return f.filePath(meta)
+	return localDatabaseFile(f.DataRoot, f.CacheDir, meta.ProjectID, meta.DatabasePath, f.Remote)
 }
 
 // Open 打开项目单文件数据库。返回的错误文本已脱敏：驱动与 os 错误常带物理路径，
@@ -132,7 +127,7 @@ func (f *Factory) redactError(err error, meta godatabase.Spec) error {
 			paths = append(paths, r)
 		}
 	}
-	if fp, e := f.filePath(meta); e == nil {
+	if fp, e := f.DatabaseFilePath(meta); e == nil {
 		add(fp)
 	}
 	add(meta.DatabasePath)
@@ -146,7 +141,7 @@ func (f *Factory) redactError(err error, meta godatabase.Spec) error {
 	return &redactedError{msg: msg}
 }
 
-func (f *Factory) open(ctx context.Context, meta godatabase.Spec, mode godatabase.AccessMode) (*sql.DB, error) {
+func (f *Factory) open(ctx context.Context, meta godatabase.Spec, mode godatabase.AccessMode) (sqlDB *sql.DB, err error) {
 	if meta.IsSystem() {
 		return nil, fmt.Errorf("filedb: system database must use system factory")
 	}
@@ -154,7 +149,7 @@ func (f *Factory) open(ctx context.Context, meta godatabase.Spec, mode godatabas
 	if err != nil {
 		return nil, err
 	}
-	filePath, err := f.filePath(meta)
+	filePath, err := f.DatabaseFilePath(meta)
 	if err != nil {
 		return nil, err
 	}
@@ -168,59 +163,27 @@ func (f *Factory) open(ctx context.Context, meta godatabase.Spec, mode godatabas
 		return nil, err
 	}
 	release := sync.OnceFunc(func() { unmarkOpen(filePath) })
+	defer func() {
+		if err == nil {
+			return
+		}
+		if sqlDB != nil {
+			_ = sqlDB.Close()
+		} else {
+			release()
+		}
+	}()
 	if f.Syncer != nil {
 		if err := f.Syncer.Restore(ctx, meta, filePath); err != nil {
-			release()
 			return nil, err
 		}
 	}
-
-	var base driver.Connector
-	var initSQL []string
-	switch engine {
-	case godatabase.EngineDuckDB:
-		base, err = duckdb.NewConnector(filePath, nil)
-		if err == nil {
-			opts := f.Options
-			if opts.MemoryLimit == "" {
-				opts.MemoryLimit = "512MB"
-			}
-			if opts.Threads <= 0 {
-				opts.Threads = 2
-			}
-			initSQL = []string{
-				"SET memory_limit = " + sqlx.Literal(opts.MemoryLimit),
-				"SET threads = " + strconv.Itoa(opts.Threads),
-				"SET temp_directory = " + sqlx.Literal(filepath.Join(f.CacheDir, "projects", meta.ProjectID, "tmp")),
-				// S2：用户库禁止外部文件访问；temp_directory 已提前设置，
-				// 溢写不受影响。项目 tmp 目录是唯一允许的路径。
-				"SET allowed_directories = [" + sqlx.Literal(filepath.ToSlash(filepath.Join(f.CacheDir, "projects", meta.ProjectID, "tmp"))) + "]",
-				"SET enable_external_access = false",
-				"SET autoload_known_extensions = false",
-				"SET autoinstall_known_extensions = false",
-				"SET lock_configuration = true",
-			}
-		}
-	case godatabase.EngineSQLite:
-		if mode == godatabase.ReadOnly {
-			// S1 纵深防御：只读租约使用强制 query_only 的连接器。
-			base = &sqliteReadOnlyConnector{filePath: filePath}
-		} else {
-			base = &sqliteConnector{filePath: filePath}
-		}
-		initSQL = []string{
-			"PRAGMA busy_timeout = 5000",
-			"PRAGMA journal_mode = WAL",
-			"PRAGMA synchronous = FULL",
-			"PRAGMA foreign_keys = ON",
-		}
-	}
+	base, initSQL, err := f.connectorFor(engine, mode, filePath, meta)
 	if err != nil {
-		release()
 		return nil, fmt.Errorf("filedb: create connector: %w", err)
 	}
 	connector := &trackedConnector{base: base, initSQL: initSQL, release: release, singleInit: engine == godatabase.EngineDuckDB}
-	sqlDB := sql.OpenDB(connector)
+	sqlDB = sql.OpenDB(connector)
 	if engine == godatabase.EngineSQLite {
 		sqlDB.SetMaxOpenConns(1)
 		sqlDB.SetMaxIdleConns(1)
@@ -229,7 +192,6 @@ func (f *Factory) open(ctx context.Context, meta godatabase.Spec, mode godatabas
 		sqlDB.SetMaxIdleConns(2)
 	}
 	if err := sqlDB.PingContext(ctx); err != nil {
-		_ = sqlDB.Close()
 		return nil, fmt.Errorf("filedb: open %s database: %w", engine, err)
 	}
 	if engine == godatabase.EngineSQLite {
@@ -237,7 +199,6 @@ func (f *Factory) open(ctx context.Context, meta godatabase.Spec, mode godatabas
 		// 依赖下载路径的 sha256 校验兜底，不在每次冷打开时执行。
 		var result string
 		if err := sqlDB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&result); err != nil || result != "ok" {
-			_ = sqlDB.Close()
 			if err != nil {
 				return nil, fmt.Errorf("filedb: sqlite integrity check: %w", err)
 			}
@@ -253,6 +214,50 @@ func (f *Factory) open(ctx context.Context, meta godatabase.Spec, mode godatabas
 			zap.String("engine", engine), zap.String("mode", mode.String()), zap.Bool("remote", f.Remote))
 	}
 	return sqlDB, nil
+}
+
+func (f *Factory) connectorFor(engine string, mode godatabase.AccessMode, filePath string, meta godatabase.Spec) (driver.Connector, []string, error) {
+	switch engine {
+	case godatabase.EngineDuckDB:
+		base, err := duckdb.NewConnector(filePath, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		opts := f.Options
+		if opts.MemoryLimit == "" {
+			opts.MemoryLimit = "512MB"
+		}
+		if opts.Threads <= 0 {
+			opts.Threads = 2
+		}
+		return base, []string{
+			"SET memory_limit = " + sqlx.Literal(opts.MemoryLimit),
+			"SET threads = " + strconv.Itoa(opts.Threads),
+			"SET temp_directory = " + sqlx.Literal(filepath.Join(f.CacheDir, "projects", meta.ProjectID, "tmp")),
+			// S2：用户库禁止外部文件访问；temp_directory 已提前设置，
+			// 溢写不受影响。项目 tmp 目录是唯一允许的路径。
+			"SET allowed_directories = [" + sqlx.Literal(filepath.ToSlash(filepath.Join(f.CacheDir, "projects", meta.ProjectID, "tmp"))) + "]",
+			"SET enable_external_access = false",
+			"SET autoload_known_extensions = false",
+			"SET autoinstall_known_extensions = false",
+			"SET lock_configuration = true",
+		}, nil
+	case godatabase.EngineSQLite:
+		var base driver.Connector
+		if mode == godatabase.ReadOnly {
+			// S1 纵深防御：只读租约使用强制 query_only 的连接器。
+			base = &sqliteReadOnlyConnector{filePath: filePath}
+		} else {
+			base = &sqliteConnector{filePath: filePath}
+		}
+		return base, []string{
+			"PRAGMA busy_timeout = 5000",
+			"PRAGMA journal_mode = WAL",
+			"PRAGMA synchronous = FULL",
+			"PRAGMA foreign_keys = ON",
+		}, nil
+	}
+	return nil, nil, fmt.Errorf("filedb: unsupported engine %q", engine)
 }
 
 func (f *Factory) AfterWrite(_ context.Context, meta godatabase.Spec, _ *sql.DB) error {
@@ -283,7 +288,7 @@ func (f *Factory) DurabilityFor(string) string {
 }
 
 func (f *Factory) PurgeProject(meta godatabase.Spec) error {
-	filePath, err := f.filePath(meta)
+	filePath, err := f.DatabaseFilePath(meta)
 	if err != nil {
 		return err
 	}

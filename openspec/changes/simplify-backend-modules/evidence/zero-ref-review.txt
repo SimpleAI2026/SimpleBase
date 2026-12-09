@@ -1,0 +1,31 @@
+零引用导出复核（P1 完成后）
+
+已删除：未调用包装、重复常量、未接线 handler、未采用的 objectstore.HealthChecker，以及未调用的 cache/session/site 辅助方法。
+
+剩余零引用候选及保留原因：
+- internal/config/yaml.go yamlDur.UnmarshalYAML：yaml.v3 通过接口动态调用。
+- internal/systemdb/enduser_repo.go SQLEndUserRepository.UpdatePassword：EndUserRepository 接口实现。
+- internal/auth/session_repository.go sqlSessionRepository.RevokeByIDs：SessionRepository 接口实现。
+- internal/auth/user_repository.go sqlUserRepository.GetProjectOwner：项目所有者仓储接口实现。
+- internal/e2bproto/messages.go ConnectResponse：Connect RPC 响应协议类型。
+- internal/e2bproto/messages.go FileTypeUnspecified：protobuf/Connect 文件类型零值契约。
+- internal/e2bproto/envelope.go ContentTypeUnary：Connect unary content-type 协议常量。
+- internal/systemdb/agent_collab.go TaskStatusRunning：持久化轮次/任务状态枚举。
+- internal/systemdb/agent_collab.go MessageKindSummary：持久化消息类型枚举。
+- internal/systemdb/agent_collab.go TaskReplyUnable：人工任务回复协议枚举。
+- internal/systemdb/agent_collab.go TaskReplyContinue：人工任务回复协议枚举。
+- internal/systemdb/agent_collab.go TurnInitiatorCron：持久化轮次发起方枚举。
+- internal/systemdb/agent_collab.go TurnInitiatorEvent：持久化轮次发起方枚举。
+- internal/systemdb/agent_collab.go MessageKindRoute：持久化消息类型枚举。
+- internal/objectstore/descriptor.go StatusDegraded：descriptor.json 磁盘状态机。
+- internal/objectstore/descriptor.go StatusOpening：descriptor.json 磁盘状态机。
+- internal/objectstore/descriptor.go StatusReady：descriptor.json 磁盘状态机。
+- internal/objectstore/descriptor.go StatusClosing：descriptor.json 磁盘状态机。
+- internal/objectstore/descriptor.go StatusClosed：descriptor.json 磁盘状态机。
+- internal/objectstore/descriptor.go StatusRecovering：descriptor.json 磁盘状态机。
+- internal/objectstore/descriptor.go StatusDeleted：descriptor.json 磁盘状态机。
+- internal/objectstore/descriptor.go StatusDeleting：descriptor.json 磁盘状态机。
+- internal/sandbox/sshd/membuf.go memConn.LocalAddr：net.Conn 必需方法。
+- internal/sandbox/sshd/membuf.go timeoutErr.Temporary：net.Error 兼容方法。
+
+不得把 AST 的“零 selector”直接等同于可删除；接口动态满足、反射和持久化/线上协议优先。

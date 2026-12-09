@@ -61,7 +61,7 @@ func setupS3IndexRouter(t *testing.T) (*echo.Echo, *systemdb.Store) {
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			ctx := httpkit.WithPrincipal(c.Request().Context(), auth.Principal{APIKeyID: "k"})
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}
@@ -122,7 +122,7 @@ func TestS3_IndexAndRefresh(t *testing.T) {
 	h := &S3Handler{store: objectstore.NewMemoryFileStore(), index: systemdb.NewStoreForTest(nil), writable: true}
 	bad.GET("/s3/objects", h.ListObjects)
 	req = httptest.NewRequest(http.MethodGet, "/s3/objects", nil)
-	req = req.WithContext(httpkit.WithProject(req.Context(), httpkit.ProjectContext{ID: "p"}))
+	req = req.WithContext(httpkit.WithProjectContext(req.Context(), httpkit.ProjectContext{ID: "p"}))
 	rec = httptest.NewRecorder()
 	c := bad.NewContext(req, rec)
 	_ = h.ListObjects(c)

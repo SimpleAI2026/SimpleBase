@@ -15,7 +15,7 @@
         :class="!expanded && '-rotate-90'"
         aria-hidden="true"
       />
-      <XIcon v-if="isError" class="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+      <XIcon v-if="status !== 'success'" class="size-3.5 shrink-0" :class="isError ? 'text-destructive' : 'text-muted-foreground'" aria-hidden="true" />
       <CheckIcon v-else class="size-3.5 shrink-0 text-success" aria-hidden="true" />
       <span class="truncate text-muted-foreground">{{ summaryText }}</span>
     </button>
@@ -53,7 +53,8 @@
         </details>
       </template>
       <span v-else-if="running" class="text-muted-foreground">{{ progressSecs ? t('components.agentToolCard.callingWithTime', { n: progressSecs }) : t('components.agentToolCard.calling') }}</span>
-      <span v-else class="text-muted-foreground">{{ t('components.agentToolCard.calling') }}</span>
+      <span v-else-if="!collapsible" class="text-muted-foreground">{{ t('components.agentToolCard.calling') }}</span>
+      <span v-else class="text-muted-foreground">{{ statusLabel }}</span>
     </CardContent>
     </template>
   </Card>
@@ -89,7 +90,7 @@ const isError = computed(() => {
   const raw = parse(props.tool.content)
   return !!raw && typeof raw === 'object' && 'error' in (raw as Record<string, unknown>)
 })
-const running = computed(() => !props.tool.content && props.tool.status !== 'awaiting_confirm' && props.tool.status !== 'pending' && props.tool.status !== 'generating')
+const running = computed(() => !props.tool.content && (!props.tool.status || ['pending', 'generating', 'running'].includes(props.tool.status)))
 const status = computed(() => {
   if (props.tool.status) return props.tool.status
   if (isError.value) return 'error'
@@ -99,14 +100,19 @@ const status = computed(() => {
 const progressSecs = computed(() => (props.tool.duration_ms ? Math.floor(props.tool.duration_ms / 1000) : 0))
 
 /** 完成后的结果默认折叠，运行中与待确认的调用仍展开。 */
-const collapsible = computed(() => isError.value || status.value === 'success' || status.value === 'error')
+const collapsible = computed(() => isError.value || ['success', 'error', 'timeout', 'canceled', 'interrupted'].includes(status.value))
 const expanded = ref(false)
+
+const statusLabel = computed(() => ['error', 'timeout', 'canceled', 'interrupted'].includes(status.value)
+  ? t(`components.agentToolCard.${status.value}`)
+  : '')
 
 /** 折叠行的文案：工具名 + 耗时 + SQL 行数等一句摘要。 */
 const summaryText = computed(() => {
   const name = props.tool.name || 'tool'
   const parts = [name]
   if (props.tool.duration_ms !== undefined) parts.push(`${props.tool.duration_ms}ms`)
+  if (statusLabel.value) parts.push(statusLabel.value)
   if (sqlResult.value) parts.push(t('components.agentToolCard.rowCount', { n: sqlResult.value.RowCount }))
   return parts.join(' · ')
 })

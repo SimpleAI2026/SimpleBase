@@ -136,4 +136,57 @@ describe('CollectionSchemaModal', () => {
     await flushPromises()
     expect(toast.error).toHaveBeenCalledWith('rule failed')
   })
+
+  it('edits operation expressions and previews owner mode without writing it back', async () => {
+    const rule = {
+      mode: 'owner_write', ownerField: 'user_id', enforced: true,
+      rules: { list: 'status = "published"' }
+    }
+    api.db.getCollectionAccess.mockResolvedValue(rule)
+    api.db.putCollectionAccess.mockResolvedValue(rule)
+    const w = await mountSchema()
+    await flushPromises()
+    const list = inDialog().get('[data-testid="collection-access-rule-list"]')
+    expect((list.element as HTMLTextAreaElement).value).toBe('status = "published"')
+    expect(inDialog().text()).toContain('SQL / KV / 对象存储 / 实时订阅与触发器事件')
+    expect(inDialog().text()).toContain('表达式覆盖了 owner 回退')
+
+    await inDialog().get('[data-testid="preview-owner-rules"]').trigger('click')
+    const preview = inDialog().get('[data-testid="owner-rule-preview"]')
+    expect(preview.text()).toContain('user_id = @request.auth.id')
+    expect(preview.findAll('textarea, input')).toHaveLength(0)
+    expect(api.db.putCollectionAccess).not.toHaveBeenCalled()
+    expect((w.vm as unknown as { accessMode: string }).accessMode).toBe('owner_write')
+
+    await inDialog().get('[data-testid="collection-access-rule-view"]').setValue('user_id = @request.auth.id')
+    await inDialog().get('[data-testid="save-collection-access"]').trigger('click')
+    await flushPromises()
+    expect(api.db.putCollectionAccess).toHaveBeenCalledWith('p', 'd', 'users', {
+      mode: 'owner_write', ownerField: 'user_id',
+      rules: { list: 'status = "published"', view: 'user_id = @request.auth.id' }
+    })
+
+    api.db.putCollectionAccess.mockRejectedValueOnce(new Error('invalid rule'))
+    await inDialog().get('[data-testid="save-collection-access"]').trigger('click')
+    await flushPromises()
+    expect(inDialog().text()).toContain('invalid rule')
+  })
+
+  it('edits vector dimensions in the schema payload', async () => {
+    api.db.getCollectionSchema.mockResolvedValue({
+      name: 'users',
+      fields: [{ name: 'embedding', type: 'vector', required: false, unique: false, hidden: false, readonly: false, options: { dimensions: 2 } }]
+    })
+    api.db.putCollectionSchema.mockResolvedValue({ invalid: [], scanned: 0, truncated: false })
+    await mountSchema()
+    await flushPromises()
+    const dimensions = inDialog().get('input[type="number"]')
+    expect((dimensions.element as HTMLInputElement).value).toBe('2')
+    await dimensions.setValue('3')
+    await okModal()
+    await flushPromises()
+    await clickAlertDialog('确定')
+    const payload = api.db.putCollectionSchema.mock.calls.at(-1)?.[2]
+    expect(payload?.fields[0].options.dimensions).toBe(3)
+  })
 })

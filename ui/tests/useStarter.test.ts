@@ -118,6 +118,32 @@ describe('useStarterLaunch：一键建项目', () => {
     expect(api.projects.create).not.toHaveBeenCalled()
   })
 
+  it('普通用户达到配额：所有首页建项目请求在前端被阻止', async () => {
+    const warn = vi.spyOn(toast, 'warning').mockImplementation(() => '' as never)
+    const { launcher, auth } = launcherHarness()
+    auth.user = { id: 'u', username: 'user', role: 'user', displayName: 'User', email: '', status: 'active', mustChangePassword: false }
+    auth.accessToken = 't'
+    useProjectStore().projects = [
+      { id: 'my', name: 'myspace', personal: true, createdAt: 't' },
+      { id: 'p1', name: 'One', createdAt: 't' },
+      { id: 'p2', name: 'Two', createdAt: 't' }
+    ]
+    expect(await launcher.launch('dashboard', { name: 'n', engine: 'duckdb' })).toBe(false)
+    expect(warn).toHaveBeenCalledWith('已达到非个人项目上限（2/2），请先减少现有项目')
+    expect(api.projects.create).not.toHaveBeenCalled()
+  })
+
+  it('服务端配额竞态：提示并刷新项目列表', async () => {
+    api.projects.create.mockRejectedValue(Object.assign(new Error('quota'), { status: 403, code: 'project_quota_exceeded' }))
+    const { launcher, auth } = launcherHarness()
+    auth.user = { id: 'u', username: 'user', role: 'user', displayName: 'User', email: '', status: 'active', mustChangePassword: false }
+    auth.accessToken = 't'
+    useProjectStore().projects = [{ id: 'p1', name: 'One', createdAt: 't' }]
+    expect(await launcher.launch('dashboard', { name: 'n', engine: 'duckdb' })).toBe(false)
+    expect(api.projects.create).toHaveBeenCalledTimes(1)
+    expect(api.projects.list).toHaveBeenCalled()
+  })
+
   it('进行中重复点击不会建第二个项目', async () => {
     let release!: (v: unknown) => void
     api.projects.create.mockReturnValue(new Promise((r) => (release = r)))

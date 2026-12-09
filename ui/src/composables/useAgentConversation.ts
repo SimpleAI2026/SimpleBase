@@ -3,8 +3,8 @@ import { api } from '@/services/api'
 import { t } from '@/locales'
 import { toast } from 'vue-sonner'
 import { errorMessage } from '@/utils/format'
-import { agentRunFailureText } from '@/utils/agent-errors'
-import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolResult, applyToolStart } from '@/utils/tool-cards'
+import { agentRunFailureText, isResumableCode, isRetryableCode } from '@/utils/agent-errors'
+import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolProgress, applyToolResult, applyToolStart, settleToolCards } from '@/utils/tool-cards'
 import type { AgentPlanDecision, AgentRunMetrics, AgentStreamHandlers, ChatMsg, LlmStreamConnection } from '@/services/types'
 import { applyPlanDecision, replayPlanDecisions } from '@/utils/plan-replay'
 
@@ -50,6 +50,17 @@ export function useAgentConversation(opts: ConversationOptions) {
 
   const sending = computed(() => phase.value === 'thinking' || phase.value === 'streaming' || phase.value === 'tool' || phase.value === 'awaiting_confirm')
 
+  /**
+   * 末条助手气泡是否可「继续」：可续跑错误或预算耗尽。
+   * 续跑基于这一条所属的 run（failedRunId 在实时路径赋值，历史路径由气泡自带标记）。
+   */
+  const canContinue = computed(() => {
+    if (sending.value) return false
+    const list = opts.messages()
+    const last = list[list.length - 1]
+    return last?.role === 'assistant' && !!last.resumable
+  })
+
   const statusText = computed(() => {
     const secs = Math.floor(elapsedMs.value / 1000)
     if (phase.value === 'thinking') return t('agentPhase.thinking', { s: secs })
@@ -85,7 +96,7 @@ export function useAgentConversation(opts: ConversationOptions) {
   type Handlers = AgentStreamHandlers & { onReply?: (reply: ChatMsg) => void }
 
   function start(
-    body: { content: string; mentions: { agent_id: string }[]; module?: string; agentId?: string; retry_of_run_id?: string },
+    body: { content: string; mentions: { agent_id: string }[]; module?: string; agentId?: string; retry_of_run_id?: string; continue_of_run_id?: string },
     handlers: Handlers
   ) {
     stop(false)
@@ -94,7 +105,8 @@ export function useAgentConversation(opts: ConversationOptions) {
     const messages = opts.messages()
     // 重试时由调用方准备好消息列表（已移除失败气泡）；新消息在此追加。
     if (!body.retry_of_run_id) {
-      messages.push({ role: 'user', content: body.content })
+      // 续跑的 content 为空：气泡显示「继续」，不追加空 user 消息。
+      messages.push({ role: 'user', content: body.continue_of_run_id && !body.content ? t('components.conversation.continue') : body.content })
     }
     const reply = reactive<ChatMsg>({
       role: 'assistant',
@@ -187,6 +199,7 @@ export function useAgentConversation(opts: ConversationOptions) {
       onToolProgress: (name, elapsed, callId) => {
         // 心跳同步运行时长（长工具期间前端可见进度，不回落 thinking）。
         elapsedMs.value = elapsed
+        reply.toolCalls = applyToolProgress(reply.toolCalls || [], name, elapsed, callId)
         handlers.onToolProgress?.(name, elapsed, callId)
       },
       onUsage: (value) => { metrics.value = value; handlers.onUsage?.(value) },
@@ -194,15 +207,35 @@ export function useAgentConversation(opts: ConversationOptions) {
         plan.value = applyPlanDecision(plan.value, ev.decision)
         handlers.onPlan?.(ev)
       },
-      onEnd: (reason) => {
-        phase.value = reason === 'canceled' ? 'canceled' : 'done'
-        if (reason === 'canceled') reply.canceled = true
-        iterationLimited.value = reason === 'max_iterations'
+      onEnd: (reason, code) => {
+        reply.toolCalls = settleToolCards(reply.toolCalls || [], reason)
+        if (reason === 'timeout') {
+          phase.value = 'error'
+          const errorCode = code || 'llm_timeout'
+          const text = agentRunFailureText({ code: errorCode })
+          lastError.value = { code: errorCode, text }
+          failedRunId.value = runId.value
+          reply.error = text
+          reply.errorCode = errorCode
+          reply.retryable = true
+          reply.resumable = true
+        } else {
+          phase.value = reason === 'canceled' ? 'canceled' : 'done'
+          if (reason === 'canceled') reply.canceled = true
+          // 预算耗尽不是失败：气泡标 iterationLimited 并给「继续」，不画成红色错误。
+          if (reason === 'max_iterations') {
+            iterationLimited.value = true
+            reply.iterationLimited = true
+            reply.resumable = true
+            reply.retryable = true
+            reply.errorCode = 'max_iterations'
+          }
+        }
         cleanup()
         handlers.onEnd?.(reason)
       },
       onError: (e) => {
-        const err = e as Error & { code?: string }
+        const err = e as Error & { code?: string; retryable?: boolean; resumable?: boolean }
         // 续接失败（事件已过期 stream_gap 等）不代表 run 失败：回到空闲，由宿主刷新消息。
         if (attached) {
           phase.value = 'idle'
@@ -213,11 +246,16 @@ export function useAgentConversation(opts: ConversationOptions) {
           handlers.onError?.(e)
           return
         }
+        reply.toolCalls = settleToolCards(reply.toolCalls || [], 'error')
         const text = agentRunFailureText(err)
         phase.value = 'error'
         lastError.value = { code: err?.code, text }
         failedRunId.value = runId.value
         reply.error = text
+        reply.errorCode = err?.code
+        // 后端 SSE error 帧带 retryable / resumable；缺失时按错误码映射（同一口径）。
+        reply.retryable = typeof err?.retryable === 'boolean' ? err.retryable : isRetryableCode(err?.code)
+        reply.resumable = typeof err?.resumable === 'boolean' ? err.resumable : isResumableCode(err?.code)
         cleanup()
         handlers.onError?.(e)
       }
@@ -262,6 +300,11 @@ export function useAgentConversation(opts: ConversationOptions) {
   function stop(cancel = true) {
     const active = conn
     active?.close()
+    if (cancel && active) {
+      const messages = opts.messages()
+      const last = messages[messages.length - 1]
+      if (last?.role === 'assistant') last.toolCalls = settleToolCards(last.toolCalls || [], 'canceled')
+    }
     if (cancel && runId.value && active) {
       void api.agentThreads.cancel(opts.projectId(), runId.value).catch((e) => {
         toast.error(`${t('pages.agents.cancelFailed')}：${errorMessage(e, t('pages.agents.cancelFailed'))}`)
@@ -288,5 +331,5 @@ export function useAgentConversation(opts: ConversationOptions) {
     confirmation.value = null
   }
 
-  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, plan, iterationLimited, start, attach, stop, clear, clearPlan, seedPlan, resolveConfirm }
+  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, plan, iterationLimited, canContinue, start, attach, stop, clear, clearPlan, seedPlan, resolveConfirm }
 }

@@ -112,6 +112,10 @@ type RunResult struct {
 // maxUserChars 是单条用户消息的字符上限。
 const maxUserChars = 32 << 10
 
+// defaultMaxIterations 是 CLI 未显式配置时的模型调用轮数预算，与宿主
+// llm.agent_max_iterations 默认值（36）保持同一口径。
+const defaultMaxIterations = 36
+
 func (r *SessionRunner) redact(s string) string {
 	if r.Redact != nil {
 		return r.Redact(s)
@@ -134,10 +138,7 @@ func (r *SessionRunner) Run(ctx context.Context, userText string, emit func(CLIE
 	// planv6.1 O3-7: 重复动作检测（窗口 12 次，同签名最多重复 4 次）。
 	detector := newRepeatDetector(12, 4)
 	model, usage := newCLIModel(r)
-	iterations := r.MaxIterations
-	if iterations <= 0 {
-		iterations = 12
-	}
+	iterations := resolveIterations(r.MaxIterations)
 	// modelName 记录向上游的实际模型（run 结束后塞回 result）。
 	modelName := strings.TrimSpace(r.Model)
 	instruction := r.SystemPrompt
@@ -305,6 +306,14 @@ func (r *SessionRunner) consumeEvents(ctx context.Context, iter *adk.AsyncIterat
 	return assistant.String(), toolCalls, runErr
 }
 
+// resolveIterations 归一模型调用轮数预算：0 或负数取默认值 36。
+func resolveIterations(n int) int {
+	if n > 0 {
+		return n
+	}
+	return defaultMaxIterations
+}
+
 // cliRunOutcome 是事件循环的产出，供 finishCLIRun 组装结果。
 type cliRunOutcome struct {
 	content    string
@@ -326,7 +335,7 @@ func finishCLIRun(out cliRunOutcome) (RunResult, error) {
 		Reason: "stop", Model: out.modelName,
 	}
 	if errors.Is(out.runErr, adk.ErrExceedMaxIterations) {
-		result.Content += fmt.Sprintf("\n已达到工具调用上限（%d 轮）", out.iterations)
+		result.Content += fmt.Sprintf("\n本轮预算已用尽（%d 轮模型调用）。发送「继续」可以从这里接着做。", out.iterations)
 		result.Reason = "max_iterations"
 		return result, nil
 	}

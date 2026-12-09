@@ -15,7 +15,6 @@ package systemdb
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 )
 
@@ -24,11 +23,6 @@ const (
 	GroupCronReuseThread = "reuse_thread"
 	// GroupCronNewThread 每次触发新建一条会话（会话类型 = ThreadKind）。
 	GroupCronNewThreadPerFire = "new_thread_per_fire"
-)
-
-var (
-	// ErrGroupCronNotFound 表示群定时绑定不存在。
-	ErrGroupCronNotFound = errors.New("systemdb: agent group cron not found")
 )
 
 // AgentGroupCron 是 sys_agent_group_cron 一行：cron 任务 → 群 的绑定。
@@ -108,10 +102,7 @@ func (s *Store) GetAgentGroupCron(ctx context.Context, projectID, jobID string) 
 		`SELECT `+agentGroupCronColumns+` FROM sys_agent_group_cron
 		 WHERE project_id=? AND job_id=? AND archived_at IS NULL ORDER BY created_at, rowid LIMIT 1`,
 		projectID, jobID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentGroupCron{}, nil
-	}
-	return c, err
+	return mapNoRows(c, err, AgentGroupCron{}, nil)
 }
 
 // ListAgentGroupCrons 列出项目内全部未归档群定时绑定。
@@ -166,16 +157,14 @@ func (s *Store) ClaimCronFire(ctx context.Context, projectID, jobID, fireKey str
 
 // CompleteCronFire 回填触发产生的轮次与会话。
 func (s *Store) CompleteCronFire(ctx context.Context, projectID, jobID, fireKey, turnID, threadID string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if _, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_agent_cron_fires SET turn_id=?, thread_id=? WHERE project_id=? AND job_id=? AND fire_key=?`,
-		turnID, threadID, projectID, jobID, fireKey); err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+		if _, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_cron_fires SET turn_id=?, thread_id=? WHERE project_id=? AND job_id=? AND fire_key=?`,
+			turnID, threadID, projectID, jobID, fireKey); err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }

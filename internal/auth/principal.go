@@ -81,9 +81,12 @@ const (
 func EndUserActor(id string) string { return "enduser:" + id }
 
 // Actor 返回主体的规范操作人标识，所有落库、比较、透传一律用它：
-// 登录用户 → "user:<UserID>"；API Key → "key:<APIKeyID>"；都为空 → ""。
-// UserID 优先：委托令牌同时携带 UserID 与 APIKeyID 时按用户计。
+// 终端用户 → "enduser:<UserID>"；登录用户 → "user:<UserID>"；API Key → "key:<APIKeyID>"；都为空 → ""。
+// 终端用户角色优先；其他 UserID 优先：委托令牌同时携带 UserID 与 APIKeyID 时按用户计。
 func (p Principal) Actor() string {
+	if p.Role == Role("enduser") && p.UserID != "" {
+		return EndUserActor(p.UserID)
+	}
 	if p.UserID != "" {
 		return "user:" + p.UserID
 	}

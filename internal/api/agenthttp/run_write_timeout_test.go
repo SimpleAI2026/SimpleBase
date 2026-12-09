@@ -38,7 +38,7 @@ func TestAgentRunSurvivesWriteTimeout(t *testing.T) {
 	// 服务端注入项目/身份上下文：客户端 req.Context() 不传到服务端。
 	hs.echo.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			ctx := httpkit.WithProject(c.Request().Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
+			ctx := httpkit.WithProjectContext(c.Request().Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
 			ctx = httpkit.WithPrincipal(ctx, auth.Principal{APIKeyID: "k1", TenantID: catalog.ReservedTenantID})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

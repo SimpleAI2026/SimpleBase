@@ -183,7 +183,7 @@ func savedProviderReq(e *echo.Echo, project, method, path string, body any) *htt
 	} else {
 		r = httptest.NewRequest(method, path, nil)
 	}
-	ctx := httpkit.WithProject(r.Context(), httpkit.ProjectContext{ID: project, TenantID: catalog.ReservedTenantID})
+	ctx := httpkit.WithProjectContext(r.Context(), httpkit.ProjectContext{ID: project, TenantID: catalog.ReservedTenantID})
 	ctx = httpkit.WithPrincipal(ctx, auth.Principal{APIKeyID: "k1", TenantID: catalog.ReservedTenantID})
 	r = r.WithContext(ctx)
 	rec := httptest.NewRecorder()

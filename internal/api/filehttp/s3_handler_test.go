@@ -70,7 +70,7 @@ func setupS3TestRouter(t *testing.T) *echo.Echo {
 				},
 			}
 			ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}
@@ -282,7 +282,7 @@ func TestS3_ProjectIsolation(t *testing.T) {
 					auth.DatabaseRead: {},
 				},
 			})
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-2", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-2", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

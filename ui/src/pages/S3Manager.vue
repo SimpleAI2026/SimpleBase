@@ -11,6 +11,7 @@
         <SbRefreshButton :pending="pending" @click="load" />
         <input ref="fileInput" type="file" class="hidden" @change="onFileChange" />
         <input ref="folderInput" type="file" webkitdirectory multiple class="hidden" @change="onFolderChange" />
+        <span class="flex items-center gap-2" data-tour="s3-upload">
         <Button size="sm" :disabled="uploading" @click="triggerUpload">
           <Spinner v-if="uploading" data-icon="inline-start" />
           <UploadIcon v-else data-icon="inline-start" />
@@ -23,9 +24,10 @@
         <Button v-if="uploading && uploadAbort" size="sm" variant="destructiveGhost" @click="cancelUpload">
           {{ t('pages.s3.cancelUpload') }}
         </Button>
+        </span>
       </template>
       <template #toolbar>
-        <div class="flex flex-col gap-3">
+        <div class="flex flex-col gap-3" data-tour="s3-toolbar">
         <div class="flex flex-wrap items-center gap-2.5">
           <!-- 面包屑：进入子目录后可逐级返回 -->
           <nav v-if="crumbs.length" :aria-label="t('pages.s3.breadcrumbAria')" class="sb-s3-crumbs flex min-w-0 flex-wrap items-center gap-0.5 text-sm">
@@ -60,7 +62,7 @@
               <TableHead class="max-w-lg">{{ t('pages.s3.colFile') }}</TableHead>
               <TableHead class="sb-col-sm">{{ t('pages.s3.size') }}</TableHead>
               <TableHead class="sb-col-md">{{ t('pages.s3.modifiedAt') }}</TableHead>
-              <TableHead v-if="showPublicCols" class="w-24">{{ t('pages.s3.colPublic') }}</TableHead>
+              <TableHead v-if="showPublicCols" class="w-24" data-tour="s3-public">{{ t('pages.s3.colPublic') }}</TableHead>
               <TableHead v-if="showPublicCols" class="max-w-64">{{ t('pages.s3.colPublicUrl') }}</TableHead>
               <TableHead class="sb-col-act">{{ t('common.actions') }}</TableHead>
             </TableRow>
@@ -130,7 +132,7 @@
                   <span v-else class="text-xs text-muted-foreground">—</span>
                 </TableCell>
               </template>
-              <TableCell class="sb-col-act">
+              <TableCell class="sb-col-act" :data-tour="record === paged[0] ? 's3-row-actions' : undefined">
                 <div class="flex flex-wrap items-center justify-center gap-1">
                   <Button variant="ghost" size="sm" @click="openPreview(record)">{{ t('pages.s3.open') }}</Button>
                   <ConfirmAction :title="t('pages.s3.deleteConfirm')" @confirm="remove(record.key)">

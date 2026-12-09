@@ -163,7 +163,7 @@ func TestNilStoreAndMissingProjectHandlers(t *testing.T) {
 			return func(c echo.Context) error {
 				ctx := c.Request().Context()
 				if injectProject {
-					ctx = WithProject(ctx, ProjectContext{ID: "proj-1"})
+					ctx = WithProjectContext(ctx, ProjectContext{ID: "proj-1"})
 				}
 				c.SetRequest(c.Request().WithContext(ctx))
 				return next(c)

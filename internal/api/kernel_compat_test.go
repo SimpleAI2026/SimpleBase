@@ -35,7 +35,6 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
-	"go.uber.org/zap"
 
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
@@ -120,7 +119,7 @@ var (
 	NewLLMService        = httpkit.NewLLMService
 	WithRequestID        = httpkit.WithRequestID
 	RequestIDFromContext = httpkit.RequestIDFromContext
-	WithProject          = httpkit.WithProject
+	WithProjectContext   = httpkit.WithProjectContext
 	ProjectFromContext   = httpkit.ProjectFromContext
 	WithPrincipal        = httpkit.WithPrincipal
 	PrincipalFromContext = httpkit.PrincipalFromContext
@@ -148,9 +147,6 @@ func queryLimit(c echo.Context, def, max int) int { return httpkit.QueryLimit(c,
 func parseQueryLimit(c echo.Context, def, max int) (int, bool) {
 	return httpkit.ParseQueryLimit(c, def, max)
 }
-
-func fieldString(k, v string) zap.Field                 { return httpkit.FieldString(k, v) }
-func fieldDuration(k string, d time.Duration) zap.Field { return httpkit.FieldDuration(k, d) }
 
 func recordAudit(c echo.Context, svc AuditService, kind, projectID, status, detail string) {
 	httpkit.RecordAudit(c, svc, kind, projectID, status, detail)

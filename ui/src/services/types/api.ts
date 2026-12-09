@@ -27,6 +27,11 @@ import type {
   LoginRequest,
   MetricsSummary,
   OpenAPIDocument,
+  OAuthProviderConfig,
+  OAuthProviderItem,
+  OAuthProviderUpdateInput,
+  OAuthSettingsUpdateInput,
+  EndUserListResult,
   ProjectItem,
   QuotaStatus,
   RateLimitRule,
@@ -78,7 +83,12 @@ import type {
   SqlExecuteResult,
   SqlQueryResult,
   SqlRequest,
-  ViewDryRunResult
+  ViewDryRunResult,
+  VectorSearchInput,
+  VectorSearchResult,
+  ExternalDataSource,
+  ExternalDataSourceInput,
+  ExternalDataSourceTable
 } from '@/services/types/data'
 import type {
   ActiveAgentRun,
@@ -139,6 +149,15 @@ export interface Api {
     list: (limit?: number, cursor?: string) => Promise<UserListResult>
     create: (req: CreateUserRequest) => Promise<UserItem>
     update: (id: string, req: UpdateUserRequest) => Promise<UserItem>
+  }
+  oauth2: {
+    list: (projectId: string) => Promise<OAuthProviderConfig>
+    updateProvider: (projectId: string, provider: string, input: OAuthProviderUpdateInput) => Promise<OAuthProviderItem>
+    updateSettings: (projectId: string, input: OAuthSettingsUpdateInput) => Promise<{ returnOrigins: string[]; autoSignup: boolean }>
+  }
+  endUsers: {
+    list: (projectId: string, page: number, pageSize: number) => Promise<EndUserListResult>
+    unlinkIdentity: (projectId: string, endUserId: string, provider: string) => Promise<void>
   }
   triggers: {
     list: (projectId: string) => Promise<FunctionTrigger[]>
@@ -234,6 +253,13 @@ export interface Api {
       column: { table: string; name: string; type: string; nullable?: boolean }
     ) => Promise<SchemaColumn>
   }
+  dataSources: {
+    list: (projectId: string) => Promise<ExternalDataSource[]>
+    attach: (projectId: string, input: ExternalDataSourceInput) => Promise<ExternalDataSource>
+    probe: (projectId: string, input: ExternalDataSourceInput) => Promise<string[]>
+    remove: (projectId: string, id: string) => Promise<void>
+    metadata: (projectId: string, id: string) => Promise<ExternalDataSourceTable[]>
+  }
   sql: {
     query: (projectId: string, databaseId: string, req: SqlRequest) => Promise<SqlQueryResult>
     execute: (projectId: string, databaseId: string, req: SqlRequest) => Promise<SqlExecuteResult>
@@ -272,6 +298,7 @@ export interface Api {
       collection: string,
       query?: DocumentQuery
     ) => Promise<DocumentPage>
+    vectorSearch: (projectId: string, databaseId: string, collection: string, input: VectorSearchInput) => Promise<VectorSearchResult>
     /** 数据看板聚合：GET .../aggregate，只读。 */
     aggregate: (projectId: string, databaseId: string, collection: string, query: AggregateQuery) => Promise<AggregateResult>
     document: (projectId: string, databaseId: string, collection: string, id: string) => Promise<DocumentItem>

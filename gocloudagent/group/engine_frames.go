@@ -2,11 +2,12 @@
 //
 // 用法：由同包 Engine 与 broker 发布路径调用。
 // 调用架构：轮次 / 计划 / 任务 / 人工 / 进度状态 → encoding/json。
-// 主要符号：turnJSON、planJSON、planConfirmJSON、taskJSON、humanJSON、progressJSON。
+// 主要符号：turnJSON、planJSON、planConfirmJSON、taskJSON、publishTask、humanJSON、progressJSON。
 
 package group
 
 import (
+	"context"
 	"encoding/json"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
@@ -46,6 +47,15 @@ func taskJSON(t Task, index, total int) []byte {
 	return b
 }
 
+func publishTask(ctx context.Context, b *broker, turnID string, task Task, index, total int, runID ...string) error {
+	event := Event{Type: EventTask, TaskID: task.ID, AgentID: task.TargetID, Data: taskJSON(task, index, total)}
+	if len(runID) > 0 {
+		event.RunID = runID[0]
+	}
+	_, err := b.publish(ctx, turnID, event)
+	return err
+}
+
 func humanJSON(name, message string, humanIDs ...string) []byte {
 	if name == "" {
 		name = "当前用户"
@@ -58,9 +68,9 @@ func humanJSON(name, message string, humanIDs ...string) []byte {
 	return b
 }
 
-func progressJSON(percent int, summary string, steps []plan.Step) []byte {
+func progressJSON(percent, done, total int, summary string, steps []plan.Step) []byte {
 	b, _ := json.Marshal(map[string]any{
-		"percent": percent, "summary": summary, "steps": steps,
+		"percent": percent, "done": done, "total": total, "summary": summary, "steps": steps,
 	})
 	return b
 }

@@ -28,32 +28,32 @@ type createRunBody struct {
 	Stream   bool         `json:"stream"`
 	// RetryOfRunID 非空表示重试该 run：复用其 user 消息，不重复落库（BUG-03）。
 	RetryOfRunID string `json:"retry_of_run_id"`
+	// ContinueOfRunID 非空表示从该 run 的进度继续：保留正文与工具摘要，不重复已完成调用。
+	ContinueOfRunID string `json:"continue_of_run_id"`
 }
 
 func (h *CloudAgentHandler) CreateRun(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	principal := httpkit.PrincipalOf(c)
-	threadID := c.Param("threadID")
-	thread, err := h.svc.LookupThread(c.Request().Context(), pc.ID, threadID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body createRunBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	// 群会话的消息必须经 Plan 栅栏（planv6.8 §13）：/runs 只服务固定助手会话。
-	ws, err := h.store.GetAgentThreadWorkspace(c.Request().Context(), pc.ID, threadID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if ws.DispatchMode == systemdb.DispatchCollaborative {
-		return httpkit.WriteError(c, agentrun.ErrTurnsRequired)
-	}
-	return h.createDirectRun(c, pc, principal, thread, body)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		principal := httpkit.PrincipalOf(c)
+		threadID := c.Param("threadID")
+		thread, err := h.svc.LookupThread(c.Request().Context(), pc.ID, threadID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		var body createRunBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		// 群会话的消息必须经 Plan 栅栏（planv6.8 §13）：/runs 只服务固定助手会话。
+		ws, err := h.store.GetAgentThreadWorkspace(c.Request().Context(), pc.ID, threadID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if ws.DispatchMode == systemdb.DispatchCollaborative {
+			return httpkit.WriteError(c, agentrun.ErrTurnsRequired)
+		}
+		return h.createDirectRun(c, pc, principal, thread, body)
+	})
 }
 
 // createDirectRun 处理固定助手会话的 CreateRun：校验与落库在 agentrun.StartDirectRun，
@@ -65,7 +65,8 @@ func (h *CloudAgentHandler) createDirectRun(c echo.Context, pc httpkit.ProjectCo
 	}
 	d, err := h.svc.StartDirectRun(c.Request().Context(), agentrun.DirectRunInput{
 		ProjectID: pc.ID, Thread: thread, Principal: principal,
-		Content: body.Content, Mentions: mentions, RetryOfRunID: body.RetryOfRunID, Stream: body.Stream,
+		Content: body.Content, Mentions: mentions, RetryOfRunID: body.RetryOfRunID,
+		ContinueOfRunID: body.ContinueOfRunID, Stream: body.Stream,
 	})
 	if err != nil {
 		return httpkit.WriteError(c, err)
@@ -142,9 +143,12 @@ func (h *CloudAgentHandler) runStream(w *httpkit.SSEWriter, c echo.Context, runC
 		write(cloudagent.Event{Type: "end"})
 		return
 	}
+	endCode := ""
 	if out.RunErr != nil && !errors.Is(out.RunErr, context.Canceled) {
 		re := agentbridge.ClassifyError(out.RunErr)
-		write(cloudagent.Event{Type: "error", Code: re.Code, Message: re.Message})
+		endCode = re.Code
+		write(cloudagent.Event{Type: "error", Code: re.Code, Message: re.Message,
+			Retryable: re.Retryable, Resumable: re.Resumable})
 	}
 	res := out.Result
 	write(cloudagent.Event{Type: "usage", DurationMS: res.DurationMS, PromptTokens: res.PromptTokens,
@@ -152,7 +156,7 @@ func (h *CloudAgentHandler) runStream(w *httpkit.SSEWriter, c echo.Context, runC
 	if errors.Is(out.RunErr, context.Canceled) {
 		res.Reason = "canceled"
 	}
-	write(cloudagent.Event{Type: "end", Reason: res.Reason})
+	write(cloudagent.Event{Type: "end", Reason: res.Reason, Code: endCode})
 }
 
 // newRunStreamOutput 返回共享同一把输出锁的事件帧与原始字节写入函数。

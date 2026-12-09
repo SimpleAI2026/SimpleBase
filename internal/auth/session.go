@@ -25,6 +25,7 @@
 //	var ErrSessionRevoked
 //	type Session struct {…}
 //	type SessionRepository interface {…}
+//	type LoginProvisionFunc func(context.Context, User) error
 //	type TokenPair struct {…}
 //	type SessionConfig struct {…}
 //	... 另有 26 个顶层符号
@@ -72,6 +73,9 @@ type SessionRepository interface {
 	RevokeByIDs(ctx context.Context, ids []string, at time.Time) error
 }
 
+// LoginProvisionFunc 在登录和初始改密后的正式会话签发前准备用户默认资源。
+type LoginProvisionFunc func(ctx context.Context, user User) error
+
 // TokenPair 是登录/刷新响应中的令牌。
 type TokenPair struct {
 	AccessToken  string
@@ -113,6 +117,8 @@ type SessionService struct {
 
 	// onWrite 是写成功后的同步通知（SYNC-01）；nil 时 no-op。
 	onWrite func(ctx context.Context)
+	// loginProvision 只用于 Login 与初始改密后的正式签发；Refresh 不调用。
+	loginProvision LoginProvisionFunc
 }
 
 // written 在会话写成功后触发同步通知（SYNC-01）。
@@ -187,6 +193,12 @@ func (s *SessionService) WithAuthObserver(o AuthObserver) *SessionService {
 	return s
 }
 
+// WithLoginProvision 注入正式会话签发前的用户默认资源供给。
+func (s *SessionService) WithLoginProvision(provision LoginProvisionFunc) *SessionService {
+	s.loginProvision = provision
+	return s
+}
+
 // WithClock 注入时钟（测试）。
 func (s *SessionService) WithClock(now func() time.Time) *SessionService {
 	s.now = now
@@ -216,6 +228,9 @@ func (s *SessionService) Login(ctx context.Context, username, password, userAgen
 	if u.MustChangePassword {
 		return u, TokenPair{}, ErrMustChangePasswd
 	}
+	if err := s.provisionLogin(ctx, u); err != nil {
+		return User{}, TokenPair{}, err
+	}
 	pair, err := s.issue(ctx, u, userAgent, ip)
 	if err != nil {
 		return User{}, TokenPair{}, err
@@ -226,7 +241,23 @@ func (s *SessionService) Login(ctx context.Context, username, password, userAgen
 
 // IssueAfterPasswordChange 用于强制改密后补发 token。
 func (s *SessionService) IssueAfterPasswordChange(ctx context.Context, u User, userAgent, ip string) (TokenPair, error) {
+	if err := s.provisionLogin(ctx, u); err != nil {
+		return TokenPair{}, err
+	}
 	return s.issue(ctx, u, userAgent, ip)
+}
+
+func (s *SessionService) provisionLogin(ctx context.Context, u User) error {
+	if s.loginProvision == nil {
+		return nil
+	}
+	if err := s.loginProvision(ctx, u); err != nil {
+		return err
+	}
+	if s.users != nil {
+		s.users.ProjectsChanged()
+	}
+	return nil
 }
 
 func (s *SessionService) issue(ctx context.Context, u User, userAgent, ip string) (TokenPair, error) {
@@ -517,17 +548,4 @@ func (s *SessionService) CachedUser(userID string) (User, bool) {
 		return User{}, false
 	}
 	return entry.user, true
-}
-
-// TouchSession 更新会话当前 access jti（审计用，可选）。
-func (s *SessionService) TouchSession(ctx context.Context, sessionID, jti string) error {
-	if sessionID == "" {
-		return nil
-	}
-	sess, err := s.repo.GetByID(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	sess.AccessJTI = jti
-	return s.repo.Update(ctx, sess)
 }

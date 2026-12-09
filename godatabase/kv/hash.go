@@ -60,46 +60,18 @@ func (r *HashRepo) Get(ctx context.Context, key, field string) ([]byte, error) {
 // GetMany 批量读取 fields；values/found 与 fields 按下标一一对应。
 // key 不存在时全部 found=false。
 func (r *HashRepo) GetMany(ctx context.Context, key string, fields ...string) ([][]byte, []bool, error) {
-	values := make([][]byte, len(fields))
-	found := make([]bool, len(fields))
 	if len(fields) == 0 {
-		return values, found, nil
+		return missingMany(0)
 	}
 	if _, err := r.t.Key().getMetaOf(ctx, key, TypeHash); errors.Is(err, ErrNotFound) {
-		return values, found, nil
+		return missingMany(len(fields))
 	} else if err != nil {
 		return nil, nil, err
 	}
-	args := make([]any, 0, len(fields)+1)
-	args = append(args, key)
-	for _, f := range fields {
-		args = append(args, f)
-	}
-	rows, err := r.t.tx.QueryContext(ctx,
-		fmt.Sprintf(`SELECT field, value FROM __sb_kv_hashes WHERE "key" = ? AND field IN (%s)`,
-			placeholders(len(fields))), args...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("kv: hash get many: %w", err)
-	}
-	defer rows.Close()
-	// B18：同一 field 重复出现时按下标全量回填（对齐 Redis HMGET 的重复
-	// 输入语义；旧实现 name→单索引只填首次位置，其余误报 not-found）。
-	idx := make(map[string][]int, len(fields))
-	for i, f := range fields {
-		idx[f] = append(idx[f], i)
-	}
-	for rows.Next() {
-		var f string
-		var v []byte
-		if err := rows.Scan(&f, &v); err != nil {
-			return nil, nil, fmt.Errorf("kv: hash get many row: %w", err)
-		}
-		for _, i := range idx[f] {
-			values[i] = v
-			found[i] = true
-		}
-	}
-	return values, found, rows.Err()
+	args := append([]any{key}, anyValues(fields)...)
+	query := fmt.Sprintf(`SELECT field, value FROM __sb_kv_hashes WHERE "key" = ? AND field IN (%s)`,
+		placeholders(len(fields)))
+	return getMany(ctx, r.t.tx, fields, query, "hash get many", args...)
 }
 
 // Set 写入多个 field（HSET）。返回新增 field 数（更新已有 field 不计）。
@@ -149,15 +121,8 @@ func (r *HashRepo) Set(ctx context.Context, key string, fields map[string][]byte
 			return 0, fmt.Errorf("kv: hash set insert: %w", err)
 		}
 	}
-	if exists {
-		if err := kr.touchAfterWrite(ctx, key, int64(added)); err != nil {
-			return 0, err
-		}
-	} else {
-		l := int64(len(names))
-		if err := kr.insertKey(ctx, key, TypeHash, nil, &l); err != nil {
-			return 0, err
-		}
+	if err := kr.writeCollectionMeta(ctx, key, TypeHash, exists, int64(added)); err != nil {
+		return 0, err
 	}
 	return added, nil
 }
@@ -167,10 +132,7 @@ func (r *HashRepo) Delete(ctx context.Context, key string, fields ...string) (in
 	if len(fields) == 0 {
 		return 0, ErrArgument
 	}
-	members := make([]any, len(fields))
-	for i, f := range fields {
-		members[i] = f
-	}
+	members := anyValues(fields)
 	return r.t.Key().deleteCollectionMembers(ctx, key, TypeHash, "__sb_kv_hashes", "field", "hash delete", members)
 }
 
@@ -237,15 +199,8 @@ func (r *HashRepo) Incr(ctx context.Context, key, field string, delta int64) (in
 		}
 		return next, nil
 	}
-	if !exists {
-		l := int64(1)
-		if err := kr.insertKey(ctx, key, TypeHash, nil, &l); err != nil {
-			return 0, err
-		}
-	} else {
-		if err := kr.touchAfterWrite(ctx, key, 1); err != nil {
-			return 0, err
-		}
+	if err := kr.writeCollectionMeta(ctx, key, TypeHash, exists, 1); err != nil {
+		return 0, err
 	}
 	if _, err := r.t.tx.ExecContext(ctx,
 		`INSERT INTO __sb_kv_hashes ("key", field, value) VALUES (?, ?, ?)`, key, field, raw); err != nil {

@@ -65,6 +65,38 @@ func (m *memEndUserRepo) Count(_ context.Context, projectID string) (int64, erro
 	return n, nil
 }
 
+func (m *memEndUserRepo) GetByID(_ context.Context, id string) (EndUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, u := range m.items {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return EndUser{}, ErrEndUserNotFound
+}
+
+func (m *memEndUserRepo) List(_ context.Context, projectID string, page, size int) ([]EndUser, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []EndUser
+	for _, u := range m.items {
+		if u.ProjectID == projectID {
+			all = append(all, u)
+		}
+	}
+	total := int64(len(all))
+	start := (page - 1) * size
+	if start >= len(all) {
+		return nil, total, nil
+	}
+	end := start + size
+	if end > len(all) {
+		end = len(all)
+	}
+	return all[start:end], total, nil
+}
+
 func newEndUserService(t *testing.T) *EndUserService {
 	t.Helper()
 	return NewEndUserService(&memEndUserRepo{items: map[string]EndUser{}}, "enduser-secret")

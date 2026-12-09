@@ -96,6 +96,8 @@ type CollabStore interface {
 	CreateAgentTurn(ctx context.Context, t systemdb.AgentTurn) (systemdb.AgentTurn, bool, error)
 	GetAgentTurn(ctx context.Context, projectID, turnID string) (systemdb.AgentTurn, error)
 	UpdateAgentTurnStatus(ctx context.Context, projectID, turnID, status, routeJSON, errCode string, expectedVersion int64) error
+	// UpdateAgentTurnResult 只改 route_json（任务结果），不递增轮次版本。
+	UpdateAgentTurnResult(ctx context.Context, projectID, turnID, routeJSON string) error
 	ClearAgentTurnError(ctx context.Context, projectID, turnID string) error
 	ClaimAgentTurn(ctx context.Context, projectID, threadID, turnID string) error
 	ReleaseAgentTurn(ctx context.Context, projectID, threadID, turnID string) error

@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,6 +49,48 @@ import (
 type collabGroupRunner struct {
 	svc       *Service
 	projectID string
+}
+
+func (s *Service) startRunEventHeartbeats(runID string, interval time.Duration) (func(cloudagent.Event), func()) {
+	active := map[string]time.Time{}
+	var mu sync.Mutex
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case now := <-ticker.C:
+				mu.Lock()
+				for callID, started := range active {
+					s.AppendEvent(runID, cloudagent.Event{Type: "tool_progress", RunID: runID, CallID: callID, ElapsedMS: now.Sub(started).Milliseconds()})
+				}
+				mu.Unlock()
+			}
+		}
+	}()
+	track := func(ev cloudagent.Event) {
+		if ev.CallID == "" {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch ev.Type {
+		case "tool_call", "tool_start":
+			active[ev.CallID] = time.Now()
+		case "tool_result":
+			delete(active, ev.CallID)
+		}
+	}
+	return track, func() {
+		close(stop)
+		wg.Wait()
+	}
 }
 
 func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emit func(group.Event)) (group.TaskResult, error) {
@@ -81,6 +124,7 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 	if err != nil {
 		return group.TaskResult{}, err
 	}
+	_ = s.AppendEvent(runID, cloudagent.Event{Type: "run", RunID: runID, AgentID: agent.ID})
 	task, err := s.ports.Collab.GetAgentTask(ctx, r.projectID, in.TaskID)
 	if err != nil {
 		return group.TaskResult{}, err
@@ -122,8 +166,9 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 	// 子 run 的内容帧（token / thinking / 工具帧）写入该 run 的事件环：界面用 task 帧里的 run_id
 	// 二级续接（GET /agent-runs/:id/events），断线可回放、缺口按既有 stream_gap 规则处理。
 	// 审批帧另外经轮次流下发并落库，确认页与重连方不依赖二级续接也能看到待办。
-	_ = s.AppendEvent(runID, cloudagent.Event{Type: "run", RunID: runID, AgentID: agent.ID})
+	trackHeartbeat, stopHeartbeats := s.startRunEventHeartbeats(runID, 2*time.Second)
 	onEvent := s.onRunEvent(runCtx, run, agent, func(event cloudagent.Event) {
+		trackHeartbeat(event)
 		if event.RunID == "" {
 			event.RunID = runID
 		}
@@ -136,16 +181,24 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 		data, _ := json.Marshal(event)
 		emit(group.Event{Type: event.Type, TaskID: in.TaskID, RunID: runID, AgentID: agent.ID, Data: data})
 	})
-	result, runErr := s.runtime.StartRun(runCtx, req, onEvent)
+	result, runErr := func() (cloudagent.RunResult, error) {
+		defer stopHeartbeats()
+		return s.runtime.StartRun(runCtx, req, onEvent)
+	}()
 	reason := result.Reason
 	if errors.Is(runErr, context.Canceled) {
 		reason = "canceled"
-	} else if runErr != nil {
+	} else if runErr != nil && (reason == "" || reason == "stop") {
 		reason = "error"
 	}
 	_ = s.AppendEvent(runID, cloudagent.Event{Type: "usage", RunID: runID, DurationMS: result.DurationMS, PromptTokens: result.PromptTokens,
 		CompletionTokens: result.CompletionTokens, ReasoningTokens: result.ReasoningTokens, ToolCalls: result.ToolCalls})
-	_ = s.AppendEvent(runID, cloudagent.Event{Type: "end", RunID: runID, Reason: reason})
+	// 失败的结束帧带上分类后的错误码：订阅子 run 的客户端据此区分 run_timeout 与 llm_timeout。
+	endCode := ""
+	if runErr != nil {
+		endCode = agentbridge.ClassifyError(runErr).Code
+	}
+	_ = s.AppendEvent(runID, cloudagent.Event{Type: "end", RunID: runID, Reason: reason, Code: endCode})
 	if err := s.finishRun(context.WithoutCancel(ctx), run, agent, result, runErr); err != nil {
 		return group.TaskResult{}, err
 	}

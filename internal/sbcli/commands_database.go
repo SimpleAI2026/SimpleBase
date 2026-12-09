@@ -15,6 +15,32 @@ import (
 	gosdk "github.com/linkxzhou/SimpleBase/packages/go-sdk"
 )
 
+type databaseNameFlags struct {
+	Name string `flag:"name,required"`
+}
+
+type sqlFlags struct {
+	Database  string `flag:"database,required"`
+	Statement string `flag:"statement,required"`
+}
+
+type schemaTableFlags struct {
+	Database string `flag:"database,required"`
+	Table    string `flag:"table,required"`
+}
+
+type schemaCreateFlags struct {
+	Database string `flag:"database,required"`
+	Name     string `flag:"name,required"`
+	Columns  string `flag:"columns,required"`
+}
+
+type schemaColumnFlags struct {
+	Database string `flag:"database,required"`
+	Table    string `flag:"table,required"`
+	Column   string `flag:"column,required"`
+}
+
 func cmdDatabaseList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
 	f, _, err := mustFlags(args, "limit", "cursor")
 	if err != nil {
@@ -25,15 +51,12 @@ func cmdDatabaseList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args 
 }
 
 func cmdDatabaseCreate(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, stdin io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "name", "data-model", "init-sql")
+	var flags databaseNameFlags
+	f, err := decodeFlags(args, &flags, "data-model", "init-sql")
 	if err != nil {
 		return nil, err
 	}
-	name, err := need(f, "name")
-	if err != nil {
-		return nil, err
-	}
-	in := gosdk.CreateDatabaseInput{Name: name, DataModel: *f["data-model"]}
+	in := gosdk.CreateDatabaseInput{Name: flags.Name, DataModel: *f["data-model"]}
 	if p := strings.TrimSpace(*f["init-sql"]); p != "" {
 		// planv6.0 D3：助手模式 --init-sql 只接受 "-"（stdin）。
 		if cfg.Agent && p != "-" {
@@ -51,22 +74,16 @@ func cmdDatabaseCreate(ctx context.Context, c *gosdk.Client, cfg loadedConfig, a
 // sqlCommand 是 `sql query`（exec=false）与 `sql exec`（exec=true）共用的入口：flag 集合只在这里声明一次。
 func sqlCommand(exec bool) commandFunc {
 	return func(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, stdin io.Reader) (any, error) {
-		f, _, err := mustFlags(args, "database", "statement", "param", "max-rows")
-		if err != nil {
-			return nil, err
-		}
-		return runSQL(ctx, c, f, stdin, exec)
+		return runSQL(ctx, c, args, stdin, exec)
 	}
 }
-func runSQL(ctx context.Context, c *gosdk.Client, f map[string]*string, stdin io.Reader, exec bool) (any, error) {
-	db, err := need(f, "database")
+func runSQL(ctx context.Context, c *gosdk.Client, args []string, stdin io.Reader, exec bool) (any, error) {
+	var in sqlFlags
+	f, err := decodeFlags(args, &in, "param", "max-rows")
 	if err != nil {
 		return nil, err
 	}
-	stmt, err := need(f, "statement")
-	if err != nil {
-		return nil, err
-	}
+	stmt := in.Statement
 	if stmt == "-" {
 		b, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
 		if err != nil {
@@ -80,7 +97,7 @@ func runSQL(ctx context.Context, c *gosdk.Client, f map[string]*string, stdin io
 			return nil, usagef("--param must be a JSON array")
 		}
 	}
-	scoped := c.Database(db)
+	scoped := c.Database(in.Database)
 	if exec {
 		return scoped.Execute(ctx, stmt, params)
 	}
@@ -135,66 +152,35 @@ func cmdSQLBatch(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []
 }
 
 func cmdSchemaRows(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "database", "table", "limit")
-	if err != nil {
-		return nil, err
-	}
-	id, err := need(f, "database")
-	if err != nil {
-		return nil, err
-	}
-	table, err := need(f, "table")
+	var in schemaTableFlags
+	f, err := decodeFlags(args, &in, "limit")
 	if err != nil {
 		return nil, err
 	}
 	limit, _ := strconv.Atoi(*f["limit"])
-	return c.ListTableRows(ctx, id, table, limit)
+	return c.ListTableRows(ctx, in.Database, in.Table, limit)
 }
 
 func cmdSchemaCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "database", "name", "columns")
-	if err != nil {
-		return nil, err
-	}
-	id, err := need(f, "database")
-	if err != nil {
-		return nil, err
-	}
-	name, err := need(f, "name")
-	if err != nil {
-		return nil, err
-	}
-	cols, err := need(f, "columns")
-	if err != nil {
+	var in schemaCreateFlags
+	if _, err := decodeFlags(args, &in); err != nil {
 		return nil, err
 	}
 	var columns []gosdk.SchemaColumn
-	if err := json.Unmarshal([]byte(cols), &columns); err != nil {
+	if err := json.Unmarshal([]byte(in.Columns), &columns); err != nil {
 		return nil, usagef("--columns must be a JSON array")
 	}
-	return c.CreateTable(ctx, id, gosdk.SchemaTable{Name: name, Columns: columns})
+	return c.CreateTable(ctx, in.Database, gosdk.SchemaTable{Name: in.Name, Columns: columns})
 }
 
 func cmdSchemaAddColumn(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "database", "table", "column")
-	if err != nil {
-		return nil, err
-	}
-	id, err := need(f, "database")
-	if err != nil {
-		return nil, err
-	}
-	table, err := need(f, "table")
-	if err != nil {
-		return nil, err
-	}
-	raw, err := need(f, "column")
-	if err != nil {
+	var in schemaColumnFlags
+	if _, err := decodeFlags(args, &in); err != nil {
 		return nil, err
 	}
 	var col gosdk.SchemaColumn
-	if err := json.Unmarshal([]byte(raw), &col); err != nil {
+	if err := json.Unmarshal([]byte(in.Column), &col); err != nil {
 		return nil, usagef("--column must be JSON")
 	}
-	return c.AddColumn(ctx, id, table, col)
+	return c.AddColumn(ctx, in.Database, in.Table, col)
 }

@@ -123,7 +123,8 @@ const zhCN: MessageTree = {
   error: {
     loadFailed: '加载失败',
     runFailed: '运行失败',
-    iterationLimited: '本轮已达到模型的调用轮数上限，发送「继续」可以接着完成',
+    iterationLimited: '本轮预算已用尽，发送「继续」可以从这里接着完成',
+    iterationLimitedResumable: '已完成上面的部分；发送「继续」接着做',
     requestFailed: '请求失败',
     requestFailedWithStatus: '请求失败 ({status})',
     networkFailed: '网络请求失败',
@@ -134,11 +135,14 @@ const zhCN: MessageTree = {
       llm_auth_failed: '模型服务鉴权失败，请检查 API Key',
       llm_rate_limited: '模型服务限流，请稍后重试',
       llm_timeout: '模型响应超时，请稍后重试',
+      run_timeout: '任务运行超时，可继续',
       llm_upstream_error: '模型服务暂时不可用，请稍后重试',
       llm_model_not_allowed: '模型不在允许列表中，请检查模型配置',
       agent_thread_busy: '当前会话仍在运行中，请稍候或先停止',
       quota_exceeded: '模型调用配额已用完',
       invalid_retry: '无法重试该会话（仅最近一次失败的运行可重试）',
+      invalid_continue: '这次运行无法继续（鉴权或配置错误需要先修复）',
+      replan_budget_exhausted: '本轮再规划次数已用完，可以继续本轮或新建会话',
       writer_unavailable: '当前实例为只读模式，无法创建助手会话（需要写权限）',
       turn_busy: '当前会话已有一轮正在进行，请等它结束或先停止',
       turn_conflict: '这一轮刚被别人改动，请刷新后重试',
@@ -255,8 +259,9 @@ const zhCN: MessageTree = {
       query: '查询字符串（可选）',
       body: 'JSON 请求体',
       run: '发送请求',
-      notTryable: '该流式或下载端点不支持页面试跑',
+      notTryable: '该流式、下载或 provider 回调端点不支持页面试跑',
       response: '响应',
+      responseExample: '响应示例',
       confirmTitle: '确认执行写请求',
       confirmDescription: '即将执行 {method} {path}，可能修改项目数据。',
       parameterRequired: '请填写路径参数 {name}',
@@ -538,7 +543,37 @@ const zhCN: MessageTree = {
       createFailed: '创建失败',
       deleteSubmitted: '{name} 删除请求已提交（异步清理）',
       deleteFailed: '删除失败',
-      loadFailed: '数据库列表加载失败'
+      loadFailed: '数据库列表加载失败',
+      external: {
+        title: '外部 SQL 数据源',
+        description: '在本地单文件库之外挂接一个远端 Postgres / MySQL；本地集合、KV 与快照仍可用',
+        attach: '挂接数据源',
+        empty: '尚未挂接外部数据源',
+        readOnly: '只读（连接层只读事务）',
+        readWrite: '允许写（仍受 sqlguard 约束）',
+        metadata: '表 / 列',
+        noMetadata: '当前 schema 没有表或列',
+        detachConfirm: '移除此外部数据源？本地数据库不受影响。',
+        formTitle: '挂接外部 SQL 数据源',
+        kind: '数据源类型',
+        databasePlaceholder: '请先探测并选择数据库',
+        probe: '探测',
+        probeSucceeded: '连接成功，发现 {count} 个可访问的数据库',
+        probeFailed: '数据源探测失败',
+        probeRequired: '请填写 host、用户名，以及密码或凭据引用',
+        password: '密码（只写不回显）',
+        credentialRef: '凭据引用（可选）',
+        credentialHint: '密码与凭据引用二选一；已有引用优先复用服务端凭据。',
+        readOnlyDefault: '只读数据源（默认开启）',
+        securityHint: '默认要求 TLS，拒绝内网与元数据地址；请使用最小权限的远端账号。',
+        required: '请填写 host、数据库、用户名，以及密码或凭据引用',
+        attached: '外部数据源已挂接',
+        attachFailed: '挂接外部数据源失败',
+        detached: '外部数据源已移除',
+        detachFailed: '移除外部数据源失败',
+        metadataFailed: '读取外部数据源元数据失败',
+        loadFailed: '加载外部数据源失败'
+      }
     },
 
     keyValue: {
@@ -736,7 +771,51 @@ const zhCN: MessageTree = {
       disabledToast: '已禁用',
       enabledToast: '已启用',
       failedToast: '操作失败',
-      loadFailed: '加载失败'
+      loadFailed: '加载失败',
+      noProjectAccess: '当前身份没有平台账号或当前项目的管理权限',
+      tabs: {
+        platform: '平台账号',
+        endUsers: '终端用户',
+        oauth2: 'OAuth2 登录'
+      },
+      endUsers: {
+        cardTitle: '终端用户',
+        cardDesc: '当前项目的终端用户与 OAuth 身份关联',
+        colIdentity: '标识 / 显示名',
+        colStatus: '状态',
+        colCreatedAt: '创建时间',
+        colOAuth: 'OAuth 身份',
+        noIdentity: '无关联',
+        empty: '当前项目暂无终端用户',
+        unlink: '解除关联',
+        unlinkTitle: '确认解除 OAuth 关联',
+        unlinkDesc: '解除后该终端用户将无法再通过 {provider} 登录，除非重新建立关联。',
+        unlinked: '已解除关联',
+        unlinkFailed: '解除关联失败',
+        loadFailed: '加载终端用户失败'
+      },
+      oauth: {
+        callbackTitle: 'Provider 回调地址',
+        callbackDesc: '请将当前项目的完整回调 URL 登记到 provider 控制台',
+        providerDesc: 'secret 只写不回显；留空表示保留已保存值',
+        clientId: 'Client ID',
+        clientSecret: 'Client Secret',
+        enabled: '启用此 provider',
+        secretConfigured: '已配置 secret',
+        secretKeep: '已保存；留空保持不变',
+        settingsTitle: '回跳与注册设置',
+        settingsDesc: '回跳地址按 origin 精确匹配，不支持通配符',
+        returnOrigins: '允许的前端回跳 origin',
+        originsPlaceholder: 'https://app.example.com',
+        originsHint: '每行一个 origin，只写 scheme://host[:port]',
+        autoSignup: '允许首次 OAuth 登录自动注册终端用户',
+        empty: '暂无内置 OAuth2 provider',
+        saved: 'OAuth2 配置已保存',
+        saveFailed: '保存 OAuth2 配置失败',
+        copied: '回调地址已复制',
+        copyFailed: '复制回调地址失败',
+        loadFailed: '加载 OAuth2 配置失败'
+      }
     },
 
     logs: {
@@ -912,9 +991,189 @@ const zhCN: MessageTree = {
     userMenu: {
       aria: '账号菜单',
       changePassword: '修改密码',
+      replayTour: '重新查看引导',
+      pageTours: '显示页面引导',
       logout: '退出登录',
       roleSuper: '超管',
       roleAdmin: '管理员'
+    },
+
+    tour: {
+      next: '下一步',
+      prev: '上一步',
+      done: '完成',
+      close: '关闭引导',
+      progress: '第 {current} / {total} 步',
+      live: '第 {current} 步，共 {total} 步：{title}',
+      steps: {
+        sidebarNav: {
+          title: '功能导航',
+          body: '左侧按「工作台、数据、自动化、运维」分组：云助手和模型在工作台，数据库与文件在数据，云函数与定时任务在自动化。'
+        },
+        projectSwitcher: {
+          title: '先选项目',
+          body: '一个项目对应一个数据库。所有数据、文件、函数和助手都属于当前项目，切换项目后页面内容随之变化。'
+        },
+        headerTools: {
+          title: '主题、设置与语言',
+          body: '在这里切换明暗主题、打开设置（API Key、存储、备份），也可以切换界面语言。'
+        },
+        mainView: {
+          title: '工作区',
+          body: '选中的功能会在这里展示。列表页右上角可以新建或刷新，空列表说明当前项目还没有这类数据。'
+        },
+        docsLink: {
+          title: '使用文档',
+          body: '接口、SQL、云函数和助手的详细用法都在文档站，会在新标签页打开。'
+        },
+        userMenu: {
+          title: '账号菜单',
+          body: '可以修改密码、退出登录。想再看一遍当前页面的说明，随时点「重新查看引导」；「显示页面引导」关掉后，进入各页面不再自动弹出页面引导。'
+        }
+      },
+      pageTrigger: '本页引导',
+      pages: {
+        databases: {
+          list: {
+            title: '数据库列表',
+            body: '一个项目对应一个数据库，这里列出项目内的全部数据库。「集合」标签表示集合文档库，「SQL」表示关系表库。点行首的箭头可以展开查看集合与数据。'
+          },
+          create: {
+            title: '新建数据库',
+            body: '创建时选「集合文档」或「SQL 数据」：前者用集合与文档，适合灵活结构；后者用关系表，创建后可在页内管理表结构。两种类型创建后都立即可用。'
+          },
+          rowActions: {
+            title: '行操作',
+            body: 'SQL 打开工作台（集合库也可以查），「新建集合」只在集合库出现，删除是异步操作、列表稍后刷新。系统库只读，不显示删除。'
+          }
+        },
+        'data-browser': {
+          toolbar: {
+            title: '先选数据源',
+            body: '数据源是某个集合或 SQL 表。选好后页面会按它的字段生成看板与明细；SQL 表只能读取，改结构请回「数据管理」。'
+          },
+          actions: {
+            title: '数据操作',
+            body: '集合可以打开 Schema 设计器、新建视图、导入数据，也能把当前数据导出为 CSV 或 JSON。'
+          },
+          detail: {
+            title: '明细表',
+            body: '这里显示当前数据源的全部记录，可以分页、选择显示哪些列；筛选条件对明细和下方图表同时生效。'
+          },
+          board: {
+            title: '图表看板',
+            body: '「添加」新建图表组件，调整后若想回到初始布局，点「恢复默认看板」。'
+          }
+        },
+        gofunctions: {
+          endpoint: {
+            title: '调用方式',
+            body: '云函数用 HTTP + JSON 调用：POST 到上面的前缀加上函数名，请求体映射到入参，响应体是返回值的 JSON。'
+          },
+          exports: {
+            title: '导出函数',
+            body: '只有大写开头的导出函数会出现在这里并可被调用。点任意函数名即可复制完整调用路径。'
+          },
+          versions: {
+            title: '生效版与最新版',
+            body: '「生效版」是线上实际运行的版本，「最新版」是最近一次保存。两者不一致时说明有未发布的改动，可在「版本」里切换。'
+          },
+          rowActions: {
+            title: '测试与版本',
+            body: '「测试」用指定版本试跑但不改变生效版；「版本」里可以把任一历史版本设为生效。'
+          }
+        },
+        sandboxes: {
+          list: {
+            title: '云沙盒',
+            body: '项目级的隔离命令环境：有终端与文件，无外网，空闲后自动回收。适合跑脚本、处理文件或让助手执行命令。'
+          },
+          create: {
+            title: '新建沙盒',
+            body: '选择模板与规格后创建。创建后可以在终端、文件面板或通过 E2B SDK 连接。'
+          },
+          filters: {
+            title: '筛选',
+            body: '按状态与来源过滤列表：来源可能是 API、控制台或助手创建。'
+          },
+          rowActions: {
+            title: '打开、暂停与恢复',
+            body: '「打开」进入终端与文件；运行中的可以暂停，暂停的可以恢复；到期会自动回收。'
+          }
+        },
+        s3: {
+          toolbar: {
+            title: '对象存储',
+            body: '按前缀（目录）组织对象。进入目录后用面包屑返回上级；前缀输入框回车即可筛选。'
+          },
+          upload: {
+            title: '上传',
+            body: '可以上传单个文件，也可以整目录上传并保留相对结构；单个文件最大 50 MB。'
+          },
+          public: {
+            title: '外部访问',
+            body: '打开后对象或目录会得到一个公开的访问 URL，可直接用于站点或外链；需要项目已开启站点功能。'
+          },
+          rowActions: {
+            title: '行操作',
+            body: '「打开」预览或下载对象；删除不可恢复。'
+          }
+        },
+        'cron-jobs': {
+          list: {
+            title: '定时任务',
+            body: '到点自动调用云函数的导出函数。调度一律按 UTC 解释，状态列显示最近一次执行结果。'
+          },
+          create: {
+            title: '新建定时任务',
+            body: '选云函数文件与导出函数，再选 cron、固定间隔或一次性执行；只有已发布的函数可选。'
+          },
+          enabled: {
+            title: '启用开关',
+            body: '关掉后任务保留但不再执行；重新打开即恢复调度。'
+          },
+          rowActions: {
+            title: '立即执行与记录',
+            body: '「立即执行」不等调度直接跑一次；「记录」查看每次执行的入参、结果与耗时。'
+          }
+        },
+        'function-triggers': {
+          list: {
+            title: '触发器',
+            body: '记录写入、文件上传或 HTTP 请求发生时自动调用云函数。一行一个触发器。'
+          },
+          create: {
+            title: '新建触发器',
+            body: '选事件类型与目标集合或前缀（* 表示全部），再绑定一个已发布的导出函数；可附加过滤条件。'
+          },
+          enabled: {
+            title: '启用开关',
+            body: '临时停用某个触发器而不删除它，关掉即可。'
+          },
+          rowActions: {
+            title: '调用与删除',
+            body: 'HTTP 类型可以手动调用一次做验证；删除后事件不再触发。'
+          }
+        },
+        'key-value': {
+          list: {
+            title: 'Key-Value',
+            body: 'Redis 语义的键值存储，支持 string / hash / list / set / zset，按项目隔离。'
+          },
+          create: {
+            title: '新建 Key',
+            body: '选择类型并填入值或成员；可以设置过期时间，留空表示永久。'
+          },
+          tabs: {
+            title: '数据与 API',
+            body: '「数据」页签浏览与编辑；「API」页签列出全部命令、语义和可直接试调用的请求示例。'
+          },
+          search: {
+            title: '搜索与过滤',
+            body: '按 key 模式匹配（支持 * ? [abc]），或按类型过滤。'
+          }
+        }
+      }
     },
 
     projectSwitcher: {
@@ -923,6 +1182,7 @@ const zhCN: MessageTree = {
       loading: '加载项目…',
       noMatch: '没有匹配的项目',
       readonlySuffix: '（只读）',
+      personal: '个人空间',
       create: '新建项目',
       switched: '已切换到「{name}」'
     },
@@ -1143,12 +1403,16 @@ const zhCN: MessageTree = {
       rowCount: '共 {n} 行',
       result: '结果',
       calling: '正在调用…',
-      callingWithTime: '正在调用… 已运行 {n}s'
+      callingWithTime: '正在调用… 已运行 {n}s',
+      timeout: '已超时',
+      canceled: '已取消',
+      interrupted: '已中断'
     },
 
     conversation: {
       thinking: '思考过程',
       retry: '重试',
+      continue: '继续',
       canceled: '已停止',
       unknownAgent: '已移除的助手',
       fromPlan: '来自 Plan'
@@ -1183,6 +1447,11 @@ const zhCN: MessageTree = {
       planComplex: '复杂任务',
       planProgress: '计划进度',
       planProgressCount: '已完成 {done}/{total} 个任务',
+      risk: {
+        read: '只读',
+        write: '写入',
+        destructive: '破坏性操作'
+      },
       planFindings: '发现',
       noAvailableAgent: '当前标签没有可用助手，请编辑标签或回到 #通用',
       agentNotInTag: '该助手不在当前标签中',
@@ -1223,6 +1492,8 @@ const zhCN: MessageTree = {
       planDropHint: '移除该任务；依赖它的任务将无法执行',
       planApprove: '批准并执行',
       planReject: '拒绝整轮',
+      continueTurn: '继续本轮',
+      turnResumable: '本轮中断或失败，可以继续未完成的步骤',
       retryTask: '重试这一步',
       mentionMe: '我（当前人）',
     },
@@ -1370,6 +1641,8 @@ const zhCN: MessageTree = {
       fieldConstraints: '最小值 / 最大值',
       fieldPattern: '正则表达式',
       fieldValues: 'Select 可选值',
+      vectorDimensions: '向量维度',
+      vectorDimensionsHint: '1–4096，写入数组长度必须一致',
       valuesHint: '逗号分隔',
       min: '最小值',
       max: '最大值',
@@ -1386,6 +1659,20 @@ const zhCN: MessageTree = {
       accessOwnerField: 'owner 字段',
       accessSaved: '行级访问规则已保存',
       accessFailed: '保存行级访问规则失败',
+      accessChannels: '仅约束集合文档 API；SQL / KV / 对象存储 / 实时订阅与触发器事件不受约束。',
+      expressionPlaceholder: "省略时回退 owner 模式；支持 {'@'}request.auth.id / {'@'}request.auth.role",
+      effectiveRules: '各操作生效规则',
+      ruleMismatch: '表达式覆盖了 owner 回退，部分操作的限制可能更宽，请核对上述生效规则。',
+      previewOwner: '翻译成表达式（只读预览）',
+      previewReadonly: '以下内容仅用于理解 owner 模式，不可编辑或回写。',
+      noOwnerRestriction: '不附加 owner 行级限制（仍按项目权限）',
+      ruleOps: {
+        list: 'List 列表',
+        view: 'View 按 ID 读取',
+        create: 'Create 创建',
+        update: 'Update 更新 / 补丁',
+        delete: 'Delete 删除'
+      },
       unregister: '注销 Schema',
       unregisterConfirm: '注销 Schema？文档数据会保留。',
       unregistered: 'Schema 已注销',
@@ -1831,7 +2118,9 @@ const zhCN: MessageTree = {
       projectIdInvalid: '须为 8 位字母、数字或连字符',
       nameRequired: '请输入项目名称',
       created: '已创建项目「{name}」',
-      createFailed: '创建项目失败'
+      createFailed: '创建项目失败',
+      quotaUsage: '非个人项目配额：{used}/{limit}',
+      quotaExceeded: '已达到非个人项目上限（{used}/{limit}），请先减少现有项目'
     },
 
     createCollection: {
@@ -1882,7 +2171,15 @@ const zhCN: MessageTree = {
       saved: '文档已保存',
       saveFailed: '文档保存失败',
       batchArrayRequired: '批量内容必须是 JSON 数组',
-      objectRequired: 'PATCH 内容必须是 JSON 对象'
+      objectRequired: 'PATCH 内容必须是 JSON 对象',
+      vectorSearch: '向量相似度检索',
+      vectorSearchOpen: '检索',
+      vectorField: '向量字段',
+      vectorQuery: '查询向量（JSON 数字数组）',
+      vectorRun: '按 cosine 检索',
+      vectorSQLite: 'SQLite 仅存储向量，相似度检索不支持；请使用 DuckDB 项目。',
+      vectorInvalid: '查询向量必须是非空的有限数字数组',
+      vectorFailed: '向量检索失败'
     },
 
     functionTriggerModal: {

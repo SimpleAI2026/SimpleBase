@@ -14,7 +14,8 @@ function errorFromResponse(status, body, requestId) {
   const errObj = b.error && typeof b.error === "object" ? b.error : b;
   const code = String(errObj.code || b.code || "http_error");
   const message = String(errObj.message || b.message || `HTTP ${status}`);
-  const rid = requestId || (typeof b.request_id === "string" ? b.request_id : void 0);
+  const bodyRequestId = typeof b.request_id === "string" ? b.request_id : typeof errObj.request_id === "string" ? errObj.request_id : void 0;
+  const rid = requestId || bodyRequestId;
   return new SimpleBaseError({ message, status, code, requestId: rid, details: body });
 }
 
@@ -37,13 +38,14 @@ function buildQuery(query) {
 function createHttpClient(opts) {
   const baseUrl = opts.url.replace(/\/+$/, "");
   const f = opts.fetch ?? fetch;
+  const credential = opts.endUserToken || opts.apiKey || "";
   return {
     baseUrl,
     projectId: opts.projectId,
     async request(method, path, req = {}) {
       const url = joinUrl(baseUrl, path) + buildQuery(req.query);
       const headers = {
-        Authorization: `Bearer ${opts.apiKey}`,
+        Authorization: `Bearer ${credential}`,
         Accept: "application/json",
         ...opts.headers || {},
         ...req.headers || {}
@@ -82,6 +84,35 @@ function createHttpClient(opts) {
         return void 0;
       }
       return parsed;
+    },
+    async requestRaw(method, path, req = {}) {
+      const url = joinUrl(baseUrl, path) + buildQuery(req.query);
+      const headers = {
+        Authorization: `Bearer ${credential}`,
+        ...opts.headers || {},
+        ...req.headers || {}
+      };
+      let res;
+      try {
+        res = await f(url, { method, headers, body: req.body });
+      } catch (e) {
+        throw new SimpleBaseError({
+          message: e instanceof Error ? e.message : "network error",
+          status: 0,
+          code: "network_error"
+        });
+      }
+      if (!res.ok) {
+        const requestId = res.headers.get("x-request-id") || void 0;
+        const text = await res.text();
+        let parsed = { message: text };
+        try {
+          parsed = text ? JSON.parse(text) : void 0;
+        } catch {
+        }
+        throw errorFromResponse(res.status, parsed, requestId);
+      }
+      return res;
     }
   };
 }
@@ -147,37 +178,70 @@ function createSqlApi(http, databaseId) {
 }
 
 // src/collections.ts
-var NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+var NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
 function assertCollectionName(name) {
-  if (!NAME_RE.test(name)) {
-    throw new Error(`invalid collection name: ${name}`);
-  }
+  if (!NAME_RE.test(name)) throw new Error(`invalid collection name: ${name}`);
 }
 function createCollectionsApi(http, databaseId) {
   const db = encodeURIComponent(databaseId);
   const root = () => projectPath(http.projectId, `/databases/${db}/data/collections`);
   function collection(name) {
     assertCollectionName(name);
-    const col = encodeURIComponent(name);
+    const base = `${root()}/${encodeURIComponent(name)}`;
+    const document = (id) => `${base}/documents/${encodeURIComponent(id)}`;
     return {
-      list() {
-        return http.request("GET", `${root()}/${col}`);
+      list(options = {}) {
+        return http.request("GET", base, { query: { ...options, fields: options.fields?.join(","), count: options.count ? 1 : void 0 } });
+      },
+      async import(options) {
+        const response = await http.requestRaw("POST", `${base}/import`, {
+          query: { dry_run: options.dryRun ? 1 : void 0 },
+          headers: { "Content-Type": options.format === "csv" ? "text/csv" : "application/x-ndjson" },
+          body: options.body
+        });
+        return await response.json();
+      },
+      export(options) {
+        return http.requestRaw("GET", `${base}/export`, {
+          query: { format: options.format, filter: options.filter, sort: options.sort, fields: options.fields?.join(",") },
+          headers: { Accept: options.format === "csv" ? "text/csv" : "application/x-ndjson" }
+        });
+      },
+      get(id) {
+        return http.request("GET", document(id));
       },
       insert(doc) {
-        return http.request("POST", `${root()}/${col}/documents`, { body: doc });
+        return http.request("POST", `${base}/documents`, { body: doc });
       },
       update(id, doc) {
-        return http.request(
-          "PUT",
-          `${root()}/${col}/documents/${encodeURIComponent(id)}`,
-          { body: doc }
-        );
+        return http.request("PUT", document(id), { body: doc });
       },
-      remove(id) {
-        return http.request(
-          "DELETE",
-          `${root()}/${col}/documents/${encodeURIComponent(id)}`
-        );
+      patch(id, doc) {
+        return http.request("PATCH", document(id), { body: doc });
+      },
+      batch(documents) {
+        return http.request("POST", `${base}/documents/batch`, { body: { documents } });
+      },
+      async remove(id) {
+        await http.request("DELETE", document(id));
+      },
+      async truncate() {
+        await http.request("DELETE", base);
+      },
+      getSchema() {
+        return http.request("GET", `${base}/meta`);
+      },
+      putSchema(schema) {
+        return http.request("PUT", `${base}/meta`, { body: schema });
+      },
+      dryRunSchema(schema) {
+        return http.request("PUT", `${base}/meta`, { query: { dry_run: 1 }, body: schema });
+      },
+      dryRunView(query) {
+        return http.request("POST", `${root()}/meta/dry-run-view`, { body: { name, query } });
+      },
+      async deleteSchema() {
+        await http.request("DELETE", `${base}/meta`);
       }
     };
   }
@@ -235,6 +299,15 @@ function createStorageApi(http) {
     },
     presign(key) {
       return http.request("GET", presignPath(), { query: { key } });
+    },
+    getSite() {
+      return http.request("GET", projectPath(http.projectId, "/s3/site"));
+    },
+    listPublic() {
+      return http.request("GET", projectPath(http.projectId, "/s3/public"));
+    },
+    setPublic(input) {
+      return http.request("PUT", projectPath(http.projectId, "/s3/public"), { body: input });
     }
   };
 }
@@ -273,6 +346,355 @@ function createSandboxesApi(http) {
   };
 }
 
+// src/kv.ts
+function createKvApi(http) {
+  return {
+    exec(argv) {
+      if (argv.length === 0) throw new Error("kv command is required");
+      return http.request("POST", projectPath(http.projectId, "/kv"), {
+        body: { type: "cmd", argvs: argv }
+      });
+    }
+  };
+}
+
+// src/functions.ts
+function createFunctionsApi(http) {
+  const base = (name = "") => projectPath(http.projectId, `/gofunctions${name ? `/${encodeURIComponent(name)}` : ""}`);
+  const versionPath = (name, version, suffix = "") => `${base(name)}/versions/${encodeURIComponent(String(version))}${suffix}`;
+  return {
+    list: () => http.request("GET", base()),
+    get: (name) => http.request("GET", base(name)),
+    create(name, source, description, opts) {
+      return http.request("POST", base(), {
+        body: { name, source, description, activate: opts?.activate ?? true }
+      });
+    },
+    update: (name, description) => http.request("PATCH", base(name), { body: { description } }),
+    async remove(name) {
+      await http.request("DELETE", base(name));
+    },
+    versions: {
+      list: (name) => http.request("GET", `${base(name)}/versions`),
+      get: (name, version) => http.request("GET", versionPath(name, version)),
+      create(name, source, note, opts) {
+        return http.request("POST", `${base(name)}/versions`, {
+          body: { source, note, activate: opts?.activate ?? false }
+        });
+      },
+      activate: (name, version) => http.request("POST", versionPath(name, version, "/activate"), { body: {} })
+    },
+    test(name, version, exportName, body = {}) {
+      return http.request("POST", versionPath(name, version, "/test"), {
+        body: { function_name: exportName, body }
+      });
+    },
+    invoke(name, exportName, body = {}) {
+      const path = `/go/${encodeURIComponent(http.projectId)}/${encodeURIComponent(name)}/${encodeURIComponent(exportName)}`;
+      return http.request("POST", path, { body });
+    }
+  };
+}
+
+// src/cronJobs.ts
+function createCronJobsApi(http) {
+  const base = (id = "") => projectPath(http.projectId, `/cron-jobs${id ? `/${encodeURIComponent(id)}` : ""}`);
+  return {
+    list: () => http.request("GET", base()),
+    get: (id) => http.request("GET", base(id)),
+    create: (input) => http.request("POST", base(), { body: input }),
+    update: (id, input) => http.request("PATCH", base(id), { body: input }),
+    async remove(id) {
+      await http.request("DELETE", base(id));
+    },
+    runs: (id) => http.request("GET", `${base(id)}/runs`),
+    trigger: (id) => http.request("POST", `${base(id)}/trigger`, { body: {} })
+  };
+}
+
+// src/triggers.ts
+function createTriggersApi(http) {
+  const base = (id = "") => projectPath(http.projectId, `/function-triggers${id ? `/${encodeURIComponent(id)}` : ""}`);
+  return {
+    list: () => http.request("GET", base()),
+    create: (input) => http.request("POST", base(), { body: input }),
+    update: (id, patch) => http.request("PATCH", base(id), { body: patch }),
+    async remove(id) {
+      await http.request("DELETE", base(id));
+    },
+    async invoke(id, body) {
+      await http.request("POST", `${base(id)}/invoke`, { body });
+    }
+  };
+}
+
+// src/logs.ts
+function createLogsApi(http) {
+  const base = (suffix) => projectPath(http.projectId, `/logs${suffix}`);
+  return {
+    search: (opts) => http.request("GET", base(""), {
+      query: {
+        level: opts?.level,
+        q: opts?.q,
+        limit: opts?.limit,
+        from: opts?.from?.toISOString(),
+        to: opts?.to?.toISOString()
+      }
+    }),
+    stats: (opts) => http.request("GET", base("/stats"), {
+      query: {
+        group_by: opts?.groupBy,
+        from: opts?.from?.toISOString(),
+        to: opts?.to?.toISOString()
+      }
+    }),
+    getRetention: () => http.request("GET", base("/retention")),
+    setRetention: (days) => http.request("PUT", base("/retention"), { body: { keep_days: days } })
+  };
+}
+
+// src/backups.ts
+function createBackupsApi(http) {
+  const base = (id = "") => projectPath(http.projectId, `/backups${id ? `/${encodeURIComponent(id)}` : ""}`);
+  return {
+    list: () => http.request("GET", base()),
+    create: () => http.request("POST", base(), { body: {} }),
+    async remove(id) {
+      await http.request("DELETE", base(id));
+    },
+    async restore(id) {
+      await http.request("POST", `${base(id)}/restore`, { body: {} });
+    }
+  };
+}
+
+// src/migrations.ts
+function createMigrationsApi(http) {
+  return {
+    status: () => http.request("GET", projectPath(http.projectId, "/migrations/status")),
+    plan: () => http.request("GET", projectPath(http.projectId, "/migrations/plan"))
+  };
+}
+
+// src/projects.ts
+function createProjectsApi(http) {
+  return {
+    list: () => http.request("GET", "/v1/projects"),
+    create: (input) => http.request("POST", "/v1/projects", { body: input })
+  };
+}
+
+// src/apiKeys.ts
+function createAPIKeysApi(http) {
+  const base = (id = "") => projectPath(http.projectId, `/api-keys${id ? `/${encodeURIComponent(id)}` : ""}`);
+  return {
+    list: () => http.request("GET", base()),
+    create: (permissions) => http.request("POST", base(), { body: { permissions } }),
+    async revoke(id) {
+      await http.request("DELETE", base(id));
+    }
+  };
+}
+
+// src/users.ts
+function createUsersApi(http) {
+  const base = (id = "") => `/v1/users${id ? `/${encodeURIComponent(id)}` : ""}`;
+  return {
+    list: (opts) => http.request("GET", base(), { query: { limit: opts?.limit, cursor: opts?.cursor } }),
+    get: (id) => http.request("GET", base(id)),
+    create: (input) => http.request("POST", base(), { body: input }),
+    update: (id, input) => http.request("PATCH", base(id), { body: input }),
+    async remove(id) {
+      await http.request("DELETE", base(id));
+    }
+  };
+}
+
+// src/settings.ts
+function createSettingsApi(http) {
+  const base = (suffix) => projectPath(http.projectId, suffix);
+  return {
+    getSettings: () => http.request("GET", base("/settings")),
+    putSettings: (settings) => http.request("PUT", base("/settings"), { body: settings }),
+    getQuota: () => http.request("GET", base("/quota")),
+    listAudit: (opts) => http.request("GET", base("/audit"), { query: { limit: opts?.limit } })
+  };
+}
+
+// src/endUsers.ts
+function oauthError(code, message) {
+  return new SimpleBaseError({ code, message, status: 400 });
+}
+function storage(kind) {
+  try {
+    return globalThis[kind];
+  } catch {
+    return void 0;
+  }
+}
+function requireSessionStorage() {
+  const value = storage("sessionStorage");
+  if (!value) throw oauthError("oauth2_state_storage_unavailable", "sessionStorage is required for OAuth2 login");
+  return value;
+}
+function sessionExpired(session, now) {
+  if (!session) return true;
+  const stored = session;
+  if (typeof stored.expires_at === "number") return stored.expires_at <= now;
+  return false;
+}
+function parseOAuthMessage(value) {
+  if (!value || typeof value !== "object") return null;
+  const message = value;
+  if (message.type !== "simplebase.oauth2") return null;
+  return {
+    type: "simplebase.oauth2",
+    state: typeof message.state === "string" ? message.state : void 0,
+    login_code: typeof message.login_code === "string" ? message.login_code : void 0,
+    error: typeof message.error === "string" ? message.error : void 0
+  };
+}
+function createEndUsersApi(http) {
+  const sessionKey = `simplebase:end-user-session:v1:${http.baseUrl}:${http.projectId}`;
+  const stateKey = `simplebase:oauth2-state:v1:${http.baseUrl}:${http.projectId}`;
+  const channelName = `simplebase:oauth2:v1:${http.baseUrl}:${http.projectId}`;
+  const session = {
+    save(value) {
+      const stored = { ...value, expires_at: Date.now() + value.expires_in * 1e3 };
+      storage("localStorage")?.setItem(sessionKey, JSON.stringify(stored));
+    },
+    get() {
+      const raw = storage("localStorage")?.getItem(sessionKey);
+      if (!raw) return null;
+      try {
+        const value = JSON.parse(raw);
+        if (sessionExpired(value, Date.now())) {
+          storage("localStorage")?.removeItem(sessionKey);
+          return null;
+        }
+        return value;
+      } catch {
+        storage("localStorage")?.removeItem(sessionKey);
+        return null;
+      }
+    },
+    clear() {
+      storage("localStorage")?.removeItem(sessionKey);
+    },
+    isExpired(value) {
+      return sessionExpired(value === void 0 ? session.get() : value, Date.now());
+    }
+  };
+  function rememberState(state) {
+    requireSessionStorage().setItem(stateKey, state);
+  }
+  function assertState(state) {
+    const expected = requireSessionStorage().getItem(stateKey);
+    if (!expected || expected !== state) {
+      throw oauthError("oauth2_state_mismatch", "OAuth2 state does not match the login started by this browser");
+    }
+  }
+  async function exchange(input) {
+    assertState(input.state);
+    const result = await http.request("POST", projectPath(http.projectId, "/end-users/oauth2/exchange"), {
+      body: { login_code: input.loginCode, state: input.state }
+    });
+    requireSessionStorage().removeItem(stateKey);
+    session.save(result);
+    return result;
+  }
+  async function start(provider, options) {
+    const result = await http.request("POST", projectPath(http.projectId, "/end-users/oauth2/start"), {
+      body: { provider, return_url: options.returnUrl }
+    });
+    rememberState(result.state);
+    return result;
+  }
+  function broadcastResult(message) {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(channelName);
+    channel.postMessage(message);
+    channel.close();
+  }
+  async function completeRedirect() {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const state = params.get("state");
+    const loginCode = params.get("login_code");
+    const providerError = params.get("error");
+    if (!state && !loginCode && !providerError) return null;
+    if (providerError) {
+      broadcastResult({ type: "simplebase.oauth2", state: state || void 0, error: providerError });
+      throw oauthError(providerError, "OAuth2 provider rejected the login");
+    }
+    if (!state || !loginCode) throw oauthError("oauth2_callback_invalid", "OAuth2 callback fragment is incomplete");
+    assertState(state);
+    const result = await exchange({ loginCode, state });
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    broadcastResult({ type: "simplebase.oauth2", state, login_code: loginCode });
+    return result;
+  }
+  async function signInWithPopup(provider, options) {
+    if (typeof window === "undefined") throw oauthError("oauth2_browser_required", "Popup login requires a browser");
+    const started = await start(provider, options);
+    const popup = window.open(started.auth_url, "simplebase-oauth2", "popup,width=600,height=700");
+    if (!popup) {
+      requireSessionStorage().removeItem(stateKey);
+      throw oauthError("oauth2_popup_blocked", "The browser blocked the OAuth2 popup");
+    }
+    const expectedOrigin = new URL(http.baseUrl).origin;
+    return await new Promise((resolve, reject) => {
+      let channel;
+      let settled = false;
+      const cleanup = () => {
+        window.removeEventListener("message", onMessage);
+        channel?.removeEventListener("message", onChannelMessage);
+        channel?.close();
+      };
+      const finish = (action) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        popup.close();
+        action();
+      };
+      const accept = (message, origin) => {
+        if (!message || origin !== void 0 && origin !== expectedOrigin || message.state !== started.state) return;
+        if (message.error) {
+          finish(() => reject(oauthError(message.error || "oauth2_failed", "OAuth2 login failed")));
+          return;
+        }
+        if (!message.login_code) return;
+        const loginCode = message.login_code;
+        finish(() => {
+          exchange({ loginCode, state: started.state }).then(resolve).catch(reject);
+        });
+      };
+      function onMessage(event) {
+        accept(parseOAuthMessage(event.data), event.origin);
+      }
+      function onChannelMessage(event) {
+        accept(parseOAuthMessage(event.data));
+      }
+      window.addEventListener("message", onMessage);
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel(channelName);
+        channel.addEventListener("message", onChannelMessage);
+      }
+    });
+  }
+  return {
+    authMethods() {
+      return http.request("GET", projectPath(http.projectId, "/end-users/auth-methods"));
+    },
+    me() {
+      return http.request("GET", projectPath(http.projectId, "/end-users/me"));
+    },
+    oauth2: { start, exchange, signInWithPopup, completeRedirect },
+    session
+  };
+}
+
 // src/client.ts
 function requireDbId(id, action) {
   if (!id) {
@@ -286,11 +708,11 @@ function requireDbId(id, action) {
 }
 function createClient(opts) {
   if (!opts?.url) throw new Error("url is required");
-  if (!opts?.apiKey) throw new Error("apiKey is required");
+  if (!opts?.apiKey && !opts?.endUserToken) throw new Error("apiKey or endUserToken is required");
   if (!opts?.projectId) throw new Error("projectId is required");
   const http = createHttpClient(opts);
   const databases = createDatabasesApi(http);
-  const storage = createStorageApi(http);
+  const storage2 = createStorageApi(http);
   let defaultDatabaseId = opts.databaseId;
   const database = (id) => {
     const sql = createSqlApi(http, id);
@@ -306,10 +728,28 @@ function createClient(opts) {
     projectId: opts.projectId,
     url: http.baseUrl,
     databases,
-    storage,
+    storage: storage2,
     sandboxes: createSandboxesApi(http),
+    kv: createKvApi(http),
+    functions: createFunctionsApi(http),
+    cronJobs: createCronJobsApi(http),
+    triggers: createTriggersApi(http),
+    logs: createLogsApi(http),
+    backups: createBackupsApi(http),
+    migrations: createMigrationsApi(http),
+    projects: createProjectsApi(http),
+    apiKeys: createAPIKeysApi(http),
+    users: createUsersApi(http),
+    settings: createSettingsApi(http),
+    endUsers: createEndUsersApi(http),
+    asEndUser(session) {
+      return createClient({ ...opts, apiKey: void 0, endUserToken: session.token });
+    },
     get sql() {
       return createSqlApi(http, requireDbId(defaultDatabaseId, "sql"));
+    },
+    get collections() {
+      return createCollectionsApi(http, requireDbId(defaultDatabaseId, "collections"));
     },
     collection(name) {
       return createCollectionsApi(http, requireDbId(defaultDatabaseId, "collection")).collection(name);

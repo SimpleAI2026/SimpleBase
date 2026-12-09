@@ -139,8 +139,19 @@ func (m *collabGroupMembers) Group(ctx context.Context, groupID string) (group.G
 		Policy: group.Policy{
 			Confirm:       plan.ConfirmPolicy{Mode: strings.ToLower(strings.TrimSpace(tag.Config.ConfirmPolicy))},
 			FallbackAgent: tag.Config.FallbackAgentID,
+			// MaxReplans 由群配置驱动：未设置交给引擎取默认 4，负数为关闭。
+			MaxReplans: maxReplansOf(tag.Config.MaxReplans),
 		},
 	}, nil
+}
+
+// maxReplansOf 把标签配置的再规划预算转成引擎期望的整数：nil 或 0 → 0（引擎取默认 4），
+// 负数原样透传（关闭再规划）。
+func maxReplansOf(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func (m *collabGroupMembers) Candidates(ctx context.Context, groupID string) ([]plan.Candidate, error) {

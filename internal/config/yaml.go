@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api, internal/api/perfbench 等
+//	[上游] cmd/simplebase, internal/api, bench/perfbench 等
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/config/yaml.go
@@ -26,6 +26,7 @@
 //	type yamlBackup struct {…}
 //	type yamlStorage struct {…}
 //	type yamlHTTP struct {…}
+//	setYAMLSecret(dst *string, src *string, present *bool)
 //	... 另有 31 个顶层符号
 
 package config
@@ -257,6 +258,7 @@ type yamlLLM struct {
 	AgentToolProtocol  *string                 `yaml:"agent_tool_protocol"`
 	AgentMaxIterations *int                    `yaml:"agent_max_iterations"`
 	AgentRunTimeout    yamlDur                 `yaml:"agent_run_timeout"`
+	AgentRunTimeoutMax yamlDur                 `yaml:"agent_run_timeout_max"`
 }
 
 type yamlAgent struct {
@@ -412,66 +414,8 @@ func applyYAML(cfg *Config, yc yamlConfig) (yamlSecretPresence, error) {
 	applyYAMLS3(&cfg.S3, yc.S3, &secrets)
 	applyYAMLAuth(&cfg.Auth, yc.Auth, &secrets)
 
-	if yc.LLM.Enabled != nil {
-		cfg.LLM.Enabled = *yc.LLM.Enabled
-	}
-	setBool(&cfg.Agent.SkillsCLI, yc.Agent.SkillsCLI)
-	setStr(&cfg.Agent.CLIPath, yc.Agent.CLIPath)
-	setDur(&cfg.Agent.DelegationTTL, yc.Agent.DelegationTTL)
-	setDur(&cfg.Agent.ConfirmTimeout, yc.Agent.ConfirmTimeout)
-	setBool(&cfg.Agent.TraceLog, yc.Agent.TraceLog)
-	setBool(&cfg.Agent.MCP.Enabled, yc.Agent.MCP.Enabled)
-	setBool(&cfg.Agent.MCP.Builtin, yc.Agent.MCP.Builtin)
-	setBool(&cfg.Agent.MCP.AllowHTTP, yc.Agent.MCP.AllowHTTP)
-	if yc.Agent.MCP.MaxServersPerProject != nil {
-		cfg.Agent.MCP.MaxServersPerProject = *yc.Agent.MCP.MaxServersPerProject
-	}
-	si := yc.Agent.ShellIsolation
-	setBool(&cfg.Agent.ShellIsolation.Enabled, si.Enabled)
-	setStr(&cfg.Agent.ShellIsolation.Mode, si.Mode)
-	if si.WritableRoots != nil {
-		cfg.Agent.ShellIsolation.WritableRoots = si.WritableRoots
-	}
-	if si.ReadOnlySubpaths != nil {
-		cfg.Agent.ShellIsolation.ReadOnlySubpaths = si.ReadOnlySubpaths
-	}
-	if si.DenyRead != nil {
-		cfg.Agent.ShellIsolation.DenyRead = si.DenyRead
-	}
-	setInt64(&cfg.Agent.ShellIsolation.MemoryMaxBytes, si.MemoryMaxBytes)
-	setStr(&cfg.Agent.ShellIsolation.CPUMax, si.CPUMax)
-	setInt64(&cfg.Agent.ShellIsolation.PidsMax, si.PidsMax)
-	setDur(&cfg.Agent.ShellIsolation.Timeout, si.Timeout)
-	setStr(&cfg.Agent.ShellIsolation.BwrapPath, si.BwrapPath)
-	setStr(&cfg.Agent.ShellIsolation.HelperPath, si.HelperPath)
-
-	setStr(&cfg.LLM.AgentToolProtocol, yc.LLM.AgentToolProtocol)
-	setInt(&cfg.LLM.AgentMaxIterations, yc.LLM.AgentMaxIterations)
-	setDur(&cfg.LLM.AgentRunTimeout, yc.LLM.AgentRunTimeout)
-	if yc.LLM.Providers != nil {
-		if cfg.LLM.Providers == nil {
-			cfg.LLM.Providers = map[string]ProviderConfig{}
-		}
-		for name, yp := range yc.LLM.Providers {
-			p := cfg.LLM.Providers[name]
-			if yp.APIKey != nil {
-				p.APIKey = *yp.APIKey
-				if *yp.APIKey != "" {
-					secrets.llmKeys = true
-				}
-			}
-			setStr(&p.BaseURL, yp.BaseURL)
-			setStr(&p.DefaultModel, yp.DefaultModel)
-			if yp.AllowedModels != nil {
-				p.AllowedModels = append([]string(nil), yp.AllowedModels...)
-			}
-			setDur(&p.Timeout, yp.Timeout)
-			if p.Timeout == 0 {
-				p.Timeout = 60 * time.Second
-			}
-			cfg.LLM.Providers[name] = p
-		}
-	}
+	applyYAMLAgent(&cfg.Agent, yc.Agent)
+	applyYAMLLLM(&cfg.LLM, yc.LLM, &secrets)
 
 	applyYAMLLimits(&cfg.Limits, yc.Limits)
 
@@ -509,6 +453,66 @@ func applyYAML(cfg *Config, yc yamlConfig) (yamlSecretPresence, error) {
 	return secrets, nil
 }
 
+func applyYAMLAgent(dst *AgentConfig, y yamlAgent) {
+	setBool(&dst.SkillsCLI, y.SkillsCLI)
+	setStr(&dst.CLIPath, y.CLIPath)
+	setDur(&dst.DelegationTTL, y.DelegationTTL)
+	setDur(&dst.ConfirmTimeout, y.ConfirmTimeout)
+	setBool(&dst.TraceLog, y.TraceLog)
+	setBool(&dst.MCP.Enabled, y.MCP.Enabled)
+	setBool(&dst.MCP.Builtin, y.MCP.Builtin)
+	setBool(&dst.MCP.AllowHTTP, y.MCP.AllowHTTP)
+	if y.MCP.MaxServersPerProject != nil {
+		dst.MCP.MaxServersPerProject = *y.MCP.MaxServersPerProject
+	}
+	si := y.ShellIsolation
+	setBool(&dst.ShellIsolation.Enabled, si.Enabled)
+	setStr(&dst.ShellIsolation.Mode, si.Mode)
+	if si.WritableRoots != nil {
+		dst.ShellIsolation.WritableRoots = si.WritableRoots
+	}
+	if si.ReadOnlySubpaths != nil {
+		dst.ShellIsolation.ReadOnlySubpaths = si.ReadOnlySubpaths
+	}
+	if si.DenyRead != nil {
+		dst.ShellIsolation.DenyRead = si.DenyRead
+	}
+	setInt64(&dst.ShellIsolation.MemoryMaxBytes, si.MemoryMaxBytes)
+	setStr(&dst.ShellIsolation.CPUMax, si.CPUMax)
+	setInt64(&dst.ShellIsolation.PidsMax, si.PidsMax)
+	setDur(&dst.ShellIsolation.Timeout, si.Timeout)
+	setStr(&dst.ShellIsolation.BwrapPath, si.BwrapPath)
+	setStr(&dst.ShellIsolation.HelperPath, si.HelperPath)
+}
+
+func applyYAMLLLM(dst *LLMConfig, y yamlLLM, secrets *yamlSecretPresence) {
+	setBool(&dst.Enabled, y.Enabled)
+	setStr(&dst.AgentToolProtocol, y.AgentToolProtocol)
+	setInt(&dst.AgentMaxIterations, y.AgentMaxIterations)
+	setDur(&dst.AgentRunTimeout, y.AgentRunTimeout)
+	setDur(&dst.AgentRunTimeoutMax, y.AgentRunTimeoutMax)
+	if y.Providers == nil {
+		return
+	}
+	if dst.Providers == nil {
+		dst.Providers = map[string]ProviderConfig{}
+	}
+	for name, yp := range y.Providers {
+		p := dst.Providers[name]
+		setYAMLSecret(&p.APIKey, yp.APIKey, &secrets.llmKeys)
+		setStr(&p.BaseURL, yp.BaseURL)
+		setStr(&p.DefaultModel, yp.DefaultModel)
+		if yp.AllowedModels != nil {
+			p.AllowedModels = append([]string(nil), yp.AllowedModels...)
+		}
+		setDur(&p.Timeout, yp.Timeout)
+		if p.Timeout == 0 {
+			p.Timeout = 60 * time.Second
+		}
+		dst.Providers[name] = p
+	}
+}
+
 func applyYAMLInstance(dst *InstanceConfig, y yamlInstance) {
 	setStr(&dst.ID, y.ID)
 	setBool(&dst.Writable, y.Writable)
@@ -537,30 +541,10 @@ func applyYAMLDatabase(dst *DatabaseConfig, y yamlDatabase) {
 }
 
 func applyYAMLAuth(dst *AuthConfig, y yamlAuth, secrets *yamlSecretPresence) {
-	if y.APIKeyHashSecret != nil {
-		dst.APIKeyHashSecret = *y.APIKeyHashSecret
-		if *y.APIKeyHashSecret != "" {
-			secrets.auth = true
-		}
-	}
-	if y.SessionSecret != nil {
-		dst.SessionSecret = *y.SessionSecret
-		if *y.SessionSecret != "" {
-			secrets.sessionSecret = true
-		}
-	}
-	if y.APIKeyHashSecrets != nil {
-		dst.APIKeyHashSecrets = *y.APIKeyHashSecrets
-		if *y.APIKeyHashSecrets != "" {
-			secrets.apiKeySecretRing = true
-		}
-	}
-	if y.BootstrapPassword != nil {
-		dst.BootstrapPassword = *y.BootstrapPassword
-		if *y.BootstrapPassword != "" {
-			secrets.bootstrapPWD = true
-		}
-	}
+	setYAMLSecret(&dst.APIKeyHashSecret, y.APIKeyHashSecret, &secrets.auth)
+	setYAMLSecret(&dst.SessionSecret, y.SessionSecret, &secrets.sessionSecret)
+	setYAMLSecret(&dst.APIKeyHashSecrets, y.APIKeyHashSecrets, &secrets.apiKeySecretRing)
+	setYAMLSecret(&dst.BootstrapPassword, y.BootstrapPassword, &secrets.bootstrapPWD)
 }
 
 // applyYAMLHTTP 把 YAML 的 HTTP/CORS 域应用到 cfg；切片按值拷贝。
@@ -669,12 +653,7 @@ func applyYAMLObservability(dst *ObservabilityConfig, y yamlObservability, secre
 	setBool(&dst.PerfStageTiming, y.PerfStageTiming)
 	setStr(&dst.MetricsAddress, y.MetricsAddress)
 	setBool(&dst.PProf, y.PProf)
-	if y.MetricsToken != nil {
-		dst.MetricsToken = *y.MetricsToken
-		if *y.MetricsToken != "" {
-			secrets.metricsToken = true
-		}
-	}
+	setYAMLSecret(&dst.MetricsToken, y.MetricsToken, &secrets.metricsToken)
 }
 
 // applyYAMLS3 把 YAML 的 S3 域应用到 cfg；非空密钥同时标记 secrets presence，
@@ -684,18 +663,8 @@ func applyYAMLS3(dst *S3Config, y yamlS3, secrets *yamlSecretPresence) {
 	setStr(&dst.Region, y.Region)
 	setStr(&dst.Bucket, y.Bucket)
 	setStr(&dst.Prefix, y.Prefix)
-	if y.AccessKey != nil {
-		dst.AccessKey = *y.AccessKey
-		if *y.AccessKey != "" {
-			secrets.s3Access = true
-		}
-	}
-	if y.SecretKey != nil {
-		dst.SecretKey = *y.SecretKey
-		if *y.SecretKey != "" {
-			secrets.s3Secret = true
-		}
-	}
+	setYAMLSecret(&dst.AccessKey, y.AccessKey, &secrets.s3Access)
+	setYAMLSecret(&dst.SecretKey, y.SecretKey, &secrets.s3Secret)
 	setStr(&dst.KMSKeyID, y.KMSKeyID)
 	setBool(&dst.ForcePathStyle, y.ForcePathStyle)
 }
@@ -722,6 +691,16 @@ func applyYAMLDuckLake(dst *DuckLakeConfig, y yamlDuckLake) {
 	setDur(&dst.Maintenance.ExpireOlderThan, y.Maintenance.ExpireOlderThan)
 	setDur(&dst.Maintenance.DeleteOlderThan, y.Maintenance.DeleteOlderThan)
 	setFloat64(&dst.Maintenance.RewriteDeleteThreshold, y.Maintenance.RewriteDeleteThreshold)
+}
+
+// setYAMLSecret 应用密钥值并记录非空 presence，供加载尾部统一拒绝。
+func setYAMLSecret(dst *string, src *string, present *bool) {
+	if src != nil {
+		*dst = *src
+		if *src != "" {
+			*present = true
+		}
+	}
 }
 
 func setStr(dst *string, src *string) {

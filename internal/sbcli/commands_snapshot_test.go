@@ -22,6 +22,7 @@
 package sbcli
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -193,5 +194,38 @@ func TestCommandSnapshotBeforeMerge(t *testing.T) {
 		if actual[i] != allKnown[i] {
 			t.Errorf("DispatchKnown[%d]=%q, want %q", i, actual[i], allKnown[i])
 		}
+	}
+}
+
+func TestCommandRequiredFlagSnapshots(t *testing.T) {
+	tests := []struct {
+		resource, action string
+		args             []string
+		want             string
+	}{
+		{"document", "insert", nil, "--database is required"},
+		{"document", "insert", []string{"--database", "db"}, "--collection is required"},
+		{"document", "insert", []string{"--database", "db", "--collection", "c"}, "--json is required"},
+		{"function", "create", nil, "--name is required"},
+		{"function", "create", []string{"--name", "f"}, "--file is required"},
+		{"object", "upload", nil, "--key is required"},
+		{"object", "upload", []string{"--key", "k"}, "--file is required"},
+		{"schema", "add-column", nil, "--database is required"},
+		{"schema", "add-column", []string{"--database", "db"}, "--table is required"},
+		{"schema", "add-column", []string{"--database", "db", "--table", "t"}, "--column is required"},
+		{"collection", "create", nil, "--database is required"},
+		{"collection", "create", []string{"--database", "db"}, "--name is required"},
+	}
+	for _, test := range tests {
+		t.Run(test.resource+" "+test.action+" "+strings.Join(test.args, " "), func(t *testing.T) {
+			fn := dispatch(test.resource, test.action)
+			if fn == nil {
+				t.Fatal("command not registered")
+			}
+			_, err := fn(context.Background(), nil, loadedConfig{}, test.args, nil)
+			if err == nil || err.Error() != test.want {
+				t.Fatalf("error=%v want %q", err, test.want)
+			}
+		})
 	}
 }

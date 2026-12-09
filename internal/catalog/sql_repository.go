@@ -87,36 +87,7 @@ func (r *sqlRepository) CreateTenant(ctx context.Context, t Tenant) error {
 }
 
 func (r *sqlRepository) CreateProject(ctx context.Context, p Project) error {
-	if p.DatabasePath == "" && !IsSystemProject(p.ID) {
-		databasePath, err := DatabasePathForProject(p.ID, EngineDuckDB)
-		if err != nil {
-			return err
-		}
-		p.DatabasePath = databasePath
-	}
-	var existing string
-	err := r.db.QueryRowContext(ctx, `SELECT id FROM sys_projects WHERE id = ?`, p.ID).Scan(&existing)
-	if err == nil {
-		return fmt.Errorf("%w: project %s", ErrAlreadyExists, p.ID)
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	err = r.db.QueryRowContext(ctx,
-		`SELECT id FROM sys_projects WHERE tenant_id = ? AND name = ?`, p.TenantID, p.Name).Scan(&existing)
-	if err == nil {
-		return fmt.Errorf("%w: project name %q in tenant %s", ErrAlreadyExists, p.Name, p.TenantID)
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	_, err = r.db.ExecContext(ctx,
-		`INSERT INTO sys_projects(id, tenant_id, name, database_path, created_at) VALUES(?, ?, ?, ?, ?)`,
-		p.ID, p.TenantID, p.Name, p.DatabasePath, p.CreatedAt.UTC())
-	if err != nil {
-		if isUniqueViolation(err) {
-			return fmt.Errorf("%w: project name %q in tenant %s", ErrAlreadyExists, p.Name, p.TenantID)
-		}
+	if err := insertProject(ctx, r.db, p, true); err != nil {
 		return err
 	}
 	r.touch(ctx)
@@ -125,20 +96,23 @@ func (r *sqlRepository) CreateProject(ctx context.Context, p Project) error {
 
 func (r *sqlRepository) GetProject(ctx context.Context, projectID string) (Project, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT id, tenant_id, name, database_path, created_at FROM sys_projects WHERE id = ?`, projectID)
-	var p Project
-	if err := row.Scan(&p.ID, &p.TenantID, &p.Name, &p.DatabasePath, &p.CreatedAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return Project{}, fmt.Errorf("%w: project %s", ErrNotFound, projectID)
-		}
-		return Project{}, err
+		`SELECT p.id, p.tenant_id, p.name, p.database_path, p.created_at, pp.project_id IS NOT NULL
+		 FROM sys_projects p
+		 LEFT JOIN sys_personal_projects pp ON pp.project_id = p.id
+		 WHERE p.id = ?`, projectID)
+	p, err := scanProject(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, fmt.Errorf("%w: project %s", ErrNotFound, projectID)
 	}
-	return p, nil
+	return p, err
 }
 
 func (r *sqlRepository) ListProjectsByTenant(ctx context.Context, tenantID string) ([]Project, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, tenant_id, name, database_path, created_at FROM sys_projects WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`,
+		`SELECT p.id, p.tenant_id, p.name, p.database_path, p.created_at, pp.project_id IS NOT NULL
+		 FROM sys_projects p
+		 LEFT JOIN sys_personal_projects pp ON pp.project_id = p.id
+		 WHERE p.tenant_id = ? ORDER BY p.created_at ASC, p.id ASC`,
 		tenantID)
 	if err != nil {
 		return nil, err
@@ -146,8 +120,8 @@ func (r *sqlRepository) ListProjectsByTenant(ctx context.Context, tenantID strin
 	defer rows.Close()
 	out := make([]Project, 0)
 	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.ID, &p.TenantID, &p.Name, &p.DatabasePath, &p.CreatedAt); err != nil {
+		p, err := scanProject(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, p)

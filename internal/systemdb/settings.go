@@ -41,132 +41,77 @@ type SettingKV struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+func scanSetting(row rowScanner) (SettingKV, error) {
+	var setting SettingKV
+	err := row.Scan(&setting.Key, &setting.ValueJSON, &setting.UpdatedAt)
+	return setting, err
+}
+
 // GetGlobalSetting 读取实例级设置。
 func (s *Store) GetGlobalSetting(ctx context.Context, key string) (SettingKV, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return SettingKV{}, connErr
-	}
-
-	var row SettingKV
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT key, value_json, updated_at FROM sys_settings_global WHERE key = ?`, key).
-		Scan(&row.Key, &row.ValueJSON, &row.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return SettingKV{Key: key}, nil
-	}
-	return row, err
+	row, err := queryOne(ctx, s, scanSetting, `SELECT key, value_json, updated_at FROM sys_settings_global WHERE key = ?`, key)
+	return mapNoRows(row, err, SettingKV{Key: key}, nil)
 }
 
 // ListGlobalSettings 列出全部实例级设置。
 func (s *Store) ListGlobalSettings(ctx context.Context) ([]SettingKV, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	rows, err := sqlDB.QueryContext(ctx, `SELECT key, value_json, updated_at FROM sys_settings_global ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]SettingKV, 0)
-	for rows.Next() {
-		var row SettingKV
-		if err := rows.Scan(&row.Key, &row.ValueJSON, &row.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
+	return queryList(ctx, s, scanSetting, `SELECT key, value_json, updated_at FROM sys_settings_global ORDER BY key`)
 }
 
 // PutGlobalSetting 写入实例级设置。
 func (s *Store) PutGlobalSetting(ctx context.Context, key, valueJSON string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	now := time.Now().UTC()
-	var existing string
-	err := sqlDB.QueryRowContext(ctx, `SELECT key FROM sys_settings_global WHERE key = ?`, key).Scan(&existing)
-	if err == nil {
-		_, err = sqlDB.ExecContext(ctx, `UPDATE sys_settings_global SET value_json=?, updated_at=? WHERE key=?`, valueJSON, now, key)
-	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = sqlDB.ExecContext(ctx, `INSERT INTO sys_settings_global(key, value_json, updated_at) VALUES(?, ?, ?)`, key, valueJSON, now)
-	}
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+		now := time.Now().UTC()
+		var existing string
+		err := sqlDB.QueryRowContext(ctx, `SELECT key FROM sys_settings_global WHERE key = ?`, key).Scan(&existing)
+		if err == nil {
+			_, err = sqlDB.ExecContext(ctx, `UPDATE sys_settings_global SET value_json=?, updated_at=? WHERE key=?`, valueJSON, now, key)
+		} else if errors.Is(err, sql.ErrNoRows) {
+			_, err = sqlDB.ExecContext(ctx, `INSERT INTO sys_settings_global(key, value_json, updated_at) VALUES(?, ?, ?)`, key, valueJSON, now)
+		}
+		if err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // GetProjectSetting 读取单个项目级设置；不存在时返回 Key 已填、ValueJSON 为空的行（与 GetGlobalSetting 同口径）。
 func (s *Store) GetProjectSetting(ctx context.Context, projectID, key string) (SettingKV, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return SettingKV{}, connErr
-	}
-
-	var row SettingKV
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT key, value_json, updated_at FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key).
-		Scan(&row.Key, &row.ValueJSON, &row.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return SettingKV{Key: key}, nil
-	}
-	return row, err
+	row, err := queryOne(ctx, s, scanSetting,
+		`SELECT key, value_json, updated_at FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key)
+	return mapNoRows(row, err, SettingKV{Key: key}, nil)
 }
 
 // ListProjectSettings 列出项目级设置。
 func (s *Store) ListProjectSettings(ctx context.Context, projectID string) ([]SettingKV, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	rows, err := sqlDB.QueryContext(ctx,
+	return queryList(ctx, s, scanSetting,
 		`SELECT key, value_json, updated_at FROM sys_settings_project WHERE project_id = ? ORDER BY key`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]SettingKV, 0)
-	for rows.Next() {
-		var row SettingKV
-		if err := rows.Scan(&row.Key, &row.ValueJSON, &row.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
 }
 
 // PutProjectSetting 写入项目级设置。
 func (s *Store) PutProjectSetting(ctx context.Context, projectID, key, valueJSON string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	now := time.Now().UTC()
-	var existing string
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT key FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key).Scan(&existing)
-	if err == nil {
-		_, err = sqlDB.ExecContext(ctx,
-			`UPDATE sys_settings_project SET value_json=?, updated_at=? WHERE project_id=? AND key=?`,
-			valueJSON, now, projectID, key)
-	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = sqlDB.ExecContext(ctx,
-			`INSERT INTO sys_settings_project(project_id, key, value_json, updated_at) VALUES(?, ?, ?, ?)`,
-			projectID, key, valueJSON, now)
-	}
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+		now := time.Now().UTC()
+		var existing string
+		err := sqlDB.QueryRowContext(ctx,
+			`SELECT key FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key).Scan(&existing)
+		if err == nil {
+			_, err = sqlDB.ExecContext(ctx,
+				`UPDATE sys_settings_project SET value_json=?, updated_at=? WHERE project_id=? AND key=?`,
+				valueJSON, now, projectID, key)
+		} else if errors.Is(err, sql.ErrNoRows) {
+			_, err = sqlDB.ExecContext(ctx,
+				`INSERT INTO sys_settings_project(project_id, key, value_json, updated_at) VALUES(?, ?, ?, ?)`,
+				projectID, key, valueJSON, now)
+		}
+		if err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }

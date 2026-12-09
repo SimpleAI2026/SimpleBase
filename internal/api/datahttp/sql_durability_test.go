@@ -55,7 +55,7 @@ func runSQL(t *testing.T, h *SQLHandler, method, path string, body any) (int, st
 				ProjectIDs:  map[string]struct{}{"proj-1": {}},
 				Permissions: map[auth.Permission]struct{}{auth.DatabaseRead: {}, auth.DatabaseWrite: {}, auth.DatabaseAdmin: {}},
 			})
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

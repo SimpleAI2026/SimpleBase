@@ -25,6 +25,8 @@ package systemdb
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"time"
 )
 
 // conn 返回已打开的库连接。nil Store 与未打开的库都返回 ErrUnavailable，
@@ -34,6 +36,15 @@ func (s *Store) conn() (*sql.DB, error) {
 		return nil, ErrUnavailable
 	}
 	return s.db, nil
+}
+
+// onConn 在连接可用时执行写回调，保持 nil Store 的 ErrUnavailable 契约。
+func (s *Store) onConn(fn func(*sql.DB) error) error {
+	db, err := s.conn()
+	if err != nil {
+		return err
+	}
+	return fn(db)
 }
 
 // queryOne 执行单行查询并交给 scan 解析。
@@ -46,6 +57,23 @@ func queryOne[T any](ctx context.Context, s *Store, scan func(rowScanner) (T, er
 		return zero, err
 	}
 	return scan(db.QueryRowContext(ctx, q, args...))
+}
+
+// mapNoRows 把无行结果映射为调用方约定的默认值或领域错误，其它错误原样返回。
+func mapNoRows[T any](value T, err error, fallback T, fallbackErr error) (T, error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return fallback, fallbackErr
+	}
+	return value, err
+}
+
+// queryScalar 查询单个标量，sql.ErrNoRows 原样透传。
+func queryScalar[T any](ctx context.Context, s *Store, q string, args ...any) (T, error) {
+	return queryOne(ctx, s, func(row rowScanner) (T, error) {
+		var value T
+		err := row.Scan(&value)
+		return value, err
+	}, q, args...)
 }
 
 // queryList 执行多行查询并逐行交给 scan 解析；无行时返回非 nil 的空切片。
@@ -82,6 +110,22 @@ func (s *Store) countRows(ctx context.Context, q string, args ...any) (int, erro
 		return 0, err
 	}
 	return int(n), nil
+}
+
+// addTimeRange 给查询追加统一的闭区间时间过滤；nil converter 使用 UTC 时间值。
+func addTimeRange(sqlStr string, args []any, column string, from, to time.Time, convert func(time.Time) any) (string, []any) {
+	if convert == nil {
+		convert = func(t time.Time) any { return t.UTC() }
+	}
+	if !from.IsZero() {
+		sqlStr += " AND " + column + " >= ?"
+		args = append(args, convert(from))
+	}
+	if !to.IsZero() {
+		sqlStr += " AND " + column + " <= ?"
+		args = append(args, convert(to))
+	}
+	return sqlStr, args
 }
 
 // execAffectOne 执行一条应当恰好命中目标行的写语句（软删除 / 归档）。

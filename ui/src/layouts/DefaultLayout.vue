@@ -13,7 +13,9 @@
         </div>
       </SidebarHeader>
       <SidebarContent class="gap-0 pt-2">
-        <NavMenu />
+        <div data-tour="sidebar-nav">
+          <NavMenu />
+        </div>
         <div class="mx-3 mt-3 flex flex-col gap-1 border-t border-sidebar-border pt-3 sm:hidden">
           <router-link to="/docs" target="_blank" rel="noopener noreferrer" :class="SIDE_ENTRY">
             <BookOpenIcon aria-hidden="true" class="size-4" />{{ t('layout.docs') }}
@@ -60,7 +62,7 @@
           <Tooltip>
             <TooltipTrigger as-child>
               <Button variant="ghost" size="sm" class="hidden h-8 gap-1.5 rounded-lg px-2.5 text-muted-foreground hover:text-foreground sm:inline-flex sm:px-3" as-child>
-                <router-link to="/docs" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5">
+                <router-link to="/docs" target="_blank" rel="noopener noreferrer" data-tour="docs-link" class="inline-flex items-center gap-1.5">
                   <BookOpenIcon data-icon="inline-start" class="size-3.5" />
                   <span class="hidden text-xs md:inline">{{ t('layout.docs') }}</span>
                 </router-link>
@@ -71,12 +73,13 @@
 
           <div class="mx-1 hidden h-4 w-px bg-border sm:block" />
 
-          <GlobalProjectSwitcher v-if="authStore.isAuthenticated" />
+          <GlobalProjectSwitcher v-if="authStore.isAuthenticated" data-tour="project-switcher" />
 
           <div class="mx-1 hidden h-4 w-px bg-border sm:block" />
 
           <!-- 工具按钮统一 32px 方块、同一间距；不再套一层带底色的胶囊容器 -->
-          <div class="hidden items-center gap-1 sm:flex">
+          <div class="hidden items-center gap-1 sm:flex" data-tour="header-tools">
+            <TourTrigger />
             <Tooltip>
               <TooltipTrigger as-child>
                 <Button variant="ghost" size="icon" :class="TOOL_BTN" :aria-label="themeToggleLabel" @click="toggleTheme">
@@ -105,12 +108,14 @@
             <LocaleSelect class="h-8 rounded-lg border-0 bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted/50" />
           </div>
 
-          <UserMenu v-if="authStore.isAuthenticated" />
+          <div v-if="authStore.isAuthenticated" class="flex items-center" data-tour="user-menu">
+            <UserMenu />
+          </div>
         </div>
       </header>
 
       <!-- 内边距走 --page-pad：按视口算高度的页面（云助手）也引用它，避免两处漂移 -->
-      <div class="w-full flex-1" :style="{ padding: 'var(--page-pad)' }">
+      <div class="w-full flex-1" data-tour="main-view" :style="{ padding: 'var(--page-pad)' }">
         <router-view v-slot="{ Component }">
           <transition name="sb-fade" mode="out-in">
             <component :is="Component" v-if="authStore.isAuthenticated" />
@@ -149,7 +154,9 @@ import SettingsModal from '../components/SettingsModal.vue'
 import LoginModal from '../components/platform/LoginModal.vue'
 import UserMenu from '../components/UserMenu.vue'
 import GlobalProjectSwitcher from '../components/GlobalProjectSwitcher.vue'
+import TourTrigger from '../components/TourTrigger.vue'
 import { routeMeta, routeTitle } from '../router'
+import { useTourAutoStart, usePageTourAutoStart } from '../composables/useTour'
 
 /** 顶栏工具按钮（主题 / 设置）统一 32px 方块，与项目切换器、语言选择同高 h-8（planv6.7 ui-simplify-ux-plan S3）。 */
 const TOOL_BTN = 'size-8 rounded-lg text-muted-foreground hover:text-foreground'
@@ -165,6 +172,11 @@ const vueRouter = useRouter()
 const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
 const { t } = useI18n()
+
+// 首次进入控制台时自动启动使用引导（弹窗打开 / 会话失效时自动停止）
+useTourAutoStart()
+// 页面级引导：全局看过后，首次进入有引导的页面时自动播放
+usePageTourAutoStart()
 
 // 主题二态切换：图标展示当前状态（浅色=太阳，深色=月亮），历史 system 值经 effectiveTheme 解析后首次点击即转为显式明暗
 const themeToggleLabel = computed(() =>
@@ -199,12 +211,15 @@ watch(
   { immediate: true }
 )
 
-// 路由守卫：users 仅 superadminl1
+// 路由守卫：平台账号仍仅超管；用户页同时支持当前项目管理员。
 watch(
   () => route.name,
   (name) => {
-    const need = routeMeta(name)?.requiresRole as string | undefined
-    if (need === 'superadminl1' && authStore.isAuthenticated && !authStore.isSuper) {
+    const meta = routeMeta(name)
+    const need = meta?.requiresRole as string | undefined
+    const roleDenied = need === 'superadminl1' && authStore.isAuthenticated && !authStore.isSuper
+    const projectDenied = meta?.requiresProjectAdmin === true && authStore.isAuthenticated && !authStore.canManageProject
+    if (roleDenied || projectDenied) {
       void vueRouter.replace({ name: 'agents' })
     }
   },

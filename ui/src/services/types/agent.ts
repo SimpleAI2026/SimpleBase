@@ -100,7 +100,7 @@ export interface AgentToolCallCard {
   is_error?: boolean
   /** 结果超长被截断。 */
   truncated?: boolean
-  /** 卡片阶段：generating / pending / awaiting_confirm / running / success / error。 */
+  /** 卡片阶段：generating / pending / awaiting_confirm / running / success / error / timeout / canceled / interrupted。 */
   status?: string
   argv?: string[]
 }
@@ -121,6 +121,14 @@ export interface ChatMsg {
   /** 群轮次里该气泡对应的任务与轮次：气泡按 taskId 绑定，同一助手多个任务不串气泡。 */
   taskId?: string
   turnId?: string
+  /** 失败 run 的错误码：决定给「重试」还是「继续」。 */
+  errorCode?: string
+  /** 重试有可能成功（瞬时错误 / 预算耗尽）。 */
+  retryable?: boolean
+  /** 可基于已完成的进度继续（保留历史与工具摘要）。 */
+  resumable?: boolean
+  /** 预算耗尽：已完成一部分，不是失败。 */
+  iterationLimited?: boolean
 }
 
 export interface AgentMessage {
@@ -170,6 +178,8 @@ export interface AgentTag {
   humanPolicy?: 'disabled'
   /** Plan 确认策略；auto 由破坏性、任务数和依赖深度触发。 */
   confirmPolicy?: 'auto' | 'always' | 'never'
+  /** 再规划预算：缺省由服务端取默认 4，负数表示关闭再规划。 */
+  maxReplans?: number
   /** 该群可创建的会话类型（内置群有默认值）。 */
   threadKinds: AgentThreadKind[]
   version: number
@@ -187,6 +197,8 @@ export interface AgentTagInput {
   fallbackAgentId?: string
   humanPolicy?: 'disabled'
   confirmPolicy?: 'auto' | 'always' | 'never'
+  /** 再规划预算：缺省 4，负数关闭。 */
+  maxReplans?: number
   expectedVersion?: number
 }
 
@@ -614,6 +626,8 @@ export interface AgentRunRequest {
   stream?: boolean
   /** 重试指定失败 run：复用原 user 消息，不重复落库。 */
   retry_of_run_id?: string
+  /** 从指定 run 的进度继续：保留正文与工具摘要，不重复已完成调用。 */
+  continue_of_run_id?: string
 }
 
 export interface AgentStreamHandlers {
@@ -647,7 +661,8 @@ export interface AgentStreamHandlers {
   /** 工具执行心跳：长工具期间周期推送。 */
   onToolProgress?: (name: string, elapsedMs: number, callId?: string) => void
   onUsage?: (metrics: AgentRunMetrics) => void
-  onEnd?: (reason?: string) => void
+  /** code 只在失败时出现（与 error 帧同一错误码），用于区分 run_timeout / llm_timeout。 */
+  onEnd?: (reason?: string, code?: string) => void
   onError?: (e: unknown) => void
 }
 

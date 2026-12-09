@@ -22,14 +22,38 @@ import (
 // ---------------------------------------------------------------------------
 
 // execute 是单轮次的执行循环：串行推进就绪任务，直到终局。
+//
+// broker 在轮次终局后回收：事件已落库，重新订阅会从库里读 end 帧并惰性重建 broker；
+// 不回收会让每个历史轮次各留一个广播缓冲，随轮次数量线性增长。
 func (e *Engine) execute(at *activeTurn, ctx context.Context, turn Turn, g Group) {
 	b := e.brokerOf(turn.ID)
 	defer func() {
 		_ = e.Store.Release(context.WithoutCancel(ctx), turn.ThreadID, turn.ID)
 		e.reg.release(turn.ID)
+		e.releaseBroker(turn.ID)
 	}()
 	for !e.step(at, ctx, b, &turn, g) {
 	}
+}
+
+// releaseBroker 在轮次到达终态后释放 broker。非终态（动作可以继续推进）时保留。
+func (e *Engine) releaseBroker(turnID string) {
+	ctx := context.Background()
+	turn, ok, err := e.Store.LoadTurn(ctx, turnID)
+	if err != nil || !ok || !TerminalTurn(turn.Status) {
+		return
+	}
+	e.brokers.Delete(turnID)
+}
+
+// brokerCount 返回当前缓存的 broker 数量（诊断与测试用）。
+func (e *Engine) brokerCount() int {
+	count := 0
+	e.brokers.Range(func(_, _ any) bool {
+		count++
+		return true
+	})
+	return count
 }
 
 // step 推进一次执行循环；done=true 表示执行循环应退出。
@@ -116,10 +140,18 @@ func (e *Engine) step(at *activeTurn, ctx context.Context, b *broker, turn *Turn
 				e.cancelFromWithin(ctx, *turn, b)
 				return true
 			}
+			var transient *transientRunError
+			if errors.As(err, &transient) {
+				// 瞬时错误（超时 / 限流 / 上游不可用）：不再自动再规划，轮次直接失败，
+				// 由用户从「继续本轮 / 重试」决定是否重跑。已完成任务保持不变。
+				e.failTurn(ctx, *turn, transient.code, nil)
+				b.finish(EndFailed)
+				return true
+			}
 			if errors.Is(err, errNeedReplan) {
 				// 助手请求再规划：回到栅栏（有上限）。
 				if rerr := e.replan(ctx, at, b, turn, g); rerr != nil {
-					e.failTurn(ctx, *turn, "replan_failed", rerr)
+					e.failReplan(ctx, *turn, rerr)
 					b.finish(EndFailed)
 					return true
 				}
@@ -156,8 +188,7 @@ func (e *Engine) runOne(ctx context.Context, at *activeTurn, b *broker, turn Tur
 		return err
 	}
 	t.Status = TaskRunning
-	if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-		Data: taskJSON(t, indexTask(all, t), len(all))}); err != nil {
+	if err := publishTask(ctx, b, turn.ID, t, indexTask(all, t), len(all)); err != nil {
 		return err
 	}
 
@@ -180,8 +211,7 @@ func (e *Engine) runOne(ctx context.Context, at *activeTurn, b *broker, turn Tur
 				runIDErr = err
 				return
 			}
-			if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, RunID: runID, AgentID: t.TargetID,
-				Data: taskJSON(t, indexTask(all, t), len(all))}); err != nil {
+			if err := publishTask(ctx, b, turn.ID, t, indexTask(all, t), len(all), runID); err != nil {
 				runIDErr = err
 			}
 		},
@@ -200,12 +230,14 @@ func (e *Engine) runOne(ctx context.Context, at *activeTurn, b *broker, turn Tur
 			return err
 		}
 		t.Status = TaskFailed
-		if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-			Data: taskJSON(t, indexTask(all, t), len(all))}); err != nil {
+		if err := publishTask(ctx, b, turn.ID, t, indexTask(all, t), len(all)); err != nil {
 			return err
 		}
 		if err := e.markBlocked(ctx, b, turn, all, t); err != nil {
 			return err
+		}
+		if isTransientRunCode(res.ErrorCode) {
+			return &transientRunError{code: res.ErrorCode}
 		}
 		if res.NeedReplan {
 			return errNeedReplan
@@ -223,8 +255,7 @@ func (e *Engine) runOne(ctx context.Context, at *activeTurn, b *broker, turn Tur
 		}
 		t.Status = TaskCompleted
 		t.Result = content
-		if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-			Data: taskJSON(t, indexTask(all, t), len(all))}); err != nil {
+		if err := publishTask(ctx, b, turn.ID, t, indexTask(all, t), len(all)); err != nil {
 			return err
 		}
 		e.publishProgress(ctx, b, turn, all, t)
@@ -260,8 +291,7 @@ func (e *Engine) markBlocked(ctx context.Context, b *broker, turn Turn, all []Ta
 		}
 		t.Status = TaskBlocked
 		status[t.Ref] = TaskBlocked
-		if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-			Data: taskJSON(t, indexTask(all, t), len(all))}); err != nil {
+		if err := publishTask(ctx, b, turn.ID, t, indexTask(all, t), len(all)); err != nil {
 			return err
 		}
 	}
@@ -275,8 +305,9 @@ func (e *Engine) publishProgress(ctx context.Context, b *broker, turn Turn, all 
 		tasks = all
 	}
 	percent, summary := Progress(tasks)
+	done, total := ProgressCounts(tasks)
 	_, _ = b.publish(ctx, turn.ID, Event{Type: EventProgress,
-		Data: progressJSON(percent, summary, stepsOf(turn.Decision, tasks))})
+		Data: progressJSON(percent, done, total, summary, stepsOf(turn.Decision, tasks))})
 }
 
 // settle 终局判定：全部任务终态 → 总结 + completed；有失败/阻塞 → 再规划或失败。
@@ -300,7 +331,7 @@ func (e *Engine) settle(ctx context.Context, at *activeTurn, b *broker, turn Tur
 	if anyFailed {
 		// 失败收尾：有再规划预算 → 回栅栏；超出 → 转人工待办或失败（§13.3-7）。
 		if err := e.replan(ctx, at, b, &turn, g); err != nil {
-			e.failTurn(ctx, turn, "replan_failed", err)
+			e.failReplan(ctx, turn, err)
 			b.finish(EndFailed)
 			return true
 		}
@@ -309,8 +340,9 @@ func (e *Engine) settle(ctx context.Context, at *activeTurn, b *broker, turn Tur
 	// 全部完成：可选总结。
 	if turn.Decision.NeedSummary && !turn.Summarized {
 		summary := e.summarize(ctx, turn, results)
+		done, total := ProgressCounts(tasks)
 		_, _ = b.publish(ctx, turn.ID, Event{Type: EventProgress,
-			Data: progressJSON(100, summary, stepsOf(turn.Decision, tasks))})
+			Data: progressJSON(100, done, total, summary, stepsOf(turn.Decision, tasks))})
 		d := turn.Decision
 		d.Action = plan.ActionComplete
 		d.Progress = plan.Progress{Percent: 100, Summary: agentcore.Truncate(summary, maxGroupContentChars)}
@@ -321,6 +353,16 @@ func (e *Engine) settle(ctx context.Context, at *activeTurn, b *broker, turn Tur
 	}
 	b.finish(EndDone)
 	return true
+}
+
+// failReplan 收尾一次再规划失败：预算用尽时只写稳定错误码（不把内部错误文本拼进
+// error_code 列，UI 据此给出「继续本轮 / 新建会话」），其余保留原因便于排查。
+func (e *Engine) failReplan(ctx context.Context, turn Turn, err error) {
+	if errors.Is(err, errReplanBudgetExhausted) {
+		e.failTurn(ctx, turn, "replan_budget_exhausted", nil)
+		return
+	}
+	e.failTurn(ctx, turn, "replan_failed", err)
 }
 
 // handoverHuman 把失败轮次转人工待办（§13.3-7：超出再规划上限）。
@@ -337,7 +379,7 @@ func (e *Engine) handoverHuman(ctx context.Context, b *broker, turn Turn, g Grou
 	}
 	_ = e.transitionTurn(ctx, turn.ID, currentTurnStatus(turn, nil), TurnWaitingHuman, "")
 	_, _ = b.publish(ctx, turn.ID, Event{Type: EventHuman, TaskID: ht.ID, Data: humanJSON(g.HumanName, ht.Message)})
-	_, _ = b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: ht.ID, Data: taskJSON(ht, 0, 1)})
+	_ = publishTask(ctx, b, turn.ID, ht, 0, 1)
 }
 
 // replan 回到栅栏：携带已完成结果作为历史，重建任务。
@@ -348,7 +390,7 @@ func (e *Engine) replan(ctx context.Context, at *activeTurn, b *broker, turn *Tu
 			turn.Status = TurnWaitingHuman
 			return nil
 		}
-		return errReplanLimit
+		return errReplanBudgetExhausted
 	}
 	tasks, err := e.Store.LoadTasks(ctx, turn.ID)
 	if err != nil {
@@ -411,8 +453,7 @@ func (e *Engine) replan(ctx context.Context, at *activeTurn, b *broker, turn *Tu
 		if t.Status != TaskPending {
 			continue
 		}
-		if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-			Data: taskJSON(t, i+1, len(tasks2))}); err != nil {
+		if err := publishTask(ctx, b, turn.ID, t, i+1, len(tasks2)); err != nil {
 			return err
 		}
 	}
@@ -484,8 +525,7 @@ func (e *Engine) cancelFromWithin(ctx context.Context, turn Turn, b *broker) {
 		switch t.Status {
 		case TaskRunning:
 			if err := e.transitionTask(cleanupCtx, t.ID, TaskRunning, TaskInterrupted, "", "canceled"); err == nil {
-				_, _ = b.publish(cleanupCtx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-					Data: taskJSON(Task{ID: t.ID, Status: TaskInterrupted, TargetID: t.TargetID}, 0, len(tasks))})
+				_ = publishTask(cleanupCtx, b, turn.ID, Task{ID: t.ID, Status: TaskInterrupted, TargetID: t.TargetID}, 0, len(tasks))
 			}
 		case TaskPending, TaskBlocked, TaskWaitingHuman:
 			_ = e.transitionTask(cleanupCtx, t.ID, t.Status, TaskCanceled, "", "canceled")

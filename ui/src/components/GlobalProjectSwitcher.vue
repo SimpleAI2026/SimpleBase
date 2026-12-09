@@ -45,6 +45,10 @@
                   <span class="truncate text-sm font-medium">
                     {{ p.name || p.id }}
                     <span
+                      v-if="p.personal"
+                      class="ml-1 text-xs font-normal text-muted-foreground"
+                    >{{ t('components.projectSwitcher.personal') }}</span>
+                    <span
                       v-if="isAdminProject(p)"
                       class="ml-1 text-xs font-normal text-muted-foreground"
                     >{{ t('components.projectSwitcher.readonlySuffix') }}</span>
@@ -66,11 +70,15 @@
             <Button
               variant="ghost"
               class="h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-muted-foreground hover:text-foreground"
+              :disabled="quotaExceeded"
               @click="openCreate"
             >
               <PlusIcon data-icon="inline-start" />
               {{ t('components.projectSwitcher.create') }}
             </Button>
+            <p v-if="quotaApplies" class="px-2.5 pb-1 text-xs text-muted-foreground" data-project-quota>
+              {{ t(quotaExceeded ? 'components.createProject.quotaExceeded' : 'components.createProject.quotaUsage', { used: quotaUsed, limit: USER_PROJECT_LIMIT }) }}
+            </p>
           </div>
         </template>
       </PopoverContent>
@@ -99,6 +107,7 @@ import {
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
+import { USER_PROJECT_LIMIT, useProjectQuota } from '../composables/useProjectQuota'
 import { useAuthStore } from '../stores/auth'
 import { ADMIN_PROJECT_ID, useProjectStore } from '../stores/project'
 import type { ProjectItem } from '../services/types'
@@ -106,6 +115,12 @@ import CreateProjectModal from './platform/CreateProjectModal.vue'
 
 const store = useProjectStore()
 const auth = useAuthStore()
+const {
+  applies: quotaApplies,
+  used: quotaUsed,
+  quotaExceeded,
+  canCreateProject
+} = useProjectQuota()
 const { t } = useI18n()
 const open = ref(false)
 
@@ -140,6 +155,12 @@ function select(p: ProjectItem) {
 }
 
 async function openCreate() {
+  if (!canCreateProject.value) {
+    if (quotaExceeded.value) {
+      toast.warning(t('components.createProject.quotaExceeded', { used: quotaUsed.value, limit: USER_PROJECT_LIMIT }))
+    }
+    return
+  }
   open.value = false
   await nextTick()
   store.openCreateModal()

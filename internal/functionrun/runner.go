@@ -37,6 +37,8 @@ import (
 	"time"
 
 	"github.com/linkxzhou/SimpleBase/gofunction"
+	"github.com/linkxzhou/SimpleBase/gofunction/host"
+	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
 
@@ -55,6 +57,10 @@ type Request struct {
 	Channel    string
 	RequestID  string
 	Actor      string
+	// Permissions 是本次调用的项目权限集合；为空表示不注入数据绑定。
+	Permissions []auth.Permission
+	// DatabaseID 是数据绑定的目标库；为空时由绑定实现按项目解析。
+	DatabaseID string
 }
 
 type Result struct {
@@ -67,10 +73,19 @@ type Result struct {
 type Runner struct {
 	store Store
 	sem   chan struct{}
+	// hostFactory 为每次调用构造数据绑定；nil 表示不注入（脚本调用
+	// simplebase/sdk 会得到 ErrHostUnavailable）。
+	hostFactory func(Request) host.Host
 }
 
+// NewRunner 创建执行器。hostFactory 可为 nil。
 func NewRunner(store Store, maxConcurrent int) *Runner {
-	r := &Runner{store: store}
+	return NewRunnerWithHost(store, maxConcurrent, nil)
+}
+
+// NewRunnerWithHost 创建带数据绑定工厂的执行器。
+func NewRunnerWithHost(store Store, maxConcurrent int, hostFactory func(Request) host.Host) *Runner {
+	r := &Runner{store: store, hostFactory: hostFactory}
 	if maxConcurrent > 0 {
 		r.sem = make(chan struct{}, maxConcurrent)
 	}
@@ -126,7 +141,8 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 	if len(input) == 0 {
 		input = json.RawMessage(`{}`)
 	}
-	output, runErr := gofunction.RunJSON(ctx, request.RequestID, request.FuncFile, version.Source, request.FuncExport, input)
+	opts := gofunction.Options{Host: r.HostFor(request)}
+	output, runErr := gofunction.RunJSONWithOptions(ctx, request.RequestID, request.FuncFile, version.Source, request.FuncExport, input, opts)
 	result.Output = output
 	result.Duration = time.Since(start)
 	if runErr != nil {
@@ -138,6 +154,14 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 	}
 	r.store.RecordGoFuncInvoke(ctx, request.ProjectID, request.FuncFile, request.FuncExport, version.Version, channel, result.StatusCode, result.Duration.Milliseconds(), request.RequestID, request.Actor)
 	return result, runErr
+}
+
+// HostFor 为单次执行构造宿主数据绑定；未配置工厂时返回 nil。
+func (r *Runner) HostFor(request Request) host.Host {
+	if r == nil || r.hostFactory == nil {
+		return nil
+	}
+	return r.hostFactory(request)
 }
 
 func statusCode(err error) int {

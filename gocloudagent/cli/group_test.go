@@ -232,7 +232,7 @@ func TestGroupRuntimePlannedTwoMembersInOrder(t *testing.T) {
 	}}
 	// 依赖深度 ≥ 2 会触发整份计划确认：终端输入 a 批准。
 	rt, out := newTestGroupRuntime(t, env, def, client, "a\n")
-	code := rt.submit(context.Background(), "把这个项目整理成文档", true, false)
+	code := rt.submit(context.Background(), "先摸清项目结构，然后按目录整理成文档", true, false)
 	if code != exitOK {
 		t.Fatalf("code = %d\n%s", code, out.String())
 	}
@@ -306,7 +306,7 @@ func TestGroupRuntimePlanConfirmInteractive(t *testing.T) {
 			{Content: "done a"},
 		}}
 		rt, out := newTestGroupRuntime(t, env, def, client, "a\n")
-		if code := rt.submit(context.Background(), "go", true, false); code != exitOK {
+		if code := rt.submit(context.Background(), "先看日志，然后处理异常并汇总结论", true, false); code != exitOK {
 			t.Fatalf("code = %d\n%s", code, out.String())
 		}
 		for _, want := range []string{"需要你确认", "[a]pprove / [e]dit / [r]eject:", "计划确认：approved", "[@a]", "done a"} {
@@ -320,7 +320,7 @@ func TestGroupRuntimePlanConfirmInteractive(t *testing.T) {
 			plannerReply("g", plan.Dispatch{Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Message: "mA"}),
 		}}
 		rt, out := newTestGroupRuntime(t, env, def, client, "r\n")
-		if code := rt.submit(context.Background(), "go", true, false); code != exitUsage {
+		if code := rt.submit(context.Background(), "先看日志，然后处理异常并汇总结论", true, false); code != exitUsage {
 			t.Fatalf("rejected turn code = %d", code)
 		}
 		if strings.Contains(out.String(), "[@a]") || len(client.requests) != 1 {
@@ -341,7 +341,7 @@ func TestGroupRuntimePlanConfirmInteractive(t *testing.T) {
 		}}
 		// e → 改 d1 的指令 → 移除 d2 → 批准。
 		rt, out := newTestGroupRuntime(t, env, def, client, "e\nd1\n rewritten for a\nd2\n")
-		if code := rt.submit(context.Background(), "go", true, false); code != exitOK {
+		if code := rt.submit(context.Background(), "先看日志，然后处理异常并汇总结论", true, false); code != exitOK {
 			t.Fatalf("code = %d\n%s", code, out.String())
 		}
 		if len(client.requests) != 2 || !strings.Contains(strings.Join(msgTexts(client.requests[1].Messages), "\n"), "rewritten for a") {
@@ -367,7 +367,7 @@ func TestGroupRuntimeHumanTaskReply(t *testing.T) {
 	t.Run("continue inline", func(t *testing.T) {
 		client := &scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", plans...), {Content: "done"}}}
 		rt, out := newTestGroupRuntime(t, env, def, client, "a\n删除 orders\n")
-		if code := rt.submit(context.Background(), "清理数据", true, false); code != exitOK {
+		if code := rt.submit(context.Background(), "先找出过期数据，然后清理并核对结果", true, false); code != exitOK {
 			t.Fatalf("code = %d\n%s", code, out.String())
 		}
 		for _, want := range []string{"需要你处理：确认要删除哪张表", "回复并继续请直接输入", "[@a]", "done"} {
@@ -382,7 +382,7 @@ func TestGroupRuntimeHumanTaskReply(t *testing.T) {
 	t.Run("later then /reply", func(t *testing.T) {
 		client := &scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", plans...), {Content: "done"}}}
 		rt, out := newTestGroupRuntime(t, env, def, client, "a\n/later\n")
-		if code := rt.submit(context.Background(), "清理数据", true, false); code != exitOK {
+		if code := rt.submit(context.Background(), "先找出过期数据，然后清理并核对结果", true, false); code != exitOK {
 			t.Fatalf("code = %d\n%s", code, out.String())
 		}
 		turns, _ := rt.recentTurns(1)
@@ -402,7 +402,7 @@ func TestGroupRuntimeHumanTaskReply(t *testing.T) {
 	t.Run("unable fails the task", func(t *testing.T) {
 		client := &scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", plans...)}}
 		rt, _ := newTestGroupRuntime(t, env, def, client, "a\n/unable 不确定\n")
-		code := rt.submit(context.Background(), "清理数据", true, false)
+		code := rt.submit(context.Background(), "先找出过期数据，然后清理并核对结果", true, false)
 		turns, _ := rt.recentTurns(1)
 		if turns[0].Status != group.TurnFailed || code != exitAPI {
 			t.Fatalf("unable must fail the turn: %+v code=%d", turns[0], code)
@@ -434,16 +434,16 @@ func TestGroupRunHeadless(t *testing.T) {
 		return code, string(outb), string(errb)
 	}
 	plans := []plan.Dispatch{{Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Message: "mA"}}
-	code, out, _ := run(&scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", plans...)}}, "go", false)
+	code, out, _ := run(&scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", plans...)}}, "先看日志，然后处理异常并汇总结论", false)
 	if code != exitUsage || !strings.Contains(out, "headless 下按策略拒绝") {
 		t.Fatalf("headless without --yes must reject: code=%d\n%s", code, out)
 	}
-	code, out, _ = run(&scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", plans...), {Content: "done a"}}}, "go", true)
+	code, out, _ = run(&scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", plans...), {Content: "done a"}}}, "先看日志，然后处理异常并汇总结论", true)
 	if code != exitOK || !strings.Contains(out, "--yes") || !strings.Contains(out, "done a") {
 		t.Fatalf("--yes must approve and run: code=%d\n%s", code, out)
 	}
 	human := []plan.Dispatch{{Ref: "d1", TargetKind: plan.TargetHuman, TargetID: "me", Message: "请确认"}}
-	code, out, _ = run(&scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", human...)}}, "go", true)
+	code, out, _ = run(&scriptedClient{replies: []agentcore.ChatResponse{plannerReply("g", human...)}}, "先看日志，然后处理异常并汇总结论", true)
 	if code != exitOK || !strings.Contains(out, "等待你处理：请确认") {
 		t.Fatalf("human task must be reported, not waited on: code=%d\n%s", code, out)
 	}

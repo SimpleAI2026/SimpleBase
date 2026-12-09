@@ -33,6 +33,8 @@
 package kv
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 )
@@ -129,4 +131,69 @@ func dataTableFor(t TypeID) (string, error) {
 	default:
 		return "", fmt.Errorf("kv: unknown type id %d", int16(t))
 	}
+}
+
+func collectRows[T any](rows *sql.Rows, capacity int64, scan func(*sql.Rows) (T, error)) ([]T, error) {
+	out := make([]T, 0, capacity)
+	for rows.Next() {
+		value, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, value)
+	}
+	return out, rows.Err()
+}
+
+func anyValues[T any](values []T) []any {
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = value
+	}
+	return out
+}
+
+func queryRows[T any](ctx context.Context, tx *sql.Tx, query, op string, capacity int64, args []any, scan func(*sql.Rows) (T, error)) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("kv: %s: %w", op, err)
+	}
+	defer rows.Close()
+	return collectRows(rows, capacity, scan)
+}
+
+func missingMany(n int) ([][]byte, []bool, error) {
+	return make([][]byte, n), make([]bool, n), nil
+}
+
+// getMany 按下标回填批量读取结果；重复名字命中所有对应下标。
+// B18：同一 field 重复出现时按下标全量回填（对齐 Redis HMGET 的重复
+// 输入语义；旧实现 name→单索引只填首次位置，其余误报 not-found）。
+// B18：同一 key 重复出现时按下标全量回填（对齐 Redis MGET 的重复输入语义）。
+func getMany(ctx context.Context, tx *sql.Tx, names []string, query, op string, args ...any) ([][]byte, []bool, error) {
+	if len(names) == 0 {
+		return missingMany(0)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("kv: %s: %w", op, err)
+	}
+	defer rows.Close()
+	values, found, _ := missingMany(len(names))
+	idx := make(map[string][]int, len(names))
+	for i, name := range names {
+		idx[name] = append(idx[name], i)
+	}
+	for rows.Next() {
+		var name string
+		var value []byte
+		if err := rows.Scan(&name, &value); err != nil {
+			return nil, nil, fmt.Errorf("kv: %s row: %w", op, err)
+		}
+		for _, i := range idx[name] {
+			values[i] = value
+			found[i] = true
+		}
+	}
+	return values, found, rows.Err()
 }

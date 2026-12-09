@@ -137,20 +137,10 @@ func (s *Store) CreateCronJob(ctx context.Context, j CronJob) (CronJob, error) {
 	}
 	j.CreatedAt = now
 	j.UpdatedAt = now
-	enabled := int64(0)
-	if j.Enabled {
-		enabled = 1
-	}
-	var lastRun, nextRun, runAt any
-	if !j.LastRunAt.IsZero() {
-		lastRun = j.LastRunAt.UTC()
-	}
-	if !j.NextRunAt.IsZero() {
-		nextRun = j.NextRunAt.UTC()
-	}
-	if !j.RunAt.IsZero() {
-		runAt = j.RunAt.UTC()
-	}
+	enabled := sqlval.BoolInt(j.Enabled)
+	lastRun := sqlval.NullTimeValue(j.LastRunAt)
+	nextRun := sqlval.NullTimeValue(j.NextRunAt)
+	runAt := sqlval.NullTimeValue(j.RunAt)
 	j.TargetKind = j.EffectiveTargetKind()
 	_, err := sqlDB.ExecContext(ctx,
 		`INSERT INTO sys_cron_jobs(id, project_id, name, description, schedule_kind, cron_expr, interval_seconds, run_at,
@@ -198,20 +188,10 @@ func (s *Store) UpdateCronJob(ctx context.Context, j CronJob) (CronJob, error) {
 
 	now := time.Now().UTC()
 	j.UpdatedAt = now
-	enabled := int64(0)
-	if j.Enabled {
-		enabled = 1
-	}
-	var lastRun, nextRun, runAt any
-	if !j.LastRunAt.IsZero() {
-		lastRun = j.LastRunAt.UTC()
-	}
-	if !j.NextRunAt.IsZero() {
-		nextRun = j.NextRunAt.UTC()
-	}
-	if !j.RunAt.IsZero() {
-		runAt = j.RunAt.UTC()
-	}
+	enabled := sqlval.BoolInt(j.Enabled)
+	lastRun := sqlval.NullTimeValue(j.LastRunAt)
+	nextRun := sqlval.NullTimeValue(j.NextRunAt)
+	runAt := sqlval.NullTimeValue(j.RunAt)
 	j.TargetKind = j.EffectiveTargetKind()
 	res, err := sqlDB.ExecContext(ctx,
 		`UPDATE sys_cron_jobs SET description=?, schedule_kind=?, cron_expr=?, interval_seconds=?, run_at=?,
@@ -262,17 +242,9 @@ func (s *Store) ClaimCronJob(ctx context.Context, id string, expectNext, newNext
 	}
 
 	now := time.Now().UTC()
-	var expectAny any
-	if !expectNext.IsZero() {
-		expectAny = expectNext.UTC()
-	}
-	var nextAny, lastAny any
-	if !newNext.IsZero() {
-		nextAny = newNext.UTC()
-	}
-	if !lastRun.IsZero() {
-		lastAny = lastRun.UTC()
-	}
+	expectAny := sqlval.NullTimeValue(expectNext)
+	nextAny := sqlval.NullTimeValue(newNext)
+	lastAny := sqlval.NullTimeValue(lastRun)
 	res, err := sqlDB.ExecContext(ctx,
 		`UPDATE sys_cron_jobs
 		 SET next_run_at = ?, last_run_at = CASE WHEN ? IS NOT NULL THEN ? ELSE last_run_at END, updated_at = ?
@@ -301,13 +273,8 @@ func (s *Store) InsertCronJobRun(ctx context.Context, r CronJobRun) (CronJobRun,
 	if r.ID == "" {
 		r.ID = uuid.NewString()
 	}
-	var started, finished any
-	if !r.StartedAt.IsZero() {
-		started = r.StartedAt.UTC()
-	}
-	if !r.FinishedAt.IsZero() {
-		finished = r.FinishedAt.UTC()
-	}
+	started := sqlval.NullTimeValue(r.StartedAt)
+	finished := sqlval.NullTimeValue(r.FinishedAt)
 	_, err := sqlDB.ExecContext(ctx,
 		`INSERT INTO sys_cron_job_runs(id, job_id, project_id, trigger, status, error, duration_ms, response_json, started_at, finished_at, created_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -321,25 +288,23 @@ func (s *Store) InsertCronJobRun(ctx context.Context, r CronJobRun) (CronJobRun,
 
 // UpdateCronJobRunStatus 更新执行记录状态与结果。
 func (s *Store) UpdateCronJobRunStatus(ctx context.Context, projectID, id, status, errMsg string, durationMs int64, response string, finished *time.Time) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	var finAny any
-	if finished != nil && !finished.IsZero() {
-		finAny = finished.UTC()
-	}
-	_, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_cron_job_runs SET status=?, error=?, duration_ms=?, response_json=?,
+		var finAny any
+		if finished != nil && !finished.IsZero() {
+			finAny = finished.UTC()
+		}
+		_, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_cron_job_runs SET status=?, error=?, duration_ms=?, response_json=?,
 		 finished_at = CASE WHEN ? IS NOT NULL THEN ? ELSE finished_at END
 		 WHERE id=? AND project_id=?`,
-		status, errMsg, durationMs, sqlval.NullString(response), finAny, finAny, id, projectID)
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+			status, errMsg, durationMs, sqlval.NullString(response), finAny, finAny, id, projectID)
+		if err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // ListCronJobRuns 按任务列出执行记录（新→旧），最多 limit 条。

@@ -48,6 +48,13 @@ export const dataApi = {
     createTable: vi.fn(),
     addColumn: vi.fn()
   },
+  dataSources: {
+    list: vi.fn(),
+    attach: vi.fn(),
+    probe: vi.fn(),
+    remove: vi.fn(),
+    metadata: vi.fn()
+  },
   sql: {
     query: vi.fn(),
     execute: vi.fn(),
@@ -65,6 +72,7 @@ export const dataApi = {
     importCollection: vi.fn(),
     dryRunView: vi.fn(),
     documents: vi.fn(),
+    vectorSearch: vi.fn(),
     aggregate: vi.fn(),
     document: vi.fn(),
     patch: vi.fn(),
@@ -117,6 +125,11 @@ export function applyDataDefaults() {
   })
   dataApi.databases.createTable.mockResolvedValue({ name: 't', columns: [] })
   dataApi.databases.addColumn.mockResolvedValue({ name: 'c', type: 'VARCHAR', nullable: true })
+  dataApi.dataSources.list.mockResolvedValue([])
+  dataApi.dataSources.attach.mockResolvedValue({ id: 'ds1', kind: 'postgres', host: 'db.example.com', port: 5432, database: 'app', username: 'app', readOnly: true, status: 'ready' })
+  dataApi.dataSources.probe.mockResolvedValue(['app'])
+  dataApi.dataSources.remove.mockResolvedValue(undefined)
+  dataApi.dataSources.metadata.mockResolvedValue([])
   dataApi.sql.query.mockResolvedValue({
     columns: ['id'],
     rows: [['1']],
@@ -144,6 +157,7 @@ export function applyDataDefaults() {
   dataApi.db.remove.mockResolvedValue(undefined)
   dataApi.db.collectionItems.mockResolvedValue([])
   dataApi.db.documents.mockResolvedValue({ rows: [], items: [] })
+  dataApi.db.vectorSearch.mockResolvedValue({ items: [], metric: 'cosine' })
   dataApi.db.aggregate.mockResolvedValue({ columns: ['count'], rows: [[0]], truncated: false, scanned: 0, durationMs: 0, requestId: '' })
   dataApi.databases.aggregateTable.mockResolvedValue({ columns: ['count'], rows: [[0]], truncated: false, scanned: 0, durationMs: 0, requestId: '' })
   dataApi.db.document.mockResolvedValue({ id: 'row-1', createdAt: '', updatedAt: '', data: {} })

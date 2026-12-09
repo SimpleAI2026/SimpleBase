@@ -15,7 +15,7 @@ import (
 var kernelResidueFiles = []string{
 	// 路由树与守卫
 	"router.go", "routes_v1.go", "routes_agent.go", "routes_function.go", "routes_guards.go",
-	"route_meta.go", "policy_gate.go", "project_context.go",
+	"route_meta.go", "policy_gate.go", "project_context.go", "enduser_data_guard.go",
 	// 中间件
 	"middleware_accesslog.go", "middleware_bodylimit.go", "middleware_http.go", "middleware_ratelimit.go",
 	// 健康 / 观测 / Echo 错误兜底 / 分段计时（认证子阶段）

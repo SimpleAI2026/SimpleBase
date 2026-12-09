@@ -43,6 +43,8 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"go.uber.org/zap"
+
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
@@ -139,6 +141,7 @@ func Error(err error, RequestID string) *APIError {
 			"llm_rate_limited":      http.StatusTooManyRequests,
 			"llm_model_not_allowed": http.StatusBadRequest,
 			"llm_timeout":           http.StatusGatewayTimeout,
+			"run_timeout":           http.StatusGatewayTimeout,
 		}
 		if status, ok := known[re.Code]; ok {
 			return NewAPIError(status, re.Code, re.Message, RequestID)
@@ -206,6 +209,7 @@ var SentinelErrorMappings = []struct {
 	{agentrun.ErrStopping, http.StatusServiceUnavailable, "service_stopping", "service is shutting down"},
 	{agentrun.ErrRunContentRequired, http.StatusBadRequest, "invalid_request", "content is required"},
 	{agentrun.ErrInvalidRetry, http.StatusBadRequest, "invalid_request", "invalid_retry"},
+	{agentrun.ErrInvalidContinue, http.StatusBadRequest, "invalid_continue", "this run cannot be continued"},
 	{agentrun.ErrMultipleAgents, http.StatusBadRequest, "multiple_agents_not_supported", "mention only one agent per run"},
 	{agentrun.ErrAgentSwitchRequired, http.StatusConflict, "agent_switch_required", "switch to the mentioned agent before sending"},
 	{agentrun.ErrCLISkillsUnavailable, http.StatusServiceUnavailable, "cli_skills_unavailable", "this agent requires CLI skills"},
@@ -269,6 +273,8 @@ var SentinelErrorMappings = []struct {
 	{catalog.ErrDescriptorWrite, http.StatusServiceUnavailable, "descriptor_write_failed", "failed to persist database descriptor"},
 	{catalog.ErrMigrationFailed, http.StatusServiceUnavailable, "migration_failed", "catalog migration failed"},
 	{catalog.ErrSystemProtected, http.StatusForbidden, "system_database_protected", "system database cannot be modified or deleted"},
+	{catalog.ErrProjectQuotaExceeded, http.StatusForbidden, "project_quota_exceeded", "user project quota exceeded"},
+	{catalog.ErrMyspaceProtected, http.StatusForbidden, "myspace_protected", "personal myspace project cannot be deleted"},
 	{catalog.ErrInvalidDataModel, http.StatusBadRequest, "data_model_invalid", "data_model must be collection or sql"},
 	{systemdb.ErrUnavailable, http.StatusServiceUnavailable, "system_store_unavailable", "system database unavailable"},
 	// database 运行时错误
@@ -328,9 +334,9 @@ func LogUnhandledError(c echo.Context, err error, rid string) {
 		return
 	}
 	requestLogger.Error("unhandled api error",
-		FieldString("request_id", rid),
-		FieldString("route", c.Path()),
-		FieldString("err", err.Error()),
+		zap.String("request_id", rid),
+		zap.String("route", c.Path()),
+		zap.String("err", err.Error()),
 	)
 }
 
@@ -404,7 +410,7 @@ func ErrorHandler(logger observability.Logger) echo.HTTPErrorHandler {
 		rid := RequestID(c)
 		if apiErr := MapEchoError(err, rid); apiErr != nil {
 			if cErr := c.JSON(apiErr.HTTPStatus, apiErr.Body); cErr != nil && logger != nil {
-				logger.Error("write error", FieldString("err", cErr.Error()))
+				logger.Error("write error", zap.String("err", cErr.Error()))
 			}
 			return
 		}
@@ -416,12 +422,12 @@ func ErrorHandler(logger observability.Logger) echo.HTTPErrorHandler {
 					"request_id": rid,
 				},
 			}); cErr != nil && logger != nil {
-				logger.Error("write http error", FieldString("err", cErr.Error()))
+				logger.Error("write http error", zap.String("err", cErr.Error()))
 			}
 			return
 		}
 		if logger != nil {
-			logger.Error("unhandled error", FieldString("request_id", rid), FieldString("err", err.Error()))
+			logger.Error("unhandled error", zap.String("request_id", rid), zap.String("err", err.Error()))
 		}
 		_ = c.JSON(http.StatusInternalServerError, map[string]any{
 			"error": map[string]any{

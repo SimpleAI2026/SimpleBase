@@ -50,9 +50,13 @@ type routeDocsModule struct {
 
 // routeDocsOperation 是单个接口的中英文描述；键为 "METHOD openapiPath"。
 type routeDocsOperation struct {
-	Summary     string               `json:"summary"`
-	Description string               `json:"description"`
-	En          routeDocsOperationEn `json:"en"`
+	Summary         string               `json:"summary"`
+	Description     string               `json:"description"`
+	En              routeDocsOperationEn `json:"en"`
+	RequestExample  any                  `json:"request_example,omitempty"`
+	ResponseExample any                  `json:"response_example,omitempty"`
+	Tryable         *bool                `json:"tryable,omitempty"`
+	PasswordFields  []string             `json:"password_fields,omitempty"`
 }
 
 // routeDocsOperationEn 是接口的英文摘要与描述。
@@ -134,14 +138,17 @@ type operation struct {
 	Tryable     bool   `json:"x-tryable"`
 	// Tags 是模块标签（固定取第一个元素），Summary / Description 默认中文，
 	// XI18n 提供其他语言的摘要与描述（当前为 en-US）。
-	Tags        []string                 `json:"tags,omitempty"`
-	Summary     string                   `json:"summary,omitempty"`
-	Description string                   `json:"description,omitempty"`
-	XI18n       map[string]operationI18n `json:"x-sb-i18n,omitempty"`
-	Parameters  []operationParameter     `json:"parameters,omitempty"`
-	RequestBody *operationBody           `json:"requestBody,omitempty"`
-	Responses   map[string]any           `json:"responses"`
-	Security    []map[string][]string    `json:"security,omitempty"`
+	Tags            []string                 `json:"tags,omitempty"`
+	Summary         string                   `json:"summary,omitempty"`
+	Description     string                   `json:"description,omitempty"`
+	XI18n           map[string]operationI18n `json:"x-sb-i18n,omitempty"`
+	RequestExample  any                      `json:"x-sb-request-example,omitempty"`
+	ResponseExample any                      `json:"x-sb-response-example,omitempty"`
+	PasswordFields  []string                 `json:"x-sb-password-fields,omitempty"`
+	Parameters      []operationParameter     `json:"parameters,omitempty"`
+	RequestBody     *operationBody           `json:"requestBody,omitempty"`
+	Responses       map[string]any           `json:"responses"`
+	Security        []map[string][]string    `json:"security,omitempty"`
 }
 
 // operationI18n 是某个语言下的摘要与描述。
@@ -270,12 +277,21 @@ func routeTryable(method, path string) bool {
 	if method != http.MethodGet && method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch && method != http.MethodDelete {
 		return false
 	}
-	for _, suffix := range []string{"/realtime", "/export", "/objects/content", "/download"} {
+	for _, suffix := range []string{"/realtime", "/export", "/objects/content", "/download", "/oauth2/callback"} {
 		if strings.HasSuffix(path, suffix) {
 			return false
 		}
 	}
 	return true
+}
+
+func publicEndUserAuthRoute(path string) bool {
+	for _, suffix := range []string{"/end-users/signup", "/end-users/login", "/end-users/auth-methods", "/end-users/oauth2/start", "/end-users/oauth2/callback", "/end-users/oauth2/exchange"} {
+		if strings.HasSuffix(path, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildOpenAPI(routes []*echo.Route) openAPIDocument {
@@ -308,6 +324,12 @@ func buildOpenAPI(routes []*echo.Route) openAPIDocument {
 		if doc, ok := routeDocsData.Operations[metadata.Method+" "+metadata.Path]; ok {
 			item.Summary = doc.Summary
 			item.Description = doc.Description
+			item.RequestExample = doc.RequestExample
+			item.ResponseExample = doc.ResponseExample
+			item.PasswordFields = doc.PasswordFields
+			if doc.Tryable != nil {
+				item.Tryable = *doc.Tryable
+			}
 			if doc.En.Summary != "" || doc.En.Description != "" {
 				item.XI18n = map[string]operationI18n{"en-US": {Summary: doc.En.Summary, Description: doc.En.Description}}
 			}
@@ -325,7 +347,7 @@ func buildOpenAPI(routes []*echo.Route) openAPIDocument {
 			}
 			item.RequestBody = &operationBody{Required: true, Content: map[string]any{contentType: map[string]any{"schema": map[string]any{}}}}
 		}
-		if metadata.Path == "/v1/auth/login" || metadata.Path == "/v1/auth/refresh" || metadata.Path == "/v1/openapi.json" || strings.HasPrefix(metadata.Path, "/health/") {
+		if metadata.Path == "/v1/auth/login" || metadata.Path == "/v1/auth/refresh" || metadata.Path == "/v1/openapi.json" || strings.HasPrefix(metadata.Path, "/health/") || publicEndUserAuthRoute(metadata.Path) {
 			item.Security = []map[string][]string{}
 		}
 		document.Paths[metadata.Path][strings.ToLower(metadata.Method)] = item

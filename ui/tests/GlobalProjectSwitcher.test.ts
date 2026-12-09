@@ -119,6 +119,27 @@ describe('GlobalProjectSwitcher', () => {
     sw.unmount()
   })
 
+  it('marks myspace and disables creation at the regular-user quota', async () => {
+    api.projects.list.mockResolvedValue([
+      { id: 'my', name: 'myspace', personal: true, createdAt: 't' },
+      { id: 'p1', name: 'One', createdAt: 't' },
+      { id: 'p2', name: 'Two', createdAt: 't' }
+    ])
+    const { wrapper, pinia } = await mountWithApp(GlobalProjectSwitcher, { stubs: { ...popoverStubs, ...modalStub }, attachTo: document.body })
+    const auth = useAuthStore(pinia)
+    auth.user = { id: 'u', username: 'user', role: 'user', displayName: 'User', email: '', status: 'active', mustChangePassword: false }
+    auth.accessToken = 'token'
+    await flushPromises()
+    await trigger(wrapper).trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('个人空间')
+    expect(document.body.textContent).toContain('2/2')
+    const create = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.includes('新建项目'))
+    expect(create?.disabled).toBe(true)
+    expect(useProjectStore(pinia).createModalOpen).toBe(false)
+    wrapper.unmount()
+  })
+
 })
 
   it('GlobalProjectSwitcher popover open/close and create modal close', async () => {

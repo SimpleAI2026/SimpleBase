@@ -44,9 +44,10 @@ const (
 	wrapUpNoticeChars = 4000
 )
 
-// WrapUpNotice 是预算耗尽时追加在助手消息末尾的说明：N 是模型调用轮数上限（不是工具调用次数）。
+// WrapUpNotice 是预算耗尽时追加在助手消息末尾的说明：N 是模型调用轮数预算（不是工具调用次数）。
+// 措辞强调「已完成一部分、可以继续」，避免被读成失败。
 func WrapUpNotice(iterations int) string {
-	return fmt.Sprintf("本轮已达到模型调用轮数上限（%d 轮）。发送「继续」可以让助手从这里的进度接着完成。", iterations)
+	return fmt.Sprintf("本轮预算已用尽（%d 轮模型调用）。已完成上面的部分，发送「继续」可以从这里接着做。", iterations)
 }
 
 const wrapUpNudge = "本轮的工具调用预算已经用完，不能再调用任何工具。" +

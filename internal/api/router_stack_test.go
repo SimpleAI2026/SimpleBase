@@ -428,12 +428,12 @@ func TestAccessLogAndErrorHandler(t *testing.T) {
 		return errors.New("after write")
 	})
 	e.GET("/_ok_proj", func(c echo.Context) error {
-		ctx := WithProject(c.Request().Context(), ProjectContext{ID: "proj-1"})
+		ctx := WithProjectContext(c.Request().Context(), ProjectContext{ID: "proj-1"})
 		c.SetRequest(c.Request().WithContext(ctx))
 		return c.NoContent(http.StatusOK)
 	})
 	e.GET("/_err_proj", func(c echo.Context) error {
-		ctx := WithProject(c.Request().Context(), ProjectContext{ID: "proj-1"})
+		ctx := WithProjectContext(c.Request().Context(), ProjectContext{ID: "proj-1"})
 		c.SetRequest(c.Request().WithContext(ctx))
 		return errors.New("fail-500")
 	})

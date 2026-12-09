@@ -80,7 +80,7 @@ curl -sS --get "$BASE/v1/projects/$PROJECT/databases/$DATABASE/data/collections/
 
 JSON 列过滤有全表扫描成本，超过 `limits.max_filter_scan_rows` 返回 `filter_scan_limit_exceeded`。`count=1` 默认关闭，仅在需要总数时开启。`fields` 支持 `payload.owner.name` 形式的嵌套裁剪，`id` 始终保留。
 
-Schema 支持 `text/number/bool/date/email/url/select/json`，以及 required、unique、default、长度/范围、pattern、select 候选值、hidden 和 readonly。`PUT meta?dry_run=1` 只检查现有文档，不落库；删除字段或注销 Schema 不删除文档中的旧键。未注册 Schema 的旧集合继续保持宽松 JSON 模式。批量写入在单事务执行，错误中的 `failed_index` 是零基序号。
+Schema 支持 `text/number/bool/date/email/url/select/json/vector`，以及 required、unique、default、长度/范围、pattern、select 候选值、hidden 和 readonly。`vector` 必须在 `options.dimensions` 声明 1–4096 的正整数；写入值必须是等长的有限数字数组，维度错误返回 `vector_dimension_mismatch`。`PUT meta?dry_run=1` 只检查现有文档，不落库；删除字段或注销 Schema 不删除文档中的旧键。未注册 Schema 的旧集合继续保持宽松 JSON 模式。批量写入在单事务执行，错误中的 `failed_index` 是零基序号。
 
 ### 行级访问规则
 
@@ -91,11 +91,21 @@ Schema 支持 `text/number/bool/date/email/url/select/json`，以及 required、
 ```
 
 - `off`：不限制；`owner_read`：非管理员只能读取 owner 为自己的文档；`owner_write`：读写都只能操作自己的文档。
-- 创建文档时服务端写入当前主体（`user:<id>` 或 `key:<id>`）；非管理员不能通过请求体伪造或转移 owner。
+- 可以另填按操作拆分的 `rules.list/view/create/update/delete` 表达式；已声明表达式的操作优先，省略时回退 owner 模式。P0 支持文档字段比较、`&&` / `||`、括号，以及服务端注入的 `@request.auth.id` 与 `@request.auth.role`；`@collection`、`@request.body` 和其他绑定会被拒绝，create 不允许引用文档字段。
+- 示例：`{"mode":"owner_write","owner_field":"owner_id","rules":{"list":"status = \"published\" || owner_id = @request.auth.id"}}`。控制台的「生效规则」显示表达式与 owner 回退；「翻译成表达式」只是只读预览，不会回写规则。
+- 创建文档时服务端写入当前主体（`user:<id>`、`key:<id>` 或 `enduser:<id>`）；非管理员不能通过请求体伪造或转移 owner。
 - 项目管理员（`project:admin` 或 `database:admin`）绕过规则；终端用户与委托令牌使用自身主体。
-- 列表、按 id、聚合与导出都按 owner 过滤；批量写入与导入在创建时写入 owner；更新 / 补丁 / 删除校验目标行 owner。
-- 规则只约束集合文档 API。SQL 通道仍按项目权限放行，不受 owner 过滤；需要行级隔离时请使用集合文档接口。
-- 越权返回 `403 forbidden_row`，不区分「不存在」与「无权」；规则变更写审计，只记录模式与 owner 字段。
+- 列表、按 id、聚合、导出与向量检索都使用对应行级过滤；批量写入与导入在创建时写入 owner；更新 / 补丁 / 删除校验目标行 owner。
+- 规则只约束集合文档 API。SQL 通道仍按项目权限放行，不注入 owner 或表达式过滤；KV、对象存储、实时订阅与触发器事件也不受这些规则约束。需要行级隔离时请使用集合文档接口。
+- 越权返回 `403 forbidden_row`，不区分「不存在」与「无权」；规则变更写审计，只记录模式与操作摘要。
+
+### 向量检索与 embeddings
+
+含向量字段的集合可调用 `POST /:collection/vector-search`，请求体为 `{"field":"embedding","vector":[0.1,0.2],"metric":"cosine","top_k":10}`。度量支持 `cosine` 与 `l2`，`top_k` 最大 100；响应默认不回传向量字段，可用 `include_vector:true` 显式请求。行级规则在排序和 top_k 截断之前生效，避免泄露其他主体的行。
+
+相似度检索 P0 只保证 **DuckDB**；SQLite 可以存储和校验 vector，但检索返回 `engine_capability_unsupported`。不依赖 pgvector、musql 或 DuckDB VSS 扩展。
+
+LLM 出口提供 `POST /v1/projects/:projectID/v1/embeddings`（OpenAI 兼容子集，input 为字符串或字符串数组）。不支持的供应商返回 400 `embeddings_not_supported`，不会改写成 chat。默认追踪与审计只记录模型、输入条数、维度、耗时与 token 用量，不写输入原文或向量全文。
 
 `PATCH` 使用 JSON merge patch：`null` 删除键，嵌套对象递归合并。`PUT` 是整体替换。
 

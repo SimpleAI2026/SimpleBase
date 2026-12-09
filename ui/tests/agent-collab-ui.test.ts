@@ -162,7 +162,7 @@ function plan(over: Partial<AgentPlanSnapshot['decision']> = {}): AgentPlanSnaps
 describe('AgentPlanCard', () => {
   beforeEach(() => setI18nLocale('zh-CN'))
 
-  it('渲染目标、任务分工与进度；没有 Plan 快照时不渲染', () => {
+  it('渲染目标、任务分工与进度；没有 Plan 快照时不渲染', async () => {
     const wrapper = mountWithI18n(AgentPlanCard, {
       plan: plan(),
       tasks: [
@@ -172,6 +172,10 @@ describe('AgentPlanCard', () => {
       names: { a1: '数据库助手', a2: '日志助手' }
     })
     expect(wrapper.get('[data-plan-goal]').text()).toBe('核对订单')
+    // 简单计划默认折叠为单行摘要，展开后才渲染任务明细。
+    expect(wrapper.get('[data-agent-plan-card]').attributes('data-plan-collapsed')).toBe('true')
+    expect(wrapper.findAll('[data-dispatch-step]')).toHaveLength(0)
+    await wrapper.get('[data-plan-toggle]').trigger('click')
     expect(wrapper.findAll('[data-dispatch-step]')).toHaveLength(2)
     expect(wrapper.text()).toContain('数据库助手')
     expect(wrapper.text()).toContain('日志助手')
@@ -223,6 +227,7 @@ describe('AgentPlanCard', () => {
       plan: plan(),
       tasks: [task({ id: 't1', status: 'failed' }), task({ id: 't2', seq: 2, status: 'completed' })]
     })
+    await wrapper.get('[data-plan-toggle]').trigger('click')
     const retry = wrapper.findAll('[data-dispatch-retry]')
     expect(retry).toHaveLength(1)
     await retry[0].trigger('click')
@@ -230,11 +235,12 @@ describe('AgentPlanCard', () => {
     wrapper.unmount()
   })
 
-  it('人工任务显示为「需要你处理」', () => {
+  it('人工任务显示为「需要你处理」', async () => {
     const wrapper = mountWithI18n(AgentPlanCard, {
       plan: plan(),
       tasks: [task({ id: 'h1', targetKind: 'human', targetId: 'u1', status: 'waiting_human' })]
     })
+    await wrapper.get('[data-plan-toggle]').trigger('click')
     expect(wrapper.text()).toContain('需要你处理')
     wrapper.unmount()
   })

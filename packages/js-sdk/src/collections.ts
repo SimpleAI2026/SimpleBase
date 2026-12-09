@@ -35,7 +35,7 @@ export interface ListDocumentsOptions {
 
 export interface CollectionField {
   name: string
-  type: 'text' | 'number' | 'bool' | 'date' | 'email' | 'url' | 'select' | 'json'
+  type: 'text' | 'number' | 'bool' | 'date' | 'email' | 'url' | 'select' | 'json' | 'vector'
   required?: boolean
   unique?: boolean
   default?: Json
@@ -49,6 +49,7 @@ export interface CollectionField {
     only_int?: boolean
     except_domains?: string[]
     only_domains?: string[]
+    dimensions?: number
   }
   hidden?: boolean
   readonly?: boolean

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
 
@@ -146,14 +147,8 @@ func toApprovalDTO(a systemdb.AgentApproval) approvalDTO {
 		ToolName: a.ToolName, Argv: argv, Message: a.Message, Status: a.Status,
 		InitiatorID: a.InitiatorID, ResolvedBy: a.ResolvedBy, CreatedAt: a.CreatedAt,
 	}
-	if !a.ExpiresAt.IsZero() {
-		t := a.ExpiresAt
-		d.ExpiresAt = &t
-	}
-	if !a.ResolvedAt.IsZero() {
-		t := a.ResolvedAt
-		d.ResolvedAt = &t
-	}
+	d.ExpiresAt = httpkit.TimePtr(a.ExpiresAt)
+	d.ResolvedAt = httpkit.TimePtr(a.ResolvedAt)
 	return d
 }
 
@@ -167,13 +162,7 @@ func toRunDTO(r systemdb.AgentRun) runDTO {
 	dto := runDTO{ID: r.ID, ThreadID: r.ThreadID, AgentID: r.AgentID, Status: r.Status, Error: r.Error,
 		DurationMS: r.DurationMS, PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens,
 		ReasoningTokens: r.ReasoningTokens, ToolCalls: r.ToolCalls, ErrorCode: r.ErrorCode}
-	if !r.StartedAt.IsZero() {
-		t := r.StartedAt
-		dto.StartedAt = &t
-	}
-	if !r.FinishedAt.IsZero() {
-		t := r.FinishedAt
-		dto.FinishedAt = &t
-	}
+	dto.StartedAt = httpkit.TimePtr(r.StartedAt)
+	dto.FinishedAt = httpkit.TimePtr(r.FinishedAt)
 	return dto
 }

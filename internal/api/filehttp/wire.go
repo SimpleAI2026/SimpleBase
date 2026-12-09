@@ -17,7 +17,6 @@
 // 主要符号
 //
 //	type SiteInfoDTO = siteInfoDTO
-//	type PublicPathDTO = publicPathDTO
 //	type S3ObjectDTO = s3ObjectDTO
 //	type S3FolderMetaDTO = s3FolderMetaDTO
 
@@ -26,8 +25,6 @@ package filehttp
 type (
 	// SiteInfoDTO 是站点信息接口的响应形态。
 	SiteInfoDTO = siteInfoDTO
-	// PublicPathDTO 是公开路径条目的响应形态。
-	PublicPathDTO = publicPathDTO
 	// S3ObjectDTO 是对象列表 / 上传响应的对象元数据形态。
 	S3ObjectDTO = s3ObjectDTO
 	// S3FolderMetaDTO 是文件夹元数据形态。

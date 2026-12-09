@@ -70,7 +70,7 @@ curl -X POST "$BASE/go/$PROJECT_ID/hello/Hello" \
 | 单文件源码 | 256 KiB |
 | 每项目数量 | 100 个 |
 | 单次执行超时 | 10 秒（超时 504） |
-| 可 import 的包 | 仅平台已注册标准库（fmt / strings / encoding/json / net/http 等） |
+| 可 import 的包 | 平台注册的标准库子集，以及项目数据 SDK `simplebase/sdk` |
 | 多文件 / go.mod / 第三方模块 | 不支持 |
 
 ## 安全说明
@@ -79,7 +79,7 @@ curl -X POST "$BASE/go/$PROJECT_ID/hello/Hello" \
 
 ## 使用场景
 
-云函数不能直接读写项目的数据库、KV 或对象存储（没有内置 SDK）。需要访问这些资源时，在函数里用 `net/http` 回调 SimpleBase 自己的 HTTP API，并把 Key 作为入参传入，或让调用方在外部完成读写、函数只做计算。下面的例子都只用已注册的标准库。
+云函数可通过 `simplebase/sdk` 直接读写本项目的 SQL、KV 与对象存储，无需把 API Key 传给脚本。标准库只开放已注册符号，完整清单见 [gofunction README](https://github.com/linkxzhou/SimpleBase/blob/main/gofunction/README.md)；数据 SDK 不是标准库导入，它按调用绑定项目与权限，不开放文件系统、进程、环境变量或任意网络连接。泛型函数、结构体、方法、类型约束与多组类型实参均可使用。
 
 ### 场景一：统一的金额计算
 
@@ -155,43 +155,28 @@ func Handle(e Event) Result {
 
 函数返回错误信息而不是 panic。需要返回 HTTP 错误码的场景，应由调用方根据 `ok` 字段决定。
 
-### 场景三：回调 SimpleBase 自身接口
+### 场景三：用数据 SDK 读取 KV
 
-背景：函数需要读取 KV 中的配置。`net/http` 的 `http.Get` / `http.NewRequest` 已注册，可以带上 Key 请求本服务。读取响应体用 `io.ReadAll`：
+背景：函数需要读取项目 KV 中的配置。导入 `simplebase/sdk`，绑定自动使用本次调用的项目与主体权限，不需要 URL 或 API Key：
 
 ```go
 package main
 
-import (
-	"io"
-	"net/http"
-)
+import "simplebase/sdk"
 
-type Input struct {
-	URL string `json:"url"`
-	Key string `json:"key"`
-}
-
-func Fetch(in Input) string {
-	req, err := http.NewRequest(http.MethodGet, in.URL, nil)
+func Fetch(in map[string]interface{}) interface{} {
+	value, ok, err := sdk.KVGet("config")
 	if err != nil {
 		return err.Error()
 	}
-	req.Header.Set("Authorization", "Bearer "+in.Key)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err.Error()
+	if !ok {
+		return "missing"
 	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err.Error()
-	}
-	return string(b)
+	return value
 }
 ```
 
-注意：这里的 Key 来自调用方入参，不要写死在函数源码里；函数源码会保存在系统库中，修改权等价于项目 Key 的作者权限。单次执行有 10 秒上限，外部请求要考虑超时。
+`sdk.Query` / `KVGet` / `GetObject` 需要 `database:read`，`sdk.Exec` / `KVSet` / `PutObject` 需要 `database:write`。只读 Key 可以调用函数，但函数内写操作会返回权限错误；SQL 同样拒绝多语句与 NUL。绑定只能访问本次调用所属项目，不能传入另一个项目 ID。
 
 ### 场景四：函数版本与回滚
 

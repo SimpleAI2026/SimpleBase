@@ -59,7 +59,7 @@ func setupSystemRouter(t *testing.T, store *systemdb.Store, withProject, withPri
 				ctx = httpkit.WithPrincipal(ctx, auth.Principal{APIKeyID: "key-sys"})
 			}
 			if withProject {
-				ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
+				ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
 			}
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

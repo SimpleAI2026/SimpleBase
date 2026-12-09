@@ -87,7 +87,7 @@ func TestDatabaseHandler_MissingContextAndValidation(t *testing.T) {
 	c.SetParamNames("databaseID")
 	c.SetParamValues("")
 	ctx := httpkit.WithPrincipal(req.Context(), auth.Principal{APIKeyID: "k"})
-	ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1"})
+	ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1"})
 	c.SetRequest(req.WithContext(ctx))
 	_ = h.GetDatabase(c)
 	if rec.Code != http.StatusBadRequest {
@@ -441,7 +441,7 @@ func TestDataHandler_Branches(t *testing.T) {
 	c.SetParamNames("databaseID", "collection", "id")
 	c.SetParamValues("db-1", "Users", "")
 	ctx := httpkit.WithPrincipal(req.Context(), auth.Principal{APIKeyID: "k"})
-	ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1"})
+	ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1"})
 	c.SetRequest(req.WithContext(ctx))
 	if err := h.UpdateDocument(c); err != nil {
 		_ = httpkit.WriteError(c, err)

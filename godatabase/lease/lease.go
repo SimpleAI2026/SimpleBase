@@ -141,13 +141,8 @@ func (p *storeProxy) putIfAbsent(ctx context.Context, epoch int64, pl Payload) e
 	if err != nil {
 		return err
 	}
-	if _, err := p.store.PutIfAbsent(ctx, key, body, "application/json"); err != nil {
-		if errors.Is(err, blob.ErrPreconditionFailed) {
-			return blob.ErrPreconditionFailed
-		}
-		return err
-	}
-	return nil
+	_, err = p.store.PutIfAbsent(ctx, key, body, "application/json")
+	return err
 }
 
 // Manager 管理一批 per-database 租约并驱动续约循环。

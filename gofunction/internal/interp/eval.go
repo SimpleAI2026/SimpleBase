@@ -582,7 +582,7 @@ func callOp(fr *frame, instr *ssa.CallCommon) value.Value {
 		if !m.IsValid() {
 			panic(fmt.Sprintf("method %s not found on %s", instr.Method.Name(), recv.Type()))
 		}
-		return callExternal(m, args)
+		return callExternalHost(m, args, fr.host())
 	}
 
 	args := make([]value.Value, len(instr.Args))
@@ -594,7 +594,7 @@ func callOp(fr *frame, instr *ssa.CallCommon) value.Value {
 	}
 	m := lookupMethod(args[0].RValue(), instr.Value.Name())
 	if m.IsValid() {
-		return callExternal(m, args[1:])
+		return callExternalHost(m, args[1:], fr.host())
 	}
 	return call(fr, instr.Pos(), instr.Value, args)
 }
@@ -609,7 +609,7 @@ func goCall(fr *frame, instr *ssa.CallCommon) {
 			for i := range args {
 				args[i] = fr.get(instr.Args[i+1])
 			}
-			go callExternal(m, args)
+			go callExternalHost(m, args, fr.host())
 			return
 		}
 	}

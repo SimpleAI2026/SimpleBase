@@ -86,6 +86,9 @@ func init() {
 	mustRegister("encoding/pem", "pem", stdPEM()...)
 	mustRegister("mime", "mime", stdMIME()...)
 	mustRegister("mime/quotedprintable", "quotedprintable", stdQuotedPrintable()...)
+
+	// 宿主数据 SDK：函数首参为 host.Host，由 interp 按本次调用注入。
+	mustRegister(sdkPath, "sdk", stdSDK()...)
 }
 
 // mustRegister 注册包，失败时 panic（注册发生在启动期，属编程错误）
@@ -98,6 +101,20 @@ func mustRegister(path, name string, objects ...*importer.Object) {
 // funcObj 注册函数
 func funcObj(name string, fn interface{}) *importer.Object {
 	return importer.CreateFunction(name, fn, "")
+}
+
+// hostedFuncObj 注册「实现带宿主绑定首参、声明签名不含该参数」的函数。
+//
+// 脚本按声明签名调用（如 sdk.Query(sql, args)），interp 在运行期把本次
+// Context 的绑定注入到实现的首参（见 callExternalHost 的 takesHost 判定）。
+// declared 是脚本侧可见的函数类型，必须与 fn 去掉首参后的形状一致。
+func hostedFuncObj(name string, fn, declared interface{}) *importer.Object {
+	return &importer.Object{
+		Name:  name,
+		Kind:  importer.FunctionKind,
+		Value: reflect.ValueOf(fn),
+		Type:  reflect.TypeOf(declared),
+	}
 }
 
 // constObj 注册常量

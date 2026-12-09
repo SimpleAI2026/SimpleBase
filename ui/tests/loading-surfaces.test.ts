@@ -348,7 +348,15 @@ describe('loading surfaces', () => {
   ] as const)('list page %s waits for data before the empty copy', async (_label, page, apiFn, emptyCopy, row, needle, empty) => {
     const pending = hold<unknown>()
     apiFn().mockReturnValue(pending.promise)
-    const { wrapper } = await mountWithApp(page)
+    const { wrapper, pinia } = await mountWithApp(page)
+    if (_label === '用户') {
+      const { useAuthStore } = await import('@/stores/auth')
+      useAuthStore(pinia).applyTokens({
+        accessToken: 'a', refreshToken: 'r',
+        user: { id: 'root', username: 'root', role: 'superadminl1', displayName: '', email: '', status: 'active', mustChangePassword: false }
+      })
+      await flushPromises()
+    }
     expect(wrapper.text()).not.toContain(emptyCopy)
     expect(wrapper.text()).toContain('正在加载')
     expect(wrapper.find('.spinner').exists()).toBe(true)

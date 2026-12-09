@@ -39,6 +39,7 @@ type projectTenantResolver interface {
 
 // projectContextMiddleware 解析 :projectID path 参数并通过 catalog 解析其 tenant，
 // 构造 httpkit.ProjectContext 注入 context。project 不存在返回 404。
+// 六个终端用户集合路由可暂不携带平台 Principal，由后续双主体守卫复核终端用户与项目。
 // 使用 echo.Context 以便传递请求 context 给 catalog。
 func projectContextMiddlewareEcho(cat projectTenantResolver) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -58,15 +59,15 @@ func projectContextMiddlewareEcho(cat projectTenantResolver) echo.MiddlewareFunc
 				return httpkit.WriteError(c, err)
 			}
 			principal, ok := httpkit.PrincipalFromContext(c.Request().Context())
-			if !ok {
+			if !ok && !auth.IsEndUserCollectionRoute(c.Request().Method, c.Path()) {
 				return httpkit.WriteError(c, auth.ErrMissingCredentials)
 			}
-			if !auth.CheckProjectAccess(principal, projectID, tenantID, catalog.IsSystemProject(projectID)) {
+			if ok && !auth.CheckProjectAccess(principal, projectID, tenantID, catalog.IsSystemProject(projectID)) {
 				return httpkit.WriteError(c, catalog.ErrCrossProject)
 			}
 			// §7.2 P1.1：把解析结果注入 ctx，下游 catalog 校验免重复点查。
 			ctx := catalog.WithResolvedProjectTenant(c.Request().Context(), projectID, tenantID)
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: projectID, TenantID: tenantID})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: projectID, TenantID: tenantID})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

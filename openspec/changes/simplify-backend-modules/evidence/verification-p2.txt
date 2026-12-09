@@ -1,0 +1,29 @@
+P2 验证记录（2026-12-05）
+
+本批完成任务：1.5、1.6、5.3、5.4、5.6。
+
+通过：
+- go test ./internal/observability ./internal/app ./internal/api/datahttp -count=1
+- go test ./internal/app -run TestArchitectureGate
+- go build ./internal/... ./cmd/...
+- go vet ./internal/... ./cmd/...
+- godatabase: go build ./... && go vet ./...
+- godatabase: go test ./cache ./filedb -count=1
+- NewMetrics 完整 34 项注册集合特征测试
+- DoctorReport 固定时间、完整有序检查项快照
+- Factory.Open 五条失败路径文件占用释放与 trackedConnector close/release=1/1
+- eviction LRU 关闭顺序及既有目录布局/容量测试
+- gofmt -l（所有工作区 Go 改动）无输出
+- git diff --check
+- COMMENT_GUARD_BASELINE=openspec/changes/simplify-backend-modules/evidence/comment-guard-baseline.txt ./scripts/comment_guard.sh
+- openspec validate simplify-backend-modules --strict
+
+行数（生产 Go，排除测试）：
+- internal: 76,506（开工 76,741，净减 235）
+- gosandbox: 20,632（开工 20,634，净减 2）
+- gocloudagent: 16,934（未变）
+- godatabase: 14,330（开工 14,321，净增 9；本批 Factory/evict 长函数拆分增加 14 行，不记为减码收益）
+
+说明：
+- 未重跑与本次改动无关、耗时约 15 分钟的 godatabase/ducklake 测试；P1 基线已通过。
+- 根模块既有 agenthttp `.000Z` 时间格式断言失败仍按 verification-p1.txt 记录，本批未修改该路径。

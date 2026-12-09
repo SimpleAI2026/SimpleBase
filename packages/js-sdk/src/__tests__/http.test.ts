@@ -56,3 +56,52 @@ describe('createClient', () => {
     expect(() => sb.sql.query('select 1')).toThrow(/databaseId/)
   })
 })
+
+describe('HTTP transport behavior', () => {
+  it('drops undefined/null query values and keeps defined false/zero values', async () => {
+    let actualUrl = ''
+    const fetchMock: typeof fetch = async (input) => {
+      actualUrl = String(input)
+      return new Response('{}', { status: 200 })
+    }
+    const client = createClient({ url: 'http://sdk.test', apiKey: 'k', projectId: 'p', fetch: fetchMock })
+    await client.raw.request('GET', '/query', {
+      query: { omitted: undefined, nil: null, enabled: false, count: 0, text: 'value' }
+    })
+    const url = new URL(actualUrl)
+    expect(url.searchParams.has('omitted')).toBe(false)
+    expect(url.searchParams.has('nil')).toBe(false)
+    expect(url.searchParams.get('enabled')).toBe('false')
+    expect(url.searchParams.get('count')).toBe('0')
+    expect(url.searchParams.get('text')).toBe('value')
+  })
+
+  it('does not overwrite the multipart Content-Type boundary', async () => {
+    let contentType: string | null = 'unset'
+    const fetchMock: typeof fetch = async (_input, init) => {
+      contentType = new Headers(init?.headers).get('content-type')
+      return new Response('{}', { status: 200 })
+    }
+    const client = createClient({ url: 'http://sdk.test', apiKey: 'k', projectId: 'p', fetch: fetchMock })
+    const form = new FormData()
+    form.set('key', 'value')
+    await client.raw.request('POST', '/upload', { formData: form })
+    expect(contentType).toBeNull()
+  })
+
+  it('maps network exceptions and returns undefined for 204', async () => {
+    const networkClient = createClient({
+      url: 'http://sdk.test', apiKey: 'k', projectId: 'p',
+      fetch: (async () => { throw new Error('socket closed') }) as typeof fetch
+    })
+    await expect(networkClient.databases.list()).rejects.toMatchObject({
+      status: 0, code: 'network_error', message: 'socket closed'
+    })
+
+    const noContentClient = createClient({
+      url: 'http://sdk.test', apiKey: 'k', projectId: 'p',
+      fetch: (async () => new Response(null, { status: 204 })) as typeof fetch
+    })
+    await expect(noContentClient.raw.request('DELETE', '/resource')).resolves.toBeUndefined()
+  })
+})

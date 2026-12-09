@@ -43,6 +43,28 @@ export function applyToolStart(cards: AgentToolCallCard[], name: string, callId?
   return [...cards]
 }
 
+const unfinishedStatuses = new Set(['generating', 'pending', 'running', 'awaiting_confirm'])
+
+/** 已确认的 run / 轮次终态：收敛仍未收到结果的卡片，不覆盖已有结果。 */
+export function settleToolCards(cards: AgentToolCallCard[], reason?: string): AgentToolCallCard[] {
+  const status = reason === 'timeout' ? 'timeout' : reason === 'canceled' ? 'canceled' : 'interrupted'
+  let changed = false
+  const next = cards.map((item) => {
+    if (item.content || item.status && !unfinishedStatuses.has(item.status)) return item
+    changed = true
+    return { ...item, status }
+  })
+  return changed ? next : cards
+}
+
+/** 工具心跳：只更新仍在执行的卡片耗时，终态与已有结果不变。 */
+export function applyToolProgress(cards: AgentToolCallCard[], name: string, elapsedMs: number, callId?: string): AgentToolCallCard[] {
+  const target = findCard(cards, callId, (c) => c.name === name && !c.content)
+  if (!target || target.content || target.status && !unfinishedStatuses.has(target.status)) return cards
+  target.duration_ms = elapsedMs
+  return [...cards]
+}
+
 export interface ToolResultInfo {
   content: string
   durationMs?: number

@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api/perfbench
+//	[上游] cmd/simplebase, bench/perfbench
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/app/helpers_test.go
@@ -294,7 +294,7 @@ func TestResetLeaseCheckAlwaysObservesSecondList(t *testing.T) {
 	store := objectstore.NewMemoryBlobStore()
 	base := "root/"
 	kb := objectstore.KeyBuilder{RootPrefix: "root"}
-	key, err := kb.DuckLakeLeaseKey("prjaaaa1", "22222222-2222-2222-2222-222222222222", 1)
+	key, err := kb.DB().DuckLakeLeaseKey("prjaaaa1", "22222222-2222-2222-2222-222222222222", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

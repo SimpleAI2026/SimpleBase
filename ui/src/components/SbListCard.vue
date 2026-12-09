@@ -1,7 +1,8 @@
 <template>
-  <Card>
+  <Card v-bind="cardAttrs">
     <CardHeader
       class="flex-wrap gap-3 border-b max-sm:[&_[data-slot=card-action]]:w-full max-sm:[&_[data-slot=card-action]]:justify-start"
+      v-bind="headerAttrs"
     >
       <CardTitle>{{ title }}</CardTitle>
       <CardDescription v-if="description || $slots.description">
@@ -48,6 +49,10 @@ defineProps<{
     total: number
     pageCount: number
   }
+  /** 透传到 CardHeader 的属性（使用引导的 data-tour 锚点等） */
+  headerAttrs?: Record<string, unknown>
+  /** 透传到 Card 根节点的属性：列表类引导的首步锚定整张卡片，气泡贴一条细卡片头会显得没指对地方 */
+  cardAttrs?: Record<string, unknown>
 }>()
 
 const emit = defineEmits<{ 'update:page': [value: number] }>()

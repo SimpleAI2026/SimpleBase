@@ -263,3 +263,23 @@ func TestBuildPromptRoutingPromptIsUserData(t *testing.T) {
 		t.Fatalf("text protocol instruction: %q", msgs[0].Content)
 	}
 }
+
+// 提示词与工具描述不为「每次先规划」背书：简单请求明确不填 steps。
+func TestPromptsDiscouragePlanningSimpleRequests(t *testing.T) {
+	msgs := BuildPrompt(Request{UserText: "列一下表", Constraints: baseConstraints()}, false)
+	if len(msgs) < 1 {
+		t.Fatal("no prompt")
+	}
+	sys := msgs[0].Content
+	for _, want := range []string{"complexity=simple", "不要填 steps"} {
+		if !strings.Contains(sys, want) {
+			t.Fatalf("planner prompt missing %q:\n%s", want, sys)
+		}
+	}
+	if strings.Contains(PlanToolSpec().Description, "BEFORE doing the work") {
+		t.Fatal("plan tool description must not force planning before every task")
+	}
+	if !strings.Contains(PlanToolSpec().Description, "does not need a plan") {
+		t.Fatalf("plan tool description must allow skipping: %s", PlanToolSpec().Description)
+	}
+}

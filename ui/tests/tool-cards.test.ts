@@ -3,8 +3,10 @@ import {
   applyToolCall,
   applyToolConfirmation,
   applyToolDelta,
+  applyToolProgress,
   applyToolResult,
-  applyToolStart
+  applyToolStart,
+  settleToolCards
 } from '@/utils/tool-cards'
 import type { AgentToolCallCard } from '@/services/types'
 
@@ -98,5 +100,52 @@ describe('tool-cards：等待确认', () => {
     expect(applyToolConfirmation(cards, 'nope', ['x'])).toBe(cards)
     const out = applyToolConfirmation(cards, 'c1', ['rm', '-rf'])
     expect(out[0]).toMatchObject({ status: 'awaiting_confirm', argv: ['rm', '-rf'] })
+  })
+})
+
+
+describe('tool-cards：执行心跳', () => {
+  it('按 call_id 更新执行中耗时，已有结果与终态不变', () => {
+    const running = [card({ call_id: 'c1', status: 'running' })]
+    const updated = applyToolProgress(running, 'list_databases', 4000, 'c1')
+    expect(updated[0].duration_ms).toBe(4000)
+    const success = [card({ call_id: 'c1', status: 'success', content: 'ok', duration_ms: 5 })]
+    expect(applyToolProgress(success, 'list_databases', 8000, 'c1')).toBe(success)
+    expect(success[0].duration_ms).toBe(5)
+  })
+})
+
+describe('tool-cards：运行终态收尾', () => {
+  it('按 timeout / canceled / 其他终态分别收敛所有未完成状态', () => {
+    for (const [reason, expected] of [['timeout', 'timeout'], ['canceled', 'canceled'], ['error', 'interrupted'], [undefined, 'interrupted']] as const) {
+      for (const status of ['generating', 'pending', 'running', 'awaiting_confirm', undefined]) {
+        const input = [card({ call_id: 'c1', status })]
+        const out = settleToolCards(input, reason)
+        expect(out).not.toBe(input)
+        expect(out[0].status).toBe(expected)
+        expect(input[0].status).toBe(status)
+      }
+    }
+  })
+
+  it('已有成功、失败或其他终态不覆盖；无变化时保留原数组', () => {
+    const success = card({ call_id: 'ok', status: 'success', content: 'done' })
+    const failure = card({ call_id: 'bad', status: 'error', content: 'failed', is_error: true })
+    const timeout = card({ call_id: 'old', status: 'timeout' })
+    const input = [success, failure, timeout]
+    const out = settleToolCards(input, 'canceled')
+    expect(out).toBe(input)
+    expect(out).toEqual([success, failure, timeout])
+  })
+
+  it('混合卡片只收敛无结果卡，已有内容和状态保持不变', () => {
+    const input = [
+      card({ call_id: 'ok', status: 'success', content: 'done', duration_ms: 3 }),
+      card({ call_id: 'wait', status: 'running', arguments: '{}' })
+    ]
+    const out = settleToolCards(input, 'timeout')
+    expect(out[0]).toBe(input[0])
+    expect(out[0]).toMatchObject({ status: 'success', content: 'done', duration_ms: 3 })
+    expect(out[1]).toMatchObject({ call_id: 'wait', status: 'timeout', arguments: '{}' })
   })
 })

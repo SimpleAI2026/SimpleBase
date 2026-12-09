@@ -56,7 +56,7 @@
       <!-- 数据操作：Popover 内放按钮列表（不引入 dropdown-menu） -->
       <Popover v-if="sourceKind === 'collection'" v-model:open="menuOpen">
         <PopoverTrigger as-child>
-          <Button variant="outline" size="sm" :disabled="!sourceValue" data-action="data-actions">
+          <Button variant="outline" size="sm" :disabled="!sourceValue" data-action="data-actions" data-tour="data-browser-actions">
             <DatabaseIcon data-icon="inline-start" />{{ t('pages.dataBrowser.dataActions') }}
           </Button>
         </PopoverTrigger>

@@ -614,3 +614,51 @@ func TestAgentTagBuiltinDefaultsResolve(t *testing.T) {
 	// 确认无碰撞
 	_ = catalog.ReservedTenantID
 }
+
+// max_replans 走标签 API 往返：写入后能读回，越界拒绝，缺省保持 nil（交给引擎取默认 4）。
+func TestAgentTagMaxReplansRoundTrip(t *testing.T) {
+	h, _, _ := newCollabEnv(t)
+	rec := h.req(http.MethodPost, "/agent-tags", map[string]any{
+		"name":        "调预算",
+		"agent_ids":   []string{},
+		"max_replans": 6,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID         string `json:"id"`
+		MaxReplans *int   `json:"max_replans"`
+		Version    int64  `json:"version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.MaxReplans == nil || *created.MaxReplans != 6 {
+		t.Fatalf("max_replans = %v, want 6", created.MaxReplans)
+	}
+	// 负数表示关闭再规划，允许。
+	rec = h.req(http.MethodPatch, "/agent-tags/"+created.ID, map[string]any{
+		"name": "调预算", "max_replans": -1, "expected_version": created.Version,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch negative: %d %s", rec.Code, rec.Body.String())
+	}
+	var patched struct {
+		MaxReplans *int  `json:"max_replans"`
+		Version    int64 `json:"version"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &patched); err != nil {
+		t.Fatal(err)
+	}
+	if patched.MaxReplans == nil || *patched.MaxReplans != -1 {
+		t.Fatalf("patched max_replans = %v, want -1", patched.MaxReplans)
+	}
+	// 超过 20 拒绝。
+	rec = h.req(http.MethodPatch, "/agent-tags/"+created.ID, map[string]any{
+		"name": "调预算", "max_replans": 21, "expected_version": patched.Version,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch 21: %d %s", rec.Code, rec.Body.String())
+	}
+}

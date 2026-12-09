@@ -5,11 +5,12 @@
         :title="t('pages.functionTriggers.cardTitle')"
         :description="t('pages.functionTriggers.cardDesc', { n: total })"
         :pager="{ page, pageSize, total, pageCount }"
+        :card-attrs="{ 'data-tour': 'function-triggers-card' }"
         @update:page="page = $event"
       >
         <template #actions>
           <SbRefreshButton :pending="pending" @click="load" />
-          <Button v-if="canWrite" size="sm" @click="openCreate">
+          <Button v-if="canWrite" size="sm" data-tour="function-triggers-create" @click="openCreate">
             <PlusIcon data-icon="inline-start" />
             {{ t('pages.functionTriggers.create') }}
           </Button>
@@ -49,14 +50,14 @@
                   </div>
                 </TableCell>
                 <TableCell><span class="sb-mono text-sm">{{ item.funcFile }}.{{ item.funcExport }}</span></TableCell>
-                <TableCell>
+                <TableCell :data-tour="item === paged[0] ? 'function-triggers-enabled' : undefined">
                   <Switch
                     :model-value="item.enabled"
                     :disabled="!canWrite || toggling.has(item.id)"
                     @update:model-value="toggle(item, $event)"
                   />
                 </TableCell>
-                <TableCell>
+                <TableCell :data-tour="item === paged[0] ? 'function-triggers-row-actions' : undefined">
                   <div v-if="canWrite" class="flex flex-wrap justify-center gap-1">
                     <ConfirmAction
                       v-if="item.kind === 'http' && item.enabled"

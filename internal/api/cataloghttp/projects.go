@@ -52,6 +52,7 @@ type ProjectResponse struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Engine    string    `json:"engine"`
+	Personal  bool      `json:"personal"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -123,7 +124,8 @@ func (h *ProjectsHandler) ListProjects(c echo.Context) error {
 }
 
 // CreateProject: POST /v1/projects
-// body { "name": "...", "id": "<optional 8-char id>" } → 201 { id, name, created_at }
+// body { "name": "...", "id": "<optional 8-char id>", "owner_user_id": "<super 可指定>" }
+// 项目与最终所有者由 catalog 在同一事务写入；普通用户最多拥有两个非个人项目。
 func (h *ProjectsHandler) CreateProject(c echo.Context) error {
 	principal, ok := httpkit.PrincipalFromContext(c.Request().Context())
 	if !ok {
@@ -134,9 +136,10 @@ func (h *ProjectsHandler) CreateProject(c echo.Context) error {
 		return httpkit.WriteError(c, err)
 	}
 	p, err := h.catalog.CreateProject(c.Request().Context(), principal, catalog.CreateProjectInput{
-		Name:   req.Name,
-		ID:     req.ID,
-		Engine: req.Engine,
+		Name:        req.Name,
+		ID:          req.ID,
+		Engine:      req.Engine,
+		OwnerUserID: req.OwnerUserID,
 	})
 	if err != nil {
 		rid := httpkit.RequestID(c)
@@ -155,17 +158,6 @@ func (h *ProjectsHandler) CreateProject(c echo.Context) error {
 	}
 	if h.users != nil {
 		h.users.ProjectsChanged()
-	}
-	// 记录项目归属（login-auth-plan §4.5）：user/super 创建后 owner=自己或指定用户。
-	if h.users != nil && principal.UserID != "" {
-		ownerID := principal.UserID
-		if req.OwnerUserID != "" && principal.Role.IsSuper() {
-			ownerID = req.OwnerUserID
-		}
-		if err := h.users.AssignProjectOwner(c.Request().Context(), p.ID, ownerID); err != nil {
-			// 归属写失败不回滚项目（仍可用）；日志由 access log 兜底。
-			_ = err
-		}
 	}
 	resp := toProjectResponse(p)
 	// 项目 KV catalog（key-value-ducklake-plan §2）：随项目创建同步建立，
@@ -201,6 +193,7 @@ func toProjectResponse(p catalog.Project) ProjectResponse {
 		ID:        p.ID,
 		Name:      p.Name,
 		Engine:    p.Engine(),
+		Personal:  p.Personal,
 		CreatedAt: p.CreatedAt,
 	}
 }

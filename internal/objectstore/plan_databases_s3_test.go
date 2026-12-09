@@ -36,11 +36,11 @@ func TestPlan_PlaneAAndPlaneBPrefixesDoNotOverlap(t *testing.T) {
 	kb := KeyBuilder{RootPrefix: "simplebase"}
 	proj := "prj12345"
 	dbID := "33333333-3333-3333-3333-333333333333"
-	dbPrefix, err := kb.DatabasePrefix(proj, dbID)
+	dbPrefix, err := kb.DB().DatabasePrefix(proj, dbID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dataPrefix, err := kb.DataPrefix(proj, dbID)
+	dataPrefix, err := kb.DB().DataPrefix(proj, dbID)
 	if err != nil {
 		t.Fatal(err)
 	}

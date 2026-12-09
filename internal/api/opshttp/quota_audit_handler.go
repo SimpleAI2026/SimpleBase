@@ -35,14 +35,12 @@ type quotaCall struct {
 
 // GetQuota 返回当前 project 的配额可用状态。
 func (h *QuotaHandler) GetQuota(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	llmOK, dbOK := h.quotaFor(c.Request().Context(), pc.ID)
-	return c.JSON(http.StatusOK, map[string]bool{
-		"llm_allowed":      llmOK,
-		"database_allowed": dbOK,
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		llmOK, dbOK := h.quotaFor(c.Request().Context(), pc.ID)
+		return c.JSON(http.StatusOK, map[string]bool{
+			"llm_allowed":      llmOK,
+			"database_allowed": dbOK,
+		})
 	})
 }
 
@@ -85,17 +83,15 @@ type AuditHandler struct {
 
 // ListOperations 返回当前 project 的审计事件列表（读 sys_operations）。
 func (h *AuditHandler) ListOperations(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	limit := httpkit.QueryLimit(c, 50, 0)
-	ops, err := h.svc.ListOperations(c.Request().Context(), pc.ID, c.QueryParam("database_id"), limit)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, map[string]any{
-		"operations": ops,
-		"limit":      limit,
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		limit := httpkit.QueryLimit(c, 50, 0)
+		ops, err := h.svc.ListOperations(c.Request().Context(), pc.ID, c.QueryParam("database_id"), limit)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, map[string]any{
+			"operations": ops,
+			"limit":      limit,
+		})
 	})
 }

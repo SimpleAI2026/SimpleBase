@@ -100,7 +100,8 @@ export function useThreadNavigation(opts: UseThreadNavigationOptions) {
       const latest = turns?.[0]
       if (opts.threadId.value !== id || opts.sending.value) return
       if (latest) {
-        if (['running', 'planning', 'awaiting_plan_confirm', 'waiting_human'].includes(latest.status)) {
+        // 未终态：续接实时流；failed / interrupted：只刷新快照，让「继续本轮」入口出现（不自动续跑）。
+        if (['running', 'planning', 'awaiting_plan_confirm', 'waiting_human', 'failed', 'interrupted'].includes(latest.status)) {
           await opts.collab.refresh(latest.id)
         }
         return

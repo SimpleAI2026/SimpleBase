@@ -109,7 +109,8 @@ func (a *App) assembleFunctionPlane(cfg config.Config) (*functionrun.Runner, *fu
 	if a.systemStore == nil {
 		return nil, nil
 	}
-	functionRunner := functionrun.NewRunner(a.systemStore, cfg.Limits.MaxConcurrentGoRuns)
+	functionRunner := functionrun.NewRunnerWithHost(a.systemStore, cfg.Limits.MaxConcurrentGoRuns,
+		NewGofunctionHostFactory(a.catalog, dbbridge.RegistryFrom(a.registry), a.fileStore))
 	a.triggerDispatcher = trigger.NewDispatcher(a.systemStore, functionRunner, 1024, 4)
 	functionTriggerHandler := functionhttp.NewFunctionTriggerHandler(a.systemStore, a.triggerDispatcher, cfg.Instance.Writable)
 	return functionRunner, functionTriggerHandler
@@ -153,6 +154,8 @@ func (a *App) buildAPIDeps(cfg config.Config, reg prometheus.Registerer, h apiHa
 		Auth:                   a.auth,
 		Sessions:               a.sessions,
 		EndUsers:               a.endUsers,
+		OAuth2:                 a.oauth2,
+		DataSources:            a.dataSources,
 		Users:                  a.users,
 		Catalog:                a.catalog,
 		Registry:               dbbridge.RegistryFrom(a.registry),

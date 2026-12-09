@@ -110,36 +110,34 @@ type builtinStateBody struct {
 
 // SetState 是 PUT /mcp/builtin/:name/state：写项目级开关并记审计。
 func (h *mcpServerHandler) SetState(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	name := c.Param("name")
-	if h.builtin == nil || catalog.IsSystemProject(pc.ID) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not available"))
-	}
-	if _, found := h.builtin.resolveSpec(name, pc); !found {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not found"))
-	}
-	if h.writableGuard(c) != nil {
-		return nil
-	}
-	var body builtinStateBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if body.Enabled == nil {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "enabled is required"))
-	}
-	raw, err := json.Marshal(*body.Enabled)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if err := h.store.PutProjectSetting(c.Request().Context(), pc.ID, "mcp.builtin."+name+".enabled", string(raw)); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	h.recordBuiltinAudit(c, pc.ID, name, *body.Enabled)
-	return c.JSON(http.StatusOK, map[string]any{"name": name, "enabled": *body.Enabled})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		name := c.Param("name")
+		if h.builtin == nil || catalog.IsSystemProject(pc.ID) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not available"))
+		}
+		if _, found := h.builtin.resolveSpec(name, pc); !found {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not found"))
+		}
+		if h.writableGuard(c) != nil {
+			return nil
+		}
+		var body builtinStateBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if body.Enabled == nil {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "enabled is required"))
+		}
+		raw, err := json.Marshal(*body.Enabled)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if err := h.store.PutProjectSetting(c.Request().Context(), pc.ID, "mcp.builtin."+name+".enabled", string(raw)); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		h.recordBuiltinAudit(c, pc.ID, name, *body.Enabled)
+		return c.JSON(http.StatusOK, map[string]any{"name": name, "enabled": *body.Enabled})
+	})
 }
 
 func (h *mcpServerHandler) recordBuiltinAudit(c echo.Context, projectID, name string, enabled bool) {
@@ -155,25 +153,23 @@ func (h *mcpServerHandler) recordBuiltinAudit(c echo.Context, projectID, name st
 
 // TestBuiltin 是 POST /mcp/builtin/:name/test：进程内连一次并列工具，不依赖 agent.mcp.enabled。
 func (h *mcpServerHandler) TestBuiltin(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.builtin == nil || catalog.IsSystemProject(pc.ID) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not available"))
-	}
-	name := c.Param("name")
-	spec, found := h.builtin.resolveSpec(name, pc)
-	if !found {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not found"))
-	}
-	ctx, cancel := context.WithTimeout(c.Request().Context(), 2*mcp.DefaultConnectTimeout)
-	defer cancel()
-	tools, err := listInMemory(ctx, name, spec)
-	if err != nil {
-		return c.JSON(http.StatusOK, mcpTestResult{OK: false, Error: "connect_failed"})
-	}
-	return c.JSON(http.StatusOK, mcpTestResult{OK: true, Tools: tools})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if h.builtin == nil || catalog.IsSystemProject(pc.ID) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not available"))
+		}
+		name := c.Param("name")
+		spec, found := h.builtin.resolveSpec(name, pc)
+		if !found {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "builtin mcp not found"))
+		}
+		ctx, cancel := context.WithTimeout(c.Request().Context(), 2*mcp.DefaultConnectTimeout)
+		defer cancel()
+		tools, err := listInMemory(ctx, name, spec)
+		if err != nil {
+			return c.JSON(http.StatusOK, mcpTestResult{OK: false, Error: "connect_failed"})
+		}
+		return c.JSON(http.StatusOK, mcpTestResult{OK: true, Tools: tools})
+	})
 }
 
 func listInMemory(ctx context.Context, name string, spec *mcp.ServerSpec) ([]string, error) {

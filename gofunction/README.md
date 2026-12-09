@@ -115,6 +115,7 @@ RunJSON（生产路径）
 | `(*Program).Package() *ssa.Package` | 取出 SSA 包，可再传给另一次 `BuildProgram(..., pkg)`。 |
 | `ParseFuncList(sourceCode string, exportedAll bool) ([]string, error)` | 只做 `go/parser` 扫描，**不编译、不执行**。`exportedAll==false`：仅包级导出函数（跳过方法、`init`、未导出函数）。`exportedAll==true`：所有 `func` 声明（含方法与未导出函数）。 |
 | `RunJSON(ctx, seqid, fname, source, funcName string, body []byte) ([]byte, error)` | 生产路径：编译并执行 `funcName`，`body` JSON 解到唯一形参，返回值 JSON 编码。同源码命中内部 LRU 编译缓存（fork + init 重放，语义与全量编译一致）。 |
+| `RunJSONWithOptions(ctx, seqid, fname, source, funcName string, body []byte, opts Options) ([]byte, error)` | 与 `RunJSON` 相同，并通过 `Options{Host}` 注入仅本次调用可见的数据绑定；编译缓存不共享 Host。 |
 | `SetProgramCacheLimit(n int)` | 调整 RunJSON 编译缓存容量；`n <= 0` 关闭缓存。默认 128。 |
 
 源码必须是合法 Go 文件（含 `package` 子句）。入口函数名必须在编译后的包成员中存在，否则 `Run` 返回 `"function not found"`。未导出函数只要你知道名字也可以 `Run`。
@@ -244,6 +245,7 @@ func demo() int { return host.Add(20, 22) }
 解释器覆盖 `visitInstr` 中的 SSA 指令，对应 Go 子集大致包括：
 
 - 基本类型与运算、指针、类型转换、`make` slice/map/chan
+- 泛型函数、泛型结构体与泛型方法，含 `~T` / 接口约束、递归、别名与同一泛型的多组类型实参
 - 结构体字段、切片/下标、`range`、`map` 读写与 comma-ok
 - `if` / `for` / `switch`、`defer`、闭包（含自由变量）
 - `go`、channel send/recv、`select`
@@ -253,6 +255,24 @@ func demo() int { return host.Add(20, 22) }
 `print`/`println` 写入 `Context` 缓冲区，**不会**自动打到宿主 stdout。
 
 `BuildProgram` 的 `autoImport`：若源码里出现未解析标识符，且该名字等于某个已注册包的 **Name**（如 `fmt`），会自动补上对应 `import`。已手写 import 的路径不会重复添加。
+
+---
+
+## 数据 SDK
+
+宿主 blank-import `gofunction/packages` 后，脚本可导入 `simplebase/sdk`。它不是标准库，而是按本次调用注入的项目内数据通道；`RunJSON` 不注入绑定，相关调用返回 `ErrHostUnavailable`，宿主应使用 `RunJSONWithOptions`。
+
+| 方法 | 所需权限 | 说明 |
+| --- | --- | --- |
+| `ProjectID() string` | 绑定已注入 | 返回本次调用所属项目，不能指定其他项目 |
+| `Query(sql string, args []any) ([]map[string]any, error)` | `database:read` | 经 SQL 守卫与只读租约查询；拒绝多语句与 NUL |
+| `Exec(sql string, args []any) (int64, error)` | `database:write` | 经 SQL 守卫与写租约执行，返回影响行数 |
+| `KVGet(key string) (string, bool, error)` | `database:read` | 读取项目 KV |
+| `KVSet(key, value string, ttlSeconds int) error` | `database:write` | 写入项目 KV；正数 TTL 按秒过期，非正数不过期 |
+| `GetObject(key string) ([]byte, error)` | `database:read` | 读取项目对象，单次最多 32 MiB |
+| `PutObject(key string, data []byte, contentType string) error` | `database:write` | 写入项目对象 |
+
+`database:admin` 隐含读写，`database:write` 不隐含读。权限不足返回 `ErrForbidden`，绑定不可用返回 `ErrHostUnavailable`。绑定不包含 API Key 或 JWT，也不提供文件系统、进程、环境变量或任意网络 API。cron 与 trigger 使用各自系统主体的项目内读写权限；同一源码命中编译缓存时，不同调用的 Host 仍相互隔离。
 
 ---
 
@@ -269,6 +289,7 @@ func demo() int { return host.Add(20, 22) }
 9. **外网 HTTP**：`net/http` 的 `Get`/`Post` 等是真的发请求。仓库测试里 `TestHttpRequest` / `TestHttpsRequest` 在 `testing.Short()` 下跳过。`testdata/http.go` 由 `TestTestdataScripts/http` 搭配宿主 `net/http/httptest` 跑，不依赖外网。
 10. 未注册 path 仍会被 `Importer.Package` 建成**空** `types.Package`（`MarkComplete`），编译期不一定立刻失败，调用其函数会在运行期 panic 并被 `RunWithContext` 收成 error。
 11. `Executor.Compile`、`SetProfile`、`GetProfile`、`SetWaitEventLoop`、`Runtime.Cleanup` 为公开的预留接口（当前空实现，不参与执行）；后续如需弃用将走单独的兼容流程。
+12. **脚本结构体的未导出字段按 SSA 索引访问**。反射布局会使用稳定的导出化合成名，不影响源码字段名、字段顺序或 JSON tag；导出 HTTP 函数的 JSON 入参/返回值仍应使用导出字段。
 
 ---
 

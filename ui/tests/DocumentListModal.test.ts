@@ -21,9 +21,9 @@ function page(rows: DbRow[]) {
   return { rows, items: [] }
 }
 
-async function mountModal(readonly = false) {
+async function mountModal(readonly = false, engine?: 'duckdb' | 'sqlite') {
   return await mountDialog(DocumentListModal, {
-    props: { open: true, projectId: 'p', databaseId: 'db', collection: 'users', readonly },
+    props: { open: true, projectId: 'p', databaseId: 'db', collection: 'users', readonly, engine },
     global: { stubs: { ...uiStubs, ...realDialogStubs, ...realAlertDialogStubs } }
   })
 }
@@ -122,5 +122,30 @@ describe('DocumentListModal (数据管理 / 文档)', () => {
     await flushPromises()
     await clickAlertDialog('确定')
     expect(api.db.truncate).toHaveBeenCalledWith('p', 'db', 'users')
+  })
+
+  it('runs cosine search for vector fields and explains SQLite storage-only behavior', async () => {
+    api.db.getCollectionSchema.mockResolvedValue({
+      name: 'users', fields: [{ name: 'embedding', type: 'vector', required: false, unique: false, hidden: false, readonly: false, options: { dimensions: 2 } }]
+    })
+    api.db.vectorSearch.mockResolvedValue({ items: [{ id: 'doc1', title: 'nearest', score: 0.01 }], metric: 'cosine' })
+    const w = await mountModal(false, 'duckdb')
+    await flushPromises()
+    await inDialog().findAll('button').find((button) => button.text() === '检索')!.trigger('click')
+    await flushPromises()
+    const vm = w.vm as unknown as { vectorField: string }
+    vm.vectorField = 'embedding'
+    await inDialog().get('[data-testid="vector-search-panel"] input[placeholder="[0.1,0.2,0.3]"]').setValue('[1,0]')
+    await inDialog().findAll('button').find((button) => button.text() === '按 cosine 检索')!.trigger('click')
+    await flushPromises()
+    expect(api.db.vectorSearch).toHaveBeenCalledWith('p', 'db', 'users', {
+      field: 'embedding', vector: [1, 0], metric: 'cosine', topK: 10
+    })
+    expect(inDialog().text()).toContain('nearest')
+
+    const sqlite = await mountModal(false, 'sqlite')
+    await flushPromises()
+    expect(inDialog().text()).toContain('SQLite 仅存储向量')
+    sqlite.unmount()
   })
 })

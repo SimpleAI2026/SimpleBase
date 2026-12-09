@@ -15,7 +15,8 @@
 // 发起 / 续接 / 取消 / 重试 / 回复）与 buildHandlers 的帧分发。
 import { computed, reactive, ref } from 'vue'
 import { api } from '@/services/api'
-import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolResult, applyToolStart } from '@/utils/tool-cards'
+import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolProgress, applyToolResult, applyToolStart, settleToolCards } from '@/utils/tool-cards'
+import { agentRunFailureText } from '@/utils/agent-errors'
 import type {
   AgentMentionTarget,
   AgentTask,
@@ -138,6 +139,23 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     connection = api.agentThreads.streamTurn(projectId, threadId, req, buildHandlers())
   }
 
+  function settleRuntime(rt: TaskRuntime, reason?: string, code?: string): void {
+    rt.toolCalls = settleToolCards(rt.toolCalls, reason)
+    events.syncToolCards(rt)
+    if (reason !== 'timeout') return
+    // 结束帧带回实际错误码：run_timeout（空闲/硬上限）与 llm_timeout（上游超时）文案不同。
+    const errorCode = code || 'llm_timeout'
+    const text = agentRunFailureText({ code: errorCode })
+    rt.error = text
+    const bubble = events.bubbleOf(rt.task)
+    if (bubble) {
+      bubble.error = text
+      bubble.errorCode = errorCode
+      bubble.retryable = true
+      bubble.resumable = true
+    }
+  }
+
   /**
    * 为任务的子 run 打开续接连接（幂等）。帧一律按该 run 归属：内容写进任务气泡，
    * 审批按 run + call 索引（与轮次流里的审批帧幂等）；run 结束或出错只关闭本连接，
@@ -149,16 +167,16 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     if (rt) rt.runId = runId
     subRuns.set(runId, { close: () => undefined })
     const conn = api.agentThreads.attachRun(opts.projectId(), runId, {
-      ...contentHandlers(),
-      onFrameContext: (ctx) => {
-        if (ctx.runId) currentRunId = ctx.runId
-        if (ctx.agentId) currentAgentId = ctx.agentId
-      },
+      ...contentHandlers({ runId }),
       onRun: (id) => {
         const runtime = events.runtimeByRun(id) ?? rt
         if (runtime) runtime.runId = id
       },
-      onEnd: () => closeSubRun(runId),
+      onEnd: (reason, code) => {
+        const runtime = events.runtimeByRun(runId) ?? rt
+        if (runtime) settleRuntime(runtime, reason, code)
+        closeSubRun(runId)
+      },
       onError: () => closeSubRun(runId)
     })
     subRuns.set(runId, conn ?? { close: () => undefined })
@@ -175,46 +193,52 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
   }
 
   /** token / 工具 / 审批帧的共用映射（轮次流与子 run 续接同一口径）。 */
-  function contentHandlers(): AgentStreamHandlers {
+  function contentHandlers(scope?: { runId: string }): AgentStreamHandlers {
     return {
       onThinking: (_ms, text) => {
-        const rt = events.activeRuntime()
+        const rt = events.activeRuntime(scope)
         if (rt && text) rt.thinking += text
       },
       onToken: (text) => {
-        const rt = events.activeRuntime()
+        const rt = events.activeRuntime(scope)
         if (!rt) return
         rt.content += text
         const bubble = events.bubbleOf(rt.task)
         if (bubble) bubble.content = rt.content
       },
       onToolCall: (name, args, callId) => {
-        const rt = events.activeRuntime()
+        const rt = events.activeRuntime(scope)
         if (!rt) return
         rt.toolCalls = applyToolCall(rt.toolCalls, name, args, callId)
         events.syncToolCards(rt)
       },
       onToolCallDelta: (name, argsDelta, callId) => {
-        const rt = events.activeRuntime()
+        const rt = events.activeRuntime(scope)
         if (!rt) return
         rt.toolCalls = applyToolDelta(rt.toolCalls, name, argsDelta, callId)
         events.syncToolCards(rt)
       },
       onToolStart: (name, callId) => {
-        const rt = events.activeRuntime()
+        const rt = events.activeRuntime(scope)
         if (!rt) return
         rt.toolCalls = applyToolStart(rt.toolCalls, name, callId)
         events.syncToolCards(rt)
       },
+      onToolProgress: (name, elapsed, callId) => {
+        const rt = events.activeRuntime(scope)
+        if (!rt) return
+        rt.toolCalls = applyToolProgress(rt.toolCalls, name, elapsed, callId)
+        events.syncToolCards(rt)
+      },
       onToolResult: (name, content, callId, durationMs, isError, truncated) => {
-        const rt = events.activeRuntime()
+        const rt = events.activeRuntime(scope)
         if (!rt) return
         rt.toolCalls = applyToolResult(rt.toolCalls, name, { content, durationMs, isError, truncated }, callId)
         events.syncToolCards(rt)
       },
       onConfirmationRequired: (callId, argv, message) => {
         // 审批按 run + call 索引：多个助手同时等确认时互不覆盖。
-        const rt = events.activeRuntime()
+        const rt = events.activeRuntime(scope)
         const runId = rt?.runId || currentRunId || ''
         confirmations[`${runId}:${callId}`] = { runId, callId, argv, message }
         if (rt) {
@@ -274,6 +298,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
       onEnd: () => {
         running.value = false
         pendingKey = ''
+        for (const rt of Object.values(runtimes)) settleRuntime(rt, 'interrupted')
         // 结束后拉一次快照：以服务端任务状态为准（含 failed/blocked）。
         const id = turn.value?.id
         if (id) void refresh(id)
@@ -347,6 +372,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     if (!t || !projectId) return
     try {
       turn.value = await api.agentTurns.act(projectId, t.id, { action: 'cancel' })
+      for (const rt of Object.values(runtimes)) settleRuntime(rt, 'canceled')
     } catch (e) {
       opts.onError?.(e)
     }
@@ -367,6 +393,22 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
       events.syncTasks(turn.value.tasks)
       running.value = true
       attach(t.id, turn.value.lastEventSeq)
+      opts.onTurnEnd?.()
+    } catch (e) {
+      opts.onError?.(e)
+    }
+  }
+
+  /** 继续本轮：重置失败 / 中断的未完成任务并重新推进（已完成任务保留结果）。 */
+  async function resume(turnId: string): Promise<void> {
+    const projectId = opts.projectId()
+    if (!projectId || !turnId) return
+    detach()
+    try {
+      turn.value = await api.agentTurns.act(projectId, turnId, { action: 'resume' })
+      events.syncTasks(turn.value.tasks)
+      running.value = turn.value.status === 'running' || turn.value.status === 'planning'
+      if (running.value) attach(turn.value.id, turn.value.lastEventSeq)
       opts.onTurnEnd?.()
     } catch (e) {
       opts.onError?.(e)
@@ -442,6 +484,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     cancel,
     confirmPlan: plan.confirmPlan,
     retryTask,
+    resume,
     replyHuman,
     refresh,
     syncTasks: events.syncTasks,

@@ -53,8 +53,12 @@ type EndUserSignupInput struct {
 type EndUserRepository interface {
 	Create(ctx context.Context, u EndUser) error
 	GetByExternalID(ctx context.Context, projectID, externalID string) (EndUser, error)
+	// GetByID 按 id 读取终端用户；不存在返回 ErrEndUserNotFound（OAuth2 兑换与守卫复核状态用）。
+	GetByID(ctx context.Context, id string) (EndUser, error)
 	UpdatePassword(ctx context.Context, id string, hash string, updatedAt time.Time) error
 	Count(ctx context.Context, projectID string) (int64, error)
+	// List 分页列出项目终端用户；identities 供管理接口附带 OAuth 身份（可 nil）。
+	List(ctx context.Context, projectID string, page, size int) ([]EndUser, int64, error)
 }
 
 // EndUserService 是终端用户领域服务。
@@ -117,6 +121,51 @@ func (s *EndUserService) Signup(ctx context.Context, projectID string, in EndUse
 		return EndUser{}, "", err
 	}
 	return u, token, nil
+}
+
+// GetByID 按 id 读取终端用户。
+func (s *EndUserService) GetByID(ctx context.Context, id string) (EndUser, error) {
+	return s.repo.GetByID(ctx, id)
+}
+
+// IssueToken 为已存在的终端用户签发会话（OAuth2 登录成功后调用）。
+func (s *EndUserService) IssueToken(u EndUser) (string, error) {
+	return s.issueToken(u)
+}
+
+// SignupOAuth 为首次 OAuth2 登录的 provider 用户创建无口令终端用户。
+// external_id 取 "oauth:<provider>:<provider_user_id>"，保证项目内唯一且不与口令账号冲突。
+func (s *EndUserService) SignupOAuth(ctx context.Context, projectID, provider string, info OAuth2UserInfo) (EndUser, error) {
+	subject := strings.TrimSpace(info.Subject)
+	if subject == "" {
+		return EndUser{}, ErrEndUserBadCredentials
+	}
+	now := s.now().UTC()
+	u := EndUser{
+		ID:          newID(),
+		ProjectID:   projectID,
+		ExternalID:  "oauth:" + provider + ":" + subject,
+		DisplayName: strings.TrimSpace(info.Name),
+		Email:       strings.TrimSpace(info.Email),
+		Status:      "active",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := s.repo.Create(ctx, u); err != nil {
+		return EndUser{}, err
+	}
+	return u, nil
+}
+
+// List 分页列出项目终端用户。
+func (s *EndUserService) List(ctx context.Context, projectID string, page, size int) ([]EndUser, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 200 {
+		size = 50
+	}
+	return s.repo.List(ctx, projectID, page, size)
 }
 
 // Login 终端用户登录：验口令 → 签发 audience=enduser 的 JWT。

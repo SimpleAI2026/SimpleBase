@@ -85,6 +85,8 @@ func TestError_DomainMapping(t *testing.T) {
 		{"descriptor", catalog.ErrDescriptorWrite, http.StatusServiceUnavailable, "descriptor_write_failed"},
 		{"migration", catalog.ErrMigrationFailed, http.StatusServiceUnavailable, "migration_failed"},
 		{"system_protected", catalog.ErrSystemProtected, http.StatusForbidden, "system_database_protected"},
+		{"project_quota", catalog.ErrProjectQuotaExceeded, http.StatusForbidden, "project_quota_exceeded"},
+		{"myspace_protected", catalog.ErrMyspaceProtected, http.StatusForbidden, "myspace_protected"},
 		{"data_model", catalog.ErrInvalidDataModel, http.StatusBadRequest, "data_model_invalid"},
 		{"system_unavailable", systemdb.ErrUnavailable, http.StatusServiceUnavailable, "system_store_unavailable"},
 		{"db_deleting", godatabase.ErrDatabaseDeleting, http.StatusConflict, "database_deleting"},

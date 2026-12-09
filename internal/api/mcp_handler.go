@@ -112,19 +112,17 @@ func toMCPServerDTO(m systemdb.MCPServer) mcpServerDTO {
 }
 
 func (h *mcpServerHandler) List(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	list, err := h.store.ListMCPServers(c.Request().Context(), pc.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	out := make([]mcpServerDTO, 0, len(list))
-	for _, m := range list {
-		out = append(out, toMCPServerDTO(m))
-	}
-	return c.JSON(http.StatusOK, map[string]any{"servers": out, "builtin": h.builtinList(c, pc)})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		list, err := h.store.ListMCPServers(c.Request().Context(), pc.ID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		out := make([]mcpServerDTO, 0, len(list))
+		for _, m := range list {
+			out = append(out, toMCPServerDTO(m))
+		}
+		return c.JSON(http.StatusOK, map[string]any{"servers": out, "builtin": h.builtinList(c, pc)})
+	})
 }
 
 type mcpServerBody struct {
@@ -137,142 +135,136 @@ type mcpServerBody struct {
 }
 
 func (h *mcpServerHandler) Create(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.writableGuard(c) != nil {
-		return nil
-	}
-	var body mcpServerBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	name := strings.TrimSpace(body.Name)
-	if name == "" {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "name is required"))
-	}
-	if !validMCPName(name) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "name must match [A-Za-z0-9_-]+"))
-	}
-	if reservedMCPName(name) {
-		return httpkit.WriteError(c, httpkit.ErrMCPNameReserved)
-	}
-	url := strings.TrimSpace(body.URL)
-	if url == "" {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "url is required"))
-	}
-	// 上限校验：避免单项目把配置表撑爆（§6-4）。
-	n, err := h.store.CountMCPServers(c.Request().Context(), pc.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if limit := h.maxServers(); limit > 0 && n >= limit {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "too many mcp servers for this project"))
-	}
-	headersJSON, err := json.Marshal(body.Headers)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	policyJSON, err := json.Marshal(body.ToolsPolicy)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	enabled := true
-	if body.Enabled != nil {
-		enabled = *body.Enabled
-	}
-	saved, err := h.store.CreateMCPServer(c.Request().Context(), systemdb.MCPServer{
-		ProjectID:       pc.ID,
-		Name:            name,
-		Transport:       systemdb.MCPTransportHTTP,
-		URL:             url,
-		HeadersJSON:     string(headersJSON),
-		TimeoutS:        body.TimeoutS,
-		Enabled:         enabled,
-		ToolsPolicyJSON: string(policyJSON),
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if h.writableGuard(c) != nil {
+			return nil
+		}
+		var body mcpServerBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		name := strings.TrimSpace(body.Name)
+		if name == "" {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "name is required"))
+		}
+		if !validMCPName(name) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "name must match [A-Za-z0-9_-]+"))
+		}
+		if reservedMCPName(name) {
+			return httpkit.WriteError(c, httpkit.ErrMCPNameReserved)
+		}
+		url := strings.TrimSpace(body.URL)
+		if url == "" {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "url is required"))
+		}
+		// 上限校验：避免单项目把配置表撑爆（§6-4）。
+		n, err := h.store.CountMCPServers(c.Request().Context(), pc.ID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if limit := h.maxServers(); limit > 0 && n >= limit {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "too many mcp servers for this project"))
+		}
+		headersJSON, err := json.Marshal(body.Headers)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		policyJSON, err := json.Marshal(body.ToolsPolicy)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		enabled := true
+		if body.Enabled != nil {
+			enabled = *body.Enabled
+		}
+		saved, err := h.store.CreateMCPServer(c.Request().Context(), systemdb.MCPServer{
+			ProjectID:       pc.ID,
+			Name:            name,
+			Transport:       systemdb.MCPTransportHTTP,
+			URL:             url,
+			HeadersJSON:     string(headersJSON),
+			TimeoutS:        body.TimeoutS,
+			Enabled:         enabled,
+			ToolsPolicyJSON: string(policyJSON),
+		})
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, toMCPServerDTO(saved))
 	})
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, toMCPServerDTO(saved))
 }
 
 func (h *mcpServerHandler) Update(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.writableGuard(c) != nil {
-		return nil
-	}
-	id := c.Param("serverID")
-	cur, err := h.store.GetMCPServer(c.Request().Context(), pc.ID, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "mcp server not found"))
-	}
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body mcpServerBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if v := strings.TrimSpace(body.Name); v != "" {
-		if !validMCPName(v) {
-			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "name must match [A-Za-z0-9_-]+"))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if h.writableGuard(c) != nil {
+			return nil
 		}
-		if reservedMCPName(v) && !strings.EqualFold(v, cur.Name) {
-			return httpkit.WriteError(c, httpkit.ErrMCPNameReserved)
-		}
-		cur.Name = v
-	}
-	if v := strings.TrimSpace(body.URL); v != "" {
-		cur.URL = v
-	}
-	// headers 传 null 表示沿用既有值（前端只拿到名字，不回传原文）。
-	if body.Headers != nil {
-		b, err := json.Marshal(body.Headers)
-		if err != nil {
-			return httpkit.WriteError(c, err)
-		}
-		cur.HeadersJSON = string(b)
-	}
-	if body.ToolsPolicy != nil {
-		b, err := json.Marshal(body.ToolsPolicy)
-		if err != nil {
-			return httpkit.WriteError(c, err)
-		}
-		cur.ToolsPolicyJSON = string(b)
-	}
-	if body.TimeoutS > 0 {
-		cur.TimeoutS = body.TimeoutS
-	}
-	if body.Enabled != nil {
-		cur.Enabled = *body.Enabled
-	}
-	saved, err := h.store.UpdateMCPServer(c.Request().Context(), cur)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, toMCPServerDTO(saved))
-}
-
-func (h *mcpServerHandler) Delete(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.writableGuard(c) != nil {
-		return nil
-	}
-	if err := h.store.ArchiveMCPServer(c.Request().Context(), pc.ID, c.Param("serverID")); err != nil {
+		id := c.Param("serverID")
+		cur, err := h.store.GetMCPServer(c.Request().Context(), pc.ID, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "mcp server not found"))
 		}
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"ok": true})
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		var body mcpServerBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if v := strings.TrimSpace(body.Name); v != "" {
+			if !validMCPName(v) {
+				return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "name must match [A-Za-z0-9_-]+"))
+			}
+			if reservedMCPName(v) && !strings.EqualFold(v, cur.Name) {
+				return httpkit.WriteError(c, httpkit.ErrMCPNameReserved)
+			}
+			cur.Name = v
+		}
+		if v := strings.TrimSpace(body.URL); v != "" {
+			cur.URL = v
+		}
+		// headers 传 null 表示沿用既有值（前端只拿到名字，不回传原文）。
+		if body.Headers != nil {
+			b, err := json.Marshal(body.Headers)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			cur.HeadersJSON = string(b)
+		}
+		if body.ToolsPolicy != nil {
+			b, err := json.Marshal(body.ToolsPolicy)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			cur.ToolsPolicyJSON = string(b)
+		}
+		if body.TimeoutS > 0 {
+			cur.TimeoutS = body.TimeoutS
+		}
+		if body.Enabled != nil {
+			cur.Enabled = *body.Enabled
+		}
+		saved, err := h.store.UpdateMCPServer(c.Request().Context(), cur)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, toMCPServerDTO(saved))
+	})
+}
+
+func (h *mcpServerHandler) Delete(c echo.Context) error {
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if h.writableGuard(c) != nil {
+			return nil
+		}
+		if err := h.store.ArchiveMCPServer(c.Request().Context(), pc.ID, c.Param("serverID")); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "mcp server not found"))
+			}
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, map[string]any{"ok": true})
+	})
 }
 
 // testResult 是连通性测试的结果：只回工具名与判定，不回凭据。
@@ -284,29 +276,27 @@ type mcpTestResult struct {
 
 // Test 建立一次临时连接并列出工具（planv6.2 §6-2）。
 func (h *mcpServerHandler) Test(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.testConnect == nil {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusServiceUnavailable, "mcp is not enabled"))
-	}
-	srv, err := h.store.GetMCPServer(c.Request().Context(), pc.ID, c.Param("serverID"))
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "mcp server not found"))
-	}
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	// 测试有明确超时上限：不跟随 Server 配置里的长超时，避免挂住请求。
-	ctx, cancel := context.WithTimeout(c.Request().Context(), mcp.DefaultConnectTimeout*2)
-	defer cancel()
-	tools, err := h.testConnect(ctx, srv)
-	if err != nil {
-		// 错误只回稳定分类，不回上游原文（可能含 URL 或凭据片段）。
-		return c.JSON(http.StatusOK, mcpTestResult{OK: false, Error: "connect_failed"})
-	}
-	return c.JSON(http.StatusOK, mcpTestResult{OK: true, Tools: tools})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if h.testConnect == nil {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusServiceUnavailable, "mcp is not enabled"))
+		}
+		srv, err := h.store.GetMCPServer(c.Request().Context(), pc.ID, c.Param("serverID"))
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "mcp server not found"))
+		}
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		// 测试有明确超时上限：不跟随 Server 配置里的长超时，避免挂住请求。
+		ctx, cancel := context.WithTimeout(c.Request().Context(), mcp.DefaultConnectTimeout*2)
+		defer cancel()
+		tools, err := h.testConnect(ctx, srv)
+		if err != nil {
+			// 错误只回稳定分类，不回上游原文（可能含 URL 或凭据片段）。
+			return c.JSON(http.StatusOK, mcpTestResult{OK: false, Error: "connect_failed"})
+		}
+		return c.JSON(http.StatusOK, mcpTestResult{OK: true, Tools: tools})
+	})
 }
 
 // writableGuard 是写接口的前置检查：只读实例拒绝写入。

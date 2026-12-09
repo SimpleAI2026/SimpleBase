@@ -2,14 +2,12 @@ package datahttp
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"go.uber.org/zap"
 
 	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/godatabase/kv"
-	"github.com/linkxzhou/SimpleBase/godatabase/registry"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
 
@@ -95,32 +93,8 @@ func (a *kvServiceAdapter) Acquire(ctx context.Context, db catalog.Database, mod
 	if err != nil {
 		return nil, err
 	}
-	return WrapTimedLease(ctx, &kvLeaseAdapter{lease: l}), nil
+	// sqlLeaseAdapter 包装 registry.Lease 为 KV handler 所需的 SQLLease。
+	// KV 只使用 Raw 自管事务与 NotifyWrite；Query/Execute/Batch 以委托实现
+	// 满足接口（KV 分发器不会调用它们）。
+	return WrapTimedLease(ctx, &sqlLeaseAdapter{lease: l}), nil
 }
-
-// kvLeaseAdapter 包装 registry.Lease 为 KV handler 所需的 SQLLease。
-// KV 只使用 Raw 自管事务与 NotifyWrite；Query/Execute/Batch 以委托实现
-// 满足接口（KV 分发器不会调用它们）。
-type kvLeaseAdapter struct {
-	lease *registry.Lease
-}
-
-func (s *kvLeaseAdapter) Release() { s.lease.Release() }
-
-func (s *kvLeaseAdapter) Query(ctx context.Context, stmt godatabase.Statement, maxRows int) (godatabase.QueryResult, error) {
-	return s.lease.Handle.Query(ctx, stmt, maxRows)
-}
-
-func (s *kvLeaseAdapter) Execute(ctx context.Context, stmt godatabase.Statement) (godatabase.QueryResult, error) {
-	return s.lease.Handle.Execute(ctx, stmt)
-}
-
-func (s *kvLeaseAdapter) Batch(ctx context.Context, stmts []godatabase.Statement, transactional bool) ([]godatabase.QueryResult, error) {
-	return s.lease.Handle.Batch(ctx, stmts, transactional)
-}
-
-// Raw 返回底层 *sql.DB（KV 仓库自管事务用；连接生命周期由 Handle 管理）。
-func (s *kvLeaseAdapter) Raw() *sql.DB { return s.lease.Handle.Conn() }
-
-// NotifyWrite 触发 Handle 的 onWrite 回调（CatalogSyncer.MarkDirty 等）。
-func (s *kvLeaseAdapter) NotifyWrite(ctx context.Context) { s.lease.Handle.NotifyWrite(ctx) }

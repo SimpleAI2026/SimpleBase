@@ -672,12 +672,12 @@ func indexOf(s, sub string) int {
 // task 帧带 run_id，客户端可二级续接（回放 run / token / tool_* / usage / end，无 stream_gap）。
 func TestCollabSubRunEventsReplayable(t *testing.T) {
 	h, threadID, agents := newCollabEnvWithScripts(t, []fakellm.Script{
-		// 请求 1–2 是栅栏（原生工具被 fake 拒绝后回退文本协议），请求 3 起是任务子 run：先调工具再作答。
-		{Seq: 3, Steps: []fakellm.Step{
+		// 单点名走规则短路，不产生栅栏模型调用：请求 1 起就是任务子 run（先调工具再作答）。
+		{Seq: 1, Steps: []fakellm.Step{
 			{ToolID: "c1", ToolName: "readonly_sql", ToolIndex: 0, ToolArgs: `{"sql":"SELECT 1"}`},
 			{FinishReason: "tool_calls"},
 		}},
-		{Seq: 4, Steps: []fakellm.Step{{Content: "查询完成"}, {FinishReason: "stop"}}},
+		{Seq: 2, Steps: []fakellm.Step{{Content: "查询完成"}, {FinishReason: "stop"}}},
 	})
 	events := h.createTurn(t, threadID, "查一下订单表", []map[string]any{{"kind": "agent", "id": agents["database"].ID}}, "u1")
 	waitCollabTurnStatus(t, h, threadID, systemdb.TurnStatusCompleted)
@@ -720,12 +720,13 @@ func TestCollabSubRunEventsReplayable(t *testing.T) {
 // C1：子 run 以迭代上限结束 → 任务完成后回到栅栏再规划一次（预算 2 次），最终轮次完成。
 func TestCollabSubRunMaxIterationsTriggersReplan(t *testing.T) {
 	h, threadID, agents := newCollabEnvWithScripts(t, []fakellm.Script{
-		{Seq: 3, Steps: []fakellm.Step{
+		// 单点名走规则短路：请求 1 是任务子 run 的工具轮。
+		{Seq: 1, Steps: []fakellm.Step{
 			{ToolID: "c1", ToolName: "readonly_sql", ToolIndex: 0, ToolArgs: `{"sql":"SELECT 1"}`},
 			{FinishReason: "tool_calls"},
 		}},
 		// 收尾（不带工具）请求：给结论。
-		{Seq: 4, Steps: []fakellm.Step{{Content: "阶段性结论"}, {FinishReason: "stop"}}},
+		{Seq: 2, Steps: []fakellm.Step{{Content: "阶段性结论"}, {FinishReason: "stop"}}},
 	})
 	h.runtime.MaxIterations = 1
 	h.createTurn(t, threadID, "查一下订单表", []map[string]any{{"kind": "agent", "id": agents["database"].ID}}, "u1")
@@ -814,5 +815,62 @@ func TestCollabPlanConfirmRemoveDispatch(t *testing.T) {
 	runs, _ := h.store.ListAgentRuns(context.Background(), "testprj1", th2, 10)
 	if len(runs) != 1 {
 		t.Fatalf("only the kept dispatch runs: %d runs", len(runs))
+	}
+}
+
+// 简单消息不调用规划模型：三人群 + 兜底助手，发「你好」只产生成员执行那一次模型调用。
+func TestCollabSimpleMessageSkipsPlanner(t *testing.T) {
+	h, threadID, agents := newCollabEnv(t)
+	// 群已配兜底助手（newCollabEnv 建标签时写了 fallback_agent_id），规则短路才有确定目标。
+	_ = agents["database"]
+	before := h.fake.RequestCount()
+	events := h.createTurn(t, threadID, "你好", nil, "u1")
+	if plans := eventsOf(events, "plan"); len(plans) == 0 {
+		t.Fatalf("plan frame missing: %+v", events)
+	}
+	// 只有成员执行的一次调用（没有额外的规划调用）。
+	if got := h.fake.RequestCount() - before; got != 1 {
+		t.Fatalf("model calls=%d, want 1 (no planner call)", got)
+	}
+}
+
+// 多步请求仍走规划：显式断言多一次规划调用。
+func TestCollabComplexMessageUsesPlanner(t *testing.T) {
+	h, threadID, _ := newCollabEnv(t)
+	before := h.fake.RequestCount()
+	h.createTurn(t, threadID, "先查数据库里的订单，然后汇总成报表，最后核对对象存储里的导出文件", nil, "u1")
+	// 规划 + 至少一个成员执行。
+	if got := h.fake.RequestCount() - before; got < 2 {
+		t.Fatalf("model calls=%d, want planner + member", got)
+	}
+}
+
+// failed 轮次可以通过 action=resume 继续：失败任务回到待执行，已完成任务保留结果。
+func TestCollabResumeFailedTurn(t *testing.T) {
+	h, threadID, agents := newCollabEnv(t)
+	db := agents["database"]
+	h.createTurn(t, threadID, "查看数据", []map[string]any{{"kind": "agent", "id": db.ID}}, "u1")
+	turn, _ := lastTurn(t, h, threadID)
+	// 模拟一次执行失败：轮次 failed，任务 failed。
+	if err := h.store.UpdateAgentTurnStatus(context.Background(), "testprj1", turn.ID,
+		systemdb.TurnStatusFailed, "", "run_failed", 0); err != nil {
+		t.Fatal(err)
+	}
+	tasks, _ := h.store.ListAgentTasks(context.Background(), "testprj1", turn.ID)
+	for i := range tasks {
+		tasks[i].Status = systemdb.TaskStatusFailed
+		if _, err := h.store.UpdateAgentTask(context.Background(), tasks[i], 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := h.reqAs(http.MethodPost, "/agent-turns/"+turn.ID+"/actions",
+		map[string]any{"action": "resume"}, userPrincipal("u1"))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("resume failed turn: %d %s", rec.Code, rec.Body.String())
+	}
+	waitCollabTurnStatus(t, h, threadID, systemdb.TurnStatusCompleted)
+	tasks, _ = h.store.ListAgentTasks(context.Background(), "testprj1", turn.ID)
+	if len(tasks) != 1 || tasks[0].Status != systemdb.TaskStatusCompleted {
+		t.Fatalf("task after resume: %+v", tasks)
 	}
 }

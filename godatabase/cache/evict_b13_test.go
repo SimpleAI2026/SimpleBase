@@ -2,7 +2,7 @@
 //
 // 用法
 //
-//	go test ./godatabase/cache -run 'TestEvictProjectLayoutShortIDsNeverTargetsProjectsRoot|TestEvictProjectLayoutEmptyShellRecovered|TestUsageCountsProjectDirsNotProjectsRoot|TestEnsureCapacityCountLimitDrivesCount'
+//	go test ./godatabase/cache -run 'TestEvictProjectLayoutShortIDsNeverTargetsProjectsRoot|TestEvictProjectLayoutEmptyShellRecovered|TestUsageCountsProjectDirsNotProjectsRoot|TestEnsureCapacityCountLimitDrivesCount|TestEvictClosesLeastRecentlyUsedFirst'
 //
 // 调用架构
 //
@@ -23,6 +23,7 @@
 //	TestEvictProjectLayoutEmptyShellRecovered(t *testing.T)
 //	TestUsageCountsProjectDirsNotProjectsRoot(t *testing.T)
 //	TestEnsureCapacityCountLimitDrivesCount(t *testing.T)
+//	TestEvictClosesLeastRecentlyUsedFirst(t *testing.T)
 
 package cache
 
@@ -30,7 +31,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/linkxzhou/SimpleBase/godatabase/internal/testutil"
 )
@@ -38,13 +41,19 @@ import (
 // recordingCloser 记录 CloseDatabase 收到的 ID（区分按 projectID 还是 UUID）。
 type recordingCloser struct {
 	fakeRegistry
-	closed []string
+	closed   []string
+	lastUsed map[string]time.Time
 }
 
 func (r *recordingCloser) CloseDatabase(ctx context.Context, id string) error {
 	r.closed = append(r.closed, id)
 	r.active[id] = false
 	return nil
+}
+
+func (r *recordingCloser) LastUsedOf(id string) (time.Time, bool) {
+	lastUsed, ok := r.lastUsed[id]
+	return lastUsed, ok
 }
 
 // TestEvictProjectLayoutShortIDsNeverTargetsProjectsRoot 复现 B13：真实布局
@@ -210,5 +219,52 @@ func TestEnsureCapacityCountLimitDrivesCount(t *testing.T) {
 	}
 	if remaining != 1 {
 		t.Fatalf("expected exactly 1 remaining dir, got %d", remaining)
+	}
+}
+
+func TestEvictClosesLeastRecentlyUsedFirst(t *testing.T) {
+	const (
+		oldest = "550e8400-e29b-41d4-a716-446655440000"
+		middle = "660e8400-e29b-41d4-a716-446655440000"
+		newest = "770e8400-e29b-41d4-a716-446655440000"
+	)
+	now := time.Now()
+	reg := &recordingCloser{
+		fakeRegistry: fakeRegistry{active: map[string]bool{}},
+		lastUsed: map[string]time.Time{
+			oldest: now.Add(-3 * time.Hour),
+			middle: now.Add(-2 * time.Hour),
+			newest: now.Add(-time.Hour),
+		},
+	}
+	m, err := NewManager(Options{Root: t.TempDir(), Registry: reg, Closer: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newestPath string
+	for _, id := range []string{newest, oldest, middle} {
+		path, err := m.Path(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == newest {
+			newestPath = path
+		}
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "data"), []byte(id), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := m.evict(context.Background(), 0, 2)
+	if err != nil || res.EvictedCount != 2 {
+		t.Fatalf("evict: result=%+v err=%v", res, err)
+	}
+	if want := []string{oldest, middle}; !slices.Equal(reg.closed, want) {
+		t.Fatalf("close order: got %v want %v", reg.closed, want)
+	}
+	if _, err := os.Stat(newestPath); err != nil {
+		t.Fatalf("newest cache must remain: %v", err)
 	}
 }

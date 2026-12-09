@@ -88,6 +88,9 @@ func (c *Client) Execute(ctx context.Context, sql string, args []any) (*ExecuteR
 
 // Batch executes statements, optionally in one transaction. Inspect result.Error and item errors.
 func (c *Client) Batch(ctx context.Context, statements []SQLStatement, transactional bool) (*BatchResult, error) {
+	if len(statements) == 0 {
+		return nil, errors.New("gosdk: batch SQL is required")
+	}
 	path, err := c.databasePath("/batch")
 	if err != nil {
 		return nil, err

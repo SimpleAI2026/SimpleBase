@@ -49,7 +49,7 @@ func ruleContext(t *testing.T, actor string, admin bool, target string) echo.Con
 		Permissions: perms,
 	}
 	ctx := httpkit.WithPrincipal(req.Context(), p)
-	ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+	ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 	c := e.NewContext(req.WithContext(ctx), httptest.NewRecorder())
 	c.SetParamNames("projectID", "databaseID", "collection")
 	c.SetParamValues("proj-1", "db-1", "todos")
@@ -116,7 +116,7 @@ func TestListDocumentsAppliesOwnerFilter(t *testing.T) {
 				Permissions: map[auth.Permission]struct{}{auth.DatabaseRead: {}, auth.DatabaseWrite: {}},
 			}
 			ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}
@@ -158,7 +158,7 @@ func TestListDocumentsAdminBypassesOwnerFilter(t *testing.T) {
 				Permissions: map[auth.Permission]struct{}{auth.DatabaseAdmin: {}},
 			}
 			ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

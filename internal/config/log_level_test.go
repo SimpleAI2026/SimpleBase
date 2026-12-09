@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api, internal/api/perfbench, internal/app 等 6 个
+//	[上游] cmd/simplebase, internal/api, bench/perfbench, internal/app 等 6 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/config/log_level_test.go

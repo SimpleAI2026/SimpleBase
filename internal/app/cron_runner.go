@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api/perfbench
+//	[上游] cmd/simplebase, bench/perfbench
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/app/cron_runner.go
@@ -37,6 +37,11 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
 
+// systemRunPermissions 是系统主体（cron / trigger）执行云函数时的项目权限。
+// 系统主体代表平台调度，按现有规则拥有项目内读写；真正的隔离由项目 ID
+// 在绑定时固定，脚本无法跨项目。
+var systemRunPermissions = []auth.Permission{auth.DatabaseRead, auth.DatabaseWrite}
+
 // systemDBRunner 实现 cronjob.Runner：按任务目标执行一次云函数调用
 // （ui-cronjob-plan §5.3）。放 app 层是因为需要同时访问系统库与内核。
 type systemDBRunner struct {
@@ -48,7 +53,7 @@ type systemDBRunner struct {
 // 错误保留哨兵语义（ErrTimeout/ErrCompile/ErrBind），由调度器统一落 failed 记录。
 func (r *systemDBRunner) RunFunction(ctx context.Context, projectID, funcFile, funcExport string, input json.RawMessage) ([]byte, error) {
 	if r.runner != nil {
-		result, err := r.runner.Run(ctx, functionrun.Request{ProjectID: projectID, FuncFile: funcFile, FuncExport: funcExport, Input: input, Channel: "cron", RequestID: "cron-" + funcFile, Actor: auth.ActorCron})
+		result, err := r.runner.Run(ctx, functionrun.Request{ProjectID: projectID, FuncFile: funcFile, FuncExport: funcExport, Input: input, Channel: "cron", RequestID: "cron-" + funcFile, Actor: auth.ActorCron, Permissions: systemRunPermissions})
 		return result.Output, err
 	}
 	if r.store == nil {

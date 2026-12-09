@@ -77,12 +77,8 @@ func (s *Store) ListFunctionTriggers(ctx context.Context, projectID string) ([]F
 }
 
 func (s *Store) GetFunctionTrigger(ctx context.Context, projectID, id string) (FunctionTrigger, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return FunctionTrigger{}, connErr
-	}
-
-	return scanFunctionTrigger(sqlDB.QueryRowContext(ctx, `SELECT id, project_id, kind, target, events_json, func_file, func_export, filter, enabled, created_by, created_at, updated_at FROM sys_function_triggers WHERE project_id = ? AND id = ? AND archived_at IS NULL`, projectID, id))
+	return queryOne(ctx, s, scanFunctionTrigger,
+		`SELECT id, project_id, kind, target, events_json, func_file, func_export, filter, enabled, created_by, created_at, updated_at FROM sys_function_triggers WHERE project_id = ? AND id = ? AND archived_at IS NULL`, projectID, id)
 }
 
 func (s *Store) UpdateFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {

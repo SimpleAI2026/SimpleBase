@@ -6,7 +6,7 @@
     <p class="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
       <UserRoundCheckIcon class="size-3.5 shrink-0" aria-hidden="true" />
       {{ t('components.agentWorkspace.humanTaskTitle') }}
-      <span v-if="task.assigneeId" class="ml-auto text-[10px] font-normal text-muted-foreground">{{ task.assigneeId }}</span>
+      <span v-if="task.assigneeId" class="ml-auto text-xs font-normal text-muted-foreground">{{ task.assigneeId }}</span>
     </p>
     <p class="mt-1 text-xs leading-relaxed text-foreground">{{ task.instruction }}</p>
     <textarea
@@ -25,7 +25,7 @@
         {{ t('components.agentWorkspace.humanUnable') }}
       </Button>
     </div>
-    <p v-else class="mt-1.5 text-[11px] text-muted-foreground" data-human-done>
+    <p v-else class="mt-1.5 text-xs text-muted-foreground" data-human-done>
       {{ replySummary }}
     </p>
   </div>

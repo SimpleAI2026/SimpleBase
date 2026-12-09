@@ -1,0 +1,82 @@
+最终全量验证记录
+
+通过：
+- 根模块：go build ./internal/... ./cmd/...
+- 根模块：go vet ./internal/... ./cmd/...
+- TestArchitectureGate、TestKernelResidueFiles
+- godatabase：go build ./... && go vet ./... && go test ./... -timeout 900s
+- gosandbox：go build ./... && go vet ./... && go test ./...
+- gocloudagent：go build ./... && go vet ./... && go test ./...
+- gofunction：go build ./... && go vet ./... && go test ./... -short
+- proto 全 Kind 金标/往返/截断/错误文本测试
+- sbcli 全包与必填错误优先级快照
+- systemdb、datahttp、config、observability、app 等所有受影响包测试
+- gofmt -l 无输出、git diff --check、comment_guard
+- openspec validate simplify-backend-modules --strict
+
+明确标注的既有失败：
+- go test ./internal/... 中 TestAgentSkillsE2E/13c_log_stats_and_search_since 仍失败。
+- agent_skills_e2e_test.go:751 期望 from=2026-11-27T00:00:00Z，实际为 2026-11-27T00:00:00.000Z；两者时间相同，仅 RFC3339 格式不同。
+- 最终全量输出中其余 internal 包均通过。本变更未修改日志命令的时间格式化路径，因此不在简化变更中修该测试。
+
+没有新增测试失败。
+
+续作：P2 补足与重复族收敛
+
+代码变化：
+- ducklake/gated_conn.go 以泛型 runGated 统一六条读写的写锁与冲突重试骨架。
+- kv/key.go 增加 writeCollectionMeta，list/hash/set/zset 复用集合元数据新建与更新路径。
+- set.Add 合并插入骨架但保留零新增不 touch；validSetKeys 复用去重；scanElems 复用 collectRows。
+- sqlguard 内联 isIdentStart 与 skipIdent 两个纯包装。
+
+通过：
+- godatabase：go build ./...、go vet ./...。
+- godatabase：go test ./kv -count=1。
+- godatabase：go test ./ducklake -run 'TestIsMutatingSQL|TestRetryOnConflict|TestWriteGateSerializesFlushAndWrites' -count=1。
+- godatabase：go test ./sqlguard -count=1。
+- godatabase：go test ./... -timeout 900s；全模块通过，ducklake 用时 868.824s。
+- 根模块：go build ./internal/... ./cmd/...、go vet ./internal/... ./cmd/...。
+- 根模块：go test ./internal/dbbridge ./internal/catalog ./internal/systemdb。
+- 受影响 Go 文件 gofmt -l 无输出；git diff --check 与 comment_guard 通过。
+- openspec validate simplify-backend-modules --strict 通过。
+
+测试命令说明：
+- 续作初次 go test ./ducklake ./sqlguard 未指定项目要求的 -timeout 900s，默认 10 分钟在 Factory.Open 的 DuckDB 初始化阶段超时；随后专项测试通过，并按项目标准重跑完整模块通过，未发现代码回归。
+
+最终实测：godatabase 14,276 行，相对开工 14,321 净减 45，3.5 已勾选。
+当前进度 44/46；用户确认保留 5.7/5.8 的实测缺口，两项不勾选、不归档。
+
+
+续作：5.7 / 5.8 重复族与长函数收敛
+
+代码变化：
+- proto 编解码保留显式字段布局，使用带首错状态的 encodeWriter/decodeReader 消除重复错误分支；全 Kind 金标、往返、截断、错误文本测试通过。
+- vm/box 与 vm/applevm 的执行、交互进程、文件操作和命令环境统一由 vm/internal/boxvm 实现；路径校验先于 ensure，错误脱敏策略不变。
+- KV 复用 getMany、queryRows、anyValues；SQLGuard 复用词法扫描原语；DuckLake 默认值归一化复用 cmp.Or 与私有数值 helper。
+- systemdb 复用日志/trace 过滤、行扫描与 addTimeRange；复用 sqlval 的 bool/时间转换。
+- config 复用 setEnvStr、setEnvList、setYAMLSecret 与 validationErrors；具名 Provider 的空 ALLOWED_MODELS 仍保留 envList 的 nil 语义。
+- Schema 表读取与失败释放共用 readSchemaTable；API 非零时间复用 httpkit.TimePtr。
+- gocloudagent 复用 CLI 覆盖规则、本地群任务/轮次操作、Plan 深度递推与 publishTask；Event.RunID 的出现条件不变。
+
+最终实测：
+- internal 73,613 行：等价净减 1,301，另有 perfbench 外移 1,827；≥100 行函数 21→11。
+- gosandbox 20,327 行：净减 307。
+- gocloudagent 16,954 行：净增 20。
+- godatabase 14,111 行：净减 210。
+- 当前重复率：internal 24%、gosandbox 16%、gocloudagent 13%、godatabase 14%。5.7 每区域下降 8pp 未达到。
+- 5.8 中 gosandbox/godatabase 减码与 internal 长函数目标达到；internal/gocloudagent 减码未达到，因此 5.7、5.8 不勾选，保持 44/46，不归档。
+
+通过：
+- 根模块：CGO_ENABLED=1 go build ./internal/... ./cmd/...；go vet ./internal/... ./cmd/...。
+- gosandbox：GOWORK=off go build ./...、go vet ./...、go test ./...；Linux/Darwin 相关 vet 与 Darwin applevm 测试通过。
+- gocloudagent：GOWORK=off go build ./...、go vet ./...、go test ./...。
+- godatabase：GOWORK=off go build ./...、go vet ./...；go test ./... -timeout 900s 全模块通过，ducklake 用时 654.574s。
+- internal 受影响包及架构门禁：config、systemdb、datahttp、functionhttp、agenthttp、TestArchitectureGate、TestKernelResidueFiles。
+- gofmt、git diff --check、comment_guard、openspec validate simplify-backend-modules --strict。
+
+明确标注的既有失败：
+- 完整 go test ./internal/... 仅 TestAgentSkillsE2E/13c_log_stats_and_search_since 失败；其余 internal 包均通过。
+- agent_skills_e2e_test.go:752 的实际 from 为 2026-11-27T00:00:00.000Z，仍属既有时间格式问题，本变更未修改该路径。
+- 一次未指定 -timeout 900s 的 ducklake 测试在默认 10 分钟超时，停在既有 Factory.Open 初始化；按标准超时重跑全模块通过，未发现代码回归。
+
+所有后台验证任务均已结束。

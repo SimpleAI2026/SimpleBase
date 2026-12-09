@@ -546,7 +546,7 @@ func TestCLILogSearchAndStats(t *testing.T) {
 
 	runOK("log", "search", "--since", "2026-11-27T08:00:00+08:00", "--level", "error")
 	query := lastQuery(t)
-	if query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("level") != "error" {
+	if query.Get("from") != "2026-11-27T00:00:00.000Z" || query.Get("level") != "error" {
 		t.Fatalf("absolute search query: %v", query)
 	}
 
@@ -560,7 +560,7 @@ func TestCLILogSearchAndStats(t *testing.T) {
 
 	runOK("log", "stats", "--group-by", "level", "--since", "2026-11-27T00:00:00Z", "--until", "2026-11-27T01:00:00Z")
 	query = lastQuery(t)
-	if query.Get("group_by") != "level" || query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("to") != "2026-11-27T01:00:00Z" {
+	if query.Get("group_by") != "level" || query.Get("from") != "2026-11-27T00:00:00.000Z" || query.Get("to") != "2026-11-27T01:00:00.000Z" {
 		t.Fatalf("stats query: %v", query)
 	}
 

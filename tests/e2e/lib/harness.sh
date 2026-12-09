@@ -119,9 +119,19 @@ except Exception: print("")' 2>/dev/null)
   return 0
 }
 
+# tour_mark_seen：预置控制台使用引导为「已看过」（sb_tour_v1，版本取大值避免随 TOUR_VERSION 失效），
+# 否则首次进入 /console 会弹出 driver.js 遮罩，挡住其他用例的点击。需先加载同源页面。
+tour_mark_seen() {
+  # 全局 + 8 个页面引导全部已读，并关闭页面引导自动播放（页面引导专用用例自行改写该 key）
+  _ls_set sb_tour_v1 '{"console":{"version":999,"seenAt":1,"mode":"completed"},"pages":{"databases":{"version":999,"seenAt":1,"mode":"completed"},"data-browser":{"version":999,"seenAt":1,"mode":"completed"},"gofunctions":{"version":999,"seenAt":1,"mode":"completed"},"sandboxes":{"version":999,"seenAt":1,"mode":"completed"},"s3":{"version":999,"seenAt":1,"mode":"completed"},"cron-jobs":{"version":999,"seenAt":1,"mode":"completed"},"function-triggers":{"version":999,"seenAt":1,"mode":"completed"},"key-value":{"version":999,"seenAt":1,"mode":"completed"}},"autoPage":false}'
+}
+
 ensure_login() {
   # 已登录（本进程内标记）：直接返回
   if [ -n "$_ensure_login_done" ]; then return 0; fi
+  # 引导遮罩会拦截点击：先在同源首页预置已读，再进入控制台
+  cli open "$E2E_URL/" >/dev/null 2>&1; sleep 0.8
+  tour_mark_seen
   # 1) 已有登录态则直接进
   cli open "$E2E_URL/console/databases" >/dev/null 2>&1
   sleep 1.5

@@ -16,6 +16,9 @@
 package api
 
 import (
+	"context"
+	"net/http"
+
 	"github.com/labstack/echo/v4"
 	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
@@ -41,12 +44,12 @@ func newRouteGuards(deps Dependencies) routeGuards {
 	return routeGuards{
 		require: func(perm auth.Permission) echo.MiddlewareFunc {
 			return func(next echo.HandlerFunc) echo.HandlerFunc {
-				return policyGate(auth.Require(perm, httpkit.PrincipalFromContext)(next))
+				return policyGate(endUserOrRequire(perm, httpkit.PrincipalFromContext, nil)(next))
 			}
 		},
 		delegable: func(perm auth.Permission) echo.MiddlewareFunc {
 			return func(next echo.HandlerFunc) echo.HandlerFunc {
-				return policyGate(auth.RequireDelegable(perm, httpkit.PrincipalFromContext, auth.DelegationMark())(next))
+				return policyGate(endUserOrRequire(perm, httpkit.PrincipalFromContext, auth.DelegationMark())(next))
 			}
 		},
 		writeGate: func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -57,5 +60,37 @@ func newRouteGuards(deps Dependencies) routeGuards {
 				return next(c)
 			}
 		},
+	}
+}
+
+// endUserOrRequire 对终端用户主体放行权限位检查，其余主体沿用平台权限校验。
+//
+// 终端用户主体只可能由 EndUserDataGuard 注入，而该守卫只挂在 6 个集合文档路由上；
+// 终端用户没有平台权限位，其数据边界完全由 handler 内的行级规则约束
+// （规则关闭时 403 enduser_row_rule_required）。delegable 为 nil 时等价 Require。
+func endUserOrRequire(perm auth.Permission, extract func(ctx context.Context) (auth.Principal, bool), delegable echo.MiddlewareFunc) echo.MiddlewareFunc {
+	check := func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			p, ok := extract(c.Request().Context())
+			if ok && IsEndUserPrincipal(p) {
+				return next(c)
+			}
+			if !ok {
+				return echo.NewHTTPError(http.StatusUnauthorized, "authentication required")
+			}
+			if !p.HasPermission(perm) {
+				return echo.NewHTTPError(http.StatusForbidden, "permission denied")
+			}
+			if p.Delegated && c.Get(auth.DelegableContextKey) != true {
+				return echo.NewHTTPError(http.StatusForbidden, "delegated principal cannot access this route")
+			}
+			return next(c)
+		}
+	}
+	if delegable == nil {
+		return check
+	}
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return delegable(check(next))
 	}
 }

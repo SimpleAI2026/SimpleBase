@@ -16,6 +16,15 @@ import (
 	gosdk "github.com/linkxzhou/SimpleBase/packages/go-sdk"
 )
 
+type objectKeyFlags struct {
+	Key string `flag:"key,required"`
+}
+
+type objectUploadFlags struct {
+	Key  string `flag:"key,required"`
+	File string `flag:"file,required"`
+}
+
 func cmdObjectList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
 	f, _, err := mustFlags(args, "prefix")
 	if err != nil {
@@ -25,21 +34,14 @@ func cmdObjectList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []
 }
 
 func cmdObjectUpload(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, stdin io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "key", "file", "content-base64")
-	if err != nil {
-		return nil, err
-	}
-	key, err := need(f, "key")
-	if err != nil {
-		return nil, err
-	}
-	path, err := need(f, "file")
+	var in objectUploadFlags
+	f, err := decodeFlags(args, &in, "content-base64")
 	if err != nil {
 		return nil, err
 	}
 	// planv6.0 D3：助手模式宿主机文件不可读；内容经 --content-base64
 	// 内联或 --file -（stdin）传入。人类操作者路径行为不变。
-	if cfg.Agent && path != "-" && strings.TrimSpace(*f["content-base64"]) == "" {
+	if cfg.Agent && in.File != "-" && strings.TrimSpace(*f["content-base64"]) == "" {
 		return nil, usagef("file_not_allowed: agent mode requires --file - (stdin) or --content-base64")
 	}
 	if b64 := strings.TrimSpace(*f["content-base64"]); b64 != "" {
@@ -47,36 +49,32 @@ func cmdObjectUpload(ctx context.Context, c *gosdk.Client, cfg loadedConfig, arg
 		if err != nil {
 			return nil, usagef("--content-base64: invalid base64")
 		}
-		return c.UploadObject(ctx, key, bytes.NewReader(b), path, "")
+		return c.UploadObject(ctx, in.Key, bytes.NewReader(b), in.File, "")
 	}
 	var r io.Reader
-	if path == "-" {
+	if in.File == "-" {
 		r = io.LimitReader(stdin, 50<<20)
 	} else {
-		fh, err := os.Open(path)
+		fh, err := os.Open(in.File)
 		if err != nil {
 			return nil, err
 		}
 		defer fh.Close()
 		r = fh
 	}
-	return c.UploadObject(ctx, key, r, path, "")
+	return c.UploadObject(ctx, in.Key, r, in.File, "")
 }
 
 func cmdObjectPresign(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "key")
+	var in objectKeyFlags
+	if _, err := decodeFlags(args, &in); err != nil {
+		return nil, err
+	}
+	res, err := c.PresignObject(ctx, in.Key)
 	if err != nil {
 		return nil, err
 	}
-	key, err := need(f, "key")
-	if err != nil {
-		return nil, err
-	}
-	res, err := c.PresignObject(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]any{"key": key, "expires_at": time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339)}
+	out := map[string]any{"key": in.Key, "expires_at": time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339)}
 	if !cfg.Agent {
 		out["url"] = res.URL
 	}

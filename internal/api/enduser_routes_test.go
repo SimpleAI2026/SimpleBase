@@ -48,6 +48,29 @@ func (m *testEndUserRepo) UpdatePassword(_ context.Context, id string, hash stri
 }
 func (m *testEndUserRepo) Count(_ context.Context, projectID string) (int64, error) { return 0, nil }
 
+func (m *testEndUserRepo) GetByID(_ context.Context, id string) (auth.EndUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, u := range m.items {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return auth.EndUser{}, auth.ErrEndUserNotFound
+}
+
+func (m *testEndUserRepo) List(_ context.Context, projectID string, page, size int) ([]auth.EndUser, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []auth.EndUser
+	for _, u := range m.items {
+		if u.ProjectID == projectID {
+			out = append(out, u)
+		}
+	}
+	return out, int64(len(out)), nil
+}
+
 func newEndUserRouter(t *testing.T) *echo.Echo {
 	t.Helper()
 	deps := Dependencies{

@@ -63,24 +63,22 @@ type planConfirmationBody struct {
 
 // ConfirmTurnPlan 批准 / 编辑后批准 / 拒绝整份 Plan，返回 202 快照。
 func (h *CloudAgentHandler) ConfirmTurnPlan(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	principal := httpkit.PrincipalOf(c)
-	if !h.canWritePrincipal(principal) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusForbidden, "write permission required"))
-	}
-	var body planConfirmationBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if err := h.svc.ConfirmTurnPlan(c.Request().Context(), pc.ID, principal, c.Param("turnID"), group.Approval{
-		Approve: body.Approve, Edits: body.Edits, ExpectedVersion: body.ExpectedVersion,
-	}); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return h.respondTurn(c, pc.ID, c.Param("turnID"))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		principal := httpkit.PrincipalOf(c)
+		if !h.canWritePrincipal(principal) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusForbidden, "write permission required"))
+		}
+		var body planConfirmationBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if err := h.svc.ConfirmTurnPlan(c.Request().Context(), pc.ID, principal, c.Param("turnID"), group.Approval{
+			Approve: body.Approve, Edits: body.Edits, ExpectedVersion: body.ExpectedVersion,
+		}); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return h.respondTurn(c, pc.ID, c.Param("turnID"))
+	})
 }
 
 // turnActionBody 是 POST /agent-turns/:turnID/actions 的请求体。
@@ -93,34 +91,32 @@ type turnActionBody struct {
 
 // TurnAction 处理取消 / 重试单个任务 / 恢复（POST /agent-turns/:turnID/actions）。
 func (h *CloudAgentHandler) TurnAction(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	principal := httpkit.PrincipalOf(c)
-	if !h.canWritePrincipal(principal) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusForbidden, "write permission required"))
-	}
-	turn, err := h.store.GetAgentTurn(c.Request().Context(), pc.ID, c.Param("turnID"))
-	if errors.Is(err, systemdb.ErrTurnNotFound) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "turn not found"))
-	} else if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body turnActionBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	switch strings.TrimSpace(body.Action) {
-	case "cancel":
-		return h.cancelTurn(c, pc, turn)
-	case "retry_task":
-		return h.retryTurnTask(c, pc, turn, body)
-	case "resume":
-		return h.resumeTurn(c, pc, turn, principal)
-	default:
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "action must be cancel, retry_task or resume"))
-	}
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		principal := httpkit.PrincipalOf(c)
+		if !h.canWritePrincipal(principal) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusForbidden, "write permission required"))
+		}
+		turn, err := h.store.GetAgentTurn(c.Request().Context(), pc.ID, c.Param("turnID"))
+		if errors.Is(err, systemdb.ErrTurnNotFound) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "turn not found"))
+		} else if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		var body turnActionBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		switch strings.TrimSpace(body.Action) {
+		case "cancel":
+			return h.cancelTurn(c, pc, turn)
+		case "retry_task":
+			return h.retryTurnTask(c, pc, turn, body)
+		case "resume":
+			return h.resumeTurn(c, pc, turn, principal)
+		default:
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "action must be cancel, retry_task or resume"))
+		}
+	})
 }
 
 // cancelTurn 通过轮次级 context 取消执行器，由引擎统一收尾。
@@ -198,58 +194,56 @@ type humanReplyBody struct {
 //
 // 与工具审批严格分离：这里只写任务回复，不放行任何工具执行。
 func (h *CloudAgentHandler) ReplyHumanTask(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	principal, hasPrincipal := httpkit.PrincipalFromContext(c.Request().Context())
-	ctx := c.Request().Context()
-	task, err := h.store.GetAgentTask(ctx, pc.ID, c.Param("taskID"))
-	if errors.Is(err, systemdb.ErrTaskNotFound) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "task not found"))
-	} else if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if task.TargetKind != systemdb.TaskTargetHuman {
-		return httpkit.WriteError(c, agentrun.ErrTaskNotRetryable)
-	}
-	// 接收人本人或超级管理员可处理。
-	//
-	// 注意：不能用 ProjectAdmin 作为「管理员例外」——RoleUser 的默认权限集里
-	// 就包含 ProjectAdmin（见 auth.PermissionsForRole），那等于项目内任何人
-	// 都能代答他人待办。这里只放行 RoleSuperAdmin。
-	caller := principal.Actor()
-	isOwner := task.AssigneeID != "" && task.AssigneeID == caller
-	isSuper := hasPrincipal && principal.Role == auth.RoleSuperAdmin
-	if !isOwner && !isSuper {
-		return httpkit.WriteError(c, agentrun.ErrHumanTaskForbidden)
-	}
-	if task.Status != systemdb.TaskStatusWaitingHuman {
-		return httpkit.WriteError(c, agentrun.ErrTaskNotRetryable)
-	}
-	var body humanReplyBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	outcome := strings.TrimSpace(body.Outcome)
-	if outcome == "" {
-		outcome = group.ReplyContinue
-	}
-	text := strings.TrimSpace(body.Text)
-	if outcome != group.ReplyContinue && outcome != group.ReplyUnable {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "outcome must be continue or unable"))
-	}
-	if len([]rune(text)) > 8000 {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "reply is too long (max 8000 characters)"))
-	}
-	if body.ExpectedVersion > 0 && task.Version != body.ExpectedVersion {
-		return httpkit.WriteError(c, agentrun.ErrTurnConflict)
-	}
-	// 回复元数据、引擎状态迁移与消息落库都在 agentrun.ReplyHuman：状态只能由引擎状态机修改。
-	if err := h.svc.ReplyHuman(ctx, pc.ID, principal, task, text, outcome); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return h.respondTurn(c, pc.ID, task.TurnID)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		principal, hasPrincipal := httpkit.PrincipalFromContext(c.Request().Context())
+		ctx := c.Request().Context()
+		task, err := h.store.GetAgentTask(ctx, pc.ID, c.Param("taskID"))
+		if errors.Is(err, systemdb.ErrTaskNotFound) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "task not found"))
+		} else if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if task.TargetKind != systemdb.TaskTargetHuman {
+			return httpkit.WriteError(c, agentrun.ErrTaskNotRetryable)
+		}
+		// 接收人本人或超级管理员可处理。
+		//
+		// 注意：不能用 ProjectAdmin 作为「管理员例外」——RoleUser 的默认权限集里
+		// 就包含 ProjectAdmin（见 auth.PermissionsForRole），那等于项目内任何人
+		// 都能代答他人待办。这里只放行 RoleSuperAdmin。
+		caller := principal.Actor()
+		isOwner := task.AssigneeID != "" && task.AssigneeID == caller
+		isSuper := hasPrincipal && principal.Role == auth.RoleSuperAdmin
+		if !isOwner && !isSuper {
+			return httpkit.WriteError(c, agentrun.ErrHumanTaskForbidden)
+		}
+		if task.Status != systemdb.TaskStatusWaitingHuman {
+			return httpkit.WriteError(c, agentrun.ErrTaskNotRetryable)
+		}
+		var body humanReplyBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		outcome := strings.TrimSpace(body.Outcome)
+		if outcome == "" {
+			outcome = group.ReplyContinue
+		}
+		text := strings.TrimSpace(body.Text)
+		if outcome != group.ReplyContinue && outcome != group.ReplyUnable {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "outcome must be continue or unable"))
+		}
+		if len([]rune(text)) > 8000 {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "reply is too long (max 8000 characters)"))
+		}
+		if body.ExpectedVersion > 0 && task.Version != body.ExpectedVersion {
+			return httpkit.WriteError(c, agentrun.ErrTurnConflict)
+		}
+		// 回复元数据、引擎状态迁移与消息落库都在 agentrun.ReplyHuman：状态只能由引擎状态机修改。
+		if err := h.svc.ReplyHuman(ctx, pc.ID, principal, task, text, outcome); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return h.respondTurn(c, pc.ID, task.TurnID)
+	})
 }
 
 // humanTaskDTO 是待办列表项。
@@ -268,44 +262,42 @@ type humanTaskDTO struct {
 
 // ListHumanTasks 返回待办列表与角标（GET /agent-human-tasks?assignee=me&status=pending）。
 func (h *CloudAgentHandler) ListHumanTasks(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	principal := httpkit.PrincipalOf(c)
-	assignee := strings.TrimSpace(c.QueryParam("assignee"))
-	// "me" 解析为当前登录用户；API Key 主体没有「人」的身份，只能看全部。
-	if assignee == "me" {
-		assignee = agentrun.HumanActorOf(principal)
-		if assignee == "" {
-			return c.JSON(http.StatusOK, map[string]any{"tasks": []humanTaskDTO{}, "pending": 0})
-		}
-	}
-	status := strings.TrimSpace(c.QueryParam("status"))
-	if status == "" || status == "pending" {
-		status = systemdb.TaskStatusWaitingHuman
-	}
-	tasks, err := h.store.ListHumanAgentTasks(c.Request().Context(), pc.ID, assignee, status, 50)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	pending, err := h.store.CountPendingHumanTasks(c.Request().Context(), pc.ID, assignee)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	out := make([]humanTaskDTO, 0, len(tasks))
-	for _, t := range tasks {
-		item := humanTaskDTO{
-			TaskID: t.ID, TurnID: t.TurnID, ThreadID: t.ThreadID, Instruction: t.Instruction,
-			Status: t.Status, AssigneeID: t.AssigneeID, Version: t.Version, CreatedAt: t.CreatedAt,
-		}
-		if th, err := h.store.GetAgentThread(c.Request().Context(), pc.ID, t.ThreadID); err == nil {
-			item.ThreadTitle = th.Title
-			if ws, wErr := h.store.GetAgentThreadWorkspace(c.Request().Context(), pc.ID, t.ThreadID); wErr == nil {
-				item.TagID = ws.TagID
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		principal := httpkit.PrincipalOf(c)
+		assignee := strings.TrimSpace(c.QueryParam("assignee"))
+		// "me" 解析为当前登录用户；API Key 主体没有「人」的身份，只能看全部。
+		if assignee == "me" {
+			assignee = agentrun.HumanActorOf(principal)
+			if assignee == "" {
+				return c.JSON(http.StatusOK, map[string]any{"tasks": []humanTaskDTO{}, "pending": 0})
 			}
 		}
-		out = append(out, item)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"tasks": out, "pending": pending})
+		status := strings.TrimSpace(c.QueryParam("status"))
+		if status == "" || status == "pending" {
+			status = systemdb.TaskStatusWaitingHuman
+		}
+		tasks, err := h.store.ListHumanAgentTasks(c.Request().Context(), pc.ID, assignee, status, 50)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		pending, err := h.store.CountPendingHumanTasks(c.Request().Context(), pc.ID, assignee)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		out := make([]humanTaskDTO, 0, len(tasks))
+		for _, t := range tasks {
+			item := humanTaskDTO{
+				TaskID: t.ID, TurnID: t.TurnID, ThreadID: t.ThreadID, Instruction: t.Instruction,
+				Status: t.Status, AssigneeID: t.AssigneeID, Version: t.Version, CreatedAt: t.CreatedAt,
+			}
+			if th, err := h.store.GetAgentThread(c.Request().Context(), pc.ID, t.ThreadID); err == nil {
+				item.ThreadTitle = th.Title
+				if ws, wErr := h.store.GetAgentThreadWorkspace(c.Request().Context(), pc.ID, t.ThreadID); wErr == nil {
+					item.TagID = ws.TagID
+				}
+			}
+			out = append(out, item)
+		}
+		return c.JSON(http.StatusOK, map[string]any{"tasks": out, "pending": pending})
+	})
 }

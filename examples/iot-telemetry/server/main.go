@@ -205,24 +205,14 @@ func main() {
 			rows = append(rows, row)
 		}
 		out["kv"] = rows
-		if raw, err := r.Client.ListCronJobs(req.Context()); err == nil {
-			var payload struct {
-				Jobs []map[string]any `json:"jobs"`
-			}
-			if json.Unmarshal(raw, &payload) == nil {
-				out["cron_jobs"] = payload.Jobs
-			}
+		if listed, err := r.Client.ListCronJobs(req.Context()); err == nil {
+			out["cron_jobs"] = listed.Jobs
 		}
 		if _, ok := out["cron_jobs"]; !ok {
 			out["cron_jobs"] = []any{}
 		}
-		if raw, err := r.Client.ListFunctions(req.Context()); err == nil {
-			var payload struct {
-				Functions []map[string]any `json:"functions"`
-			}
-			if json.Unmarshal(raw, &payload) == nil {
-				out["functions"] = payload.Functions
-			}
+		if listed, err := r.Client.ListFunctions(req.Context()); err == nil {
+			out["functions"] = listed.Functions
 		}
 		if _, ok := out["functions"]; !ok {
 			out["functions"] = []any{}
@@ -329,27 +319,24 @@ func main() {
 	})
 
 	mux.HandleFunc("POST /api/platform/run-cron", func(w http.ResponseWriter, req *http.Request) {
-		raw, err := r.Client.ListCronJobs(req.Context())
+		listed, err := r.Client.ListCronJobs(req.Context())
 		if err != nil {
 			respond(w, 503, map[string]string{"error": "cron jobs unavailable"})
 			return
 		}
-		var payload struct {
-			Jobs []map[string]any `json:"jobs"`
-		}
-		if json.Unmarshal(raw, &payload) != nil || len(payload.Jobs) == 0 {
+		if len(listed.Jobs) == 0 {
 			respond(w, 503, map[string]string{"error": "cron jobs unavailable"})
 			return
 		}
 		var jobID, jobName string
-		for _, job := range payload.Jobs {
-			if ex.Text(job["name"]) == "iot_rollup" {
-				jobID, jobName = ex.Text(job["id"]), ex.Text(job["name"])
+		for _, job := range listed.Jobs {
+			if job.Name == "iot_rollup" {
+				jobID, jobName = job.ID, job.Name
 				break
 			}
 		}
 		if jobID == "" {
-			jobID, jobName = ex.Text(payload.Jobs[0]["id"]), ex.Text(payload.Jobs[0]["name"])
+			jobID, jobName = listed.Jobs[0].ID, listed.Jobs[0].Name
 		}
 		if _, err := r.Client.TriggerCronJob(req.Context(), jobID); err != nil {
 			respond(w, 502, map[string]string{"error": err.Error()})

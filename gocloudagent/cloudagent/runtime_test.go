@@ -157,7 +157,7 @@ func TestAssembleInstructionRedactsSecrets(t *testing.T) {
 
 func TestToolErrorWrapping(t *testing.T) {
 	tool := testTool(t, "fail", errors.New("boom password=hunter2"))
-	wrapped := wrapToolErrors([]einotool.BaseTool{tool})[0].(einotool.InvokableTool)
+	wrapped := wrapToolErrors([]einotool.BaseTool{tool}, nil)[0].(einotool.InvokableTool)
 	out, err := wrapped.InvokableRun(context.Background(), `{}`)
 	if err != nil || !strings.Contains(out, "is_error") || !strings.Contains(out, "boom") || strings.Contains(out, "hunter2") {
 		t.Fatalf("out=%q err=%v", out, err)

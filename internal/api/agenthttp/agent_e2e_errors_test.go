@@ -190,3 +190,29 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// fix-agent-run-timeout-and-replan：run 级空闲超时落 run_timeout，error/end 帧同码，
+// 与上游模型超时（llm_timeout）区分。
+func TestAgentE2EIdleTimeoutReportsRunTimeout(t *testing.T) {
+	hs := newAgentHarness(t, nil, fakellm.Script{NeverFinish: true})
+	hs.runtime.RunTimeout = 80 * time.Millisecond
+	hs.runtime.RunTimeoutMax = 5 * time.Second
+	threadID := hs.createThread(t)
+	events := hs.createRun(t, threadID, "hello", nil)
+
+	errs := eventsOf(events, "error")
+	if len(errs) != 1 || errs[0].Code != "run_timeout" {
+		t.Fatalf("error frames=%+v", errs)
+	}
+	if !errs[0].Retryable || !errs[0].Resumable {
+		t.Fatalf("run_timeout must be retryable+resumable: %+v", errs[0])
+	}
+	ends := eventsOf(events, "end")
+	if len(ends) != 1 || ends[0].Reason != "timeout" || ends[0].Code != "run_timeout" {
+		t.Fatalf("end frames=%+v", ends)
+	}
+	rec := hs.req("GET", "/agent-threads/"+threadID+"/runs", nil)
+	if !strings.Contains(rec.Body.String(), "failed") || !strings.Contains(rec.Body.String(), "run_timeout") {
+		t.Fatalf("runs body=%s", rec.Body.String())
+	}
+}

@@ -1,0 +1,496 @@
+=== 零引用 / 仅测试引用的顶层符号（方法按名字保守判定，可能被接口满足）===
+零引用行数≈361 仅测试行数≈737
+仅测试    method   53行 gosandbox/image/store.go:394 Store.GC
+仅测试    method   42行 internal/systemdb/audit.go:153 Store.QueryAudits
+仅测试    method   35行 internal/systemdb/agent_events.go:174 Store.ListAgentMessageMeta
+仅测试    method   34行 internal/objectstore/client.go:198 s3Client.PutJSON
+仅测试    func    31行 gocloudagent/skills/skills.go:50 Load
+仅测试    method   31行 internal/systemdb/agent_tasks.go:77 Store.CreateAgentTask
+仅测试    method   31行 internal/systemdb/agent_threads.go:86 Store.ListAgentThreads
+仅测试    func    27行 godatabase/ducklake/inspect.go:92 ListSnapshots
+仅测试    method   25行 internal/systemdb/agent_events.go:211 Store.ListAgentMessageMetaByTurn
+仅测试    func    22行 godatabase/ducklake/inspect.go:200 ListTableFiles
+仅测试    method   20行 internal/objectstore/client.go:234 s3Client.GetJSON
+仅测试    method   18行 internal/alerts/bus.go:119 Bus.Recent
+仅测试    method   15行 internal/systemdb/settings.go:45 Store.GetGlobalSetting
+仅测试    method   14行 internal/api/datahttp/db_stats_cache.go:116 RowCountCache.RefreshSync
+仅测试    type    13行 internal/objectstore/descriptor.go:54 Descriptor
+仅测试    method   12行 internal/catalog/personal_projects.go:137 sqlRepository.GetPersonalProject
+仅测试    method   10行 internal/usage/service.go:90 Service.RecordDatabase
+仅测试    method   10行 internal/auth/user.go:389 UserService.AssignProjectOwner
+仅测试    method   10行 internal/catalog/personal_project_service.go:67 Service.EnsureProjectDeletable
+仅测试    method   10行 internal/catalog/sql_repository.go:561 sqlRepository.SetLLMProviders
+仅测试    method    9行 internal/auth/service.go:176 Service.Authorize
+仅测试    method    9行 godatabase/singleflight/singleflight.go:106 Group.InFlight
+仅测试    method    8行 gocloudagent/group/engine_exec.go:50 Engine.brokerCount
+仅测试    func     8行 gosandbox/host/start.go:157 WaitTimeout
+仅测试    method    7行 gosandbox/box/files.go:169 Session.Listening
+仅测试    method    7行 internal/auth/api_key_repository.go:138 Service.RevokeAPIKeyByID
+仅测试    func     7行 gosandbox/box/logfile.go:381 Reader
+仅测试    method    7行 internal/objectstore/keys.go:133 KeyBuilder.FilesPrefix
+仅测试    func     7行 gosandbox/image/manifest.go:172 DecodeConfig
+仅测试    method    6行 godatabase/internal/testutil/recording.go:150 RecordingObserver.CatalogBytes
+仅测试    method    6行 godatabase/internal/testutil/recording.go:142 RecordingObserver.Lag
+仅测试    func     6行 gosandbox/image/registry.go:487 EncodeAuth
+仅测试    func     6行 gocloudagent/agentcore/model.go:71 ResetUnsupportedNativeTools
+仅测试    func     5行 gosandbox/host/probe.go:96 ResetProbeCache
+仅测试    method    5行 internal/ratelimit/store.go:183 Store.Overflow
+仅测试    method    5行 gocloudagent/agentcore/model.go:160 Model.WithTools
+仅测试    method    5行 internal/systemdb/agent_approvals.go:131 Store.GetAgentApproval
+仅测试    method    5行 internal/systemdb/agent_collab_cron.go:118 Store.ListAgentGroupCrons
+仅测试    method    5行 internal/testutil/fakellm/server.go:213 Server.RequestCount
+仅测试    method    5行 godatabase/internal/testutil/recording.go:158 RecordingObserver.LastOutcome
+仅测试    method    5行 gosandbox/vm/fake/fake.go:81 Driver.VMCount
+仅测试    method    4行 internal/auth/enduser.go:76 EndUserService.WithClock
+仅测试    method    4行 internal/objectstore/keys.go:148 KeyBuilder.SystemKey
+仅测试    method    4行 internal/auth/session.go:203 SessionService.WithClock
+仅测试    method    4行 internal/auth/user.go:153 UserService.WithClock
+仅测试    method    4行 internal/systemdb/agents.go:217 Store.CountCloudAgents
+仅测试    type     3行 internal/objectstore/client.go:67 Deleter
+仅测试    func     3行 internal/systemdb/store.go:119 NewStoreForTest
+仅测试    func     3行 gosandbox/vm/applevm/probe_darwin.go:65 isInsufficientDisk
+仅测试    func     3行 internal/functionrun/runner.go:82 NewRunner
+仅测试    func     3行 gosandbox/vm/applevm/probe_darwin.go:61 isBootArtifactsMissing
+仅测试    method    3行 internal/systemdb/agent_threads.go:168 Store.PageAgentThreads
+仅测试    method    3行 internal/catalog/personal_projects.go:186 sqlRepository.CountNonPersonalProjects
+仅测试    func     3行 internal/agentrun/service.go:101 NewServiceWithStore
+仅测试    func     3行 gocloudagent/tools/netguard.go:96 GuardDialContext
+仅测试    func     3行 gosandbox/vm/applevm/probe_darwin.go:69 isVirtualizationUnsupported
+仅测试    func     3行 internal/testutil/fakellm/server.go:161 New
+仅测试    method    3行 godatabase/registry/handle.go:135 Handle.ActiveCount
+仅测试    func     3行 gocloudagent/cloudagent/types.go:73 WithRunContext
+仅测试    method    3行 internal/systemdb/agent_seed.go:93 Store.SeedDefaultCloudAgents
+仅测试    func     3行 internal/objectstore/filestore.go:296 NewMemoryFileStore
+仅测试    method    3行 internal/usage/service.go:343 Service.SetQuota
+仅测试    method    3行 internal/auth/service.go:123 Service.InvalidateKeyHash
+仅测试    func     3行 internal/api/middleware_ratelimit.go:41 newRateLimiter
+仅测试    func     3行 internal/sbcli/run.go:207 DispatchKnown
+仅测试    var      1行 internal/observability/zaplog.go:208 SugarError
+仅测试    var      1行 internal/observability/zaplog.go:221 SugarDebugw
+仅测试    type     1行 internal/api/llmhttp/wire.go:35 ErrorEnvelope
+仅测试    var      1行 internal/observability/zaplog.go:197 Info
+仅测试    var      1行 internal/observability/zaplog.go:198 Warn
+仅测试    type     1行 internal/api/llmhttp/wire.go:33 ChatChunk
+仅测试    type     1行 internal/api/llmhttp/wire.go:31 ChatResponse
+仅测试    const    1行 internal/auth/observer.go:70 AuthCacheNone
+仅测试    type     1行 internal/api/filehttp/wire.go:34 S3FolderMetaDTO
+仅测试    type     1行 internal/api/filehttp/wire.go:32 S3ObjectDTO
+仅测试    type     1行 gocloudagent/cloudagent/ports.go:49 ChatMessage
+仅测试    type     1行 internal/api/llmhttp/wire.go:37 ModelList
+仅测试    var      1行 internal/observability/zaplog.go:199 Error
+仅测试    var      1行 internal/observability/zaplog.go:200 DPanic
+仅测试    type     1行 internal/api/filehttp/wire.go:28 SiteInfoDTO
+仅测试    var      1行 internal/observability/zaplog.go:201 Panic
+仅测试    var      1行 internal/observability/zaplog.go:202 Fatal
+仅测试    var      1行 internal/observability/zaplog.go:203 Debug
+仅测试    var      1行 internal/observability/zaplog.go:205 SugarDebug
+仅测试    var      1行 internal/observability/zaplog.go:206 SugarInfo
+仅测试    var      1行 internal/observability/zaplog.go:207 SugarWarn
+仅测试    const    1行 internal/agentbridge/agentskills/skills.go:33 maxDocChars
+仅测试    var      1行 internal/collection/query/aggregate.go:58 MetricKinds
+仅测试    var      1行 internal/observability/zaplog.go:209 SugarDPanic
+仅测试    var      1行 internal/observability/zaplog.go:167 String
+仅测试    var      1行 internal/observability/zaplog.go:210 SugarPanic
+仅测试    method    1行 internal/systemdb/store.go:127 Store.Locator
+仅测试    var      1行 internal/observability/zaplog.go:211 SugarFatal
+仅测试    var      1行 internal/observability/zaplog.go:213 SugarDebugf
+仅测试    func     1行 internal/objectstore/blob.go:368 NewMemoryBlobStore
+仅测试    var      1行 internal/observability/zaplog.go:214 SugarInfof
+仅测试    var      1行 internal/observability/zaplog.go:215 SugarWarnf
+仅测试    var      1行 internal/observability/zaplog.go:216 SugarErrorf
+仅测试    var      1行 internal/observability/zaplog.go:217 SugarDPanicf
+仅测试    const    1行 internal/objectstore/descriptor.go:70 StatusCreating
+仅测试    var      1行 internal/observability/zaplog.go:159 Int64
+仅测试    var      1行 internal/observability/zaplog.go:218 SugarPanicf
+仅测试    var      1行 godatabase/dialect.go:71 DateBucketUnits
+仅测试    var      1行 internal/observability/zaplog.go:157 Int
+仅测试    const    1行 godatabase/spec.go:57 StatusCreating
+仅测试    var      1行 internal/observability/zaplog.go:219 SugarFatalf
+仅测试    var      1行 internal/observability/zaplog.go:193 Any
+仅测试    var      1行 internal/observability/zaplog.go:222 SugarInfow
+仅测试    var      1行 internal/observability/zaplog.go:223 SugarWarnw
+仅测试    var      1行 internal/observability/zaplog.go:224 SugarErrorw
+仅测试    const    1行 internal/objectstore/keys.go:40 ProjectIDLen
+仅测试    const    1行 internal/systemdb/agent_collab.go:75 TurnInitiatorUser
+仅测试    const    1行 internal/systemdb/agent_collab.go:70 MessageKindAgent
+仅测试    const    1行 internal/systemdb/agent_collab.go:60 TaskTargetAgent
+仅测试    const    1行 internal/observability/zaplog.go:47 ErrorLevel
+仅测试    const    1行 internal/systemdb/agent_collab.go:53 TaskStatusCompleted
+仅测试    const    1行 internal/systemdb/agent_collab.go:42 TurnStatusWaitingHuman
+仅测试    const    1行 gosandbox/host/spec/spec.go:55 SeccompHost
+仅测试    const    1行 internal/observability/zaplog.go:51 DebugLevel
+仅测试    method    1行 internal/sandbox/proc.go:397 Manager.ProcCount
+仅测试    method    1行 internal/sandbox/proc.go:343 Manager.KillProc
+仅测试    var      1行 internal/observability/zaplog.go:144 Skip
+仅测试    var      1行 internal/observability/zaplog.go:145 Binary
+仅测试    var      1行 internal/observability/zaplog.go:146 Bool
+仅测试    const    1行 gosandbox/image/manifest.go:62 ConfigType
+仅测试    var      1行 internal/observability/zaplog.go:148 ByteString
+仅测试    var      1行 internal/observability/zaplog.go:227 SugarFatalw
+仅测试    var      1行 internal/observability/zaplog.go:226 SugarPanicw
+仅测试    var      1行 internal/observability/zaplog.go:225 SugarDPanicw
+零引用    func    27行 gocloudagent/tools/base.go:118 ArgStrings
+零引用    method   18行 internal/config/yaml.go:378 yamlDur.UnmarshalYAML
+零引用    method   16行 internal/systemdb/gofuncs.go:330 Store.LatestGoFuncVersionNumber
+零引用    func    16行 gocloudagent/group/scheduler.go:62 BlockedTasks
+零引用    method   16行 internal/catalog/cache.go:180 Service.InvalidateProject
+零引用    func    14行 gocloudagent/tools/base.go:85 DecodeArgs
+零引用    method   14行 internal/systemdb/enduser_repo.go:54 SQLEndUserRepository.UpdatePassword
+零引用    method   13行 gosandbox/image/store.go:449 Store.CopyBlob
+零引用    method   11行 internal/auth/session.go:554 SessionService.TouchSession
+零引用    method   11行 gosandbox/image/store.go:205 Store.BlobSize
+零引用    method   11行 gosandbox/box/handle.go:273 Handle.CloseStdin
+零引用    type    10行 internal/api/agenthttp/collab_coordinator.go:30 turnContext
+零引用    method   10行 internal/auth/session_repository.go:82 sqlSessionRepository.RevokeByIDs
+零引用    method   10行 gosandbox/box/log.go:206 Session.ProcIDs
+零引用    func     9行 gocloudagent/tools/toolset.go:82 Names
+零引用    method    9行 internal/auth/user_repository.go:200 sqlUserRepository.GetProjectOwner
+零引用    method    8行 internal/systemdb/sites.go:39 Store.DeleteProjectSite
+零引用    func     8行 internal/api/agenthttp/collab_query_handler.go:178 terminalTurn
+零引用    func     8行 gocloudagent/group/scheduler.go:90 AnyRunning
+零引用    method    8行 godatabase/ducklake/syncer_schedule.go:76 CatalogSyncer.IsSplitBrain
+零引用    method    5行 gosandbox/vm/fake/fake.go:74 Driver.EnsureCount
+零引用    func     5行 gosandbox/image/zstd.go:50 SetZstdReader
+零引用    func     4行 internal/api/policy_gate.go:91 scopedPolicy
+零引用    func     3行 internal/agentrun/errors.go:94 invalidf
+零引用    func     3行 internal/collection/query/aggregate.go:91 ParseAggregateQuery
+零引用    method    3行 gosandbox/box/relay.go:208 relay.CloseRead
+零引用    type     3行 internal/objectstore/health.go:32 HealthChecker
+零引用    method    3行 internal/api/sandboxhttp/e2b_envd_handler.go:466 SandboxHandler.FsUnimplemented
+零引用    var      1行 internal/observability/zaplog.go:177 Uint8
+零引用    var      1行 internal/observability/zaplog.go:181 Reflect
+零引用    var      1行 internal/observability/zaplog.go:182 Namespace
+零引用    var      1行 internal/observability/zaplog.go:183 Stringer
+零引用    var      1行 internal/observability/zaplog.go:184 Time
+零引用    var      1行 internal/observability/zaplog.go:185 Timep
+零引用    var      1行 internal/observability/zaplog.go:186 Stack
+零引用    var      1行 internal/observability/zaplog.go:187 StackSkip
+零引用    var      1行 internal/observability/zaplog.go:188 Duration
+零引用    var      1行 internal/observability/zaplog.go:189 Durationp
+零引用    var      1行 internal/observability/zaplog.go:191 Object
+零引用    var      1行 internal/observability/zaplog.go:192 Inline
+零引用    var      1行 internal/observability/zaplog.go:180 Uintptrp
+零引用    var      1行 internal/observability/zaplog.go:179 Uintptr
+零引用    var      1行 internal/observability/zaplog.go:178 Uint8p
+零引用    var      1行 internal/observability/zaplog.go:176 Uint16p
+零引用    var      1行 internal/observability/zaplog.go:175 Uint16
+零引用    var      1行 internal/observability/zaplog.go:174 Uint32p
+零引用    var      1行 internal/observability/zaplog.go:173 Uint32
+零引用    var      1行 internal/observability/zaplog.go:172 Uint64p
+零引用    var      1行 internal/observability/zaplog.go:171 Uint64
+零引用    var      1行 internal/observability/zaplog.go:170 Uintp
+零引用    var      1行 internal/observability/zaplog.go:169 Uint
+零引用    const    1行 gosandbox/image/manifest.go:63 DockerConfigType
+零引用    var      1行 internal/observability/zaplog.go:168 Stringp
+零引用    var      1行 internal/observability/zaplog.go:166 Int8p
+零引用    var      1行 internal/observability/zaplog.go:165 Int8
+零引用    var      1行 internal/observability/zaplog.go:164 Int16p
+零引用    var      1行 internal/observability/zaplog.go:163 Int16
+零引用    var      1行 internal/observability/zaplog.go:162 Int32p
+零引用    var      1行 internal/observability/zaplog.go:161 Int32
+零引用    var      1行 internal/observability/zaplog.go:160 Int64p
+零引用    var      1行 internal/observability/zaplog.go:158 Intp
+零引用    var      1行 internal/observability/zaplog.go:156 Float32p
+零引用    var      1行 internal/observability/zaplog.go:155 Float32
+零引用    var      1行 internal/observability/zaplog.go:154 Float64p
+零引用    var      1行 internal/observability/zaplog.go:153 Float64
+零引用    var      1行 internal/observability/zaplog.go:152 Complex64p
+零引用    var      1行 internal/observability/zaplog.go:151 Complex64
+零引用    var      1行 internal/observability/zaplog.go:150 Complex128p
+零引用    var      1行 internal/observability/zaplog.go:149 Complex128
+零引用    const    1行 internal/ratelimit/service.go:51 MaxPerSecond
+零引用    const    1行 internal/ratelimit/service.go:53 MaxPerMinute
+零引用    var      1行 internal/observability/zaplog.go:147 Boolp
+零引用    var      1行 internal/observability/zaplog.go:69 AddCallerSkip
+零引用    var      1行 internal/observability/zaplog.go:68 AddStacktrace
+零引用    method    1行 internal/sandbox/sshd/membuf.go:112 timeoutErr.Temporary
+零引用    method    1行 internal/sandbox/sshd/membuf.go:126 memConn.LocalAddr
+零引用    const    1行 internal/observability/zaplog.go:50 FatalLevel
+零引用    method    1行 gosandbox/box/relay.go:242 relay.LocalAddr
+零引用    const    1行 internal/observability/zaplog.go:49 PanicLevel
+零引用    const    1行 internal/systemdb/agent_collab.go:51 TaskStatusRunning
+零引用    const    1行 internal/observability/zaplog.go:48 DPanicLevel
+零引用    const    1行 internal/observability/zaplog.go:46 WarnLevel
+零引用    const    1行 internal/systemdb/agent_collab.go:64 TaskReplyContinue
+零引用    const    1行 internal/systemdb/agent_collab.go:65 TaskReplyUnable
+零引用    const    1行 internal/systemdb/agent_collab.go:69 MessageKindRoute
+零引用    var      1行 gosandbox/image/pull.go:281 ErrImportUnsupported
+零引用    const    1行 internal/systemdb/agent_collab.go:72 MessageKindSummary
+零引用    var      1行 gosandbox/image/store.go:62 ErrInUse
+零引用    const    1行 internal/systemdb/agent_collab.go:76 TurnInitiatorCron
+零引用    const    1行 internal/systemdb/agent_collab.go:77 TurnInitiatorEvent
+零引用    var      1行 internal/systemdb/agent_collab_cron.go:31 ErrGroupCronNotFound
+零引用    const    1行 internal/objectstore/descriptor.go:78 StatusRecovering
+零引用    const    1行 internal/objectstore/descriptor.go:77 StatusDeleted
+零引用    const    1行 internal/objectstore/descriptor.go:76 StatusDeleting
+零引用    const    1行 internal/objectstore/descriptor.go:75 StatusDegraded
+零引用    const    1行 internal/systemdb/agent_tags.go:67 HumanPolicyAllowed
+零引用    const    1行 internal/objectstore/descriptor.go:74 StatusClosed
+零引用    const    1行 godatabase/ducklake/catalog_syncer.go:42 DurabilitySyncedS3
+零引用    const    1行 godatabase/dialect.go:90 InternalTablePrefix
+零引用    const    1行 internal/objectstore/descriptor.go:73 StatusClosing
+零引用    const    1行 internal/objectstore/descriptor.go:72 StatusReady
+零引用    const    1行 internal/objectstore/descriptor.go:71 StatusOpening
+零引用    const    1行 gosandbox/proto/proto.go:181 ExitOOM
+零引用    method    1行 gocloudagent/tools/tools.go:84 Workspace.SafePath
+零引用    method    1行 gosandbox/vm/applevm/vmm_darwin.go:215 vsockConn.LocalAddr
+零引用    const    1行 internal/e2bproto/messages.go:215 FileTypeUnspecified
+零引用    type     1行 internal/e2bproto/messages.go:195 ConnectResponse
+零引用    const    1行 internal/systemdb/traces.go:127 traceToolOutputMax
+零引用    const    1行 internal/systemdb/traces.go:128 traceToolCardMaxChars
+零引用    const    1行 internal/e2bproto/envelope.go:43 ContentTypeUnary
+零引用    var      1行 internal/api/backup_handler.go:33 NewBackupHandler
+零引用    const    1行 internal/auth/user.go:60 ProdPasswordLength
+零引用    type     1行 internal/api/filehttp/wire.go:30 PublicPathDTO
+
+=== 纯转发函数（单条 return f(args...)，参数原样透传）===
+gocloudagent/agentcore/messages.go:34 UserSchemaMessage -> schema.UserMessage
+gocloudagent/agentcore/messages.go:37 SystemSchemaMessage -> schema.SystemMessage
+gocloudagent/cli/session.go:248 RemoveSession -> os.Remove
+gocloudagent/cli_entry.go:27 RunCLI -> cli.RunCommand
+gocloudagent/cloudagent/ports.go:104 RunProviderFunc.Prepare -> f
+gocloudagent/cloudagent/types.go:73 WithRunContext -> withRunContext
+gocloudagent/plan/tool.go:54 toolFailure -> agentcore.ErrorEnvelope
+gocloudagent/plan/tool.go:236 ErrorCode -> errorCode
+gocloudagent/tools/tools.go:81 ErrEnvelope -> agentcore.ErrorEnvelope
+gocloudagent/tools/tools.go:84 Workspace.SafePath -> w.resolvePath
+godatabase/dialect.go:114 duckDBDialect.QuoteIdent -> sqlx.Ident
+godatabase/dialect.go:138 duckDBDialect.IsInternalTable -> IsInternalTableName
+godatabase/dialect.go:172 sqliteDialect.QuoteIdent -> sqlx.Ident
+godatabase/ducklake/syncer.go:97 LocalSyncer.Flush -> s.Sync
+godatabase/ducklake/syncer_schedule.go:167 CatalogSyncer.UnbindConn -> s.unbindConn
+godatabase/ducklake/write_gate.go:123 IsTransactionConflict -> godatabase.IsTransactionConflict
+godatabase/filedb/factory.go:101 Factory.DatabaseFilePath -> f.filePath
+godatabase/kv/key.go:248 KeyRepo.Get -> r.getMeta
+godatabase/kv/schema.go:86 EnsureSchema -> ensureSchemaLocked
+godatabase/query.go:112 Execute -> executeOn
+godatabase/sqlguard/classifier.go:493 isIdentStart -> sqlx.IsIdentByte
+godatabase/sqlguard/classifier.go:504 skipIdent -> identEnd
+gosandbox/box/relay.go:255 relay.SetReadDeadline -> r.SetDeadline
+gosandbox/box/relay.go:258 relay.SetWriteDeadline -> r.SetDeadline
+gosandbox/host/start_posix.go:131 ptyWriter.Write -> w.f.Write
+gosandbox/image/pull.go:117 Puller.LowerPath -> p.unpack.LowerPath
+gosandbox/vm/applevm/vmm_darwin.go:213 vsockConn.Read -> c.file.Read
+gosandbox/vm/applevm/vmm_darwin.go:214 vsockConn.Write -> c.file.Write
+gosandbox/vm/applevm/vmm_darwin.go:223 vsockConn.SetReadDeadline -> c.file.SetReadDeadline
+gosandbox/vm/applevm/vmm_darwin.go:224 vsockConn.SetWriteDeadline -> c.file.SetWriteDeadline
+gosandbox/vm/local/exec.go:171 procAdapter.Signal -> a.p.Signal
+internal/agentbridge/command.go:63 CommandPolicy.RedactArgv -> RedactArgv
+internal/agentbridge/delegation.go:43 DelegationIssuer.Issue -> d.inner.Issue
+internal/agentbridge/prompt.go:88 truncate -> agentcore.Truncate
+internal/agentrun/run_events.go:233 Service.AppendEvent -> s.events.append
+internal/agentrun/turn.go:365 Service.CollabSchemaReady -> s.ports.Collab.CollabSchemaReady
+internal/api/agenthttp/agent_handler.go:42 CloudAgentHandler.resolveAgentTag -> h.svc.ResolveAgentTag
+internal/api/datahttp/adapter.go:141 dbServiceAdapter.CreateDatabase -> a.catalog.CreateDatabase
+internal/api/datahttp/adapter.go:145 dbServiceAdapter.GetDatabase -> a.catalog.GetDatabase
+internal/api/datahttp/adapter.go:149 dbServiceAdapter.ListDatabases -> a.catalog.ListDatabases
+internal/api/datahttp/adapter.go:153 dbServiceAdapter.BeginDeleteDatabase -> a.catalog.BeginDeleteDatabase
+internal/api/datahttp/adapter.go:252 sqlLeaseAdapter.Query -> s.lease.Handle.Query
+internal/api/datahttp/adapter.go:256 sqlLeaseAdapter.Execute -> s.lease.Handle.Execute
+internal/api/datahttp/adapter.go:260 sqlLeaseAdapter.Batch -> s.lease.Handle.Batch
+internal/api/datahttp/collection_meta_handler.go:263 CollectionMetaHandler.svcFor -> ?.acquire
+internal/api/datahttp/kv_commands.go:29 kvArgErr -> httpkit.NewKVArgumentError
+internal/api/datahttp/kv_init.go:110 kvLeaseAdapter.Query -> s.lease.Handle.Query
+internal/api/datahttp/kv_init.go:114 kvLeaseAdapter.Execute -> s.lease.Handle.Execute
+internal/api/datahttp/kv_init.go:118 kvLeaseAdapter.Batch -> s.lease.Handle.Batch
+internal/api/datahttp/schema_handler.go:201 dialectForDatabase -> dbbridge.DialectOf
+internal/api/datahttp/sql_handler.go:490 nanoToDuration -> time.Duration
+internal/api/httpkit/audit.go:205 usageServiceAdapter.CheckQuota -> a.s.CheckQuota
+internal/api/httpkit/audit.go:328 llmServiceAdapter.ListProviders -> a.s.ListProviders
+internal/api/httpkit/audit.go:334 llmServiceAdapter.ProviderModels -> a.s.ProviderModels
+internal/api/httpkit/context.go:171 FieldString -> zap.String
+internal/api/httpkit/context.go:172 FieldDuration -> zap.Duration
+internal/api/iamhttp/login_guard.go:79 normalizeLoginUsername -> strutil.Normalize
+internal/api/sandboxhttp/e2b_envd_handler.go:135 SandboxHandler.EnvdMetrics -> h.Unsupported
+internal/app/assemble_sandbox.go:142 sandboxAdapter.ReleaseThread -> s.m.ReleaseThread
+internal/app/project_purger.go:83 fileOnlyPurger.PurgeProject -> f.p.PurgeProject
+internal/app/sandbox_store.go:147 sandboxStoreAdapter.CountSandboxes -> a.s.CountSandboxes
+internal/app/sandbox_store.go:153 sandboxStoreAdapter.SoftDeleteSandbox -> a.s.SoftDeleteSandbox
+internal/app/sandbox_store.go:172 sandboxStoreAdapter.PurgeDeletedSandboxes -> a.s.PurgeDeletedSandboxes
+internal/auth/service.go:130 Service.Authenticate -> s.CachedAuthenticate
+internal/auth/session.go:209 HashRefresh -> hashx.SumString
+internal/auth/user.go:195 normalizeUsername -> strutil.Normalize
+internal/catalog/service.go:678 Service.GetLLMProviders -> s.repo.GetLLMProviders
+internal/catalog/service.go:720 Service.AppendUsage -> s.repo.AppendUsage
+internal/collection/query/env.go:54 AggregateEnv.Lookup -> e.lookupFn
+internal/collection/query/env.go:56 AggregateEnv.Filter -> e.filterFn
+internal/dbbridge/dbbridge.go:178 Registry.CloseDatabase -> r.R.CloseDatabase
+internal/e2bproto/envelope.go:137 decodeStrict -> json.Unmarshal
+internal/objectstore/keys.go:45 ValidateProjectID -> blob.ValidateProjectID
+internal/objectstore/keys.go:79 KeyBuilder.ProjectPrefix -> ?.ProjectPrefix
+internal/objectstore/keys.go:82 KeyBuilder.DatabasePrefix -> ?.DatabasePrefix
+internal/objectstore/keys.go:85 KeyBuilder.DataPrefix -> ?.DataPrefix
+internal/objectstore/keys.go:90 KeyBuilder.ProjectDatabasePrefix -> ?.ProjectDatabasePrefix
+internal/objectstore/keys.go:93 KeyBuilder.ProjectDatabaseSnapshotKey -> ?.ProjectDatabaseSnapshotKey
+internal/objectstore/keys.go:96 KeyBuilder.ProjectDatabaseManifestKey -> ?.ProjectDatabaseManifestKey
+internal/objectstore/keys.go:99 KeyBuilder.ProjectDatabaseLeaseKey -> ?.ProjectDatabaseLeaseKey
+internal/objectstore/keys.go:102 KeyBuilder.DuckLakeSnapshotKey -> ?.DuckLakeSnapshotKey
+internal/objectstore/keys.go:105 KeyBuilder.DuckLakeManifestKey -> ?.DuckLakeManifestKey
+internal/objectstore/keys.go:108 KeyBuilder.DuckLakeLeaseKey -> ?.DuckLakeLeaseKey
+internal/objectstore/keys.go:111 KeyBuilder.DuckLakeOrphanLedgerKey -> ?.DuckLakeOrphanLedgerKey
+internal/objectstore/keys.go:114 KeyBuilder.DuckLakeDataURI -> ?.DuckLakeDataURI
+internal/sandbox/paths.go:45 validName -> nameRe.MatchString
+internal/sandbox/paths.go:61 ValidateEnvForE2B -> validateEnv
+internal/sandbox/proc.go:348 ProcHandle.Subscribe -> h.hub.Subscribe
+internal/sandbox/sshd/membuf.go:124 memConn.Write -> c.w.write
+internal/sandbox/sshd/membuf.go:144 memConn.SetDeadline -> c.SetReadDeadline
+internal/sandbox/sshd/server.go:380 isErr -> errors.Is
+internal/sbcli/redact.go:29 sensitiveName -> mask.IsSensitiveKey
+internal/systemdb/agent_collab.go:161 Store.CollabSchemaReady -> s.collabSchemaReady
+internal/systemdb/agent_tags.go:248 IsReservedAgentTagID -> IsBuiltinAgentTag
+internal/systemdb/llm.go:81 MaskSecretValue -> mask.Secret
+internal/usage/service.go:343 Service.SetQuota -> s.repo.UpsertQuota
+internal/usage/service.go:348 Service.GetQuota -> s.repo.GetQuota
+internal/utils/mask/mask.go:33 IsSensitiveKey -> sensitiveKey.MatchString
+纯转发合计: 98
+
+=== 包内接口 → 同包实现者数量（仅列 ≤1 个实现者，且无他包 selector 引用）===
+gocloudagent/agentcore/types.go:94 TokenStream (2 方法) 同包实现者=[]
+gocloudagent/agentcore/types.go:117 DeltaStream (1 方法) 同包实现者=[]
+gocloudagent/agentcore/types.go:122 ChatClient (2 方法) 同包实现者=[]
+gocloudagent/cloudagent/mcpaccess.go:44 MCPConnector (1 方法) 同包实现者=[]
+gocloudagent/cloudagent/mcpaccess.go:49 MCPPolicy (1 方法) 同包实现者=[]
+gocloudagent/cloudagent/ports.go:61 Logger (4 方法) 同包实现者=[]
+gocloudagent/cloudagent/ports.go:75 ConfirmationWaiter (1 方法) 同包实现者=[ToolCallGate]
+gocloudagent/cloudagent/ports.go:80 ConfirmationPreparer (1 方法) 同包实现者=[RunProviderFunc]
+gocloudagent/cloudagent/ports.go:97 RunProvider (1 方法) 同包实现者=[RunProviderFunc]
+gocloudagent/group/ports.go:17 Store (14 方法) 同包实现者=[]
+gocloudagent/group/ports.go:49 Runner (1 方法) 同包实现者=[]
+gocloudagent/group/ports.go:88 Members (3 方法) 同包实现者=[]
+gocloudagent/mcp/client.go:77 Session (4 方法) 同包实现者=[sdkSession]
+gocloudagent/mcp/client.go:89 SessionSet (2 方法) 同包实现者=[sessionSet]
+godatabase/blob/blob.go:68 PutFiler (1 方法) 同包实现者=[]
+godatabase/blob/blob.go:77 Store (8 方法) 同包实现者=[Memory]
+godatabase/cache/manager.go:58 ActiveChecker (1 方法) 同包实现者=[]
+godatabase/cache/manager.go:64 lastUsedChecker (1 方法) 同包实现者=[]
+godatabase/cache/manager.go:69 Closer (1 方法) 同包实现者=[]
+godatabase/ducklake/inspect.go:74 queryRower (1 方法) 同包实现者=[]
+godatabase/query.go:117 execer (1 方法) 同包实现者=[]
+godatabase/registry/evictor.go:53 CapacityEnsurer (1 方法) 同包实现者=[]
+godatabase/runtime.go:57 Factory (1 方法) 同包实现者=[]
+godatabase/runtime.go:62 WriteHookFactory (2 方法) 同包实现者=[]
+godatabase/spec.go:88 PathResolver (1 方法) 同包实现者=[]
+godatabase/spec.go:194 Logger (4 方法) 同包实现者=[]
+godatabase/spec.go:202 Observer (8 方法) 同包实现者=[]
+gosandbox/host/start.go:69 Proc (8 方法) 同包实现者=[process]
+gosandbox/vm/applevm/driver_darwin.go:37 machine (4 方法) 同包实现者=[virtualMachine]
+gosandbox/vm/box/capabilities.go:132 watchSource (4 方法) 同包实现者=[]
+gosandbox/vm/box/types.go:69 ImageSource (1 方法) 同包实现者=[ImageStore]
+gosandbox/vm/driver.go:108 Driver (9 方法) 同包实现者=[]
+gosandbox/vm/driver.go:143 Proc (8 方法) 同包实现者=[]
+gosandbox/vm/driver.go:158 Interactive (1 方法) 同包实现者=[]
+gosandbox/vm/driver.go:184 Meter (1 方法) 同包实现者=[]
+gosandbox/vm/driver.go:192 Pauser (2 方法) 同包实现者=[]
+gosandbox/vm/driver.go:220 LogSource (1 方法) 同包实现者=[]
+gosandbox/vm/driver.go:242 FileWatch (3 方法) 同包实现者=[]
+gosandbox/vm/driver.go:250 Watcher (1 方法) 同包实现者=[]
+gosandbox/vm/driver.go:283 Snapshotter (4 方法) 同包实现者=[]
+gosandbox/vm/driver.go:300 PortDialer (1 方法) 同包实现者=[]
+gosandbox/vm/driver.go:309 Freezer (1 方法) 同包实现者=[]
+gosandbox/vm/mount.go:76 Mounter (1 方法) 同包实现者=[]
+internal/agentbridge/access_db.go:46 CatalogReader (2 方法) 同包实现者=[]
+internal/agentbridge/access_db.go:52 DatabaseOpener (1 方法) 同包实现者=[]
+internal/agentbridge/access_object.go:47 ObjectIndex (2 方法) 同包实现者=[]
+internal/agentbridge/cron_agent.go:59 CronAgentRunner (1 方法) 同包实现者=[]
+internal/agentbridge/cron_agent.go:64 CronAgentStore (10 方法) 同包实现者=[]
+internal/agentbridge/cron_agent.go:106 CronAgentQuota (1 方法) 同包实现者=[]
+internal/agentbridge/cron_agent.go:113 RunFinalizer (1 方法) 同包实现者=[]
+internal/agentbridge/cron_agent.go:152 GroupCronRunner (1 方法) 同包实现者=[]
+internal/agentbridge/mcp.go:79 BuiltinMCP (2 方法) 同包实现者=[]
+internal/agentbridge/ports.go:66 DatabaseAccess (3 方法) 同包实现者=[cloudAgentDB]
+internal/agentbridge/ports.go:72 ObjectAccess (2 方法) 同包实现者=[cloudAgentObj]
+internal/agentbridge/ports.go:77 LogReader (2 方法) 同包实现者=[LogAccess]
+internal/agentbridge/ports.go:103 SettingsReader (1 方法) 同包实现者=[SettingsAccess]
+internal/agentbridge/ports.go:113 Sandbox (6 方法) 同包实现者=[]
+internal/agentbridge/ports.go:122 CommandClassifier (2 方法) 同包实现者=[CommandPolicy]
+internal/agentbridge/ports.go:127 DelegationTokens (2 方法) 同包实现者=[DelegationIssuer]
+internal/agentrun/ports.go:62 RunStore (8 方法) 同包实现者=[]
+internal/agentrun/ports.go:74 ApprovalStore (4 方法) 同包实现者=[]
+internal/agentrun/ports.go:82 ThreadStore (7 方法) 同包实现者=[]
+internal/agentrun/ports.go:94 CollabStore (18 方法) 同包实现者=[]
+internal/agentrun/ports.go:117 TagStore (1 方法) 同包实现者=[]
+internal/agentrun/ports.go:122 AgentCatalog (3 方法) 同包实现者=[]
+internal/agentrun/ports.go:129 GroupCronStore (3 方法) 同包实现者=[]
+internal/agentrun/ports.go:136 Quota (1 方法) 同包实现者=[]
+internal/agentrun/ports.go:141 Audit (1 方法) 同包实现者=[]
+internal/api/backuphttp/backup.go:49 Service (5 方法) 同包实现者=[]
+internal/api/cataloghttp/projects.go:76 CatalogService (2 方法) 同包实现者=[ProjectsHandler]
+internal/api/cataloghttp/projects.go:82 KVCatalog (1 方法) 同包实现者=[]
+internal/api/cataloghttp/projects.go:87 KVInitializer (1 方法) 同包实现者=[]
+internal/api/datahttp/access_rule.go:43 auditRecorder (1 方法) 同包实现者=[]
+internal/api/datahttp/adapter.go:112 CatalogService (8 方法) 同包实现者=[]
+internal/api/datahttp/adapter.go:124 RegistryService (2 方法) 同包实现者=[]
+internal/api/datahttp/adapter.go:173 SystemStoreRef (2 方法) 同包实现者=[]
+internal/api/datahttp/data_handler.go:22 DataService (3 方法) 同包实现者=[sqlServiceAdapter]
+internal/api/datahttp/data_handler.go:28 collectionReader (2 方法) 同包实现者=[]
+internal/api/datahttp/data_handler.go:35 recordEventPublisher (1 方法) 同包实现者=[RealtimeHandler]
+internal/api/datahttp/database_handler.go:21 DatabaseService (5 方法) 同包实现者=[dbServiceAdapter]
+internal/api/datahttp/kv_handler.go:21 KVService (3 方法) 同包实现者=[kvServiceAdapter]
+internal/api/datahttp/sql_handler.go:22 SQLService (2 方法) 同包实现者=[sqlServiceAdapter]
+internal/api/filehttp/s3_handler.go:20 ObjectEventPublisher (1 方法) 同包实现者=[]
+internal/api/filehttp/site_handler.go:19 SiteTraffic (3 方法) 同包实现者=[]
+internal/api/filehttp/site_store.go:12 SiteStore (4 方法) 同包实现者=[systemSiteStore]
+internal/api/httpkit/audit.go:68 CacheService (1 方法) 同包实现者=[cacheServiceAdapter]
+internal/api/httpkit/audit.go:79 UsageService (1 方法) 同包实现者=[usageServiceAdapter]
+internal/api/httpkit/audit.go:84 AuditService (2 方法) 同包实现者=[auditServiceAdapter]
+internal/api/httpkit/audit.go:101 LLMService (4 方法) 同包实现者=[llmServiceAdapter]
+internal/api/httpkit/audit.go:164 LLMStreamReader (2 方法) 同包实现者=[LLMStreamReaderAdapter]
+internal/api/httpkit/timing.go:266 StageTimingRecorder (1 方法) 同包实现者=[]
+internal/api/httpkit/timing.go:319 LoggerLike (1 方法) 同包实现者=[]
+internal/api/opshttp/system_handlers.go:336 RateLimitRuleStore (3 方法) 同包实现者=[]
+internal/api/opshttp/system_handlers.go:343 RateLimitService (4 方法) 同包实现者=[]
+internal/api/project_context.go:36 projectTenantResolver (1 方法) 同包实现者=[]
+internal/api/router.go:153 HealthChecker (2 方法) 同包实现者=[HealthHandler]
+internal/api/sandboxhttp/deps.go:36 CatalogResolver (1 方法) 同包实现者=[]
+internal/api/sandboxhttp/sandbox_handler.go:25 SandboxService (36 方法) 同包实现者=[]
+internal/app/gofunction_host.go:68 hostCatalog (4 方法) 同包实现者=[]
+internal/app/project_purger.go:45 projectAcquirer (1 方法) 同包实现者=[]
+internal/app/project_purger.go:50 collectionCleaner (2 方法) 同包实现者=[]
+internal/auth/enduser.go:53 EndUserRepository (4 方法) 同包实现者=[]
+internal/auth/middleware.go:81 SessionAuthenticator (2 方法) 同包实现者=[SessionService]
+internal/auth/observer.go:78 AuthObserver (2 方法) 同包实现者=[noopAuthObserver]
+internal/auth/service.go:64 Repository (1 方法) 同包实现者=[sqlAPIKeyRepository]
+internal/auth/session.go:67 SessionRepository (6 方法) 同包实现者=[sqlSessionRepository]
+internal/auth/user.go:123 UserRepository (10 方法) 同包实现者=[sqlUserRepository]
+internal/auth/user_repository.go:248 rowScanner (1 方法) 同包实现者=[]
+internal/backup/repository.go:106 rowScanner (1 方法) 同包实现者=[]
+internal/backup/restore.go:40 restorePreparer (2 方法) 同包实现者=[]
+internal/backup/scheduler.go:22 Reporter (2 方法) 同包实现者=[]
+internal/backup/scheduler.go:52 projectLister (1 方法) 同包实现者=[Repository]
+internal/backup/scheduler.go:57 lastBackupReader (1 方法) 同包实现者=[Repository]
+internal/backup/service.go:54 Catalog (1 方法) 同包实现者=[]
+internal/catalog/personal_project_service.go:42 ProjectOwnerResolver (1 方法) 同包实现者=[]
+internal/catalog/personal_projects.go:37 projectWriter (2 方法) 同包实现者=[]
+internal/catalog/repository.go:84 QuotaStore (3 方法) 同包实现者=[sqlRepository]
+internal/catalog/repository.go:100 SiteTrafficStore (2 方法) 同包实现者=[sqlRepository]
+internal/catalog/repository.go:107 LLMProviderStore (2 方法) 同包实现者=[sqlRepository]
+internal/catalog/repository.go:114 TenantProjectValidator (2 方法) 同包实现者=[sqlRepository]
+internal/catalog/service.go:57 DescriptorWriter (1 方法) 同包实现者=[]
+internal/catalog/service.go:527 StoragePurger (1 方法) 同包实现者=[]
+internal/catalog/service.go:532 ProjectFilePurger (1 方法) 同包实现者=[]
+internal/catalog/service.go:539 ProjectDataClearer (1 方法) 同包实现者=[]
+internal/catalog/service.go:601 descriptorHead (1 方法) 同包实现者=[]
+internal/catalog/sql_repository.go:301 scanner (1 方法) 同包实现者=[]
+internal/cronjob/scheduler.go:60 Runner (1 方法) 同包实现者=[]
+internal/cronjob/scheduler.go:72 AgentRunner (1 方法) 同包实现者=[]
+internal/cronjob/scheduler.go:77 Store (7 方法) 同包实现者=[]
+internal/dbbridge/dbbridge.go:158 RegistryService (2 方法) 同包实现者=[Registry]
+internal/functionrun/runner.go:47 Store (2 方法) 同包实现者=[]
+internal/llmgateway/project_cred_resolver.go:49 ProjectCredSource (1 方法) 同包实现者=[systemCredSource]
+internal/llmgateway/service.go:103 StreamReader (2 方法) 同包实现者=[usageRecordingReader]
+internal/llmgateway/service.go:109 UsageRecorder (1 方法) 同包实现者=[]
+internal/llmgateway/service.go:137 TraceRecorder (1 方法) 同包实现者=[]
+internal/llmgateway/service.go:166 Service (4 方法) 同包实现者=[service]
+internal/objectstore/client.go:58 Client (5 方法) 同包实现者=[s3Client]
+internal/objectstore/client.go:67 Deleter (1 方法) 同包实现者=[s3Client]
+internal/objectstore/client.go:96 s3API (6 方法) 同包实现者=[]
+internal/objectstore/health.go:32 HealthChecker (1 方法) 同包实现者=[s3Client]
+internal/ratelimit/service.go:93 RuleLoader (1 方法) 同包实现者=[]
+internal/sandbox/manager.go:79 Store (14 方法) 同包实现者=[]
+internal/sandbox/manager.go:189 Logger (4 方法) 同包实现者=[]
+internal/sandbox/sshd/server.go:66 Authenticator (1 方法) 同包实现者=[]
+internal/sandbox/sshd/server.go:71 Sessions (1 方法) 同包实现者=[]
+internal/systemdb/agents.go:222 rowScanner (1 方法) 同包实现者=[]
+internal/systemdb/async_flush.go:113 execer (1 方法) 同包实现者=[]
+internal/trigger/dispatcher.go:51 Store (1 方法) 同包实现者=[]
+internal/trigger/dispatcher.go:55 FunctionRunner (1 方法) 同包实现者=[]

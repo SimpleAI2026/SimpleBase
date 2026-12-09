@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"go.uber.org/zap"
+
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/websocket"
 
@@ -191,7 +193,7 @@ func (h *SandboxHandler) bridge(parent context.Context, ws *websocket.Conn, t Te
 	})
 	if err != nil {
 		if h.deps.Logger != nil {
-			h.deps.Logger.Warn("sandbox terminal handshake failed", httpkit.FieldString("err", err.Error()))
+			h.deps.Logger.Warn("sandbox terminal handshake failed", zap.String("err", err.Error()))
 		}
 		sendControl(ws, TermControl{Type: "error", Msg: "cannot open a session"})
 		return

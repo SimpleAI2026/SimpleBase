@@ -15,10 +15,13 @@ export const api = {
   rateLimits: platformApi.rateLimits,
   auth: platformApi.auth,
   users: platformApi.users,
+  oauth2: platformApi.oauth2,
+  endUsers: platformApi.endUsers,
   projects: platformApi.projects,
   metrics: platformApi.metrics,
   // data
   databases: dataApi.databases,
+  dataSources: dataApi.dataSources,
   sql: dataApi.sql,
   db: dataApi.db,
   s3: dataApi.s3,

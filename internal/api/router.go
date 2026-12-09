@@ -52,6 +52,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/config"
 	"github.com/linkxzhou/SimpleBase/internal/cronjob"
+	"github.com/linkxzhou/SimpleBase/internal/datasource"
 	"github.com/linkxzhou/SimpleBase/internal/functionrun"
 	"github.com/linkxzhou/SimpleBase/internal/objectstore"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
@@ -98,7 +99,13 @@ type Dependencies struct {
 	Audit httpkit.AuditService
 	// EndUsers 是终端用户服务（§8.2.6；nil = 不挂终端用户路由）。
 	EndUsers *auth.EndUserService
-	LLM      httpkit.LLMService
+	// OAuth2 是项目级 OAuth2 登录服务（add-project-oauth2-provider；nil = 不挂 OAuth2 路由）。
+	OAuth2 *auth.OAuth2Service
+	// DataSources 是外部 SQL 数据源服务（add-row-rules-remote-databases-and-vectors；nil = 不挂相关路由）。
+	DataSources *datasource.Service
+	// DataSourceLimits 是外部数据源 SQL 的资源上限；零值时使用默认。
+	DataSourceLimits datahttp.DataSourceLimits
+	LLM              httpkit.LLMService
 	// S3FileStore：用户文件存储（objectstore.FileStore）。
 	S3FileStore objectstore.FileStore
 	// System 是实例系统 DuckLake（元数据 / 指标 / 日志 / S3 索引 / LLM 会话 / Cloud Agent）。
@@ -284,6 +291,16 @@ func mountPublicAuthRoutes(e *echo.Echo, deps Dependencies) {
 		e.POST("/v1/projects/:projectID/end-users/login", eh.Login)
 		e.GET("/v1/projects/:projectID/end-users/me", eh.Me, iamhttp.EndUserAuth(deps.Config.Auth.SessionSecret))
 	}
+
+	// add-project-oauth2-provider：OAuth2 登录公开接口（免认证，pre_auth 限流已覆盖）。
+	// 回调地址的基址取配置的对外地址（http.public_url），不信任请求头。
+	if deps.OAuth2 != nil {
+		oh := iamhttp.NewOAuth2Handler(deps.OAuth2, deps.Config.HTTP.PublicURL).WithAudit(deps.Audit)
+		e.GET("/v1/projects/:projectID/end-users/auth-methods", oh.AuthMethods)
+		e.POST("/v1/projects/:projectID/end-users/oauth2/start", oh.Start)
+		e.GET("/v1/projects/:projectID/end-users/oauth2/callback", oh.Callback)
+		e.POST("/v1/projects/:projectID/end-users/oauth2/exchange", oh.Exchange)
+	}
 }
 
 // authMW 构造统一认证中间件。
@@ -295,5 +312,5 @@ func (deps Dependencies) authMW() echo.MiddlewareFunc {
 	if deps.Sessions != nil {
 		sessions = deps.Sessions
 	}
-	return withInternalPrincipalAuth(auth.AuthMiddlewareWithDelegation(sessions, deps.Auth, httpkit.WithPrincipal, deps.Config.Auth.APIKeyHashSecret, deps.Delegations))
+	return withInternalPrincipalAuth(auth.AuthMiddlewareWithDelegationAndEndUser(sessions, deps.Auth, httpkit.WithPrincipal, deps.Config.Auth.APIKeyHashSecret, deps.Config.Auth.SessionSecret, deps.Delegations))
 }

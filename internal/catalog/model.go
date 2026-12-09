@@ -59,6 +59,7 @@ type Project struct {
 	TenantID     string
 	Name         string
 	DatabasePath string
+	Personal     bool
 	CreatedAt    time.Time
 }
 

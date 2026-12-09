@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/linkxzhou/SimpleBase/internal/auth"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -54,7 +55,7 @@ func TestProjectContextRoundTrip(t *testing.T) {
 		t.Fatal("expected missing")
 	}
 	want := ProjectContext{ID: "proj-1", TenantID: "ten-1"}
-	ctx := WithProject(context.Background(), want)
+	ctx := WithProjectContext(context.Background(), want)
 	got, ok := ProjectFromContext(ctx)
 	if !ok || got != want {
 		t.Fatalf("got %+v ok=%v", got, ok)
@@ -74,13 +75,13 @@ func TestPrincipalContextRoundTrip(t *testing.T) {
 }
 
 func TestZapFields(t *testing.T) {
-	sf := fieldString("k", "v")
+	sf := zap.String("k", "v")
 	if sf.Key != "k" || sf.Type != zapcore.StringType || sf.String != "v" {
-		t.Fatalf("fieldString=%+v", sf)
+		t.Fatalf("zap.String=%+v", sf)
 	}
-	df := fieldDuration("d", 250*time.Millisecond)
+	df := zap.Duration("d", 250*time.Millisecond)
 	if df.Key != "d" || df.Type != zapcore.DurationType {
-		t.Fatalf("fieldDuration=%+v", df)
+		t.Fatalf("zap.Duration=%+v", df)
 	}
 }
 

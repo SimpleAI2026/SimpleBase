@@ -26,6 +26,7 @@
 //	(c *gatedConn) Begin() (driver.Tx, error)
 //	(c *gatedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error)
 //	(c *gatedConn) CheckNamedValue(nv *driver.NamedValue) error
+//	runGated[T](ctx context.Context, c *gatedConn, query string, fn func() (T, error)) (T, error)
 //	... 另有 16 个顶层符号
 
 package ducklake
@@ -122,42 +123,37 @@ func (c *gatedConn) ExecContext(ctx context.Context, query string, args []driver
 	if c.execer == nil {
 		return nil, driver.ErrSkip
 	}
-	if !isMutatingSQL(query) {
+	return runGated(ctx, c, query, func() (driver.Result, error) {
 		return c.execer.ExecContext(ctx, query, args)
-	}
-	release, err := c.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	var res driver.Result
-	err = c.retry(ctx, func() error {
-		var execErr error
-		res, execErr = c.execer.ExecContext(ctx, query, args)
-		return execErr
 	})
-	return res, err
 }
 
 func (c *gatedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	if c.queryer == nil {
 		return nil, driver.ErrSkip
 	}
-	if !isMutatingSQL(query) {
+	return runGated(ctx, c, query, func() (driver.Rows, error) {
 		return c.queryer.QueryContext(ctx, query, args)
+	})
+}
+
+func runGated[T any](ctx context.Context, c *gatedConn, query string, fn func() (T, error)) (T, error) {
+	if !isMutatingSQL(query) {
+		return fn()
 	}
 	release, err := c.acquire(ctx)
 	if err != nil {
-		return nil, err
+		var zero T
+		return zero, err
 	}
 	defer release()
-	var rows driver.Rows
+	var result T
 	err = c.retry(ctx, func() error {
-		var qerr error
-		rows, qerr = c.queryer.QueryContext(ctx, query, args)
-		return qerr
+		var callErr error
+		result, callErr = fn()
+		return callErr
 	})
-	return rows, err
+	return result, err
 }
 
 // acquire 取得写锁。ctx 已由 holdWriteGate 持有同一把锁时不再加锁。
@@ -217,21 +213,9 @@ func newGatedStmt(conn *gatedConn, query string, stmt driver.Stmt) driver.Stmt {
 // ExecContext，仅在驱动不支持时回落到这里）；不能删除，否则旧驱动
 // prepared statement 不可用。deprecated 调用是兜底路径的固有形态。
 func (s *gatedStmt) Exec(args []driver.Value) (driver.Result, error) {
-	if !isMutatingSQL(s.query) {
+	return runGated(context.Background(), s.conn, s.query, func() (driver.Result, error) {
 		return deprecatedStmtExec(s.Stmt, args)
-	}
-	release, err := s.conn.acquire(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	var res driver.Result
-	err = s.conn.retry(context.Background(), func() error {
-		var execErr error
-		res, execErr = deprecatedStmtExec(s.Stmt, args)
-		return execErr
 	})
-	return res, err
 }
 
 // deprecatedStmtExec 收敛非 Context 版 Stmt.Exec 的兜底调用（驱动未实现
@@ -246,40 +230,16 @@ func (s *gatedStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (
 	if s.execer == nil {
 		return nil, driver.ErrSkip
 	}
-	if !isMutatingSQL(s.query) {
+	return runGated(ctx, s.conn, s.query, func() (driver.Result, error) {
 		return s.execer.ExecContext(ctx, args)
-	}
-	release, err := s.conn.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	var res driver.Result
-	err = s.conn.retry(ctx, func() error {
-		var execErr error
-		res, execErr = s.execer.ExecContext(ctx, args)
-		return execErr
 	})
-	return res, err
 }
 
 // Query 是驱动未实现 StmtQueryContext 时的兜底（同 Exec）。
 func (s *gatedStmt) Query(args []driver.Value) (driver.Rows, error) {
-	if !isMutatingSQL(s.query) {
+	return runGated(context.Background(), s.conn, s.query, func() (driver.Rows, error) {
 		return deprecatedStmtQuery(s.Stmt, args)
-	}
-	release, err := s.conn.acquire(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	var rows driver.Rows
-	err = s.conn.retry(context.Background(), func() error {
-		var qerr error
-		rows, qerr = deprecatedStmtQuery(s.Stmt, args)
-		return qerr
 	})
-	return rows, err
 }
 
 // deprecatedStmtQuery 收敛非 Context 版 Stmt.Query 的兜底调用（同 Exec）。
@@ -293,19 +253,7 @@ func (s *gatedStmt) QueryContext(ctx context.Context, args []driver.NamedValue) 
 	if s.queryer == nil {
 		return nil, driver.ErrSkip
 	}
-	if !isMutatingSQL(s.query) {
+	return runGated(ctx, s.conn, s.query, func() (driver.Rows, error) {
 		return s.queryer.QueryContext(ctx, args)
-	}
-	release, err := s.conn.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	var rows driver.Rows
-	err = s.conn.retry(ctx, func() error {
-		var qerr error
-		rows, qerr = s.queryer.QueryContext(ctx, args)
-		return qerr
 	})
-	return rows, err
 }

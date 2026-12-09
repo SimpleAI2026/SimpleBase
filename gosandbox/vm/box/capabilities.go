@@ -163,7 +163,7 @@ func (f *fileWatch) forward() {
 			select {
 			case <-f.w.Done():
 				return
-			case f.out <- vm.FileEvent{Path: ev.Path, Kind: kindOf(ev.Kind)}:
+			case f.out <- vm.FileEvent{Path: ev.Path, Kind: ev.Kind.KindName()}:
 			}
 		}
 	}

@@ -3,7 +3,6 @@
 // 用法
 //
 //	(s *Service) InvalidateDatabase(projectID, databaseID string)  // InvalidateDatabase 写路径（状态迁移/删除/建库）后同步失效对应行
-//	(s *Service) InvalidateProject(projectID string)  // InvalidateProject 删除项目时失效 tenant 与该项目全部行缓存
 //
 // 调用架构
 //
@@ -19,7 +18,6 @@
 // 主要符号
 //
 //	(s *Service) InvalidateDatabase(projectID, databaseID string)
-//	(s *Service) InvalidateProject(projectID string)
 //	(s *Service) InvalidateAllCatalogCache()
 //	... 另有 17 个顶层符号
 
@@ -174,24 +172,6 @@ func (s *Service) InvalidateDatabase(projectID, databaseID string) {
 	key := projectID + "/" + databaseID
 	s.dbCache.delete(key)
 	s.kvCache.delete(projectID)
-}
-
-// InvalidateProject 删除项目时失效 tenant 与该项目全部行缓存。
-func (s *Service) InvalidateProject(projectID string) {
-	if s == nil {
-		return
-	}
-	s.tenantCache.delete(projectID)
-	s.kvCache.delete(projectID)
-	// dbCache 按 key 前缀清理。
-	s.dbCache.mu.Lock()
-	prefix := projectID + "/"
-	for k := range s.dbCache.entries {
-		if len(k) > len(prefix) && k[:len(prefix)] == prefix {
-			delete(s.dbCache.entries, k)
-		}
-	}
-	s.dbCache.mu.Unlock()
 }
 
 // InvalidateAllCatalogCache 清空全部 catalog 缓存（运维/测试入口）。

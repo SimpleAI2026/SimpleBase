@@ -89,6 +89,8 @@ var r2ErrorSnapshot = []struct {
 	{catalog.ErrDescriptorWrite, http.StatusServiceUnavailable, "descriptor_write_failed", "failed to persist database descriptor"},
 	{catalog.ErrMigrationFailed, http.StatusServiceUnavailable, "migration_failed", "catalog migration failed"},
 	{catalog.ErrSystemProtected, http.StatusForbidden, "system_database_protected", "system database cannot be modified or deleted"},
+	{catalog.ErrProjectQuotaExceeded, http.StatusForbidden, "project_quota_exceeded", "user project quota exceeded"},
+	{catalog.ErrMyspaceProtected, http.StatusForbidden, "myspace_protected", "personal myspace project cannot be deleted"},
 	{catalog.ErrInvalidDataModel, http.StatusBadRequest, "data_model_invalid", "data_model must be collection or sql"},
 	{systemdb.ErrUnavailable, http.StatusServiceUnavailable, "system_store_unavailable", "system database unavailable"},
 	{godatabase.ErrDatabaseDeleting, http.StatusConflict, "database_deleting", "database is being deleted"},
@@ -114,7 +116,7 @@ var r2ErrorSnapshot = []struct {
 }
 
 func TestR2_ErrorSentinelMappingSnapshot(t *testing.T) {
-	if len(r2ErrorSnapshot) != 59 {
+	if len(r2ErrorSnapshot) != 61 {
 		t.Fatalf("snapshot size=%d", len(r2ErrorSnapshot))
 	}
 	for _, tc := range r2ErrorSnapshot {

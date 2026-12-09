@@ -347,19 +347,19 @@ func TestKeyBuilderRemaining(t *testing.T) {
 	kb := KeyBuilder{RootPrefix: "/simplebase/"}
 	proj := "prj12345"
 	db := "ffffffff-0000-1111-2222-333333333333"
-	if _, err := kb.DuckLakeSnapshotKey(proj, db, 0, 1, "duckdb"); err == nil {
+	if _, err := kb.DB().DuckLakeSnapshotKey(proj, db, 0, 1, "duckdb"); err == nil {
 		t.Fatal("snapshot must be positive")
 	}
-	if _, err := kb.DuckLakeDataURI("", proj, db); err == nil {
+	if _, err := kb.DB().DuckLakeDataURI("", proj, db); err == nil {
 		t.Fatal("bucket required")
 	}
-	if _, err := kb.DataPrefix("bad", db); err == nil {
+	if _, err := kb.DB().DataPrefix("bad", db); err == nil {
 		t.Fatal("invalid project")
 	}
 	if _, err := kb.DescriptorKey(proj, "short"); err == nil {
 		t.Fatal("invalid db")
 	}
-	p, err := kb.DatabasePrefix(proj, db)
+	p, err := kb.DB().DatabasePrefix(proj, db)
 	if err != nil || strings.Contains(p, "//") || strings.HasPrefix(p, "/") {
 		t.Fatalf("prefix %q %v", p, err)
 	}

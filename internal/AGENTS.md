@@ -30,7 +30,7 @@ cmd/simplebase → app → api → auth / catalog / dbbridge / objectstore
 | `dbbridge` | 宿主与独立 `godatabase` 模块之间的适配层：`catalog.Database` ↔ `Spec`、`catalog.Service` → `PathResolver`、`observability` → `Logger`/`Observer`（nil 必须返回无类型 nil）、`Registry` 包装 | import `api` / `app`；把 `Kind=system`、`Status` 在转换中丢失或改写；让 typed-nil 流入库 |
 | `godatabase`（嵌套模块，目录在仓库根 `godatabase/`） | 单文件用户库 `filedb`、系统库 `ducklake`、进程内单写 `registry`、`kv`、`lease`、`cache`、`sqlguard`、`blob`（对象存储接口与 key 布局） | import 根模块任何包（含 `internal/...`）；用 `ducklake` 打开用户库；绕过 `registry` 直连 DSN；把 `database_path`、DSN 写入日志/审计/API 响应；改动 S3 key 布局或 manifest JSON 字段（磁盘契约，金标测试在 `internal/objectstore`） |
 | `objectstore` | S3 边界、KeyBuilder、descriptor | 用户可控字符串直接拼对象键 |
-| `systemdb` | 系统库 bootstrap、最终态建表（`schema.go`，无版本化迁移）、常驻连接；`schema_status.go` 提供只读 Status/Plan | 新增版本化迁移或 `ALTER` 补列：改表结构直接改 `schema.go` 并 reset |
+| `systemdb` | 系统库 bootstrap、最终态建表（`schema.go`，无版本化迁移）、常驻连接；`query.go` 集中连接、查询、无行映射与写入样板；`schema_status.go` 提供只读 Status/Plan | 新增版本化迁移或 `ALTER` 补列：改表结构直接改 `schema.go` 并 reset；在实体仓储复制连接与 `ErrNoRows` 样板 |
 | `functionrun` | `/go`、调试试跑、cron、事件触发器共享的活动版本执行器与全局并发槽位；逐次写调用流水 | 另建并发信号量或绕过活动版本解析 |
 | `trigger` | 记录/文件/HTTP 事件的有界进程内队列、匹配与最多三次重试 | 声称持久化或 exactly-once；覆盖 SQL 直写；把事件正文写日志 |
 | `agentbridge` | SimpleBase 宿主 Agent 业务与 `gocloudagent` 适配：`RuntimeProvider` / 宿主 `RunContext`、助手与消息映射、数据库 / KV / S3 / 日志 / 沙盒工具、模块目录、SimpleBase 技能文档与命令授权、`CommandPolicy`、委托签发、`InProcessCLI`、最终错误分类、日志与设置 store 适配、agent 定时任务 | import `api` / `app`；把宿主身份转成通用模块 DTO（直接传 `auth.Principal`）；让委托令牌携带比本轮降权后更多的权限；把 SimpleBase 技能或业务提示词放进通用模块；重新引入服务端写死的计划阶段 |

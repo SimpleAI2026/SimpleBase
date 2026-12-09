@@ -29,6 +29,9 @@ export function errorFromResponse(
   const errObj = (b.error && typeof b.error === 'object' ? b.error : b) as Record<string, unknown>
   const code = String(errObj.code || b.code || 'http_error')
   const message = String(errObj.message || b.message || `HTTP ${status}`)
-  const rid = requestId || (typeof b.request_id === 'string' ? b.request_id : undefined)
+  const bodyRequestId = typeof b.request_id === 'string'
+    ? b.request_id
+    : typeof errObj.request_id === 'string' ? errObj.request_id : undefined
+  const rid = requestId || bodyRequestId
   return new SimpleBaseError({ message, status, code, requestId: rid, details: body })
 }

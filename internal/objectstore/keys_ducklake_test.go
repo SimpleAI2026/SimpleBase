@@ -33,39 +33,39 @@ func TestDuckLakeCatalogKeys(t *testing.T) {
 	proj := "prj12345"
 	db := "33333333-3333-3333-3333-333333333333"
 
-	duck, err := kb.DuckLakeSnapshotKey(proj, db, 7, 1, "duckdb")
+	duck, err := kb.DB().DuckLakeSnapshotKey(proj, db, 7, 1, "duckdb")
 	if err != nil || !strings.HasSuffix(duck, ".ducklake") {
 		t.Fatalf("duckdb snapshot key = %s err=%v", duck, err)
 	}
 	if !strings.Contains(duck, "/prj12345/databases/"+db+"/catalog/snapshots/") {
 		t.Fatalf("snapshot key layout = %s", duck)
 	}
-	def, _ := kb.DuckLakeSnapshotKey(proj, db, 7, 1, "")
+	def, _ := kb.DB().DuckLakeSnapshotKey(proj, db, 7, 1, "")
 	if def != duck {
 		t.Fatalf("empty engine must default to duckdb: %s", def)
 	}
-	lite, err := kb.DuckLakeSnapshotKey(proj, db, 7, 1, "sqlite")
+	lite, err := kb.DB().DuckLakeSnapshotKey(proj, db, 7, 1, "sqlite")
 	if err != nil || !strings.HasSuffix(lite, ".sqlite") {
 		t.Fatalf("sqlite snapshot key = %s err=%v", lite, err)
 	}
-	if _, err := kb.DuckLakeSnapshotKey(proj, db, 7, 1, "postgres"); err == nil {
+	if _, err := kb.DB().DuckLakeSnapshotKey(proj, db, 7, 1, "postgres"); err == nil {
 		t.Fatal("unknown engine must fail")
 	}
 
-	if got := kb.InstanceFormatKey(); got != "simplebase/_system/instance-format.json" {
+	if got := kb.DB().InstanceFormatKey(); got != "simplebase/_system/instance-format.json" {
 		t.Fatalf("instance format key = %s", got)
 	}
 	if got := kb.ResetLockKey(); got != "simplebase/_system/reset.lock" {
 		t.Fatalf("reset lock key = %s", got)
 	}
-	if got := kb.RootListingPrefix(); got != "simplebase/" {
+	if got := kb.DB().RootListingPrefix(); got != "simplebase/" {
 		t.Fatalf("root listing prefix = %s", got)
 	}
-	if got := (KeyBuilder{}).RootListingPrefix(); got != "" {
+	if got := (KeyBuilder{}).DB().RootListingPrefix(); got != "" {
 		t.Fatalf("empty root listing prefix = %q", got)
 	}
 
-	uri, err := kb.DuckLakeDataURI("bucket", proj, db)
+	uri, err := kb.DB().DuckLakeDataURI("bucket", proj, db)
 	if err != nil {
 		t.Fatal(err)
 	}

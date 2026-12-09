@@ -163,7 +163,7 @@ func TestCollectionDocumentAPIRealEngines(t *testing.T) {
 			e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 				return func(c echo.Context) error {
 					ctx := httpkit.WithPrincipal(c.Request().Context(), auth.Principal{APIKeyID: "test"})
-					ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "prj00001"})
+					ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "prj00001"})
 					c.SetRequest(c.Request().WithContext(ctx))
 					return next(c)
 				}

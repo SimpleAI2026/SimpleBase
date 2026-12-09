@@ -1,0 +1,56 @@
+internal: 生产总行=73965 重复块=1867 涉及重复行=18228 (24%) 涉及文件=311
+  重复行最多的文件:
+     570 行  internal/systemdb/schema.go
+     413 行  internal/config/yaml.go
+     264 行  internal/config/config.go
+     231 行  internal/api/mcp_builtin_simplebase.go
+     220 行  internal/systemdb/traces.go
+     220 行  internal/api/llmhttp/oai_dto.go
+     207 行  internal/systemdb/agent_collab.go
+     205 行  internal/api/datahttp/sql_handler.go
+     204 行  internal/api/datahttp/kv_cmd_key.go
+     196 行  internal/config/config_agent_types.go
+     192 行  internal/config/env.go
+     191 行  internal/api/datahttp/data_handler.go
+gosandbox: 生产总行=20451 重复块=309 涉及重复行=3273 (16%) 涉及文件=84
+  重复行最多的文件:
+     600 行  gosandbox/proto/codec.go
+      94 行  gosandbox/snapshot/snapshot.go
+      91 行  gosandbox/proto/message.go
+      90 行  gosandbox/image/store.go
+      90 行  gosandbox/vm/driver.go
+      80 行  gosandbox/agent/user.go
+      70 行  gosandbox/proto/proto.go
+      62 行  gosandbox/box/session.go
+      59 行  gosandbox/host/inner/inner_linux.go
+      56 行  gosandbox/vm/local/files.go
+      54 行  gosandbox/host/cgroup_linux.go
+      54 行  gosandbox/agent/stats.go
+gocloudagent: 生产总行=17042 重复块=211 涉及重复行=2376 (13%) 涉及文件=67
+  重复行最多的文件:
+     160 行  gocloudagent/group/types.go
+     116 行  gocloudagent/tools/tools.go
+      95 行  gocloudagent/plan/types.go
+      79 行  gocloudagent/cli/session.go
+      71 行  gocloudagent/cloudagent/run_types.go
+      70 行  gocloudagent/plan/store.go
+      67 行  gocloudagent/cli/agent_loop.go
+      61 行  gocloudagent/group/state.go
+      52 行  gocloudagent/cli/config.go
+      50 行  gocloudagent/cli/shell_isolation.go
+      49 行  gocloudagent/cli/group_cmd.go
+      47 行  gocloudagent/tools/search.go
+godatabase: 生产总行=14180 重复块=193 涉及重复行=2020 (14%) 涉及文件=55
+  重复行最多的文件:
+      97 行  godatabase/lease/lease.go
+      86 行  godatabase/blob/keys.go
+      80 行  godatabase/filedb/remote.go
+      76 行  godatabase/cmd/godb-ops.go
+      73 行  godatabase/kv/zset.go
+      69 行  godatabase/ducklake/gated_conn.go
+      61 行  godatabase/kv/core.go
+      60 行  godatabase/ducklake/inspect.go
+      59 行  godatabase/cmd/godb-cli.go
+      58 行  godatabase/kv/hash.go
+      58 行  godatabase/ducklake/factory.go
+      57 行  godatabase/cache/manager.go

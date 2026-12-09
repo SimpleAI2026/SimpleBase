@@ -52,6 +52,9 @@ type sseEvent struct {
 	ToolCalls        int    `json:"tool_calls"`
 	IsError          bool   `json:"is_error"`
 	Truncated        bool   `json:"truncated"`
+	// harden-agent-planning-budget-and-resume：error 帧的再执行标记。
+	Retryable bool `json:"retryable"`
+	Resumable bool `json:"resumable"`
 	// planv6.7 v2：协作轮次事件（task / human / turn）。
 	AgentID   string `json:"agent_id"`
 	Status    string `json:"status"`

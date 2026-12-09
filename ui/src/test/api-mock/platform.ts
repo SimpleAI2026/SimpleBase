@@ -26,6 +26,15 @@ export const platformApi = {
     update: vi.fn(),
     remove: vi.fn()
   },
+  oauth2: {
+    list: vi.fn(),
+    updateProvider: vi.fn(),
+    updateSettings: vi.fn()
+  },
+  endUsers: {
+    list: vi.fn(),
+    unlinkIdentity: vi.fn()
+  },
   projects: {
     list: vi.fn(),
     create: vi.fn()
@@ -170,6 +179,11 @@ export function applyPlatformDefaults() {
     mustChangePassword: false,
     projectCount: 0
   })
+  platformApi.oauth2.list.mockResolvedValue({ providers: [], callbackUrl: '', returnOrigins: [], autoSignup: true })
+  platformApi.oauth2.updateProvider.mockResolvedValue({ name: 'google', displayName: 'Google', enabled: true, configured: true, clientId: 'client', secretConfigured: true })
+  platformApi.oauth2.updateSettings.mockResolvedValue({ returnOrigins: [], autoSignup: true })
+  platformApi.endUsers.list.mockResolvedValue({ items: [], page: 1, pageSize: 20, total: 0 })
+  platformApi.endUsers.unlinkIdentity.mockResolvedValue(undefined)
   platformApi.projects.list.mockResolvedValue([])
   platformApi.projects.create.mockResolvedValue({ id: 'p-new', name: 'New', createdAt: 't' })
   platformApi.metrics.summary.mockResolvedValue({

@@ -153,7 +153,7 @@ func setupTestRouterSQL(t *testing.T, svc *fakeDBService, writable bool, init SQ
 				},
 			}
 			ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

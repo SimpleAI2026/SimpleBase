@@ -160,3 +160,25 @@ func TestAgentE2EPlanToolToleratesCommonStepPhrasing(t *testing.T) {
 		}
 	}
 }
+
+// 单助手 simple 计划：模型多写了 steps 也不下发（计划卡不误显示为多步）。
+func TestAgentE2EPlanToolSimpleDropsSteps(t *testing.T) {
+	create := fakellm.Script{Seq: 1, Steps: []fakellm.Step{
+		{ToolID: "p1", ToolName: plan.ToolPlan, ToolIndex: 0, ToolArgs: `{"action":"create","goal":"查一下表","complexity":"simple",
+			"steps":[{"id":"s1","title":"不该出现"}]}`},
+		{FinishReason: "tool_calls"},
+	}}
+	done := fakellm.Script{Seq: 2, Steps: []fakellm.Step{{Content: "完成"}, {FinishReason: "stop"}}}
+	hs := newAgentHarness(t, []fakellm.Script{create, done}, done)
+	hs.runtime.ToolProtocol = "native"
+	threadID := hs.createThread(t)
+	events := hs.createRun(t, threadID, "查一下表", nil)
+	frames := eventsOf(events, plan.ToolPlan)
+	if len(frames) != 1 {
+		t.Fatalf("plan frames = %+v", events)
+	}
+	d := planFrameDecision(t, frames[0])
+	if len(d.Steps) != 0 {
+		t.Fatalf("simple plan must carry no steps: %+v", d.Steps)
+	}
+}

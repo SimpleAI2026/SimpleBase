@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] internal/agentbridge, internal/agentrun, internal/api, internal/api/perfbench 等 9 个
+//	[上游] internal/agentbridge, internal/agentrun, internal/api, bench/perfbench 等 9 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/auth/cache_test.go

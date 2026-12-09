@@ -86,6 +86,7 @@ type FieldOptions struct {
 	OnlyInt       bool     `json:"only_int,omitempty"`
 	ExceptDomains []string `json:"except_domains,omitempty"`
 	OnlyDomains   []string `json:"only_domains,omitempty"`
+	Dimensions    int      `json:"dimensions,omitempty"`
 }
 
 type SchemaDryRunResult struct {
@@ -294,6 +295,9 @@ type ViewDryRunResult struct {
 }
 
 func (c *Client) DryRunView(ctx context.Context, name, query string) (*ViewDryRunResult, error) {
+	if !collectionNamePattern.MatchString(name) {
+		return nil, errors.New("gosdk: invalid collection name")
+	}
 	path, err := c.collectionsPath("")
 	if err != nil {
 		return nil, err

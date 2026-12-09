@@ -43,6 +43,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gofunction/host"
 	"github.com/linkxzhou/SimpleBase/gofunction/importer"
 	"github.com/linkxzhou/SimpleBase/gofunction/value"
 
@@ -126,7 +127,10 @@ func BuildProgram(seqid, fname, sourceCode string, packages ...*ssa.Package) (*P
 	pkg := types.NewPackage(f.Name.Name, f.Name.Name)
 
 	packageImporter := importer.NewImporter(packages...)
-	mode := ssa.SanityCheckFunctions | ssa.BareInits
+	// InstantiateGenerics：为每组类型实参生成具体函数体，使约束方法调用、
+	// 同名多实例化与 ~T 约束在运行期按具体类型执行（否则类型参数折叠为
+	// interface{}，约束方法找不到、多实例化互相覆盖）。
+	mode := ssa.SanityCheckFunctions | ssa.BareInits | ssa.InstantiateGenerics
 	mainPkg, _, err := ssautil.BuildPackage(
 		&types.Config{Importer: packageImporter}, fset, pkg, files, mode)
 	if err != nil {
@@ -183,7 +187,8 @@ func compileOnly(seqid, fname, sourceCode string, packages ...*ssa.Package) (*Pr
 	pkg := types.NewPackage(f.Name.Name, f.Name.Name)
 
 	packageImporter := importer.NewImporter(packages...)
-	mode := ssa.SanityCheckFunctions | ssa.BareInits
+	// 与 BuildProgram 保持一致：编译缓存产物必须是已实例化的 SSA。
+	mode := ssa.SanityCheckFunctions | ssa.BareInits | ssa.InstantiateGenerics
 	mainPkg, _, err := ssautil.BuildPackage(
 		&types.Config{Importer: packageImporter}, fset, pkg, files, mode)
 	if err != nil {
@@ -251,7 +256,20 @@ func (p *Program) RunWithContext(seqid, funcName string, params ...interface{}) 
 // 父 ctx 取消时脚本在块边界中断；waitGoroutines 同样受该截止时间约束（GF-RUN-02）。
 // 公开 API Run/RunWithContext 行为不变，仍使用独立的内部 10s 超时。
 func (p *Program) RunInParentContext(parent context.Context, seqid, funcName string, params ...interface{}) (result interface{}, err error) {
+	return p.RunInParentContextWithOptions(parent, seqid, funcName, RunOptions{}, params...)
+}
+
+// RunOptions 配置一次执行的可选宿主绑定。
+type RunOptions struct {
+	// Host 是本次调用的宿主数据绑定（simplebase/sdk 的后端），可为 nil。
+	Host host.Host
+}
+
+// RunInParentContextWithOptions 在父 ctx 控制下执行函数并注入宿主绑定。
+// 绑定只存在于本次 Context，不进入 Program，因此编译缓存命中时不会跨请求共享。
+func (p *Program) RunInParentContextWithOptions(parent context.Context, seqid, funcName string, opts RunOptions, params ...interface{}) (result interface{}, err error) {
 	ctx := newChildCallContext(parent)
+	ctx.Host = opts.Host
 	return p.runWithContext(seqid, funcName, ctx, params...)
 }
 

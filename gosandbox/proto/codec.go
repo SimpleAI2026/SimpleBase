@@ -121,6 +121,48 @@ func (w *writer) entries(es []Entry) error {
 	return nil
 }
 
+// encodeWriter 记录首个写错误；布局函数不再重复相同的错误返回分支。
+type encodeWriter struct {
+	writer
+	err error
+}
+
+func newEncoder() *encodeWriter {
+	return &encodeWriter{writer: writer{b: make([]byte, 0, 64)}}
+}
+
+func (w *encodeWriter) str(limit int, s string) {
+	if w.err == nil {
+		w.err = w.writer.str(limit, s)
+	}
+}
+func (w *encodeWriter) bytes(limit int, p []byte) {
+	if w.err == nil {
+		w.err = w.writer.bytes(limit, p)
+	}
+}
+func (w *encodeWriter) strs(limit int, list []string) {
+	if w.err == nil {
+		w.err = w.writer.strs(limit, list)
+	}
+}
+func (w *encodeWriter) rlimits(rs []Rlimit) {
+	if w.err == nil {
+		w.err = w.writer.rlimits(rs)
+	}
+}
+func (w *encodeWriter) entries(es []Entry) {
+	if w.err == nil {
+		w.err = w.writer.entries(es)
+	}
+}
+func (w *encodeWriter) result() ([]byte, error) {
+	if w.err != nil {
+		return nil, w.err
+	}
+	return w.b, nil
+}
+
 // reader 是 payload 的读取器，越界一律返回 ErrTruncated。
 type reader struct {
 	b   []byte
@@ -290,250 +332,189 @@ func (r *reader) entries() ([]Entry, error) {
 	return out, nil
 }
 
+// decodeReader 记录首个读错误，后续字段保持零值；Msg 因此保留已解出的前缀。
+type decodeReader struct {
+	reader
+	err error
+}
+
+func newDecoder(kind Kind, payload []byte) (Msg, *decodeReader) {
+	return Msg{Kind: kind}, &decodeReader{reader: reader{b: payload}}
+}
+
+func readValue[T any](r *decodeReader, read func() (T, error)) T {
+	if r.err != nil {
+		var zero T
+		return zero
+	}
+	value, err := read()
+	r.err = err
+	return value
+}
+
+func readLimited[T any](r *decodeReader, limit int, read func(int) (T, error)) T {
+	return readValue(r, func() (T, error) { return read(limit) })
+}
+
+func (r *decodeReader) u8() uint8           { return readValue(r, r.reader.u8) }
+func (r *decodeReader) u16() uint16         { return readValue(r, r.reader.u16) }
+func (r *decodeReader) u32() uint32         { return readValue(r, r.reader.u32) }
+func (r *decodeReader) u64() uint64         { return readValue(r, r.reader.u64) }
+func (r *decodeReader) i32() int32          { return readValue(r, r.reader.i32) }
+func (r *decodeReader) i64() int64          { return readValue(r, r.reader.i64) }
+func (r *decodeReader) str(n int) string    { return readLimited(r, n, r.reader.str) }
+func (r *decodeReader) bytes(n int) []byte  { return readLimited(r, n, r.reader.bytes) }
+func (r *decodeReader) strs(n int) []string { return readLimited(r, n, r.reader.strs) }
+func (r *decodeReader) rlimits() []Rlimit   { return readValue(r, r.reader.rlimits) }
+func (r *decodeReader) entries() []Entry    { return readValue(r, r.reader.entries) }
+
+type codecLayout struct {
+	encode func(*Msg) ([]byte, error)
+	decode func(Kind, []byte) (Msg, error)
+}
+
+var codecLayouts = map[Kind]codecLayout{
+	// 会话
+	KindHello:    {encodeHello, decodeHello},
+	KindPing:     {encodePing, decodePing},
+	KindPong:     {encodePing, decodePing},
+	KindShutdown: {encodeEmpty, decodeEmpty},
+	KindError:    {encodeError, decodeError},
+	KindAck:      {encodeAck, decodeAck},
+
+	// 进程
+	KindStart:         {encodeStart, decodeStart},
+	KindStarted:       {encodeStarted, decodeStarted},
+	KindOutput:        {encodeOutput, decodeOutput},
+	KindExited:        {encodeExited, decodeExited},
+	KindInput:         {encodeInput, decodeInput},
+	KindInputConsumed: {encodeInputConsumed, decodeInputConsumed},
+	KindCloseStdin:    {encodeRequest, decodeRequest},
+	KindResize:        {encodeResize, decodeResize},
+	KindSignal:        {encodeSignal, decodeSignal},
+
+	// 文件
+	KindFsStat:      {encodePathRequest, decodePathRequest},
+	KindFsStatReply: {encodeFsStatReply, decodeFsStatReply},
+	KindFsList:      {encodePathRequest, decodePathRequest},
+	KindFsListReply: {encodeFsListReply, decodeFsListReply},
+	KindFsRead:      {encodeFsRead, decodeFsRead},
+	KindFsReadReply: {encodeFsReadReply, decodeFsReadReply},
+	KindFsWrite:     {encodeFsWrite, decodeFsWrite},
+	KindFsRemove:    {encodePathRequest, decodePathRequest},
+	KindFsMkdir:     {encodePathRequest, decodePathRequest},
+	KindFsRename:    {encodeFsRename, decodeFsRename},
+	KindFsWriteAck:  {encodeAck, decodeAck},
+
+	// 目录监听
+	KindWatch:   {encodeWatch, decodeWatch},
+	KindUnwatch: {encodeUnwatch, decodeUnwatch},
+	// 目录监听事件
+	KindWatchEvent: {encodeWatchEvent, decodeWatchEvent},
+
+	// 观测
+	KindStatsQuery:  {encodeRequest, decodeRequest},
+	KindStats:       {encodeStats, decodeStats},
+	KindTopQuery:    {encodeRequest, decodeRequest},
+	KindTop:         {encodeTop, decodeTop},
+	KindListenQuery: {encodeRequest, decodeRequest},
+	KindListening:   {encodeListening, decodeListening},
+
+	// 中继
+	KindRelay:          {encodeRelay, decodeRelay},
+	KindRelayData:      {encodeRelayData, decodeRelayData},
+	KindRelayHalfClose: {encodeRelayHalfClose, decodeRelayHalfClose},
+	KindRelayClose:     {encodeRelayClose, decodeRelayClose},
+}
+
+func encodeEmpty(*Msg) ([]byte, error) {
+	// 无字段。仍返回非 nil 的空切片。
+	return []byte{}, nil
+}
+
+// 无字段。
+func decodeEmpty(kind Kind, _ []byte) (Msg, error) { return Msg{Kind: kind}, nil }
+
 // Encode 生成 payload（不含 len 与 kind）。这里只按 Kind 分发到对应布局的 encodeX；
 // 只有该帧用到的字段才进 payload：Output 这种高频帧因此不会被无关字段撑大。
 func (m *Msg) Encode() ([]byte, error) {
-	switch m.Kind {
-	// 会话
-	case KindHello:
-		return encodeHello(m)
-	case KindPing, KindPong:
-		return encodePing(m)
-	case KindShutdown:
-		// 无字段。仍返回非 nil 的空切片。
-		return []byte{}, nil
-	case KindError:
-		return encodeError(m)
-	case KindAck, KindFsWriteAck:
-		return encodeAck(m)
-
-	// 进程
-	case KindStart:
-		return encodeStart(m)
-	case KindStarted:
-		return encodeStarted(m)
-	case KindOutput:
-		return encodeOutput(m)
-	case KindExited:
-		return encodeExited(m)
-	case KindInput:
-		return encodeInput(m)
-	case KindInputConsumed:
-		return encodeInputConsumed(m)
-	case KindCloseStdin, KindStatsQuery, KindTopQuery, KindListenQuery:
-		return encodeRequest(m)
-	case KindResize:
-		return encodeResize(m)
-	case KindSignal:
-		return encodeSignal(m)
-
-	// 文件
-	case KindFsStat, KindFsList, KindFsRemove, KindFsMkdir:
-		return encodePathRequest(m)
-	case KindFsStatReply:
-		return encodeFsStatReply(m)
-	case KindFsListReply:
-		return encodeFsListReply(m)
-	case KindFsRead:
-		return encodeFsRead(m)
-	case KindFsReadReply:
-		return encodeFsReadReply(m)
-	case KindFsWrite:
-		return encodeFsWrite(m)
-	case KindFsRename:
-		return encodeFsRename(m)
-
-	// 目录监听
-	case KindWatch:
-		return encodeWatch(m)
-	case KindUnwatch:
-		return encodeUnwatch(m)
-	case KindWatchEvent:
-		return encodeWatchEvent(m)
-
-	// 观测
-	case KindStats:
-		return encodeStats(m)
-	case KindTop:
-		return encodeTop(m)
-	case KindListening:
-		return encodeListening(m)
-
-	// 中继
-	case KindRelay:
-		return encodeRelay(m)
-	case KindRelayData:
-		return encodeRelayData(m)
-	case KindRelayHalfClose:
-		return encodeRelayHalfClose(m)
-	case KindRelayClose:
-		return encodeRelayClose(m)
-	default:
+	layout, ok := codecLayouts[m.Kind]
+	if !ok {
 		return nil, fmt.Errorf("%w: %d", ErrUnknownKind, m.Kind)
 	}
+	return layout.encode(m)
 }
 
 // Decode 按 kind 解析 payload。这里只按 Kind 分发到对应布局的 decodeX；
 // 出错时返回的 Msg 保留出错前已经解出的字段，Kind 始终等于入参。
 func Decode(kind Kind, payload []byte) (Msg, error) {
-	switch kind {
-	// 会话
-	case KindHello:
-		return decodeHello(kind, payload)
-	case KindPing, KindPong:
-		return decodePing(kind, payload)
-	case KindShutdown:
-		// 无字段。
-		return Msg{Kind: kind}, nil
-	case KindError:
-		return decodeError(kind, payload)
-	case KindAck, KindFsWriteAck:
-		return decodeAck(kind, payload)
-
-	// 进程
-	case KindStart:
-		return decodeStart(kind, payload)
-	case KindStarted:
-		return decodeStarted(kind, payload)
-	case KindOutput:
-		return decodeOutput(kind, payload)
-	case KindExited:
-		return decodeExited(kind, payload)
-	case KindInput:
-		return decodeInput(kind, payload)
-	case KindInputConsumed:
-		return decodeInputConsumed(kind, payload)
-	case KindCloseStdin, KindStatsQuery, KindTopQuery, KindListenQuery:
-		return decodeRequest(kind, payload)
-	case KindResize:
-		return decodeResize(kind, payload)
-	case KindSignal:
-		return decodeSignal(kind, payload)
-
-	// 文件
-	case KindFsStat, KindFsList, KindFsRemove, KindFsMkdir:
-		return decodePathRequest(kind, payload)
-	case KindFsStatReply:
-		return decodeFsStatReply(kind, payload)
-	case KindFsListReply:
-		return decodeFsListReply(kind, payload)
-	case KindFsRead:
-		return decodeFsRead(kind, payload)
-	case KindFsReadReply:
-		return decodeFsReadReply(kind, payload)
-	case KindFsWrite:
-		return decodeFsWrite(kind, payload)
-	case KindFsRename:
-		return decodeFsRename(kind, payload)
-
-	// 目录监听
-	case KindWatch:
-		return decodeWatch(kind, payload)
-	case KindUnwatch:
-		return decodeUnwatch(kind, payload)
-	case KindWatchEvent:
-		return decodeWatchEvent(kind, payload)
-
-	// 观测
-	case KindStats:
-		return decodeStats(kind, payload)
-	case KindTop:
-		return decodeTop(kind, payload)
-	case KindListening:
-		return decodeListening(kind, payload)
-
-	// 中继
-	case KindRelay:
-		return decodeRelay(kind, payload)
-	case KindRelayData:
-		return decodeRelayData(kind, payload)
-	case KindRelayHalfClose:
-		return decodeRelayHalfClose(kind, payload)
-	case KindRelayClose:
-		return decodeRelayClose(kind, payload)
-	default:
+	layout, ok := codecLayouts[kind]
+	if !ok {
 		return Msg{Kind: kind}, fmt.Errorf("%w: %d", ErrUnknownKind, kind)
 	}
+	return layout.decode(kind, payload)
 }
 
 // ---- 会话 ----
 
 // Hello：u16 Version · str(64) Agent · i64 BootNS。
 func encodeHello(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u16(m.Version)
-	if err := w.str(64, m.Agent); err != nil {
-		return nil, err
-	}
+	w.str(64, m.Agent)
 	w.i64(m.BootNS)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeHello(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Version, err = r.u16(); err != nil {
-		return m, err
-	}
-	if m.Agent, err = r.str(64); err != nil {
-		return m, err
-	}
-	m.BootNS, err = r.i64()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Version = r.u16()
+	m.Agent = r.str(64)
+	m.BootNS = r.i64()
+	return m, r.err
 }
 
 // Ping 与 Pong 同布局：u64 Nonce。
 func encodePing(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u64(m.Nonce)
-	return w.b, nil
+	return w.result()
 }
 
 func decodePing(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	m.Nonce, err = r.u64()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Nonce = r.u64()
+	return m, r.err
 }
 
 // Error：u32 Seq · str(MaxArgLen) Err。
 // Seq 为 0 表示这是不针对某个请求的错误（协议错误、未知帧等）。
 func encodeError(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.str(MaxArgLen, m.Err); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.str(MaxArgLen, m.Err)
+	return w.result()
 }
 
 func decodeError(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Err, err = r.str(MaxArgLen)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.Err = r.str(MaxArgLen)
+	return m, r.err
 }
 
 // Ack 与 FsWriteAck 同布局：u32 Seq。
 // 回复必须带回请求的 Seq：宿主按它找回等待的调用方。
 func encodeAck(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeAck(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	m.Seq, err = r.u32()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	return m, r.err
 }
 
 // ---- 进程 ----
@@ -541,22 +522,12 @@ func decodeAck(kind Kind, payload []byte) (Msg, error) {
 // Start：str(MaxPathLen) ID · strs(MaxArgs) Argv · strs(MaxEnv) Env · str(MaxPathLen) Cwd · str(64) User ·
 // u8 flags（bit0 TTY，bit1 Stdin）· u16 Rows · u16 Cols · rlimits。
 func encodeStart(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.strs(MaxArgs, m.Argv); err != nil {
-		return nil, err
-	}
-	if err := w.strs(MaxEnv, m.Env); err != nil {
-		return nil, err
-	}
-	if err := w.str(MaxPathLen, m.Cwd); err != nil {
-		return nil, err
-	}
-	if err := w.str(64, m.User); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
+	w.strs(MaxArgs, m.Argv)
+	w.strs(MaxEnv, m.Env)
+	w.str(MaxPathLen, m.Cwd)
+	w.str(64, m.User)
 	var flags uint8
 	if m.TTY {
 		flags |= 1
@@ -567,471 +538,303 @@ func encodeStart(m *Msg) ([]byte, error) {
 	w.u8(flags)
 	w.u16(m.Rows)
 	w.u16(m.Cols)
-	if err := w.rlimits(m.Rlimits); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.rlimits(m.Rlimits)
+	return w.result()
 }
 
 func decodeStart(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Argv, err = r.strs(MaxArgs); err != nil {
-		return m, err
-	}
-	if m.Env, err = r.strs(MaxEnv); err != nil {
-		return m, err
-	}
-	if m.Cwd, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.User, err = r.str(64); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	m.Argv = r.strs(MaxArgs)
+	m.Env = r.strs(MaxEnv)
+	m.Cwd = r.str(MaxPathLen)
+	m.User = r.str(64)
 	var flags uint8
-	if flags, err = r.u8(); err != nil {
-		return m, err
-	}
+	flags = r.u8()
 	m.TTY, m.Stdin = flags&1 != 0, flags&2 != 0
-	if m.Rows, err = r.u16(); err != nil {
-		return m, err
-	}
-	if m.Cols, err = r.u16(); err != nil {
-		return m, err
-	}
-	m.Rlimits, err = r.rlimits()
-	return m, err
+	m.Rows = r.u16()
+	m.Cols = r.u16()
+	m.Rlimits = r.rlimits()
+	return m, r.err
 }
 
 // Started：str(MaxPathLen) ID · i32 PID。
 func encodeStarted(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
 	w.i32(m.PID)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeStarted(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	m.PID, err = r.i32()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	m.PID = r.i32()
+	return m, r.err
 }
 
 // Output：str(MaxPathLen) ID · u8 Stream · bytes(MaxOutputChunk) Data。
 func encodeOutput(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
 	w.u8(uint8(m.Stream))
-	if err := w.bytes(MaxOutputChunk, m.Data); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.bytes(MaxOutputChunk, m.Data)
+	return w.result()
 }
 
 func decodeOutput(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
 	var s uint8
-	if s, err = r.u8(); err != nil {
-		return m, err
-	}
+	s = r.u8()
 	m.Stream = Stream(s)
-	m.Data, err = r.bytes(MaxOutputChunk)
-	return m, err
+	m.Data = r.bytes(MaxOutputChunk)
+	return m, r.err
 }
 
 // Exited：str(MaxPathLen) ID · u8 Reason · i32 Code · i32 Sig · str(MaxPathLen) Err。
 func encodeExited(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
 	w.u8(uint8(m.Reason))
 	w.i32(m.Code)
 	w.i32(m.Sig)
 	// 无说明时也编码零长度字段，截断不能当作空串。
-	if err := w.str(MaxPathLen, m.Err); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.str(MaxPathLen, m.Err)
+	return w.result()
 }
 
 func decodeExited(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
 	var reason uint8
-	if reason, err = r.u8(); err != nil {
-		return m, err
-	}
+	reason = r.u8()
 	m.Reason = ExitReason(reason)
-	if m.Code, err = r.i32(); err != nil {
-		return m, err
-	}
-	if m.Sig, err = r.i32(); err != nil {
-		return m, err
-	}
-	m.Err, err = r.str(MaxPathLen)
-	return m, err
+	m.Code = r.i32()
+	m.Sig = r.i32()
+	m.Err = r.str(MaxPathLen)
+	return m, r.err
 }
 
 // Input：str(MaxPathLen) ID · bytes(MaxOutputChunk) Data。
 func encodeInput(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.bytes(MaxOutputChunk, m.Data); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
+	w.bytes(MaxOutputChunk, m.Data)
+	return w.result()
 }
 
 func decodeInput(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	m.Data, err = r.bytes(MaxOutputChunk)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	m.Data = r.bytes(MaxOutputChunk)
+	return m, r.err
 }
 
 // InputConsumed：str(MaxPathLen) ID · u32 Bytes。
 func encodeInputConsumed(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
 	w.u32(m.Bytes)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeInputConsumed(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	m.Bytes, err = r.u32()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	m.Bytes = r.u32()
+	return m, r.err
 }
 
 // 只有请求头的帧：CloseStdin、StatsQuery、TopQuery、ListenQuery。布局：u32 Seq · str(MaxPathLen) ID。
 // Seq 是宿主的请求序号：文件与端口查询的回复都要原样带回它。
 func encodeRequest(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.str(MaxPathLen, m.ID)
+	return w.result()
 }
 
 func decodeRequest(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.ID, err = r.str(MaxPathLen)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.ID = r.str(MaxPathLen)
+	return m, r.err
 }
 
 // Resize：str(MaxPathLen) ID · u16 Rows · u16 Cols。
 func encodeResize(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
 	w.u16(m.Rows)
 	w.u16(m.Cols)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeResize(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Rows, err = r.u16(); err != nil {
-		return m, err
-	}
-	m.Cols, err = r.u16()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	m.Rows = r.u16()
+	m.Cols = r.u16()
+	return m, r.err
 }
 
 // Signal：str(MaxPathLen) ID · i32 Signal。
 func encodeSignal(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
 	w.i32(int32(m.Signal))
-	return w.b, nil
+	return w.result()
 }
 
 func decodeSignal(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
 	var sig int32
-	if sig, err = r.i32(); err != nil {
-		return m, err
-	}
+	sig = r.i32()
 	m.Signal = Signal(sig)
-	return m, nil
+	return m, r.err
 }
 
 // ---- 文件 ----
 
 // 带一个路径的请求：FsStat、FsList、FsRemove、FsMkdir。布局：u32 Seq · str(MaxPathLen) ID · str(MaxPathLen) Path。
 func encodePathRequest(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.str(MaxPathLen, m.Path); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.str(MaxPathLen, m.ID)
+	w.str(MaxPathLen, m.Path)
+	return w.result()
 }
 
 func decodePathRequest(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	m.Path, err = r.str(MaxPathLen)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.ID = r.str(MaxPathLen)
+	m.Path = r.str(MaxPathLen)
+	return m, r.err
 }
 
 // FsStatReply：u32 Seq · u8 FileKnd · i64 Size · u32 Mode · i64 ModNS · str(MaxPathLen) Link。
 func encodeFsStatReply(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
 	w.u8(uint8(m.FileKnd))
 	w.i64(m.Size)
 	w.u32(m.Mode)
 	w.i64(m.ModNS)
-	if err := w.str(MaxPathLen, m.Link); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.str(MaxPathLen, m.Link)
+	return w.result()
 }
 
 func decodeFsStatReply(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
 	var k uint8
-	if k, err = r.u8(); err != nil {
-		return m, err
-	}
+	k = r.u8()
 	m.FileKnd = FileKind(k)
-	if m.Size, err = r.i64(); err != nil {
-		return m, err
-	}
-	if m.Mode, err = r.u32(); err != nil {
-		return m, err
-	}
-	if m.ModNS, err = r.i64(); err != nil {
-		return m, err
-	}
-	m.Link, err = r.str(MaxPathLen)
-	return m, err
+	m.Size = r.i64()
+	m.Mode = r.u32()
+	m.ModNS = r.i64()
+	m.Link = r.str(MaxPathLen)
+	return m, r.err
 }
 
 // FsListReply：u32 Seq · entries。
 func encodeFsListReply(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.entries(m.Entries); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.entries(m.Entries)
+	return w.result()
 }
 
 func decodeFsListReply(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Entries, err = r.entries()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.Entries = r.entries()
+	return m, r.err
 }
 
 // FsRead：u32 Seq · str(MaxPathLen) ID · str(MaxPathLen) Path · u64 Offset · u32 Size。
 func encodeFsRead(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.str(MaxPathLen, m.Path); err != nil {
-		return nil, err
-	}
+	w.str(MaxPathLen, m.ID)
+	w.str(MaxPathLen, m.Path)
 	w.u64(m.Offset)
 	w.u32(uint32(m.Size))
-	return w.b, nil
+	return w.result()
 }
 
 func decodeFsRead(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Path, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Offset, err = r.u64(); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.ID = r.str(MaxPathLen)
+	m.Path = r.str(MaxPathLen)
+	m.Offset = r.u64()
 	var n uint32
-	if n, err = r.u32(); err != nil {
-		return m, err
-	}
+	n = r.u32()
 	m.Size = int64(n)
-	return m, nil
+	return m, r.err
 }
 
 // FsReadReply：u32 Seq · bytes(MaxFrame) Data。
 func encodeFsReadReply(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.bytes(MaxFrame, m.Data); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.bytes(MaxFrame, m.Data)
+	return w.result()
 }
 
 func decodeFsReadReply(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Data, err = r.bytes(MaxFrame)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.Data = r.bytes(MaxFrame)
+	return m, r.err
 }
 
 // FsWrite：u32 Seq · str(MaxPathLen) ID · str(MaxPathLen) Path · u64 Offset · u32 Size · u32 Mode。
 func encodeFsWrite(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.str(MaxPathLen, m.Path); err != nil {
-		return nil, err
-	}
+	w.str(MaxPathLen, m.ID)
+	w.str(MaxPathLen, m.Path)
 	w.u64(m.Offset)
 	w.u32(uint32(m.Size))
 	w.u32(m.Mode)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeFsWrite(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Path, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Offset, err = r.u64(); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.ID = r.str(MaxPathLen)
+	m.Path = r.str(MaxPathLen)
+	m.Offset = r.u64()
 	var n uint32
-	if n, err = r.u32(); err != nil {
-		return m, err
-	}
+	n = r.u32()
 	m.Size = int64(n)
-	m.Mode, err = r.u32()
-	return m, err
+	m.Mode = r.u32()
+	return m, r.err
 }
 
 // FsRename：u32 Seq · str(MaxPathLen) ID · str(MaxPathLen) Path · str(MaxPathLen) To。
 func encodeFsRename(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.str(MaxPathLen, m.Path); err != nil {
-		return nil, err
-	}
-	if err := w.str(MaxPathLen, m.To); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.str(MaxPathLen, m.ID)
+	w.str(MaxPathLen, m.Path)
+	w.str(MaxPathLen, m.To)
+	return w.result()
 }
 
 func decodeFsRename(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Path, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	m.To, err = r.str(MaxPathLen)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.ID = r.str(MaxPathLen)
+	m.Path = r.str(MaxPathLen)
+	m.To = r.str(MaxPathLen)
+	return m, r.err
 }
 
 // ---- 目录监听 ----
@@ -1039,243 +842,187 @@ func decodeFsRename(kind Kind, payload []byte) (Msg, error) {
 // Watch：str(MaxPathLen) ID · str(MaxPathLen) Path · u8 flags（bit0 Recursive）。
 // ID 是监听句柄；Path 是要看的目录；Recursive 决定是否下探。
 func encodeWatch(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.str(MaxPathLen, m.Path); err != nil {
-		return nil, err
-	}
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
+	w.str(MaxPathLen, m.Path)
 	var flags uint8
 	if m.Recursive {
 		flags |= 1
 	}
 	w.u8(flags)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeWatch(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	if m.Path, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	m.Path = r.str(MaxPathLen)
 	var flags uint8
-	if flags, err = r.u8(); err != nil {
-		return m, err
-	}
+	flags = r.u8()
 	m.Recursive = flags&1 != 0
-	return m, nil
+	return m, r.err
 }
 
 // Unwatch：str(MaxPathLen) ID。
 func encodeUnwatch(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
+	return w.result()
 }
 
 func decodeUnwatch(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	m.ID, err = r.str(MaxPathLen)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	return m, r.err
 }
 
 // WatchEvent：str(MaxPathLen) ID · entries。
 func encodeWatchEvent(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
-	if err := w.str(MaxPathLen, m.ID); err != nil {
-		return nil, err
-	}
-	if err := w.entries(m.Entries); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w := newEncoder()
+	w.str(MaxPathLen, m.ID)
+	w.entries(m.Entries)
+	return w.result()
 }
 
 func decodeWatchEvent(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ID, err = r.str(MaxPathLen); err != nil {
-		return m, err
-	}
-	m.Entries, err = r.entries()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ID = r.str(MaxPathLen)
+	m.Entries = r.entries()
+	return m, r.err
 }
 
 // ---- 观测 ----
 
 // Stats：8 × i64，依次是 MemoryBytes · MemoryPeak · CPUUsec · Pids · OOMKills · DiskReadBytes · DiskWriteBytes · DiskUsedBytes。
 func encodeStats(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	for _, v := range []int64{m.Stats.MemoryBytes, m.Stats.MemoryPeak, m.Stats.CPUUsec,
 		m.Stats.Pids, m.Stats.OOMKills, m.Stats.DiskReadBytes, m.Stats.DiskWriteBytes,
 		m.Stats.DiskUsedBytes} {
 		w.i64(v)
 	}
-	return w.b, nil
+	return w.result()
 }
 
 func decodeStats(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
+	m, r := newDecoder(kind, payload)
 	fields := []*int64{&m.Stats.MemoryBytes, &m.Stats.MemoryPeak, &m.Stats.CPUUsec,
 		&m.Stats.Pids, &m.Stats.OOMKills, &m.Stats.DiskReadBytes, &m.Stats.DiskWriteBytes,
 		&m.Stats.DiskUsedBytes}
 	for _, p := range fields {
-		if *p, err = r.i64(); err != nil {
-			return m, err
-		}
+		*p = r.i64()
 	}
-	return m, nil
+	return m, r.err
 }
 
 // Top：u32 Seq · strs(MaxArgs) Lines。
 // 与 Listening 一致：带上请求的 Seq，宿主才能把回复交回调用方。
 func encodeTop(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
-	if err := w.strs(MaxArgs, m.Lines); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.strs(MaxArgs, m.Lines)
+	return w.result()
 }
 
 func decodeTop(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Lines, err = r.strs(MaxArgs)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	m.Lines = r.strs(MaxArgs)
+	return m, r.err
 }
 
 // Listening：u32 Seq · u32 N · N × u16 Port（N 上限 1<<16）。
 func encodeListening(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.Seq)
 	w.u32(uint32(len(m.Ports)))
 	for _, p := range m.Ports {
 		w.u16(p)
 	}
-	return w.b, nil
+	return w.result()
 }
 
 func decodeListening(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.Seq, err = r.u32(); err != nil {
-		return m, err
-	}
-	var n uint32
-	if n, err = r.u32(); err != nil {
-		return m, err
+	m, r := newDecoder(kind, payload)
+	m.Seq = r.u32()
+	n := r.u32()
+	if r.err != nil {
+		return m, r.err
 	}
 	if n > 1<<16 {
 		return m, fmt.Errorf("%w: %d ports", ErrFieldTooLong, n)
 	}
 	m.Ports = make([]uint16, 0, min(int(n), 64))
 	for i := 0; i < int(n); i++ {
-		v, perr := r.u16()
-		if perr != nil {
-			return m, perr
+		v := r.u16()
+		if r.err != nil {
+			return m, r.err
 		}
 		m.Ports = append(m.Ports, v)
 	}
-	return m, nil
+	return m, r.err
 }
 
 // ---- 中继 ----
 
 // Relay：u32 ConnID · u16 Port。
 func encodeRelay(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.ConnID)
 	w.u16(m.Port)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeRelay(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ConnID, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Port, err = r.u16()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ConnID = r.u32()
+	m.Port = r.u16()
+	return m, r.err
 }
 
 // RelayData：u32 ConnID · bytes(MaxOutputChunk) Data。
 func encodeRelayData(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.ConnID)
-	if err := w.bytes(MaxOutputChunk, m.Data); err != nil {
-		return nil, err
-	}
-	return w.b, nil
+	w.bytes(MaxOutputChunk, m.Data)
+	return w.result()
 }
 
 func decodeRelayData(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ConnID, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Data, err = r.bytes(MaxOutputChunk)
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ConnID = r.u32()
+	m.Data = r.bytes(MaxOutputChunk)
+	return m, r.err
 }
 
 // RelayHalfClose：u32 ConnID · u8 Flags。
 // 方向：0 = 关读（对端别再发数据给我），1 = 关写（我不再发数据）。
 func encodeRelayHalfClose(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.ConnID)
 	w.u8(m.Flags)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeRelayHalfClose(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ConnID, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Flags, err = r.u8()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ConnID = r.u32()
+	m.Flags = r.u8()
+	return m, r.err
 }
 
 // RelayClose：u32 ConnID · u8 Flags。
 // Flags 区分「连不上」（RelayConnectFailed）与「对端正常关闭」。
 func encodeRelayClose(m *Msg) ([]byte, error) {
-	w := &writer{b: make([]byte, 0, 64)}
+	w := newEncoder()
 	w.u32(m.ConnID)
 	w.u8(m.Flags)
-	return w.b, nil
+	return w.result()
 }
 
 func decodeRelayClose(kind Kind, payload []byte) (Msg, error) {
-	m := Msg{Kind: kind}
-	r := &reader{b: payload}
-	var err error
-	if m.ConnID, err = r.u32(); err != nil {
-		return m, err
-	}
-	m.Flags, err = r.u8()
-	return m, err
+	m, r := newDecoder(kind, payload)
+	m.ConnID = r.u32()
+	m.Flags = r.u8()
+	return m, r.err
 }

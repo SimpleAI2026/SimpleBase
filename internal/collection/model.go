@@ -76,6 +76,8 @@ type FieldOptions struct {
 	OnlyInt       bool     `json:"only_int,omitempty"`
 	ExceptDomains []string `json:"except_domains,omitempty"`
 	OnlyDomains   []string `json:"only_domains,omitempty"`
+	// Dimensions 是 vector 字段的向量维度（必填，1..MaxVectorDimensions）。
+	Dimensions int `json:"dimensions,omitempty"`
 }
 
 type ValidationError struct {

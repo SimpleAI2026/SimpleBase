@@ -25,6 +25,7 @@ package api
 import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
+	"github.com/linkxzhou/SimpleBase/internal/api/datahttp"
 	"github.com/linkxzhou/SimpleBase/internal/api/filehttp"
 	"github.com/linkxzhou/SimpleBase/internal/api/iamhttp"
 	"github.com/linkxzhou/SimpleBase/internal/api/llmhttp"
@@ -49,6 +50,10 @@ func mountV1Routes(e *echo.Echo, deps Dependencies) {
 	mountProjectListRoutes(v1, deps, g, ph)
 	p := v1.Group("/projects/:projectID", projectContextMiddlewareEcho(deps.Catalog))
 	mountDatabaseRoutes(p, deps, g, ph)
+	// add-project-oauth2-provider：OAuth2 与终端用户管理接口（要求 project:admin，不外委）。
+	mountOAuth2AdminRoutes(p, deps, g)
+	// add-row-rules-remote-databases-and-vectors：外部 SQL 数据源的挂接与 SQL 执行。
+	mountDataSourceRoutes(p, deps, g)
 	mountBackupRealtimeRoutes(p, deps, g)
 	mountKVRoutes(p, deps, g)
 	mountLLMRoutes(p, deps, g)
@@ -132,20 +137,29 @@ func mountDatabaseRoutes(p *echo.Group, deps Dependencies, g routeGuards, ph *Pr
 
 	if deps.DataHandler != nil {
 		dh := deps.DataHandler
+		// add-project-oauth2-provider 决策 8：终端用户双主体守卫只挂在下列 6 个集合文档路由上
+		//（列表 / 按 id 读取 / 创建 / 更新 / 补丁 / 删除）。其余路由保持平台鉴权链拒绝 aud=enduser。
+		// 终端用户没有平台权限位，endUserOrRequire 对其放行权限位检查，数据边界由行级规则约束。
+		var endUserGuard echo.MiddlewareFunc
+		if deps.OAuth2 != nil && deps.EndUsers != nil {
+			endUserGuard = EndUserDataGuard(deps.Config.Auth.SessionSecret, endUserStatusLookup(deps.EndUsers))
+		}
 		// Database-scoped routes: must select the given databaseID.
 		p.GET("/databases/:databaseID/data/collections", dh.ListCollections, g.delegable(auth.DatabaseRead))
 		p.POST("/databases/:databaseID/data/collections", dh.CreateCollection, g.delegable(auth.DatabaseWrite), g.writeGate)
-		p.GET("/databases/:databaseID/data/collections/:collection", dh.ListDocuments, g.delegable(auth.DatabaseRead))
+		p.GET("/databases/:databaseID/data/collections/:collection", dh.ListDocuments, append(endUserMiddleware(endUserGuard), g.delegable(auth.DatabaseRead))...)
 		p.GET("/databases/:databaseID/data/collections/:collection/export", dh.Export, g.require(auth.DatabaseRead))
 		// 聚合只读：require 而非 delegable，不扩大云助手可委托路由集合（planv6.7 §2.1）。
 		p.GET("/databases/:databaseID/data/collections/:collection/aggregate", dh.Aggregate, g.require(auth.DatabaseRead))
+		// 向量相似度检索（add-row-rules-remote-databases-and-vectors）：只读，行级过滤先于 top_k。
+		p.POST("/databases/:databaseID/data/collections/:collection/vector-search", dh.VectorSearch, g.require(auth.DatabaseRead))
 		p.POST("/databases/:databaseID/data/collections/:collection/import", dh.Import, g.delegable(auth.DatabaseWrite), g.writeGate, middleware.BodyLimit(bodyLimit(deps.Config.Limits.MaxImportBytes)))
-		p.POST("/databases/:databaseID/data/collections/:collection/documents", dh.CreateDocument, g.delegable(auth.DatabaseWrite), g.writeGate)
+		p.POST("/databases/:databaseID/data/collections/:collection/documents", dh.CreateDocument, append(endUserMiddleware(endUserGuard), g.delegable(auth.DatabaseWrite), g.writeGate)...)
 		p.POST("/databases/:databaseID/data/collections/:collection/documents/batch", dh.BatchDocuments, g.delegable(auth.DatabaseWrite), g.writeGate)
-		p.GET("/databases/:databaseID/data/collections/:collection/documents/:id", dh.GetDocument, g.delegable(auth.DatabaseRead))
-		p.PATCH("/databases/:databaseID/data/collections/:collection/documents/:id", dh.PatchDocument, g.delegable(auth.DatabaseWrite), g.writeGate)
-		p.PUT("/databases/:databaseID/data/collections/:collection/documents/:id", dh.UpdateDocument, g.delegable(auth.DatabaseWrite), g.writeGate)
-		p.DELETE("/databases/:databaseID/data/collections/:collection/documents/:id", dh.DeleteDocument, g.delegable(auth.DatabaseWrite), g.writeGate)
+		p.GET("/databases/:databaseID/data/collections/:collection/documents/:id", dh.GetDocument, append(endUserMiddleware(endUserGuard), g.delegable(auth.DatabaseRead))...)
+		p.PATCH("/databases/:databaseID/data/collections/:collection/documents/:id", dh.PatchDocument, append(endUserMiddleware(endUserGuard), g.delegable(auth.DatabaseWrite), g.writeGate)...)
+		p.PUT("/databases/:databaseID/data/collections/:collection/documents/:id", dh.UpdateDocument, append(endUserMiddleware(endUserGuard), g.delegable(auth.DatabaseWrite), g.writeGate)...)
+		p.DELETE("/databases/:databaseID/data/collections/:collection/documents/:id", dh.DeleteDocument, append(endUserMiddleware(endUserGuard), g.delegable(auth.DatabaseWrite), g.writeGate)...)
 		p.DELETE("/databases/:databaseID/data/collections/:collection", dh.TruncateCollection, g.delegable(auth.ProjectAdmin), g.writeGate)
 		// 行级访问规则：读规则沿用数据库读权限；变更只允许项目管理员（不外委）。
 		p.GET("/databases/:databaseID/data/collections/:collection/access", dh.GetAccessRule, g.delegable(auth.DatabaseRead))
@@ -159,6 +173,37 @@ func mountDatabaseRoutes(p *echo.Group, deps Dependencies, g routeGuards, ph *Pr
 		p.PUT("/databases/:databaseID/data/collections/:collection/meta", mh.Put, g.delegable(auth.DatabaseWrite), g.writeGate)
 		p.DELETE("/databases/:databaseID/data/collections/:collection/meta", mh.Delete, g.delegable(auth.DatabaseWrite), g.writeGate)
 	}
+}
+
+// mountOAuth2AdminRoutes 挂载项目级 OAuth2 与终端用户管理接口。
+// 全部要求 project:admin 且不可被委托令牌访问（require 而非 delegable）。
+func mountOAuth2AdminRoutes(p *echo.Group, deps Dependencies, g routeGuards) {
+	if deps.OAuth2 == nil {
+		return
+	}
+	oh := iamhttp.NewOAuth2Handler(deps.OAuth2, deps.Config.HTTP.PublicURL).WithEndUsers(deps.EndUsers).WithAudit(deps.Audit)
+	p.GET("/end-users/oauth2/providers", oh.ListProviders, g.require(auth.ProjectAdmin))
+	p.PUT("/end-users/oauth2/providers/:provider", oh.UpdateProvider, g.require(auth.ProjectAdmin), g.writeGate)
+	p.GET("/end-users/oauth2/settings", oh.GetSettings, g.require(auth.ProjectAdmin))
+	p.PUT("/end-users/oauth2/settings", oh.PutSettings, g.require(auth.ProjectAdmin), g.writeGate)
+	p.GET("/end-users", oh.ListEndUsers, g.require(auth.ProjectAdmin))
+	p.DELETE("/end-users/:endUserID/oauth2/identities/:provider", oh.DeleteIdentity, g.require(auth.ProjectAdmin), g.writeGate)
+}
+
+// mountDataSourceRoutes 挂载外部 SQL 数据源路由。
+// 挂接管理要求 project:admin 且不可委托；SQL 执行按读写分别要求 database:read / database:write。
+func mountDataSourceRoutes(p *echo.Group, deps Dependencies, g routeGuards) {
+	if deps.DataSources == nil {
+		return
+	}
+	dh := datahttp.NewDataSourceHandler(deps.DataSources, deps.DataSourceLimits).WithAudit(deps.Audit)
+	p.GET("/data-sources", dh.List, g.require(auth.ProjectAdmin))
+	p.POST("/data-sources", dh.Attach, g.require(auth.ProjectAdmin), g.writeGate)
+	p.POST("/data-sources/probe", dh.Probe, g.require(auth.ProjectAdmin))
+	p.DELETE("/data-sources/:dataSourceID", dh.Detach, g.require(auth.ProjectAdmin), g.writeGate)
+	p.GET("/data-sources/:dataSourceID/schema", dh.Metadata, g.delegable(auth.DatabaseRead))
+	p.POST("/data-sources/:dataSourceID/query", dh.Query, g.delegable(auth.DatabaseRead))
+	p.POST("/data-sources/:dataSourceID/execute", dh.Execute, g.delegable(auth.DatabaseWrite), g.writeGate)
 }
 
 // mountBackupRealtimeRoutes 挂载备份与实时订阅路由。
@@ -203,6 +248,7 @@ func mountLLMRoutes(p *echo.Group, deps Dependencies, g routeGuards) {
 		oa := p.Group("/v1")
 		oa.POST("/chat/completions", lh.ChatCompletions, g.require(auth.LLMInvoke))
 		oa.POST("/responses", lh.Responses, g.require(auth.LLMInvoke))
+		oa.POST("/embeddings", lh.Embeddings, g.require(auth.LLMInvoke))
 		oa.GET("/models", lh.ListModels, g.require(auth.LLMInvoke))
 	}
 }

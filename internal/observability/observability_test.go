@@ -22,6 +22,7 @@
 //	TestConsoleFormatIsNotJSON(t *testing.T)
 //	TestSyncNil(t *testing.T)
 //	TestNewMetricsAndCacheHelpers(t *testing.T)
+//	TestNewMetricsRegistersCompleteSet(t *testing.T)
 
 package observability
 
@@ -29,6 +30,8 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -125,4 +128,79 @@ func TestNewMetricsAndCacheHelpers(t *testing.T) {
 			t.Fatal("default registry")
 		}
 	}()
+}
+
+type metricNameRegisterer struct{ names []string }
+
+func (r *metricNameRegisterer) Register(c prometheus.Collector) error {
+	described := make(chan *prometheus.Desc, 1)
+	c.Describe(described)
+	close(described)
+	for desc := range described {
+		_, rest, ok := strings.Cut(desc.String(), `fqName: "`)
+		if !ok {
+			continue
+		}
+		name, _, ok := strings.Cut(rest, `"`)
+		if ok {
+			r.names = append(r.names, name)
+		}
+	}
+	return nil
+}
+
+func (r *metricNameRegisterer) MustRegister(collectors ...prometheus.Collector) {
+	for _, c := range collectors {
+		if err := r.Register(c); err != nil {
+			panic(err)
+		}
+	}
+}
+
+func (r *metricNameRegisterer) Unregister(prometheus.Collector) bool { return false }
+
+func TestNewMetricsRegistersCompleteSet(t *testing.T) {
+	reg := &metricNameRegisterer{}
+	NewMetrics(reg)
+	want := []string{
+		"simplebase_http_requests_total",
+		"simplebase_http_request_seconds",
+		"simplebase_database_open_handles",
+		"simplebase_database_open_seconds",
+		"simplebase_database_query_seconds",
+		"simplebase_s3_operations_total",
+		"simplebase_s3_operation_seconds",
+		"simplebase_cache_bytes",
+		"simplebase_cache_evictions_total",
+		"simplebase_llm_requests_total",
+		"simplebase_llm_first_token_seconds",
+		"simplebase_llm_tokens_total",
+		"simplebase_catalog_sync_total",
+		"simplebase_catalog_sync_failures_total",
+		"simplebase_catalog_sync_duration_seconds",
+		"simplebase_catalog_sync_lag_snapshots",
+		"simplebase_instance_lease_state",
+		"simplebase_instance_lease_renew_failures_total",
+		"simplebase_instance_lease_lost_total",
+		"simplebase_instance_lease_epoch",
+		"simplebase_instance_lease_held_rejected_total",
+		"simplebase_catalog_sync_conflicts_total",
+		"simplebase_catalog_local_ahead_total",
+		"simplebase_catalog_inlined_rows",
+		"simplebase_catalog_size_bytes",
+		"simplebase_objectstore_cas_supported",
+		"simplebase_catalog_engine_mismatch",
+		"simplebase_maintenance_skipped_total",
+		"simplebase_api_stage_seconds",
+		"simplebase_api_rate_limited_total",
+		"simplebase_disk_free_ratio",
+		"simplebase_alerts_total",
+		"simplebase_quota_exceeded_total",
+		"simplebase_rate_limit_overflow_total",
+	}
+	slices.Sort(reg.names)
+	slices.Sort(want)
+	if !slices.Equal(reg.names, want) {
+		t.Fatalf("registered metrics mismatch:\n got: %v\nwant: %v", reg.names, want)
+	}
 }

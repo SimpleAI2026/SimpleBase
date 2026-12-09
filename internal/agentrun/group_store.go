@@ -259,12 +259,27 @@ func (s *collabGroupStore) TransitionTask(ctx context.Context, taskID, from, to,
 	if _, err := s.store.UpdateAgentTask(ctx, current, current.Version); err != nil {
 		return mapGroupStoreError(err)
 	}
-	return s.updateRoute(ctx, current.TurnID, func(route *groupRouteEnvelope) {
-		if route.Results == nil {
-			route.Results = map[string]string{}
-		}
-		route.Results[taskID] = result
-	})
+	// 任务结果写 route_json，但不递增轮次版本：任务推进不是轮次状态变化，
+	// 否则客户端基于版本的乐观锁会在长轮次里误报 turn_conflict。
+	return s.updateResults(ctx, current.TurnID, taskID, result)
+}
+
+// updateResults 只改轮次的 route_json（结果表），不动 version 与状态。
+// 调用方持有 s.mu。
+func (s *collabGroupStore) updateResults(ctx context.Context, turnID, taskID, result string) error {
+	current, err := s.store.GetAgentTurn(ctx, s.projectID, turnID)
+	if err != nil {
+		return mapGroupStoreError(err)
+	}
+	route, err := parseGroupRoute(current.RouteJSON)
+	if err != nil {
+		return err
+	}
+	if route.Results == nil {
+		route.Results = map[string]string{}
+	}
+	route.Results[taskID] = result
+	return s.store.UpdateAgentTurnResult(ctx, s.projectID, turnID, marshalGroupRoute(route))
 }
 
 func (s *collabGroupStore) SetTaskRunID(ctx context.Context, taskID, runID string) error {

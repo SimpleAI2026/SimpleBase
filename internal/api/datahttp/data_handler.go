@@ -265,11 +265,21 @@ func (h *DataHandler) ListDocuments(c echo.Context) error {
 	if err != nil {
 		return h.ruleError(c, err)
 	}
+	if isEndUserPrincipal(httpkit.PrincipalOf(c)) && !endUserCanRead(rule, collection.AccessOpList) {
+		return endUserRowRuleRequired(c)
+	}
 	extraWhere := ""
 	var extraArgs []any
-	if rule.RestrictsRead() && !admin {
-		extraWhere = cquery.OwnerCondition(dialect, rule.OwnerField)
-		extraArgs = []any{actor}
+	if !admin {
+		// 优先级：list 表达式 → owner 等值过滤 → 不注入。
+		if cond, ok, cerr := h.expressionCondition(c, rule, name, collection.AccessOpList, dialect); cerr != nil {
+			return h.ruleError(c, cerr)
+		} else if ok {
+			extraWhere, extraArgs = cond.SQL, cond.Args
+		} else if rule.RestrictsRead() {
+			extraWhere = cquery.OwnerCondition(dialect, rule.OwnerField)
+			extraArgs = []any{actor}
+		}
 	}
 	query, err := parseCollectionQuery(c, name, schema, dialect, h.scanLimit, extraWhere, extraArgs)
 	if err != nil {
@@ -323,7 +333,7 @@ func (h *DataHandler) ListDocuments(c echo.Context) error {
 }
 
 func (h *DataHandler) GetDocument(c echo.Context) error {
-	name, lease, dto, err := h.loadDocument(c)
+	name, lease, db, dto, err := h.loadDocumentWithDB(c)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -336,11 +346,63 @@ func (h *DataHandler) GetDocument(c echo.Context) error {
 	if err != nil {
 		return h.ruleError(c, err)
 	}
-	if !rule.CanRead(actor, rule.OwnerID(dto.Data), admin) {
-		return forbiddenRow(c)
+	if isEndUserPrincipal(httpkit.PrincipalOf(c)) && !endUserCanRead(rule, collection.AccessOpView) {
+		return endUserRowRuleRequired(c)
+	}
+	// view 表达式优先于 owner 读校验；未声明时回退 owner。
+	if !admin {
+		engine, eerr := catalog.DatabaseEngine(db.DatabasePath)
+		if eerr != nil {
+			engine = catalog.EngineDuckDB
+		}
+		dialect, derr := godatabase.DialectFor(engine)
+		if derr != nil {
+			return httpkit.WriteError(c, derr)
+		}
+		if cond, ok, cerr := h.expressionCondition(c, rule, name, collection.AccessOpView, dialect); cerr != nil {
+			return h.ruleError(c, cerr)
+		} else if ok {
+			matched, qerr := h.documentMatches(c, lease, name, dto.ID, cond)
+			if qerr != nil {
+				return httpkit.WriteError(c, qerr)
+			}
+			if !matched {
+				return forbiddenRow(c)
+			}
+		} else if !rule.CanRead(actor, rule.OwnerID(dto.Data), admin) {
+			return forbiddenRow(c)
+		}
 	}
 	dto.Data = collection.HideDocumentFields(dto.Data, hiddenFieldNames(schema))
 	return c.JSON(http.StatusOK, dto)
+}
+
+// dialectOf 按数据库路径推断 SQL 方言；引擎未知时返回 nil（调用方按错误处理）。
+func dialectOf(db catalog.Database) (godatabase.Dialect, error) {
+	engine, err := catalog.DatabaseEngine(db.DatabasePath)
+	if err != nil {
+		engine = catalog.EngineDuckDB
+	}
+	return godatabase.DialectFor(engine)
+}
+
+// documentMatches 判断某文档是否满足行级表达式条件（按 id 读取时用）。
+// lease 由调用方持有并负责释放；这里只执行查询。
+func (h *DataHandler) documentMatches(c echo.Context, lease SQLLease, name, id string, cond cquery.AccessExpressionSQL) (bool, error) {
+	schema, err := h.schema(c.Request().Context(), name)
+	if err != nil {
+		return false, err
+	}
+	sql := selectCollectionDocumentsSQL(name, schema) + " WHERE id = ? AND (" + cond.SQL + ")"
+	args := append([]any{id}, cond.Args...)
+	result, err := lease.Query(c.Request().Context(), godatabase.Statement{SQL: sql, Args: args}, 1)
+	if err != nil {
+		if isMissingRelation(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return len(result.Rows) > 0, nil
 }
 
 func (h *DataHandler) CreateDocument(c echo.Context) error {
@@ -375,6 +437,21 @@ func (h *DataHandler) CreateDocument(c echo.Context) error {
 	if err != nil {
 		return h.ruleError(c, err)
 	}
+	if isEndUserPrincipal(httpkit.PrincipalOf(c)) && !endUserCanWrite(rule, collection.AccessOpCreate) {
+		return endUserRowRuleRequired(c)
+	}
+	// create 表达式只做准入（谁能创建），不含文档字段；未声明时按项目权限放行。
+	if !admin {
+		if expr, ok := rule.ExpressionFor(collection.AccessOpCreate); ok {
+			allowed, cerr := cquery.EvaluateAccessSubjectExpression(expr, accessSubjectOf(c))
+			if cerr != nil {
+				return h.ruleError(c, cerr)
+			}
+			if !allowed {
+				return forbiddenRow(c)
+			}
+		}
+	}
 	rule.StampOwner(doc, actor, admin)
 	id := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -405,7 +482,7 @@ func (h *DataHandler) replaceDocument(c echo.Context, patch bool) error {
 	if err := h.writeGuard(c); err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	name, lease, before, err := h.loadDocumentForWrite(c)
+	name, lease, db, before, err := h.loadDocumentWithMode(c, godatabase.ReadWrite)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -422,8 +499,40 @@ func (h *DataHandler) replaceDocument(c echo.Context, patch bool) error {
 	if err != nil {
 		return h.ruleError(c, err)
 	}
-	if !rule.CanWrite(actor, rule.OwnerID(before.Data), admin) {
-		return forbiddenRow(c)
+	if isEndUserPrincipal(httpkit.PrincipalOf(c)) && !endUserCanWrite(rule, collection.AccessOpUpdate) {
+		return endUserRowRuleRequired(c)
+	}
+	if !admin {
+		// update 表达式优先于 owner 写校验；未声明时回退 owner。
+		if cond, ok, cerr := func() (cquery.AccessExpressionSQL, bool, error) {
+			dialect, derr := dialectOf(db)
+			if derr != nil {
+				return cquery.AccessExpressionSQL{}, false, derr
+			}
+			return h.expressionCondition(c, rule, name, collection.AccessOpUpdate, dialect)
+		}(); cerr != nil {
+			return h.ruleError(c, cerr)
+		} else if ok {
+			matched, qerr := h.documentMatches(c, lease, name, before.ID, cond)
+			if qerr != nil {
+				return httpkit.WriteError(c, qerr)
+			}
+			if !matched {
+				return forbiddenRow(c)
+			}
+		} else if !rule.CanWrite(actor, rule.OwnerID(before.Data), admin) {
+			return forbiddenRow(c)
+		}
+	}
+	// 终端用户不得修改 owner 字段：请求体携带与原值不同的 owner 视为伪造归属。
+	if isEndUserPrincipal(httpkit.PrincipalOf(c)) {
+		if supplied, present := input[rule.OwnerField]; present {
+			current, isString := supplied.(string)
+			previous, _ := before.Data[rule.OwnerField].(string)
+			if !isString || current != previous {
+				return forbiddenRow(c)
+			}
+		}
 	}
 	if validation := protectReadonlyFields(schema, input, before.Data); validation != nil {
 		return validationAPIError(c, validation)
@@ -543,7 +652,7 @@ func (h *DataHandler) DeleteDocument(c echo.Context) error {
 		return httpkit.WriteError(c, err)
 	}
 	id := c.Param("id")
-	lease, err := h.acquire(c, godatabase.ReadWrite)
+	db, lease, err := h.acquireDatabase(c, godatabase.ReadWrite)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -552,25 +661,57 @@ func (h *DataHandler) DeleteDocument(c echo.Context) error {
 	if err != nil {
 		return h.ruleError(c, err)
 	}
-	if rule.RestrictsWrite() && !admin {
-		schema, serr := h.schema(c.Request().Context(), name)
-		if serr != nil {
-			return validationAPIError(c, serr)
-		}
-		result, qerr := lease.Query(c.Request().Context(), godatabase.Statement{SQL: selectCollectionDocumentsSQL(name, schema) + " WHERE id = ?", Args: []any{id}}, 2)
-		if qerr != nil {
-			if isMissingRelation(qerr) {
-				return c.NoContent(http.StatusNoContent)
-			}
-			return httpkit.WriteError(c, qerr)
-		}
-		if len(result.Rows) > 0 {
-			dto, derr := rowDocument(result.Rows[0], nil)
+	endUser := isEndUserPrincipal(httpkit.PrincipalOf(c))
+	if endUser && !endUserCanWrite(rule, collection.AccessOpDelete) {
+		return endUserRowRuleRequired(c)
+	}
+	// delete 表达式优先于 owner 写校验；未声明时回退 owner。
+	if !admin {
+		if expr, ok := rule.ExpressionFor(collection.AccessOpDelete); ok {
+			dialect, derr := dialectOf(db)
 			if derr != nil {
 				return httpkit.WriteError(c, derr)
 			}
-			if !rule.CanWrite(actor, rule.OwnerID(dto.Data), admin) {
+			schema, serr := h.schema(c.Request().Context(), name)
+			if serr != nil {
+				return validationAPIError(c, serr)
+			}
+			cond, cerr := cquery.CompileAccessExpression(expr, accessSubjectOf(c), schema, dialect)
+			if cerr != nil {
+				return h.ruleError(c, cerr)
+			}
+			matched, qerr := h.documentMatches(c, lease, name, id, cond)
+			if qerr != nil {
+				return httpkit.WriteError(c, qerr)
+			}
+			if !matched {
 				return forbiddenRow(c)
+			}
+		} else if rule.RestrictsWrite() {
+			schema, serr := h.schema(c.Request().Context(), name)
+			if serr != nil {
+				return validationAPIError(c, serr)
+			}
+			result, qerr := lease.Query(c.Request().Context(), godatabase.Statement{SQL: selectCollectionDocumentsSQL(name, schema) + " WHERE id = ?", Args: []any{id}}, 2)
+			if qerr != nil {
+				if isMissingRelation(qerr) {
+					return c.NoContent(http.StatusNoContent)
+				}
+				return httpkit.WriteError(c, qerr)
+			}
+			if len(result.Rows) == 0 {
+				// 行不存在时区分两种情况：规则开启则按越权处理（不泄露存在性），否则走原删除流程。
+				if endUser {
+					return forbiddenRow(c)
+				}
+			} else {
+				dto, derr := rowDocument(result.Rows[0], nil)
+				if derr != nil {
+					return httpkit.WriteError(c, derr)
+				}
+				if !rule.CanWrite(actor, rule.OwnerID(dto.Data), admin) {
+					return forbiddenRow(c)
+				}
 			}
 		}
 	}
@@ -668,50 +809,90 @@ func (h *DataHandler) ensureCollection(c echo.Context, lease SQLLease, name stri
 	return err
 }
 
-func (h *DataHandler) loadDocument(c echo.Context) (string, SQLLease, documentDTO, error) {
-	name, lease, dto, err := h.loadDocumentWithMode(c, godatabase.ReadOnly)
-	return name, lease, dto, err
-}
-
-func (h *DataHandler) loadDocumentForWrite(c echo.Context) (string, SQLLease, documentDTO, error) {
-	return h.loadDocumentWithMode(c, godatabase.ReadWrite)
-}
-
-func (h *DataHandler) loadDocumentWithMode(c echo.Context, mode godatabase.AccessMode) (string, SQLLease, documentDTO, error) {
+// loadDocumentWithDB 与 loadDocument 相同，但额外返回数据库元信息（供引擎方言判定）。
+func (h *DataHandler) loadDocumentWithDB(c echo.Context) (string, SQLLease, catalog.Database, documentDTO, error) {
 	name, err := collectionParam(c)
 	if err != nil {
-		return "", nil, documentDTO{}, err
+		return "", nil, catalog.Database{}, documentDTO{}, err
 	}
 	if c.Param("id") == "" {
-		return "", nil, documentDTO{}, httpkit.BadRequest(c, "document id is required")
+		return "", nil, catalog.Database{}, documentDTO{}, httpkit.BadRequest(c, "document id is required")
 	}
 	schema, err := h.schema(c.Request().Context(), name)
 	if err != nil {
-		return "", nil, documentDTO{}, err
+		return "", nil, catalog.Database{}, documentDTO{}, err
 	}
-	lease, err := h.acquire(c, mode)
+	db, lease, err := h.acquireDatabase(c, godatabase.ReadOnly)
 	if err != nil {
-		return "", nil, documentDTO{}, err
+		return "", nil, catalog.Database{}, documentDTO{}, err
 	}
 	statement := godatabase.Statement{SQL: selectCollectionDocumentsSQL(name, schema) + " WHERE id = ?", Args: []any{c.Param("id")}}
 	result, err := lease.Query(c.Request().Context(), statement, 2)
 	if err != nil {
 		lease.Release()
 		if isMissingRelation(err) {
-			return "", nil, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
+			return "", nil, catalog.Database{}, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
 		}
-		return "", nil, documentDTO{}, err
+		return "", nil, catalog.Database{}, documentDTO{}, err
 	}
 	if len(result.Rows) == 0 {
 		lease.Release()
-		return "", nil, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
+		return "", nil, catalog.Database{}, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
 	}
 	dto, err := rowDocument(result.Rows[0], nil)
 	if err != nil {
 		lease.Release()
-		return "", nil, documentDTO{}, err
+		return "", nil, catalog.Database{}, documentDTO{}, err
 	}
-	return name, lease, dto, nil
+	return name, lease, db, dto, nil
+}
+
+func (h *DataHandler) loadDocument(c echo.Context) (string, SQLLease, documentDTO, error) {
+	name, lease, _, dto, err := h.loadDocumentWithMode(c, godatabase.ReadOnly)
+	return name, lease, dto, err
+}
+
+func (h *DataHandler) loadDocumentForWrite(c echo.Context) (string, SQLLease, documentDTO, error) {
+	name, lease, _, dto, err := h.loadDocumentWithMode(c, godatabase.ReadWrite)
+	return name, lease, dto, err
+}
+
+// loadDocumentWithMode 加载文档并返回数据库元信息（供引擎方言判定）。
+func (h *DataHandler) loadDocumentWithMode(c echo.Context, mode godatabase.AccessMode) (string, SQLLease, catalog.Database, documentDTO, error) {
+	name, err := collectionParam(c)
+	if err != nil {
+		return "", nil, catalog.Database{}, documentDTO{}, err
+	}
+	if c.Param("id") == "" {
+		return "", nil, catalog.Database{}, documentDTO{}, httpkit.BadRequest(c, "document id is required")
+	}
+	schema, err := h.schema(c.Request().Context(), name)
+	if err != nil {
+		return "", nil, catalog.Database{}, documentDTO{}, err
+	}
+	db, lease, err := h.acquireDatabase(c, mode)
+	if err != nil {
+		return "", nil, catalog.Database{}, documentDTO{}, err
+	}
+	statement := godatabase.Statement{SQL: selectCollectionDocumentsSQL(name, schema) + " WHERE id = ?", Args: []any{c.Param("id")}}
+	result, err := lease.Query(c.Request().Context(), statement, 2)
+	if err != nil {
+		lease.Release()
+		if isMissingRelation(err) {
+			return "", nil, catalog.Database{}, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
+		}
+		return "", nil, catalog.Database{}, documentDTO{}, err
+	}
+	if len(result.Rows) == 0 {
+		lease.Release()
+		return "", nil, catalog.Database{}, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
+	}
+	dto, err := rowDocument(result.Rows[0], nil)
+	if err != nil {
+		lease.Release()
+		return "", nil, catalog.Database{}, documentDTO{}, err
+	}
+	return name, lease, db, dto, nil
 }
 
 func (h *DataHandler) acquire(c echo.Context, mode godatabase.AccessMode) (SQLLease, error) {

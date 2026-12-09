@@ -2,7 +2,6 @@ package datahttp
 
 import (
 	"context"
-	"errors"
 	collectionquery "github.com/linkxzhou/SimpleBase/internal/collection/query"
 	"net/http"
 	"strings"
@@ -29,35 +28,14 @@ func (h *SchemaHandler) AggregateTable(c echo.Context) error {
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	tableName := strings.TrimSpace(c.Param("table"))
-	if godatabase.IsInternalTableName(tableName) {
-		return httpkit.WriteError(c, tableNotFound(c))
-	}
-	tableName, err = normalizeSchemaIdent(tableName)
-	if err != nil {
-		return httpkit.WriteError(c, httpkit.BadRequest(c, "表名不合法"))
-	}
-
 	timeout, scanMax := h.aggregateLimits()
 	ctx, cancel := context.WithTimeout(c.Request().Context(), timeout)
 	defer cancel()
-	lease, err := h.svc.Acquire(ctx, db, godatabase.ReadOnly)
+	lease, cols, dialect, err := h.readSchemaTable(c, ctx, db)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
 	defer lease.Release()
-
-	cols, err := h.loadTableColumns(ctx, db, lease, tableName)
-	if err != nil {
-		if errors.Is(err, ErrSchemaTableNotFound) {
-			return httpkit.WriteError(c, tableNotFound(c))
-		}
-		return httpkit.WriteError(c, err)
-	}
-	dialect, err := dialectForDatabase(db)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
 	columns := make([]collectionquery.SQLTableColumn, 0, len(cols))
 	for _, col := range cols {
 		columns = append(columns, collectionquery.SQLTableColumn{Name: col.Name, Kind: collectionquery.SQLColumnKind(col.Type)})
@@ -68,6 +46,7 @@ func (h *SchemaHandler) AggregateTable(c echo.Context) error {
 	}
 	env := collectionquery.SQLTableEnv(dialect, columns, sensitive)
 
+	tableName := strings.TrimSpace(c.Param("table"))
 	query, err := collectionquery.ParseAggregateEnv(c.QueryParams(), sqlx.Ident(tableName), env)
 	if err != nil {
 		return validationAPIError(c, err)

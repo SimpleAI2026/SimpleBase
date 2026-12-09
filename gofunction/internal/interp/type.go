@@ -134,7 +134,7 @@ func typeChange(typ types.Type) reflect.Type {
 		for i := range fields {
 			field := t.Field(i)
 			fields[i] = reflect.StructField{
-				Name:      field.Name(),
+				Name:      structFieldName(field, i),
 				Type:      typeChange(t.Field(i).Type()),
 				Tag:       reflect.StructTag(t.Tag(i)),
 				Offset:    0,
@@ -157,6 +157,20 @@ func typeChange(typ types.Type) reflect.Type {
 		panic(fmt.Sprintf("typeChange: unsupported type %T (%s)", typ, typ))
 	}
 	return rType
+}
+
+// structFieldName 返回 reflect.StructOf 可用的字段名。
+// 未导出字段若原样交给 StructOf 会 panic（缺 PkgPath），补 PkgPath 后
+// MethodByName 仍会拒绝（非本包不可访问未导出成员）。脚本结构体的字段
+// 访问一律按 SSA 索引（见 reflectFieldIndex / compileField），不按名字，
+// 因此这里给未导出字段生成稳定的合成导出名：既满足反射约束，又不影响
+// 索引语义。json 编解码走 StructTag，不受字段名变化影响。
+func structFieldName(field *types.Var, index int) string {
+	name := field.Name()
+	if field.Exported() {
+		return name
+	}
+	return fmt.Sprintf("F%d_%s", index, name)
 }
 
 // conv 将变量v的类型转换为typ（走缓存查询 reflect 类型）

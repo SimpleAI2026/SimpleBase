@@ -50,6 +50,7 @@ import (
 	_ "github.com/uglyer/go-sqlite3"
 
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
+	"github.com/linkxzhou/SimpleBase/internal/llmgateway"
 )
 
 // fakeLLMSvc 被本文件与 router_more / gocloudagent_access / sse_write_timeout 等测试共用，
@@ -63,7 +64,10 @@ type fakeLLMSvc struct {
 	names     []string
 	models    map[string][]string
 
-	lastReq httpkit.LLMRequest
+	lastReq          httpkit.LLMRequest
+	embeddingResp    llmgateway.EmbeddingsResponse
+	embeddingErr     error
+	lastEmbeddingReq llmgateway.EmbeddingsRequest
 }
 
 func (f *fakeLLMSvc) Chat(_ context.Context, _ string, req httpkit.LLMRequest) (httpkit.LLMResponse, error) {
@@ -105,6 +109,14 @@ func (f *fakeLLMSvc) ProviderModels(context.Context, string) (map[string][]strin
 	return map[string][]string{}, nil
 }
 
+func (f *fakeLLMSvc) Embeddings(_ context.Context, _ string, req llmgateway.EmbeddingsRequest) (llmgateway.EmbeddingsResponse, error) {
+	f.lastEmbeddingReq = req
+	if f.embeddingErr != nil {
+		return llmgateway.EmbeddingsResponse{}, f.embeddingErr
+	}
+	return f.embeddingResp, nil
+}
+
 type seqStream struct {
 	chunks []*httpkit.LLMStreamChunk
 	i      int
@@ -131,7 +143,7 @@ func setupLLMRouter(t *testing.T, h *LLMHandler, withProject, withPrincipal bool
 				ctx = httpkit.WithPrincipal(ctx, auth.Principal{APIKeyID: "key-llm"})
 			}
 			if withProject {
-				ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
+				ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
 			}
 			ctx = httpkit.WithRequestID(ctx, "rid-llm")
 			c.SetRequest(c.Request().WithContext(ctx))
@@ -139,6 +151,7 @@ func setupLLMRouter(t *testing.T, h *LLMHandler, withProject, withPrincipal bool
 		}
 	})
 	e.POST("/v1/chat/completions", h.ChatCompletions)
+	e.POST("/v1/embeddings", h.Embeddings)
 	e.GET("/v1/models", h.ListModels)
 	return e
 }

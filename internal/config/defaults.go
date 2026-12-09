@@ -121,6 +121,7 @@ func defaultLLMConfig() LLMConfig {
 		AgentToolProtocol:  AgentToolProtocolAuto,
 		AgentMaxIterations: defaultAgentMaxIterations,
 		AgentRunTimeout:    defaultAgentRunTimeout,
+		AgentRunTimeoutMax: defaultAgentRunTimeoutMax,
 	}
 }
 

@@ -48,7 +48,8 @@ import (
 // canceled、0 token、用户只看到一个空气泡（planv6.0 v2 §11）。
 //
 // 解除后，流式连接由各自的上限管控：云助手 run 受 llm.agent_run_timeout
-// （默认 180s）约束，并有 15s 注释心跳；客户端断开则 context 取消。
+// （空闲超时，默认 300s）与 llm.agent_run_timeout_max（硬上限，默认 30m）约束，
+// 并有 15s 注释心跳；客户端断开则 context 取消。
 //
 // 底层 ResponseWriter 不支持 deadline（如 httptest.ResponseRecorder）时静默忽略：
 // 那类写入器本来就没有超时，不需要处理。

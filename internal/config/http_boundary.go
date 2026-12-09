@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api, internal/api/perfbench 等
+//	[上游] cmd/simplebase, internal/api, bench/perfbench 等
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/config/http_boundary.go

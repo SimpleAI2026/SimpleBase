@@ -1789,6 +1789,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"driver.js@npm:~1.5.0":
+  version: 1.5.0
+  resolution: "driver.js@npm:1.5.0"
+  checksum: 10c0/05f46af346330f938a712f38508e0a31fb113e4204a77731d9ab6b4cb712b1ed456fb4a5d22c73fbed3e8eea068dd4a422ea92317fb7f3c404175dc82724e64a
+  languageName: node
+  linkType: hard
+
 "dunder-proto@npm:^1.0.1":
   version: 1.0.1
   resolution: "dunder-proto@npm:1.0.1"
@@ -3155,6 +3162,7 @@ __metadata:
     class-variance-authority: "npm:^0.7.1"
     clsx: "npm:^2.1.1"
     dompurify: "npm:^3.4.15"
+    driver.js: "npm:~1.5.0"
     echarts: "npm:^6.1.0"
     jsdom: "npm:^26.1.0"
     marked: "npm:^18.0.13"

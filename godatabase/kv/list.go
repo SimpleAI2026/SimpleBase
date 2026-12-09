@@ -125,18 +125,13 @@ func (r *ListRepo) push(ctx context.Context, key string, front bool, elems ...[]
 		args...); err != nil {
 		return 0, fmt.Errorf("kv: list push: %w", err)
 	}
-	var newLen int64
+	newLen := int64(len(elems))
 	if exists {
 		// K3：复用 guardWrite 读到的 meta，省一次 getMetaOf 往返。
-		newLen = *meta.Len + int64(len(elems))
-		if err := kr.touchAfterWrite(ctx, key, int64(len(elems))); err != nil {
-			return 0, err
-		}
-	} else {
-		newLen = int64(len(elems))
-		if err := kr.insertKey(ctx, key, TypeList, nil, &newLen); err != nil {
-			return 0, err
-		}
+		newLen += *meta.Len
+	}
+	if err := kr.writeCollectionMeta(ctx, key, TypeList, exists, int64(len(elems))); err != nil {
+		return 0, err
 	}
 	return newLen, nil
 }
@@ -197,22 +192,15 @@ func (r *ListRepo) Range(ctx context.Context, key string, start, stop int64) ([]
 	if !ok {
 		return nil, nil
 	}
-	rows, err := r.t.tx.QueryContext(ctx,
+	return queryRows(ctx, r.t.tx,
 		`SELECT elem FROM __sb_kv_lists WHERE "key" = ? ORDER BY pos ASC LIMIT ? OFFSET ?`,
-		key, hi-lo+1, lo)
-	if err != nil {
-		return nil, fmt.Errorf("kv: list range: %w", err)
-	}
-	defer rows.Close()
-	out := make([][]byte, 0, hi-lo+1)
-	for rows.Next() {
-		var e []byte
-		if err := rows.Scan(&e); err != nil {
-			return nil, fmt.Errorf("kv: list range row: %w", err)
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		"list range", hi-lo+1, []any{key, hi - lo + 1, lo}, func(rows *sql.Rows) ([]byte, error) {
+			var elem []byte
+			if err := rows.Scan(&elem); err != nil {
+				return nil, fmt.Errorf("kv: list range row: %w", err)
+			}
+			return elem, nil
+		})
 }
 
 // Set 按下标改写元素（LSET；支持负下标）。越界返回 ErrNotFound。

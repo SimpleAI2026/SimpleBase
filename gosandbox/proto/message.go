@@ -23,6 +23,7 @@
 //
 //	type FileKind uint8
 //	const FileRegular / FileDir / FileSymlink / FileOther
+//	(k FileKind) KindName() string
 //	type Entry struct{…}
 //	type Stats struct{…}
 //	type Msg struct{…}
@@ -38,6 +39,19 @@ const (
 	FileSymlink
 	FileOther
 )
+
+// KindName 返回目录项类型的 API 字符串。宿主容器与 Apple VM 两个后端共用这一张映射表。
+func (k FileKind) KindName() string {
+	switch k {
+	case FileRegular:
+		return "file"
+	case FileDir:
+		return "directory"
+	case FileSymlink:
+		return "symlink"
+	}
+	return "other"
+}
 
 // Entry 是一个目录项。
 type Entry struct {

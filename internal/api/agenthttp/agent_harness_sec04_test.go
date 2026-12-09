@@ -52,7 +52,7 @@ func (hs *agentHarness) reqAs(method, path string, body any, p auth.Principal) *
 	} else {
 		r = httptest.NewRequest(method, path, nil)
 	}
-	ctx := httpkit.WithProject(r.Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
+	ctx := httpkit.WithProjectContext(r.Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
 	ctx = httpkit.WithPrincipal(ctx, p)
 	r = r.WithContext(ctx)
 	rec := httptest.NewRecorder()

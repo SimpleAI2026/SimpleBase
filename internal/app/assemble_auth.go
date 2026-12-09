@@ -10,6 +10,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
 	"github.com/linkxzhou/SimpleBase/internal/config"
+	"github.com/linkxzhou/SimpleBase/internal/datasource"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 	"go.uber.org/zap"
 )
@@ -32,16 +33,25 @@ func (a *App) assembleAuthServices(store *systemdb.Store, cfg config.Config) {
 	}
 	a.users = auth.NewUserService(auth.NewSQLUserRepository(store.DB()), catalog.ReservedTenantID)
 	a.users.OnWrite(store.NotifyWrite)
+	a.catalog.SetProjectOwnerResolver(a.users)
 	// §8.3.5：登录软锁定回调（审计 + 告警信号）。
 	// §8.2.6：终端用户服务（独立密钥域：aud=enduser）。
 	a.endUsers = auth.NewEndUserService(systemdb.NewSQLEndUserRepository(store.DB(), store.NotifyWrite), cfg.Auth.SessionSecret)
+	// add-project-oauth2-provider：项目级 OAuth2 登录（provider 配置、授权流程、身份关联）。
+	a.oauth2 = auth.NewOAuth2Service(systemdb.NewSQLOAuth2Repository(store.DB(), store.NotifyWrite), a.endUsers, nil)
+	// add-row-rules-remote-databases-and-vectors：外部 SQL 数据源（远端 Postgres / MySQL）。
+	// Postgres / MySQL 驱动经 godatabase/sqldrivers 统一注册。
+	a.dataSources = datasource.NewService(systemdb.NewSQLDataSourceRepository(store.DB(), store.NotifyWrite), nil)
 	// §8.2.3 密钥域拆分：会话 JWT 用独立 session secret（SIMPLEBASE_AUTH_SESSION_SECRET；
 	// 未配置时 Load 阶段已从 Key 盐派生），轮换 Key 盐不再杀掉登录态。
 	a.sessions = auth.NewSessionService(a.users, auth.NewSQLSessionRepository(store.DB()),
 		cfg.Auth.SessionSecret, auth.SessionConfig{
 			AccessTTL:  2 * time.Hour,
 			RefreshTTL: 7 * 24 * time.Hour,
-		})
+		}).WithLoginProvision(func(ctx context.Context, user auth.User) error {
+		_, err := a.catalog.EnsurePersonalProject(ctx, user, catalog.ReservedTenantID)
+		return err
+	})
 	a.sessions.OnWrite(store.NotifyWrite) // SYNC-01
 }
 
@@ -90,5 +100,27 @@ func (a *App) seedAndStartMaintenance(ctx context.Context, store *systemdb.Store
 	maint := systemdb.NewMaintenanceRunner(store, duckLakeOptions(cfg.Database.DuckLake).Maintenance, maintWritable, a.logger)
 	maint.Start()
 	a.registerCloser(maint)
+	if cfg.Instance.Writable && a.schedulerBaseCtx != nil && a.oauth2 != nil {
+		go a.runOAuth2FlowCleanup(a.schedulerBaseCtx)
+	}
 	return nil
+}
+
+func (a *App) runOAuth2FlowCleanup(ctx context.Context) {
+	cleanup := func() {
+		if _, err := a.oauth2.CleanupExpiredFlows(ctx); err != nil && ctx.Err() == nil {
+			a.logger.Warn("oauth2 flow cleanup failed", zap.String("err", err.Error()))
+		}
+	}
+	cleanup()
+	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			cleanup()
+		}
+	}
 }

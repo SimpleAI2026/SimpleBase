@@ -151,6 +151,31 @@ func (s *localFileStore) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+func (s *localFileStore) Get(ctx context.Context, key string, maxBytes int64) (FileObject, []byte, error) {
+	p, err := s.physical(key)
+	if err != nil {
+		return FileObject{}, nil, err
+	}
+	if maxBytes <= 0 {
+		maxBytes = 32 << 20
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return FileObject{}, nil, ErrNotFound
+		}
+		return FileObject{}, nil, err
+	}
+	if info.Size() > maxBytes {
+		return FileObject{}, nil, fmt.Errorf("objectstore: object exceeds %d bytes", maxBytes)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return FileObject{}, nil, err
+	}
+	return FileObject{Key: key, Size: info.Size(), LastModified: info.ModTime()}, data, nil
+}
+
 func (s *localFileStore) PresignGet(ctx context.Context, key string, expires time.Duration) (string, error) {
 	p, err := s.physical(key)
 	if err != nil {

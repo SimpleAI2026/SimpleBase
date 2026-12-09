@@ -47,7 +47,7 @@ func mcpServerEcho(store *systemdb.Store) *echo.Echo {
 	e := echo.New()
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			ctx := WithProject(c.Request().Context(), ProjectContext{ID: "p1"})
+			ctx := WithProjectContext(c.Request().Context(), ProjectContext{ID: "p1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}
@@ -177,7 +177,7 @@ func TestMCPServerHandlerDeleteAndTest(t *testing.T) {
 	e2 := echo.New()
 	e2.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			c.SetRequest(c.Request().WithContext(WithProject(c.Request().Context(), ProjectContext{ID: "p1"})))
+			c.SetRequest(c.Request().WithContext(WithProjectContext(c.Request().Context(), ProjectContext{ID: "p1"})))
 			return next(c)
 		}
 	})

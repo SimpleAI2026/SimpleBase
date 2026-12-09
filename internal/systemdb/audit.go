@@ -171,10 +171,7 @@ func (s *Store) QueryAudits(ctx context.Context, q AuditQuery) ([]AuditEvent, er
 		sqlStr += " AND kind = ?"
 		args = append(args, q.Kind)
 	}
-	if !q.From.IsZero() {
-		sqlStr += " AND occurred_at >= ?"
-		args = append(args, q.From.UTC())
-	}
+	sqlStr, args = addTimeRange(sqlStr, args, "occurred_at", q.From, time.Time{}, nil)
 	sqlStr += " ORDER BY occurred_at DESC LIMIT ?"
 	args = append(args, int64(q.Limit))
 	rows, err := sqlDB.QueryContext(ctx, sqlStr, args...)

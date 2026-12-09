@@ -124,27 +124,23 @@ func (h *S3Handler) decoratePublic(c echo.Context, projectID string, state SiteS
 
 // GetSite 返回站点状态（planv6.7 §1.1 补 mode 字段）。
 func (h *S3Handler) GetSite(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	_, info := h.loadSite(c, pc.ID)
-	return c.JSON(http.StatusOK, info)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		_, info := h.loadSite(c, pc.ID)
+		return c.JSON(http.StatusOK, info)
+	})
 }
 
 // ListPublic 列出公开路径。
 func (h *S3Handler) ListPublic(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	state, info := h.loadSite(c, pc.ID)
-	out := make([]publicPathDTO, 0, len(state.Paths))
-	for _, p := range state.Paths {
-		dto := publicPathDTO{Path: p.Path, Kind: p.Kind, PublicURL: h.siteURL(c, pc.ID, p.Path)}
-		out = append(out, dto)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"site": info, "paths": out})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		state, info := h.loadSite(c, pc.ID)
+		out := make([]publicPathDTO, 0, len(state.Paths))
+		for _, p := range state.Paths {
+			dto := publicPathDTO{Path: p.Path, Kind: p.Kind, PublicURL: h.siteURL(c, pc.ID, p.Path)}
+			out = append(out, dto)
+		}
+		return c.JSON(http.StatusOK, map[string]any{"site": info, "paths": out})
+	})
 }
 
 // PutPublic 设置单条路径的外部访问开关。
@@ -152,80 +148,78 @@ func (h *S3Handler) PutPublic(c echo.Context) error {
 	if !h.writable {
 		return httpkit.WriteError(c, godatabase.ErrWriterUnavailable)
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if reason := h.siteReason(pc.ID); reason != "" {
-		return httpkit.WriteError(c, httpkit.ErrSiteNotPublishable)
-	}
-	var body struct {
-		Key    string `json:"key"`
-		Kind   string `json:"kind"`
-		Public *bool  `json:"public"`
-	}
-	if err := httpkit.DecodeJSONBody(c, &body, false); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	rid := httpkit.RequestID(c)
-	if body.Public == nil {
-		return httpkit.WriteError(c, httpkit.BadRequest(c, "public is required"))
-	}
-	// 委托主体（云助手）只能开启 web/ 文件夹：禁止公开对象根或其它目录，
-	// 即使模型绕过 CLI 的前缀检查，服务端也在这里兜底。
-	if p, ok := httpkit.PrincipalFromContext(c.Request().Context()); ok && p.Delegated {
-		if body.Kind != systemdb.PublicPathFolder || body.Key != delegatedPublicPrefix {
-			return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "delegated_public_prefix_only", "assistant may only publish the "+delegatedPublicPrefix+" folder", rid))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if reason := h.siteReason(pc.ID); reason != "" {
+			return httpkit.WriteError(c, httpkit.ErrSiteNotPublishable)
 		}
-		if *body.Public {
-			store, ok := h.store.(objectstore.ContentStore)
-			if !ok {
-				return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusServiceUnavailable, "site_content_unavailable", "cannot validate site entry", rid))
-			}
-			entry, err := store.GetContent(c.Request().Context(), JoinKey(pc.ID, delegatedPublicPrefix+h.sitesCfg.EffectiveIndexDocument()), "")
-			if err != nil {
-				return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusBadRequest, "site_entry_unavailable", "upload a readable site entry before publishing", rid))
-			}
-			_ = entry.Body.Close()
-			if entry.Size <= 0 || entry.Size > 200*1024 {
-				return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusBadRequest, "site_entry_invalid_size", "site entry must be nonempty and at most 200 KiB", rid))
-			}
+		var body struct {
+			Key    string `json:"key"`
+			Kind   string `json:"kind"`
+			Public *bool  `json:"public"`
 		}
-	}
-	switch body.Kind {
-	case systemdb.PublicPathFile:
-		if strings.HasSuffix(body.Key, "/") {
-			return httpkit.WriteError(c, httpkit.BadRequest(c, "file key must not end with /"))
-		}
-		if err := objectstore.ValidateFileKey(body.Key); err != nil {
+		if err := httpkit.DecodeJSONBody(c, &body, false); err != nil {
 			return httpkit.WriteError(c, err)
 		}
-	case systemdb.PublicPathFolder:
-		if body.Key != "" {
-			if !strings.HasSuffix(body.Key, "/") {
-				return httpkit.WriteError(c, httpkit.BadRequest(c, "folder key must end with /"))
+		rid := httpkit.RequestID(c)
+		if body.Public == nil {
+			return httpkit.WriteError(c, httpkit.BadRequest(c, "public is required"))
+		}
+		// 委托主体（云助手）只能开启 web/ 文件夹：禁止公开对象根或其它目录，
+		// 即使模型绕过 CLI 的前缀检查，服务端也在这里兜底。
+		if p, ok := httpkit.PrincipalFromContext(c.Request().Context()); ok && p.Delegated {
+			if body.Kind != systemdb.PublicPathFolder || body.Key != delegatedPublicPrefix {
+				return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "delegated_public_prefix_only", "assistant may only publish the "+delegatedPublicPrefix+" folder", rid))
 			}
-			if err := objectstore.ValidateFileKey(strings.TrimSuffix(body.Key, "/")); err != nil {
-				return httpkit.WriteError(c, err)
+			if *body.Public {
+				store, ok := h.store.(objectstore.ContentStore)
+				if !ok {
+					return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusServiceUnavailable, "site_content_unavailable", "cannot validate site entry", rid))
+				}
+				entry, err := store.GetContent(c.Request().Context(), JoinKey(pc.ID, delegatedPublicPrefix+h.sitesCfg.EffectiveIndexDocument()), "")
+				if err != nil {
+					return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusBadRequest, "site_entry_unavailable", "upload a readable site entry before publishing", rid))
+				}
+				_ = entry.Body.Close()
+				if entry.Size <= 0 || entry.Size > 200*1024 {
+					return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusBadRequest, "site_entry_invalid_size", "site entry must be nonempty and at most 200 KiB", rid))
+				}
 			}
 		}
-	default:
-		return httpkit.WriteError(c, httpkit.BadRequest(c, "kind must be file or folder"))
-	}
-	actor := httpkit.PrincipalOf(c).Actor()
-	if err := h.sites.SetPublicPath(c.Request().Context(), pc.ID, body.Key, body.Kind, *body.Public, actor); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	kind := "s3.public.unset"
-	if *body.Public {
-		kind = "s3.public.set"
-	}
-	sum := sha256.Sum256([]byte(body.Key))
-	h.recordSiteAudit(actor, pc.ID, kind, body.Kind+":"+hex.EncodeToString(sum[:])[:16])
+		switch body.Kind {
+		case systemdb.PublicPathFile:
+			if strings.HasSuffix(body.Key, "/") {
+				return httpkit.WriteError(c, httpkit.BadRequest(c, "file key must not end with /"))
+			}
+			if err := objectstore.ValidateFileKey(body.Key); err != nil {
+				return httpkit.WriteError(c, err)
+			}
+		case systemdb.PublicPathFolder:
+			if body.Key != "" {
+				if !strings.HasSuffix(body.Key, "/") {
+					return httpkit.WriteError(c, httpkit.BadRequest(c, "folder key must end with /"))
+				}
+				if err := objectstore.ValidateFileKey(strings.TrimSuffix(body.Key, "/")); err != nil {
+					return httpkit.WriteError(c, err)
+				}
+			}
+		default:
+			return httpkit.WriteError(c, httpkit.BadRequest(c, "kind must be file or folder"))
+		}
+		actor := httpkit.PrincipalOf(c).Actor()
+		if err := h.sites.SetPublicPath(c.Request().Context(), pc.ID, body.Key, body.Kind, *body.Public, actor); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		kind := "s3.public.unset"
+		if *body.Public {
+			kind = "s3.public.set"
+		}
+		sum := sha256.Sum256([]byte(body.Key))
+		h.recordSiteAudit(actor, pc.ID, kind, body.Kind+":"+hex.EncodeToString(sum[:])[:16])
 
-	state, _ := h.loadSite(c, pc.ID)
-	public, publicURL, inherited := h.decoratePublic(c, pc.ID, state, body.Key, body.Kind == systemdb.PublicPathFolder)
-	return c.JSON(http.StatusOK, map[string]any{"public": public, "publicUrl": publicURL, "publicInherited": inherited})
+		state, _ := h.loadSite(c, pc.ID)
+		public, publicURL, inherited := h.decoratePublic(c, pc.ID, state, body.Key, body.Kind == systemdb.PublicPathFolder)
+		return c.JSON(http.StatusOK, map[string]any{"public": public, "publicUrl": publicURL, "publicInherited": inherited})
+	})
 }
 
 // recordSiteAudit 写系统审计：只记 kind 与 path 的 SHA-256 前缀，不记明文 key。

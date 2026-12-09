@@ -20,9 +20,15 @@ describe('agent-errors', () => {
 
 describe('agentRunFailureText 运行失败详情', () => {
   it('有具体错误时输出「运行失败: <详情>」', () => {
-    expect(agentRunFailureText({ code: 'llm_auth_failed', message: '模型服务鉴权失败' })).toBe('运行失败: 模型服务鉴权失败')
+    // 已映射的错误码优先用 i18n 文案（后端 message 是固定中文，直接展示会破坏多语言）。
+    expect(agentRunFailureText({ code: 'llm_auth_failed', message: '模型服务鉴权失败' })).toBe('运行失败: 模型服务鉴权失败，请检查 API Key')
     expect(agentRunFailureText({ code: 'unknown_x', message: 'boom' })).toBe('运行失败: boom')
     expect(agentRunFailureText({ message: 'upstream 401' })).toBe('运行失败: upstream 401')
+  })
+
+  it('区分 run 级超时与模型超时', () => {
+    expect(agentRunFailureText({ code: 'run_timeout' })).toBe('运行失败: 任务运行超时，可继续')
+    expect(agentRunFailureText({ code: 'llm_timeout' })).toBe('运行失败: 模型响应超时，请稍后重试')
   })
 
   it('无详情时回退错误码映射文案', () => {

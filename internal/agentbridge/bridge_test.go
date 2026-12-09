@@ -178,6 +178,32 @@ func TestClassifyErrorMatchesHostSentinels(t *testing.T) {
 	}
 }
 
+// 一次性错误不给重试/续跑入口；瞬时错误两个都给。UI 的按钮集合直接由这两个标记决定。
+func TestClassifyErrorFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		code      string
+		retryable bool
+		resumable bool
+	}{
+		{"model-not-allowed", llmgateway.ErrModelNotAllowed, "llm_model_not_allowed", false, false},
+		{"not-configured", llmgateway.ErrNoProviders, "llm_not_configured", false, false},
+		{"timeout", context.DeadlineExceeded, "llm_timeout", true, true},
+		{"thread-busy", cloudagent.ErrThreadBusy, "agent_thread_busy", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := agentbridge.ClassifyError(tc.err)
+			if got == nil || got.Code != tc.code {
+				t.Fatalf("got=%+v want code %s", got, tc.code)
+			}
+			if got.Retryable != tc.retryable || got.Resumable != tc.resumable {
+				t.Fatalf("retryable=%v resumable=%v, want %v/%v", got.Retryable, got.Resumable, tc.retryable, tc.resumable)
+			}
+		})
+	}
+}
+
 // planv6.7 v2 §3.4：写能力不再按助手配置，映射出的 Agent 恒为可写。
 func TestAgentMappingIsAlwaysWritableAndKeepsTools(t *testing.T) {
 	src := systemdb.CloudAgent{

@@ -114,7 +114,8 @@ const enUS: MessageTree = {
   error: {
     loadFailed: 'Failed to load',
     runFailed: 'Run failed',
-    iterationLimited: 'This turn hit the model call limit — send "Continue" to carry on',
+    iterationLimited: 'This turn used up its budget — send "Continue" to finish from here',
+    iterationLimitedResumable: 'Finished the part above; send "Continue" to keep going',
     requestFailed: 'Request failed',
     requestFailedWithStatus: 'Request failed ({status})',
     networkFailed: 'Network request failed',
@@ -125,11 +126,14 @@ const enUS: MessageTree = {
       llm_auth_failed: 'Model service authentication failed — check your API key',
       llm_rate_limited: 'Model service is rate limited — try again later',
       llm_timeout: 'Model response timed out — try again later',
+      run_timeout: 'Run timed out; you can continue',
       llm_upstream_error: 'Model service is temporarily unavailable — try again later',
       llm_model_not_allowed: 'Model is not in the allowlist — check the model configuration',
       agent_thread_busy: 'This conversation is still running — wait or stop it first',
       quota_exceeded: 'Model call quota exhausted',
       invalid_retry: 'This conversation cannot be retried (only the most recent failed run can)',
+      invalid_continue: 'This run cannot be continued (fix auth or configuration errors first)',
+      replan_budget_exhausted: 'This turn used up its replan budget; continue the turn or start a new thread',
       writer_unavailable: 'This instance is read-only, so an assistant session cannot be created (write access required)',
       turn_busy: 'This conversation already has an active turn — wait for it to finish or stop it first',
       turn_conflict: 'This turn was just modified by someone else — reload and retry',
@@ -246,8 +250,9 @@ const enUS: MessageTree = {
       query: 'Query string (optional)',
       body: 'JSON request body',
       run: 'Send request',
-      notTryable: 'This streaming or download endpoint cannot run in the browser',
+      notTryable: 'This streaming, download or provider callback endpoint cannot run in the browser',
       response: 'Response',
+      responseExample: 'Response example',
       confirmTitle: 'Confirm write request',
       confirmDescription: 'This will run {method} {path} and may change project data.',
       parameterRequired: 'Enter path parameter {name}',
@@ -529,7 +534,37 @@ const enUS: MessageTree = {
       createFailed: 'Creation failed',
       deleteSubmitted: 'Deletion of {name} submitted (asynchronous cleanup)',
       deleteFailed: 'Deletion failed',
-      loadFailed: 'Failed to load the database list'
+      loadFailed: 'Failed to load the database list',
+      external: {
+        title: 'External SQL data source',
+        description: 'Attach one remote Postgres / MySQL alongside the local single-file database; local collections, KV and snapshots remain available',
+        attach: 'Attach data source',
+        empty: 'No external data source attached',
+        readOnly: 'Read-only (connection-level read-only transactions)',
+        readWrite: 'Writes allowed (still guarded by sqlguard)',
+        metadata: 'Tables / columns',
+        noMetadata: 'No tables or columns in the current schema',
+        detachConfirm: 'Detach this external data source? The local database is unaffected.',
+        formTitle: 'Attach an external SQL data source',
+        kind: 'Data source kind',
+        databasePlaceholder: 'Probe first, then select a database',
+        probe: 'Probe',
+        probeSucceeded: 'Connected successfully; found {count} accessible databases',
+        probeFailed: 'Failed to probe data source',
+        probeRequired: 'Enter host, user, and either a password or credential reference',
+        password: 'Password (write-only)',
+        credentialRef: 'Credential reference (optional)',
+        credentialHint: 'Provide either a password or an existing server-side credential reference.',
+        readOnlyDefault: 'Read-only data source (default)',
+        securityHint: 'TLS is required by default; private and metadata addresses are rejected. Use a least-privilege remote account.',
+        required: 'Enter host, database, user, and either a password or credential reference',
+        attached: 'External data source attached',
+        attachFailed: 'Failed to attach external data source',
+        detached: 'External data source detached',
+        detachFailed: 'Failed to detach external data source',
+        metadataFailed: 'Failed to read external data source metadata',
+        loadFailed: 'Failed to load external data sources'
+      }
     },
 
     keyValue: {
@@ -727,7 +762,51 @@ const enUS: MessageTree = {
       disabledToast: 'Disabled',
       enabledToast: 'Enabled',
       failedToast: 'Operation failed',
-      loadFailed: 'Failed to load'
+      loadFailed: 'Failed to load',
+      noProjectAccess: 'This identity cannot manage platform accounts or the current project',
+      tabs: {
+        platform: 'Platform accounts',
+        endUsers: 'End users',
+        oauth2: 'OAuth2 sign-in'
+      },
+      endUsers: {
+        cardTitle: 'End users',
+        cardDesc: 'End users and linked OAuth identities in the current project',
+        colIdentity: 'ID / display name',
+        colStatus: 'Status',
+        colCreatedAt: 'Created at',
+        colOAuth: 'OAuth identities',
+        noIdentity: 'No linked identity',
+        empty: 'No end users in this project',
+        unlink: 'Unlink',
+        unlinkTitle: 'Unlink OAuth identity',
+        unlinkDesc: 'This end user will no longer be able to sign in with {provider} until the identity is linked again.',
+        unlinked: 'Identity unlinked',
+        unlinkFailed: 'Failed to unlink identity',
+        loadFailed: 'Failed to load end users'
+      },
+      oauth: {
+        callbackTitle: 'Provider callback URL',
+        callbackDesc: 'Register the full project callback URL in the provider console',
+        providerDesc: 'Secrets are write-only; leave blank to keep the saved value',
+        clientId: 'Client ID',
+        clientSecret: 'Client Secret',
+        enabled: 'Enable this provider',
+        secretConfigured: 'Secret configured',
+        secretKeep: 'Saved; leave blank to keep it unchanged',
+        settingsTitle: 'Redirect and sign-up settings',
+        settingsDesc: 'Redirect origins use exact matching; wildcards are not supported',
+        returnOrigins: 'Allowed frontend return origins',
+        originsPlaceholder: 'https://app.example.com',
+        originsHint: 'One origin per line, using scheme://host[:port] only',
+        autoSignup: 'Create an end user on first OAuth sign-in',
+        empty: 'No built-in OAuth2 providers',
+        saved: 'OAuth2 configuration saved',
+        saveFailed: 'Failed to save OAuth2 configuration',
+        copied: 'Callback URL copied',
+        copyFailed: 'Failed to copy callback URL',
+        loadFailed: 'Failed to load OAuth2 configuration'
+      }
     },
 
     logs: {
@@ -899,9 +978,189 @@ const enUS: MessageTree = {
     userMenu: {
       aria: 'Account menu',
       changePassword: 'Change password',
+      replayTour: 'Replay guided tour',
+      pageTours: 'Show page tours',
       logout: 'Sign out',
       roleSuper: 'Super admin',
       roleAdmin: 'Admin'
+    },
+
+    tour: {
+      next: 'Next',
+      prev: 'Back',
+      done: 'Done',
+      close: 'Close tour',
+      progress: 'Step {current} of {total}',
+      live: 'Step {current} of {total}: {title}',
+      steps: {
+        sidebarNav: {
+          title: 'Navigation',
+          body: 'Features are grouped as Workspace, Data, Automation and Operations: assistants and models under Workspace, databases and files under Data, functions and cron jobs under Automation.'
+        },
+        projectSwitcher: {
+          title: 'Pick a project first',
+          body: 'Each project maps to one database. Data, files, functions and assistants all belong to the current project, and pages update when you switch.'
+        },
+        headerTools: {
+          title: 'Theme, settings and language',
+          body: 'Toggle light or dark theme, open settings (API key, storage, backups), or change the interface language here.'
+        },
+        mainView: {
+          title: 'Workspace',
+          body: 'The selected feature appears here. Use the buttons at the top right of a list to create or refresh; an empty list means this project has no such data yet.'
+        },
+        docsLink: {
+          title: 'Documentation',
+          body: 'Detailed guides for the API, SQL, functions and assistants live on the docs site, which opens in a new tab.'
+        },
+        userMenu: {
+          title: 'Account menu',
+          body: 'Change your password or sign out here. To see this page explained again, choose "Replay guided tour"; turn off "Show page tours" to stop page tours from starting automatically.'
+        }
+      },
+      pageTrigger: 'Tour this page',
+      pages: {
+        databases: {
+          list: {
+            title: 'Databases',
+            body: 'Each project maps to one database; this list shows every database in the project. The "Collection" badge marks a document store, "SQL" marks relational tables. Use the arrow at the row start to expand collections and data.'
+          },
+          create: {
+            title: 'Create a database',
+            body: 'Pick "Collection" for documents with a flexible schema, or "SQL" for relational tables whose structure you manage in this page. Both are usable immediately after creation.'
+          },
+          rowActions: {
+            title: 'Row actions',
+            body: 'SQL opens the workbench (collection stores are queryable too); "New collection" only appears for collection stores; deletion is async and the list refreshes shortly after. System databases are read-only and cannot be deleted.'
+          }
+        },
+        'data-browser': {
+          toolbar: {
+            title: 'Pick a data source',
+            body: 'A data source is a collection or a SQL table. The dashboard and detail table are built from its fields; SQL tables are read-only here, manage their structure in "Databases".'
+          },
+          actions: {
+            title: 'Data actions',
+            body: 'For collections: open the Schema designer, create a view, import data, or export the current data as CSV or JSON.'
+          },
+          detail: {
+            title: 'Detail table',
+            body: 'All records of the current source with paging and column selection. Filters apply to both the detail table and the charts below.'
+          },
+          board: {
+            title: 'Charts',
+            body: 'Use "Add" to create a chart; "Reset to default" restores the initial layout.'
+          }
+        },
+        gofunctions: {
+          endpoint: {
+            title: 'How functions are called',
+            body: 'Functions are called over HTTP + JSON: POST to the prefix above plus the function name; the body maps to the input and the response is the return value as JSON.'
+          },
+          exports: {
+            title: 'Exported functions',
+            body: 'Only exported functions with an uppercase first letter are listed and callable. Click any name to copy the full call path.'
+          },
+          versions: {
+            title: 'Active vs latest',
+            body: '"Active" is the version serving traffic; "latest" is the most recent save. When they differ there are unpublished changes, which you can switch under "Versions".'
+          },
+          rowActions: {
+            title: 'Test and versions',
+            body: '"Test" runs a chosen version without changing the active one; "Versions" lets you promote any saved version to active.'
+          }
+        },
+        sandboxes: {
+          list: {
+            title: 'Sandboxes',
+            body: 'Project-scoped isolated command environments with a terminal and files, no network, recycled when idle. Good for scripts, file processing or letting assistants run commands.'
+          },
+          create: {
+            title: 'Create a sandbox',
+            body: 'Pick a template and size. Once created, connect from the terminal, the files panel or the E2B SDK.'
+          },
+          filters: {
+            title: 'Filters',
+            body: 'Filter by state and origin; sandboxes can come from the API, the console or an assistant.'
+          },
+          rowActions: {
+            title: 'Open, pause and resume',
+            body: '"Open" enters the terminal and files; running sandboxes can be paused, paused ones resumed; expired sandboxes are recycled automatically.'
+          }
+        },
+        s3: {
+          toolbar: {
+            title: 'Object storage',
+            body: 'Objects are organised by prefix (folder). Use the breadcrumbs to go up a level; press Enter in the prefix box to filter.'
+          },
+          upload: {
+            title: 'Upload',
+            body: 'Upload a single file or a whole folder keeping its relative structure; 50 MB max per file.'
+          },
+          public: {
+            title: 'Public access',
+            body: 'Turn on to get a public URL for an object or folder, usable in sites or links; requires the site feature on the project.'
+          },
+          rowActions: {
+            title: 'Row actions',
+            body: '"Open" previews or downloads the object; deletion cannot be undone.'
+          }
+        },
+        'cron-jobs': {
+          list: {
+            title: 'Scheduled jobs',
+            body: 'Run an exported function on a schedule. All schedules are interpreted in UTC; the status column shows the last run.'
+          },
+          create: {
+            title: 'Create a job',
+            body: 'Choose a function file and an exported function, then cron, a fixed interval or a one-off run; only published functions are selectable.'
+          },
+          enabled: {
+            title: 'Enable switch',
+            body: 'Turn off to keep the job without running it; turn it back on to resume scheduling.'
+          },
+          rowActions: {
+            title: 'Run now and history',
+            body: '"Run now" executes immediately; "Runs" shows the input, result and duration of each run.'
+          }
+        },
+        'function-triggers': {
+          list: {
+            title: 'Triggers',
+            body: 'Call a function when a record is written, a file is uploaded or an HTTP request arrives; one trigger per row.'
+          },
+          create: {
+            title: 'Create a trigger',
+            body: 'Pick the event type and target collection or prefix (* for all), bind a published exported function, optionally with a filter.'
+          },
+          enabled: {
+            title: 'Enable switch',
+            body: 'Disable a trigger temporarily without deleting it.'
+          },
+          rowActions: {
+            title: 'Invoke and delete',
+            body: 'HTTP triggers can be invoked once to verify; after deletion the event no longer fires.'
+          }
+        },
+        'key-value': {
+          list: {
+            title: 'Key-Value',
+            body: 'A Redis-style store supporting string / hash / list / set / zset, isolated per project.'
+          },
+          create: {
+            title: 'Create a key',
+            body: 'Choose a type and enter the value or members; set a TTL or leave it empty for no expiry.'
+          },
+          tabs: {
+            title: 'Data and API',
+            body: 'The "Data" tab browses and edits keys; the "API" tab lists every command with semantics and ready-to-run request samples.'
+          },
+          search: {
+            title: 'Search and filter',
+            body: 'Match keys by pattern (* ? [abc]) or filter by type.'
+          }
+        }
+      }
     },
 
     projectSwitcher: {
@@ -910,6 +1169,7 @@ const enUS: MessageTree = {
       loading: 'Loading projects…',
       noMatch: 'No matching projects',
       readonlySuffix: ' (read-only)',
+      personal: 'Personal space',
       create: 'New project',
       switched: 'Switched to “{name}”'
     },
@@ -1130,12 +1390,16 @@ const enUS: MessageTree = {
       rowCount: '{n} rows',
       result: 'Result',
       calling: 'Calling…',
-      callingWithTime: 'Calling… {n}s elapsed'
+      callingWithTime: 'Calling… {n}s elapsed',
+      timeout: 'Timed out',
+      canceled: 'Canceled',
+      interrupted: 'Interrupted'
     },
 
     conversation: {
       thinking: 'Reasoning',
       retry: 'Retry',
+      continue: 'Continue',
       canceled: 'Stopped',
       unknownAgent: 'Removed agent',
       fromPlan: 'from Plan'
@@ -1170,6 +1434,11 @@ const enUS: MessageTree = {
       planComplex: 'Complex',
       planProgress: 'Plan progress',
       planProgressCount: '{done}/{total} tasks done',
+      risk: {
+        read: 'read',
+        write: 'write',
+        destructive: 'destructive'
+      },
       planFindings: 'Findings',
       noAvailableAgent: 'No available agent in this tag. Edit the tag or go back to #General',
       agentNotInTag: 'That agent is not in this tag',
@@ -1210,6 +1479,8 @@ const enUS: MessageTree = {
       planDropHint: 'Remove this task; tasks depending on it will not run',
       planApprove: 'Approve and run',
       planReject: 'Reject turn',
+      continueTurn: 'Continue turn',
+      turnResumable: 'This turn stopped early; you can continue the unfinished steps',
       retryTask: 'Retry this step',
       mentionMe: 'Me',
     },
@@ -1357,6 +1628,8 @@ const enUS: MessageTree = {
       fieldConstraints: 'Minimum / maximum',
       fieldPattern: 'Regular expression',
       fieldValues: 'Select values',
+      vectorDimensions: 'Vector dimensions',
+      vectorDimensionsHint: '1–4096; every stored array must have this length',
       valuesHint: 'Comma separated',
       min: 'Minimum',
       max: 'Maximum',
@@ -1373,6 +1646,20 @@ const enUS: MessageTree = {
       accessOwnerField: 'Owner field',
       accessSaved: 'Row-level access rule saved',
       accessFailed: 'Failed to save row-level access rule',
+      accessChannels: 'Collection document APIs only; SQL, KV, object storage, realtime subscriptions and trigger events are not covered.',
+      expressionPlaceholder: "Omit to inherit owner mode; supports {'@'}request.auth.id / {'@'}request.auth.role",
+      effectiveRules: 'Effective rule per operation',
+      ruleMismatch: 'Expressions override owner fallback and may broaden some operations. Review the effective rules above.',
+      previewOwner: 'Translate to expressions (read-only preview)',
+      previewReadonly: 'This explains owner mode only; expressions cannot be edited or written back here.',
+      noOwnerRestriction: 'No owner row restriction (project permissions still apply)',
+      ruleOps: {
+        list: 'List',
+        view: 'View by ID',
+        create: 'Create',
+        update: 'Update / patch',
+        delete: 'Delete'
+      },
       unregister: 'Unregister schema',
       unregisterConfirm: 'Unregister this schema? Documents are preserved.',
       unregistered: 'Schema unregistered',
@@ -1818,7 +2105,9 @@ const enUS: MessageTree = {
       projectIdInvalid: 'Must be 8 letters, digits or hyphens',
       nameRequired: 'Enter a project name',
       created: 'Created project “{name}”',
-      createFailed: 'Failed to create the project'
+      createFailed: 'Failed to create the project',
+      quotaUsage: 'Non-personal project quota: {used}/{limit}',
+      quotaExceeded: 'Non-personal project limit reached ({used}/{limit}); reduce existing projects first'
     },
 
     createCollection: {
@@ -1869,7 +2158,15 @@ const enUS: MessageTree = {
       saved: 'Document saved',
       saveFailed: 'Failed to save document',
       batchArrayRequired: 'Batch payload must be a JSON array',
-      objectRequired: 'PATCH payload must be a JSON object'
+      objectRequired: 'PATCH payload must be a JSON object',
+      vectorSearch: 'Vector similarity search',
+      vectorSearchOpen: 'Search',
+      vectorField: 'Vector field',
+      vectorQuery: 'Query vector (JSON number array)',
+      vectorRun: 'Search with cosine',
+      vectorSQLite: 'SQLite stores vectors only; similarity search is unsupported. Use a DuckDB project.',
+      vectorInvalid: 'Query vector must be a non-empty array of finite numbers',
+      vectorFailed: 'Vector search failed'
     },
 
     functionTriggerModal: {

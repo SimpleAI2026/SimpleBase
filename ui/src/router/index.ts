@@ -154,7 +154,7 @@ const routes: RouteRecordRaw[] = [
         path: 'users',
         name: 'users',
         component: () => import('../pages/Users.vue'),
-        meta: { titleKey: 'nav.users', requiresRole: 'superadminl1' }
+        meta: { titleKey: 'nav.users', requiresProjectAdmin: true }
       }
     ]
   },

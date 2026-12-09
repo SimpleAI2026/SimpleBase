@@ -119,9 +119,9 @@ describe('useAgentConversation', () => {
     handlers.onError?.(Object.assign(new Error('rate limit'), { code: 'llm_rate_limited' }))
     expect(conv.phase.value).toBe('error')
     expect(conv.failedRunId.value).toBe('run-x')
-    // 具体错误优先：「运行失败: <后端 message>」；无 message 时才回退错误码映射文案。
-    expect(messages[1].error).toBe('运行失败: rate limit')
-    expect(conv.statusText.value).toBe('运行失败: rate limit')
+    // 已知错误码优先用 i18n 文案（后端 message 固定中文，直接展示会破坏多语言）。
+    expect(messages[1].error).toBe('运行失败: 模型服务限流，请稍后重试')
+    expect(conv.statusText.value).toBe('运行失败: 模型服务限流，请稍后重试')
     // 重试：请求携带 retry_of_run_id 且不追加 user 气泡（失败 assistant 由页面层移除）。
     const before = messages.length
     messages.pop() // 页面层 retryLast 会先移除失败气泡
@@ -180,14 +180,20 @@ describe('useAgentConversation', () => {
   })
 
   it('stop closes connection and cancels active run', () => {
-    const { conv } = makeConv()
+    const { conv, messages } = makeConv()
     const close = vi.fn()
-    api.agentThreads.streamRun.mockReturnValue({ close })
+    let handlers: AgentStreamHandlers | undefined
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h
+      return { close }
+    })
     conv.start({ content: '你好', mentions: [{ agent_id: 'a1' }] }, {})
     conv.runId.value = 'run-z'
+    handlers?.onToolCall?.('search_logs', '{}', 'c1')
     conv.stop()
     expect(close).toHaveBeenCalled()
     expect(api.agentThreads.cancel).toHaveBeenCalledWith('p1', 'run-z')
+    expect(messages[1].toolCalls?.[0].status).toBe('canceled')
   })
 
   // run 事件带 agent_id 时直接定身份（固定助手会话的 run 帧带回答者）。
@@ -246,7 +252,7 @@ describe('useAgentConversation edge branches', () => {
   })
 
   it('tool progress keeps elapsed ticking and stays in tool phase', () => {
-    const { conv } = makeConv()
+    const { conv, messages } = makeConv()
     let handlers: Record<string, (...args: unknown[]) => void> = {}
     api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
       handlers = h as Record<string, (...args: unknown[]) => void>
@@ -258,6 +264,7 @@ describe('useAgentConversation edge branches', () => {
     handlers.onToolProgress?.('search_logs', 7000, 'c1')
     expect(conv.phase.value).toBe('tool')
     expect(conv.elapsedMs.value).toBe(7000)
+    expect(messages[1].toolCalls?.[0].duration_ms).toBe(7000)
   })
 
   it('marks canceled end and keeps reply.canceled', () => {
@@ -273,6 +280,61 @@ describe('useAgentConversation edge branches', () => {
     expect(conv.phase.value).toBe('canceled')
     expect(messages[1].canceled).toBe(true)
     expect(conv.statusText.value).toContain('已停止')
+  })
+
+  it('marks timeout as a resumable failure and settles unfinished tools', () => {
+    const { conv, messages } = makeConv()
+    let handlers: Record<string, (...args: unknown[]) => void> = {}
+    const onEnd = vi.fn()
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h as Record<string, (...args: unknown[]) => void>
+      return { close: vi.fn() }
+    })
+    conv.start({ content: 'hi', mentions: [{ agent_id: 'a' }] }, { onEnd })
+    handlers.onRun?.('r-timeout')
+    handlers.onToolCall?.('search_logs', '{}', 'c1')
+    handlers.onEnd?.('timeout')
+    expect(conv.phase.value).toBe('error')
+    expect(conv.statusText.value).toContain('超时')
+    expect(conv.failedRunId.value).toBe('r-timeout')
+    expect(conv.canContinue.value).toBe(true)
+    expect(messages[1]).toMatchObject({
+      errorCode: 'llm_timeout',
+      retryable: true,
+      resumable: true
+    })
+    expect(messages[1].error).toContain('超时')
+    expect(messages[1].toolCalls?.[0].status).toBe('timeout')
+    expect(onEnd).toHaveBeenCalledWith('timeout')
+  })
+
+  it('uses the end frame code to tell run_timeout from llm_timeout', () => {
+    const { conv, messages } = makeConv()
+    let handlers: Record<string, (...args: unknown[]) => void> = {}
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h as Record<string, (...args: unknown[]) => void>
+      return { close: vi.fn() }
+    })
+    conv.start({ content: 'hi', mentions: [{ agent_id: 'a' }] }, {})
+    handlers.onRun?.('r-run-timeout')
+    handlers.onEnd?.('timeout', 'run_timeout')
+    expect(conv.phase.value).toBe('error')
+    expect(messages[1]).toMatchObject({ errorCode: 'run_timeout', retryable: true, resumable: true })
+    expect(messages[1].error).toContain('任务运行超时')
+    expect(conv.canContinue.value).toBe(true)
+  })
+
+  it('settles unfinished tools as interrupted on a run error', () => {
+    const { conv, messages } = makeConv()
+    let handlers: Record<string, (...args: unknown[]) => void> = {}
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h as Record<string, (...args: unknown[]) => void>
+      return { close: vi.fn() }
+    })
+    conv.start({ content: 'hi', mentions: [{ agent_id: 'a' }] }, {})
+    handlers.onToolCall?.('search_logs', '{}', 'c1')
+    handlers.onError?.(Object.assign(new Error('failed'), { code: 'llm_upstream_error' }))
+    expect(messages[1].toolCalls?.[0].status).toBe('interrupted')
   })
 
   it('routes tool result by name when call id missing', () => {
@@ -515,5 +577,47 @@ describe('useAgentConversation · plan 帧', () => {
     expect(conv.iterationLimited.value).toBe(false)
     handlers.onEnd?.('stop')
     expect(conv.iterationLimited.value).toBe(false)
+  })
+
+  it('错误气泡带再执行标记：超时可继续，鉴权失败不可', () => {
+    // canContinue 是 computed：消息数组用 ref，切换 run 后才能重新求值。
+    const messages = ref<ChatMsg[]>([])
+    const conv = useAgentConversation({ projectId: () => 'p1', threadId: () => 'th-1', messages: () => messages.value })
+    let handlers: AgentStreamHandlers = {}
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h
+      return { close: vi.fn() }
+    })
+    conv.start({ content: 'a', mentions: [] }, {})
+    handlers.onRun?.('run-1')
+    const timeout = Object.assign(new Error('模型响应超时'), { code: 'llm_timeout' })
+    handlers.onError?.(timeout)
+    expect(messages.value[1].resumable).toBe(true)
+    expect(messages.value[1].retryable).toBe(true)
+    expect(conv.canContinue.value).toBe(true)
+    expect(conv.failedRunId.value).toBe('run-1')
+
+    conv.start({ content: 'b', mentions: [] }, {})
+    handlers.onRun?.('run-2')
+    const auth = Object.assign(new Error('鉴权失败'), { code: 'llm_auth_failed' })
+    handlers.onError?.(auth)
+    expect(messages.value[3].resumable).toBe(false)
+    expect(conv.canContinue.value).toBe(false)
+  })
+
+  it('预算耗尽不算失败：只标 iterationLimited 并可继续', () => {
+    const messages = ref<ChatMsg[]>([])
+    const conv = useAgentConversation({ projectId: () => 'p1', threadId: () => 'th-1', messages: () => messages.value })
+    let handlers: AgentStreamHandlers = {}
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h
+      return { close: vi.fn() }
+    })
+    conv.start({ content: 'a', mentions: [] }, {})
+    handlers.onEnd?.('max_iterations')
+    expect(messages.value[1].error).toBeUndefined()
+    expect(messages.value[1].iterationLimited).toBe(true)
+    expect(messages.value[1].resumable).toBe(true)
+    expect(conv.canContinue.value).toBe(true)
   })
 })

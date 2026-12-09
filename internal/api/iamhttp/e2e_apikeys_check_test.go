@@ -54,7 +54,7 @@ func TestAPIKeys_E2E_FullChain(t *testing.T) {
 				p, err := svc.Authenticate(c.Request().Context(), raw)
 				if err == nil {
 					ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-					ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+					ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 					c.SetRequest(c.Request().WithContext(ctx))
 					return next(c)
 				}

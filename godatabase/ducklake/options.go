@@ -36,6 +36,7 @@
 package ducklake
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -52,11 +53,7 @@ const (
 
 // NormalizeCatalogEngine normalizes a configured catalog engine.
 func NormalizeCatalogEngine(engine string) string {
-	normalized := strings.ToLower(strings.TrimSpace(engine))
-	if normalized == "" {
-		return EngineDuckDB
-	}
-	return normalized
+	return cmp.Or(strings.ToLower(strings.TrimSpace(engine)), EngineDuckDB)
 }
 
 // IsValidCatalogEngine reports whether engine is supported.
@@ -151,24 +148,14 @@ func DefaultOptions() Options {
 
 func (o Options) normalized() Options {
 	defaults := DefaultOptions()
-	if o.MemoryLimit == "" {
-		o.MemoryLimit = defaults.MemoryLimit
-	}
-	if o.Threads <= 0 {
-		o.Threads = defaults.Threads
-	}
+	o.MemoryLimit = cmp.Or(o.MemoryLimit, defaults.MemoryLimit)
+	defaultNonPositive(&o.Threads, defaults.Threads)
 	if o.DataInliningRowLimit < 0 {
 		o.DataInliningRowLimit = defaults.DataInliningRowLimit
 	}
-	if o.ParquetCompression == "" {
-		o.ParquetCompression = defaults.ParquetCompression
-	}
-	if o.TargetFileSize == "" {
-		o.TargetFileSize = defaults.TargetFileSize
-	}
-	if o.LakeAlias == "" {
-		o.LakeAlias = defaults.LakeAlias
-	}
+	o.ParquetCompression = cmp.Or(o.ParquetCompression, defaults.ParquetCompression)
+	o.TargetFileSize = cmp.Or(o.TargetFileSize, defaults.TargetFileSize)
+	o.LakeAlias = cmp.Or(o.LakeAlias, defaults.LakeAlias)
 	o.CatalogEngine = NormalizeCatalogEngine(o.CatalogEngine)
 	o.CatalogSync = o.CatalogSync.normalized()
 	o.Maintenance = o.Maintenance.normalized()
@@ -177,37 +164,25 @@ func (o Options) normalized() Options {
 
 func (o CatalogSyncOptions) normalized() CatalogSyncOptions {
 	defaults := defaultCatalogSyncOptions()
-	if o.Mode == "" {
-		o.Mode = defaults.Mode
-	}
-	if o.Debounce <= 0 {
-		o.Debounce = defaults.Debounce
-	}
-	if o.Interval <= 0 {
-		o.Interval = defaults.Interval
-	}
-	if o.MaxLag <= 0 {
-		o.MaxLag = defaults.MaxLag
-	}
-	if o.KeepVersions <= 0 {
-		o.KeepVersions = defaults.KeepVersions
-	}
+	o.Mode = cmp.Or(o.Mode, defaults.Mode)
+	defaultNonPositive(&o.Debounce, defaults.Debounce)
+	defaultNonPositive(&o.Interval, defaults.Interval)
+	defaultNonPositive(&o.MaxLag, defaults.MaxLag)
+	defaultNonPositive(&o.KeepVersions, defaults.KeepVersions)
 	return o
 }
 
 func (o MaintenanceOptions) normalized() MaintenanceOptions {
 	defaults := defaultMaintenanceOptions()
-	if o.CheckpointInterval <= 0 {
-		o.CheckpointInterval = defaults.CheckpointInterval
-	}
-	if o.ExpireOlderThan <= 0 {
-		o.ExpireOlderThan = defaults.ExpireOlderThan
-	}
-	if o.DeleteOlderThan <= 0 {
-		o.DeleteOlderThan = defaults.DeleteOlderThan
-	}
-	if o.RewriteDeleteThreshold <= 0 {
-		o.RewriteDeleteThreshold = defaults.RewriteDeleteThreshold
-	}
+	defaultNonPositive(&o.CheckpointInterval, defaults.CheckpointInterval)
+	defaultNonPositive(&o.ExpireOlderThan, defaults.ExpireOlderThan)
+	defaultNonPositive(&o.DeleteOlderThan, defaults.DeleteOlderThan)
+	defaultNonPositive(&o.RewriteDeleteThreshold, defaults.RewriteDeleteThreshold)
 	return o
+}
+
+func defaultNonPositive[T interface{ ~int | ~int64 | ~float64 }](dst *T, fallback T) {
+	if *dst <= 0 {
+		*dst = fallback
+	}
 }

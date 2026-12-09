@@ -24,7 +24,7 @@
 //	ValidateProjectID(id string) error
 //	NewProjectID() string
 //	type KeyBuilder struct {…}
-//	... 另有 24 个顶层符号
+//	... 另有 8 个顶层符号
 
 package objectstore
 
@@ -49,8 +49,8 @@ func NewProjectID() string { return blob.NewProjectID() }
 
 // KeyBuilder 生成 SimpleBase 的存储对象键。
 //
-// 数据库运行时相关的 key（项目快照 / manifest / 租约、DuckLake catalog、实例格式标记）
-// 由内嵌的 blob.KeyBuilder 提供并随之提升；本类型只增加平台自己的 key
+// 数据库运行时 key（项目快照 / manifest / 租约、DuckLake catalog、实例格式标记）的唯一实现在
+// godatabase/blob；本类型用 DB() 返回该构造器，并只定义平台自己的 key
 // （descriptor / 项目文件 / 平台对象 / CAS 探针）。
 //
 //	{root}/_system/...                            # 平台级对象（项目 ID 不会以下划线开头）
@@ -71,49 +71,8 @@ type KeyBuilder struct {
 }
 
 // DB 返回数据库运行时使用的 key 构造器（同一根前缀）。
+// 不用结构体嵌入：保持 KeyBuilder{RootPrefix: …} 字面量写法不变（嵌入会让字段提升后无法这样构造）。
 func (k KeyBuilder) DB() blob.KeyBuilder { return blob.KeyBuilder{RootPrefix: k.RootPrefix} }
-
-// 以下方法是 blob.KeyBuilder 的转发。不用结构体嵌入：保持 `KeyBuilder{RootPrefix: …}`
-// 字面量写法不变（嵌入会让字段提升后无法这样构造）。
-
-func (k KeyBuilder) ProjectPrefix(projectID string) (string, error) {
-	return k.DB().ProjectPrefix(projectID)
-}
-func (k KeyBuilder) DatabasePrefix(projectID, databaseID string) (string, error) {
-	return k.DB().DatabasePrefix(projectID, databaseID)
-}
-func (k KeyBuilder) DataPrefix(projectID, databaseID string) (string, error) {
-	return k.DB().DataPrefix(projectID, databaseID)
-}
-func (k KeyBuilder) RootListingPrefix() string { return k.DB().RootListingPrefix() }
-func (k KeyBuilder) InstanceFormatKey() string { return k.DB().InstanceFormatKey() }
-func (k KeyBuilder) ProjectDatabasePrefix(projectID string) (string, error) {
-	return k.DB().ProjectDatabasePrefix(projectID)
-}
-func (k KeyBuilder) ProjectDatabaseSnapshotKey(projectID string, seq, epoch int64, ext string) (string, error) {
-	return k.DB().ProjectDatabaseSnapshotKey(projectID, seq, epoch, ext)
-}
-func (k KeyBuilder) ProjectDatabaseManifestKey(projectID string, seq int64) (string, error) {
-	return k.DB().ProjectDatabaseManifestKey(projectID, seq)
-}
-func (k KeyBuilder) ProjectDatabaseLeaseKey(projectID string, epoch int64) (string, error) {
-	return k.DB().ProjectDatabaseLeaseKey(projectID, epoch)
-}
-func (k KeyBuilder) DuckLakeSnapshotKey(projectID, databaseID string, snapshotID, writerEpoch int64, engine string) (string, error) {
-	return k.DB().DuckLakeSnapshotKey(projectID, databaseID, snapshotID, writerEpoch, engine)
-}
-func (k KeyBuilder) DuckLakeManifestKey(projectID, databaseID string, seq int64) (string, error) {
-	return k.DB().DuckLakeManifestKey(projectID, databaseID, seq)
-}
-func (k KeyBuilder) DuckLakeLeaseKey(projectID, databaseID string, epoch int64) (string, error) {
-	return k.DB().DuckLakeLeaseKey(projectID, databaseID, epoch)
-}
-func (k KeyBuilder) DuckLakeOrphanLedgerKey(projectID, databaseID, date, fileUUID string) (string, error) {
-	return k.DB().DuckLakeOrphanLedgerKey(projectID, databaseID, date, fileUUID)
-}
-func (k KeyBuilder) DuckLakeDataURI(bucket, projectID, databaseID string) (string, error) {
-	return k.DB().DuckLakeDataURI(bucket, projectID, databaseID)
-}
 
 // base 返回根前缀，已做清洗。为空表示根目录。
 func (k KeyBuilder) base() string {
@@ -122,7 +81,7 @@ func (k KeyBuilder) base() string {
 
 // DescriptorKey 返回 descriptor.json 的完整 key。
 func (k KeyBuilder) DescriptorKey(projectID, databaseID string) (string, error) {
-	prefix, err := k.DatabasePrefix(projectID, databaseID)
+	prefix, err := k.DB().DatabasePrefix(projectID, databaseID)
 	if err != nil {
 		return "", err
 	}
@@ -131,7 +90,7 @@ func (k KeyBuilder) DescriptorKey(projectID, databaseID string) (string, error) 
 
 // FilesPrefix 返回某个项目的用户文件前缀（不含尾部 "/"）。
 func (k KeyBuilder) FilesPrefix(projectID string) (string, error) {
-	prefix, err := k.ProjectPrefix(projectID)
+	prefix, err := k.DB().ProjectPrefix(projectID)
 	if err != nil {
 		return "", err
 	}

@@ -311,6 +311,9 @@ func (p *filterParser) field(name string) (collection.Field, string, error) {
 	}
 	for _, f := range p.schema.Fields {
 		if f.Name == name {
+			if f.Type == "vector" {
+				return collection.Field{}, "", &collection.ValidationError{Code: "invalid_filter", Field: name, Message: "vector fields only support similarity search"}
+			}
 			path := "$." + name
 			switch f.Type {
 			case "number":

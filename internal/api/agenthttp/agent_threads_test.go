@@ -75,7 +75,7 @@ func agentReqOpt(e *echo.Echo, method, path string, body any, withProject, withP
 	}
 	ctx := r.Context()
 	if withProject {
-		ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
+		ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
 	}
 	if withPrincipal {
 		ctx = httpkit.WithPrincipal(ctx, auth.Principal{APIKeyID: "k1", TenantID: catalog.ReservedTenantID})
@@ -139,7 +139,7 @@ func TestAgentThreadsAndGet(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/agents", strings.NewReader("{"))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	req = req.WithContext(httpkit.WithProject(req.Context(), httpkit.ProjectContext{ID: "testprj1"}))
+	req = req.WithContext(httpkit.WithProjectContext(req.Context(), httpkit.ProjectContext{ID: "testprj1"}))
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code == http.StatusCreated {
@@ -237,7 +237,7 @@ func TestAgentCreateRunAndCancel(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/agent-threads/"+th.ID+"/runs", strings.NewReader("{"))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	req = req.WithContext(httpkit.WithProject(req.Context(), httpkit.ProjectContext{ID: "testprj1"}))
+	req = req.WithContext(httpkit.WithProjectContext(req.Context(), httpkit.ProjectContext{ID: "testprj1"}))
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {

@@ -58,8 +58,9 @@ func TestRunTimeoutCoversPreparation(t *testing.T) {
 	<-entered
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err=%v, want deadline exceeded", err)
+		var re *RunError
+		if !errors.As(err, &re) || re.Code != RunErrorCodeRunTimeout {
+			t.Fatalf("err=%v, want %s", err, RunErrorCodeRunTimeout)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("RunTimeout did not interrupt Prepare")

@@ -362,3 +362,30 @@ func TestDepth(t *testing.T) {
 		t.Fatalf("depth = %d, want 3", got)
 	}
 }
+
+// simple 计划不保留步骤：模型多写了步骤也不该被拒或被展示成「多步」。
+func TestNormalizeDropsStepsForSimple(t *testing.T) {
+	d := Decision{
+		Action: ActionCreate, Goal: "g", Complexity: ComplexitySimple,
+		Dispatches: []Dispatch{{Ref: "d1", TargetKind: TargetAgent, TargetID: "a1", Message: "m"}},
+		Steps:      []Step{{ID: "s1", Title: "不该出现", Status: StepPending}},
+	}
+	out := Normalize(d, baseConstraints())
+	if len(out.Steps) != 0 {
+		t.Fatalf("simple plan must drop steps: %+v", out.Steps)
+	}
+	if err := Validate(out, baseConstraints()); err != nil {
+		t.Fatalf("simple plan must stay valid: %v", err)
+	}
+}
+
+// complex 计划缺步骤仍然报错（不能因为 simple 放宽而放过）。
+func TestValidateComplexStillRequiresSteps(t *testing.T) {
+	d := Decision{
+		Action: ActionCreate, Goal: "g", Complexity: ComplexityComplex,
+		Dispatches: []Dispatch{{Ref: "d1", TargetKind: TargetAgent, TargetID: "a1", Message: "m"}},
+	}
+	if err := Validate(Normalize(d, baseConstraints()), baseConstraints()); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err=%v, want ErrInvalid", err)
+	}
+}

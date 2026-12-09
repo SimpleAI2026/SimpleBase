@@ -34,7 +34,9 @@ import (
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
 
-func wrapToolErrors(tools []tool.BaseTool) []tool.BaseTool {
+// wrapToolErrors 包装工具错误（失败转信封），并把工具执行登记给空闲计时：
+// 工具执行期间停掉空闲计时，工具返回后重新开始。
+func wrapToolErrors(tools []tool.BaseTool, clock *idleClock) []tool.BaseTool {
 	out := make([]tool.BaseTool, 0, len(tools))
 	for _, t := range tools {
 		inv, ok := t.(tool.InvokableTool)
@@ -42,16 +44,19 @@ func wrapToolErrors(tools []tool.BaseTool) []tool.BaseTool {
 			out = append(out, t)
 			continue
 		}
-		out = append(out, &errorTolerantTool{InvokableTool: inv})
+		out = append(out, &errorTolerantTool{InvokableTool: inv, clock: clock})
 	}
 	return out
 }
 
 type errorTolerantTool struct {
 	tool.InvokableTool
+	clock *idleClock
 }
 
 func (w *errorTolerantTool) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
+	w.clock.enterTool()
+	defer w.clock.exitTool()
 	out, err := w.InvokableTool.InvokableRun(ctx, args, opts...)
 	if err == nil {
 		return out, nil

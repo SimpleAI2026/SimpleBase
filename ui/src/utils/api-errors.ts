@@ -26,6 +26,11 @@ export function errorCode(e: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
+/** 普通用户项目数量已达到上限。 */
+export function isProjectQuotaExceeded(e: unknown): boolean {
+  return errorCode(e) === 'project_quota_exceeded'
+}
+
 /** 是否为 HTTP 409（并发版本冲突、ID 冲突等）。 */
 export function isConflict(e: unknown): boolean {
   return !!e && typeof e === 'object' && (e as ApiError).status === 409

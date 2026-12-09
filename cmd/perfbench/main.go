@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/linkxzhou/SimpleBase/internal/api/perfbench"
+	"github.com/linkxzhou/SimpleBase/bench/perfbench"
 )
 
 func main() {

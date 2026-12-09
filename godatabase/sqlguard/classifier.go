@@ -151,7 +151,7 @@ func checkCTEMainStatement(s string) error {
 			return nil // 多语句场景由 basicCheck 拦截，这里防御性放行
 		case isSpace(c):
 			i++
-		case isIdentStart(c):
+		case sqlx.IsIdentByte(c):
 			end := identEnd(s, i)
 			kw := strings.ToUpper(s[i:end])
 			if depth > 0 {
@@ -188,10 +188,10 @@ func checkCTEMainStatement(s string) error {
 func checkExplainSubject(s string) error {
 	i, n := 0, len(s)
 	// 跳过 EXPLAIN
-	for i < n && !isIdentStart(s[i]) {
+	for i < n && !sqlx.IsIdentByte(s[i]) {
 		i++
 	}
-	i = skipIdent(s, i)
+	i = identEnd(s, i)
 	// 逐 token 检查 EXPLAIN 选项；遇到 '(' 时逐标识符扫描其内部
 	for {
 		j := i
@@ -204,7 +204,7 @@ func checkExplainSubject(s string) error {
 		if s[j] == '(' {
 			k := j + 1
 			for k < n && s[k] != ')' {
-				if isIdentStart(s[k]) {
+				if sqlx.IsIdentByte(s[k]) {
 					end := identEnd(s, k)
 					if strings.ToUpper(s[k:end]) == "ANALYZE" {
 						return ErrWriteInReadOnly
@@ -217,7 +217,7 @@ func checkExplainSubject(s string) error {
 			i = k + 1
 			continue
 		}
-		if !isIdentStart(s[j]) {
+		if !sqlx.IsIdentByte(s[j]) {
 			return nil
 		}
 		end := identEnd(s, j)
@@ -233,7 +233,7 @@ func checkExplainSubject(s string) error {
 				for k < n && isSpace(s[k]) {
 					k++
 				}
-				if k < n && isIdentStart(s[k]) {
+				if k < n && sqlx.IsIdentByte(s[k]) {
 					i = identEnd(s, k)
 				}
 			}
@@ -261,31 +261,11 @@ func hasDuckLakeMetadataIdentifier(sql string) bool {
 	for i := 0; i < len(sql); {
 		switch {
 		case sql[i] == '\'':
-			i++
-			for i < len(sql) {
-				if sql[i] == '\'' {
-					i++
-					if i < len(sql) && sql[i] == '\'' {
-						i++
-						continue
-					}
-					break
-				}
-				i++
-			}
+			i = skipString(sql, i)
 		case i+1 < len(sql) && sql[i:i+2] == "--":
-			i += 2
-			for i < len(sql) && sql[i] != '\n' {
-				i++
-			}
+			i = skipLineComment(sql, i)
 		case i+1 < len(sql) && sql[i:i+2] == "/*":
-			i += 2
-			for i+1 < len(sql) && sql[i:i+2] != "*/" {
-				i++
-			}
-			if i+1 < len(sql) {
-				i += 2
-			}
+			i = skipBlockComment(sql, i)
 		case sql[i] == '"':
 			i++
 			var identifier strings.Builder
@@ -365,55 +345,16 @@ func SplitStatements(sql string) ([]string, error) {
 	start := 0
 	n := len(sql)
 	for i < n {
-		switch sql[i] {
-		case '\'':
-			i++
-			for i < n {
-				if sql[i] == '\'' {
-					if i+1 < n && sql[i+1] == '\'' {
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
-		case '"':
-			i++
-			for i < n {
-				if sql[i] == '"' {
-					if i+1 < n && sql[i+1] == '"' {
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
-		case '-':
-			if i+1 < n && sql[i+1] == '-' {
-				i += 2
-				for i < n && sql[i] != '\n' {
-					i++
-				}
-			} else {
-				i++
-			}
-		case '/':
-			if i+1 < n && sql[i+1] == '*' {
-				i += 2
-				for i+1 < n && !(sql[i] == '*' && sql[i+1] == '/') {
-					i++
-				}
-				if i+1 < n {
-					i += 2
-				}
-			} else {
-				i++
-			}
-		case ';':
+		switch {
+		case sql[i] == '\'':
+			i = skipString(sql, i)
+		case sql[i] == '"':
+			i = skipQuotedIdent(sql, i)
+		case i+1 < n && sql[i:i+2] == "--":
+			i = skipLineComment(sql, i)
+		case i+1 < n && sql[i:i+2] == "/*":
+			i = skipBlockComment(sql, i)
+		case sql[i] == ';':
 			raw = append(raw, sql[start:i])
 			i++
 			start = i
@@ -439,23 +380,14 @@ func stripLeadingNoise(s string) string {
 	for i < n {
 		c := s[i]
 		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case isSpace(c):
 			i++
 		case c == '-' && i+1 < n && s[i+1] == '-':
 			// 行注释
-			i += 2
-			for i < n && s[i] != '\n' {
-				i++
-			}
+			i = skipLineComment(s, i)
 		case c == '/' && i+1 < n && s[i+1] == '*':
 			// 块注释
-			i += 2
-			for i+1 < n && !(s[i] == '*' && s[i+1] == '/') {
-				i++
-			}
-			if i+1 < n {
-				i += 2
-			}
+			i = skipBlockComment(s, i)
 		default:
 			return s[i:]
 		}
@@ -490,19 +422,11 @@ func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-func isIdentStart(c byte) bool {
-	return sqlx.IsIdentByte(c)
-}
-
 func identEnd(s string, i int) int {
 	for i < len(s) && sqlx.IsIdentByte(s[i]) {
 		i++
 	}
 	return i
-}
-
-func skipIdent(s string, i int) int {
-	return identEnd(s, i)
 }
 
 func skipString(s string, i int) int {

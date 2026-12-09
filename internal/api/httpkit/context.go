@@ -3,11 +3,12 @@
 // 用法
 //
 //	WithRequestID / RequestIDFromContext                      // 请求 ID（访问日志、错误协议、审计共用）
-//	WithProject / ProjectFromContext / RequireProject         // 项目上下文（中间件注入；缺失 → ErrProjectMissing）
+//	WithProjectContext / ProjectFromContext / RequireProject / WithProject  // 项目上下文（中间件注入；缺失 → ErrProjectMissing）
 //	WithPrincipal / PrincipalFromContext                      // 主体（auth.Principal）
 //	RequestID(c) / ProjectOf(c) / ProjectID(c) / PrincipalOf(c)   // 从 echo.Context 取值的薄访问器
 //	DecodeJSONBody(c, dst, strict) / QueryLimit(c, def, max) / ParseQueryLimit   // 请求体与分页参数解析
-//	FieldString / FieldDuration / NullWriter                  // zap 字段与空写出器
+//	TimePtr                                                    // DTO 非零时间转指针，零值为 nil
+//	NullWriter                                                 // 空写出器
 //
 // 调用架构
 //
@@ -17,7 +18,7 @@
 //	[本文件] internal/api/httpkit/context.go
 //	         │ 依赖
 //	         ▼
-//	[下游] internal/auth, go.uber.org/zap
+//	[下游] internal/auth
 //	[同包] errors.go, sse.go
 //
 // 主要符号
@@ -41,7 +42,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
-	"go.uber.org/zap"
 )
 
 type contextKey string
@@ -72,7 +72,7 @@ type ProjectContext struct {
 	TenantID string
 }
 
-func WithProject(ctx context.Context, p ProjectContext) context.Context {
+func WithProjectContext(ctx context.Context, p ProjectContext) context.Context {
 	return context.WithValue(ctx, ProjectKey, p)
 }
 
@@ -115,6 +115,15 @@ func RequireProject(c echo.Context) (ProjectContext, error) {
 		return ProjectContext{}, ErrProjectMissing
 	}
 	return pc, nil
+}
+
+// WithProject 获取项目边界并执行 handler；缺失时沿用统一错误协议。
+func WithProject(c echo.Context, fn func(ProjectContext) error) error {
+	pc, err := RequireProject(c)
+	if err != nil {
+		return WriteError(c, err)
+	}
+	return fn(pc)
 }
 
 // ProjectOf 取项目边界，缺失时为零值（调用方确定路由已挂项目中间件时使用）。
@@ -167,9 +176,13 @@ func ParseQueryLimit(c echo.Context, def, max int) (int, bool) {
 	return n, true
 }
 
-// FieldString/FieldDuration 是 zap.Field 构造的别名，便于中间件内联。
-func FieldString(k, v string) zap.Field                 { return zap.String(k, v) }
-func FieldDuration(k string, d time.Duration) zap.Field { return zap.Duration(k, d) }
+// TimePtr 把非零时间转成 DTO 指针；零值保持 nil。
+func TimePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
 
 // NullWriter 是一个丢弃所有输出的 io.Writer，用于静音 echo 自带 logger。
 type NullWriter struct{}

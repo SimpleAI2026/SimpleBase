@@ -1,0 +1,268 @@
+b838ce1d43fc47528d4cd26fb9219d847e7e8f3f
+ M AGENTS.md
+ M config.example.yaml
+ M docs/automation/gofunction-invoke.md
+ M docs/automation/gofunction.md
+ M docs/sdk/index.md
+ M examples/community/server/main.go
+ M examples/iot-telemetry/server/main.go
+ M examples/ops-assistant/server/main.go
+ M gocloudagent/cli/agent_loop.go
+ M gocloudagent/cli/agent_loop_test.go
+ M gocloudagent/cli/group_test.go
+ M gocloudagent/cloudagent/errors.go
+ M gocloudagent/cloudagent/errors_test.go
+ M gocloudagent/cloudagent/run_types.go
+ M gocloudagent/cloudagent/runtime.go
+ M gocloudagent/cloudagent/runtime_limits_test.go
+ M gocloudagent/cloudagent/runtime_wrapup.go
+ M gocloudagent/group/engine_control.go
+ M gocloudagent/group/engine_exec.go
+ M gocloudagent/group/engine_frames.go
+ M gocloudagent/group/engine_state.go
+ M gocloudagent/group/engine_test.go
+ M gocloudagent/group/fence.go
+ M gocloudagent/group/scheduler.go
+ M gocloudagent/plan/planner_test.go
+ M gocloudagent/plan/prompt.go
+ M gocloudagent/plan/schema.go
+ M gocloudagent/plan/tool_test.go
+ M gocloudagent/plan/validate.go
+ M gocloudagent/plan/validate_test.go
+ M gofunction/README.md
+ M gofunction/internal/interp/call.go
+ M gofunction/internal/interp/eval.go
+ M gofunction/internal/interp/frame.go
+ M gofunction/internal/interp/jsonrun.go
+ M gofunction/internal/interp/program.go
+ M gofunction/internal/interp/testdata_test.go
+ M gofunction/internal/interp/type.go
+ M gofunction/jsonrun.go
+ M gofunction/packages/packages.go
+ M gosandbox/proto/message.go
+ M gosandbox/vm/applevm/driver_darwin.go
+ M gosandbox/vm/applevm/exec_darwin.go
+ M gosandbox/vm/applevm/files_darwin.go
+ M gosandbox/vm/box/capabilities.go
+ M gosandbox/vm/box/contracts_linux_test.go
+ M gosandbox/vm/box/driver_test.go
+ M gosandbox/vm/box/exec_linux.go
+ M gosandbox/vm/box/files_linux.go
+ M internal/agentbridge/bridge_test.go
+ M internal/agentbridge/errors.go
+ M internal/agentbridge/prompt_test.go
+ M internal/agentrun/errors.go
+ M internal/agentrun/group_engine.go
+ M internal/agentrun/group_store.go
+ M internal/agentrun/ports.go
+ M internal/agentrun/run.go
+ M internal/agentrun/run_test.go
+ M internal/agentrun/turn.go
+ M internal/api/agenthttp/agent_e2e_usage_retry_test.go
+ M internal/api/agenthttp/agent_plan_tools_e2e_test.go
+ M internal/api/agenthttp/agent_run_handler.go
+ M internal/api/agenthttp/agent_tag_handler.go
+ M internal/api/agenthttp/agent_tag_handler_test.go
+ M internal/api/agenthttp/collab_coordinator.go
+ M internal/api/agenthttp/collab_e2e_test.go
+ M internal/api/agenthttp/collab_query_handler.go
+ M internal/api/agenthttp/sse_helpers_test.go
+ M internal/api/cataloghttp/projects.go
+ M internal/api/context_test.go
+ M internal/api/datahttp/adapter.go
+ M internal/api/datahttp/kv_init.go
+ M internal/api/error_mapping_test.go
+ M internal/api/error_test.go
+ M internal/api/functionhttp/gofunction_invoke.go
+ M internal/api/httpkit/context.go
+ M internal/api/httpkit/errors.go
+ M internal/api/kernel_compat_test.go
+ M internal/api/middleware_accesslog.go
+ M internal/api/policy_gate.go
+ M internal/api/projects_handler_test.go
+ M internal/api/route_docs.json
+ M internal/api/sandboxhttp/e2b_terminal.go
+ M internal/app/assemble_api.go
+ M internal/app/assemble_auth.go
+ M internal/app/cron_runner.go
+ M internal/app/helpers_test.go
+ M internal/app/reset.go
+ M internal/app/startup_test.go
+ M internal/auth/session.go
+ M internal/catalog/errors.go
+ M internal/catalog/model.go
+ M internal/catalog/repository.go
+ M internal/catalog/schema_test.go
+ M internal/catalog/service.go
+ M internal/catalog/sql_repository.go
+ M internal/config/agent_config_test.go
+ M internal/config/config.go
+ M internal/config/config_agent_types.go
+ M internal/config/validate.go
+ M internal/dbbridge/dbbridge_test.go
+ M internal/functionrun/runner.go
+ M internal/objectstore/branches_test.go
+ M internal/objectstore/filestore.go
+ M internal/objectstore/keys.go
+ M internal/objectstore/keys_ducklake_test.go
+ M internal/objectstore/keys_golden_test.go
+ M internal/objectstore/keys_test.go
+ M internal/objectstore/localfilestore.go
+ M internal/objectstore/plan_databases_s3_test.go
+ M internal/objectstore/s3filestore_test.go
+ M internal/observability/logger_edge_test.go
+ M internal/observability/zaplog.go
+ M internal/observability/zaplog_test.go
+ M internal/sbcli/cli_test.go
+ M internal/sbcli/commands.go
+ M internal/sbcli/commands_admin.go
+ M internal/sbcli/commands_cron.go
+ M internal/sbcli/commands_function.go
+ M internal/sbcli/dev_replay.go
+ M internal/sbcli/dev_replay_runtime.go
+ M internal/systemdb/agent_collab.go
+ M internal/systemdb/agent_collab_test.go
+ M internal/systemdb/agent_tags.go
+ M internal/systemdb/bootstrap.go
+ M internal/systemdb/schema.go
+ M internal/systemdb/traces.go
+ M internal/trigger/dispatcher.go
+ M internal/usage/record_test.go
+ M openspec/README.md
+ M openspec/specs/console-ui/spec.md
+ M packages/go-sdk/README.md
+ M packages/go-sdk/client_test.go
+ M packages/go-sdk/documents.go
+ M packages/go-sdk/resources.go
+ M packages/go-sdk/sql.go
+ M packages/go-sdk/storage.go
+ M packages/js-sdk/README.md
+ M packages/js-sdk/src/__tests__/http.test.ts
+ M packages/js-sdk/src/__tests__/storage.test.ts
+ M packages/js-sdk/src/client.ts
+ M packages/js-sdk/src/errors.ts
+ M packages/js-sdk/src/index.ts
+ M skills/simplify-code
+ M tests/e2e/lib/harness.sh
+ M ui/AGENTS.md
+ M ui/package.json
+ M ui/src/components/GlobalProjectSwitcher.vue
+ M ui/src/components/SbListCard.vue
+ M ui/src/components/UserMenu.vue
+ M ui/src/components/agent/AgentHumanTaskCard.vue
+ M ui/src/components/agent/AgentPlanCard.vue
+ M ui/src/components/agent/ConversationView.vue
+ M ui/src/components/agent/PlanConfirmDialog.vue
+ M ui/src/components/bi/BiToolbar.vue
+ M ui/src/components/databases/kv/KvKeyListPanel.vue
+ M ui/src/components/platform/CreateProjectModal.vue
+ M ui/src/composables/useAgentCollaboration.ts
+ M ui/src/composables/useAgentConversation.ts
+ M ui/src/composables/useAgentSender.ts
+ M ui/src/composables/useStarterLaunch.ts
+ M ui/src/composables/useThreadNavigation.ts
+ M ui/src/layouts/DefaultLayout.vue
+ M ui/src/locales/en-US.ts
+ M ui/src/locales/zh-CN.ts
+ M ui/src/pages/AgentManager.vue
+ M ui/src/pages/CronJobs.vue
+ M ui/src/pages/DataBrowser.vue
+ M ui/src/pages/Databases.vue
+ M ui/src/pages/FunctionTriggers.vue
+ M ui/src/pages/GoFunctions.vue
+ M ui/src/pages/KeyValue.vue
+ M ui/src/pages/S3Manager.vue
+ M ui/src/pages/Sandboxes.vue
+ M ui/src/services/converters/agent.ts
+ M ui/src/services/converters/platform.ts
+ M ui/src/services/types/agent.ts
+ M ui/src/services/types/platform.ts
+ M ui/src/style.css
+ M ui/src/utils/agent-errors.ts
+ M ui/src/utils/api-errors.ts
+ M ui/src/utils/chat-messages.ts
+ M ui/tests/AgentManager.test.ts
+ M ui/tests/CreateProjectModal.test.ts
+ M ui/tests/GlobalProjectSwitcher.test.ts
+ M ui/tests/agent-collab-ui.test.ts
+ M ui/tests/agent-plan-converter.test.ts
+ M ui/tests/chat-messages.test.ts
+ M ui/tests/login-auth-components.test.ts
+ M ui/tests/useAgentConversation.test.ts
+ M ui/tests/useStarter.test.ts
+ M ui/yarn.lock
+?? gocloudagent/group/fence_test.go
+?? gofunction/host/
+?? gofunction/internal/interp/generics_test.go
+?? gofunction/internal/interp/testdata_host_test.go
+?? gofunction/jsonrun_sdk.go
+?? gofunction/packages/std_sdk.go
+?? gofunction/sdk_binding_test.go
+?? gofunction/testdata/generics.go
+?? gofunction/testdata/limits.go
+?? gofunction/testdata/sdk.go
+?? gofunction/testdata/sqlguard.go
+?? gosandbox/vm/fold.go
+?? internal/app/gofunction_host.go
+?? internal/app/gofunction_host_integration_test.go
+?? internal/app/gofunction_host_stubs_test.go
+?? internal/app/gofunction_host_test.go
+?? internal/app/personal_project_login_test.go
+?? internal/auth/personal_project_login_test.go
+?? internal/catalog/personal_project_service.go
+?? internal/catalog/personal_project_service_test.go
+?? internal/catalog/personal_projects.go
+?? internal/catalog/personal_projects_test.go
+?? openspec/changes/add-gofunction-host-sdk-and-generics/
+?? openspec/changes/add-sdk-conformance-suites/
+?? openspec/changes/add-user-myspace-and-project-quota/
+?? openspec/changes/archive/2026-12-01-add-console-onboarding-tour/
+?? openspec/changes/archive/2026-12-02-add-console-page-tours/
+?? openspec/changes/fix-console-page-tour-feedback/
+?? openspec/changes/fix-console-tour-anchoring-and-replay/
+?? openspec/changes/harden-agent-planning-budget-and-resume/
+?? openspec/changes/simplify-backend-modules/
+?? packages/go-sdk/backups_test.go
+?? packages/go-sdk/contract_test.go
+?? packages/go-sdk/documents_test.go
+?? packages/go-sdk/http_test.go
+?? packages/go-sdk/resources_test.go
+?? packages/go-sdk/sandboxes_test.go
+?? packages/go-sdk/sql_test.go
+?? packages/go-sdk/storage_test.go
+?? packages/go-sdk/triggers_test.go
+?? packages/js-sdk/src/__tests__/client.test.ts
+?? packages/js-sdk/src/__tests__/collections.test.ts
+?? packages/js-sdk/src/__tests__/contract.test.ts
+?? packages/js-sdk/src/__tests__/errors.test.ts
+?? packages/js-sdk/src/__tests__/sql.test.ts
+?? packages/js-sdk/src/apiKeys.ts
+?? packages/js-sdk/src/backups.ts
+?? packages/js-sdk/src/cronJobs.ts
+?? packages/js-sdk/src/functions.ts
+?? packages/js-sdk/src/kv.ts
+?? packages/js-sdk/src/logs.ts
+?? packages/js-sdk/src/migrations.ts
+?? packages/js-sdk/src/projects.ts
+?? packages/js-sdk/src/settings.ts
+?? packages/js-sdk/src/triggers.ts
+?? packages/js-sdk/src/users.ts
+?? packages/testdata/
+?? scripts/comment_guard.sh
+?? scripts/loc.sh
+?? tests/e2e/cases/00-global/09-console-tour.sh
+?? tests/e2e/cases/00-global/10-page-tours.sh
+?? tests/e2e/cases/00-global/11-personal-project-quota.sh
+?? tests/e2e/cases/02-agents/09-continue-after-failure.sh
+?? tests/e2e/cases/02-agents/10-plan-collapsed.sh
+?? ui/src/components/TourTrigger.vue
+?? ui/src/composables/useProjectQuota.ts
+?? ui/src/composables/useTour.ts
+?? ui/src/constants/consoleTour.ts
+?? ui/src/constants/pageTours.ts
+?? ui/src/stores/tour.ts
+?? ui/tests/page-tour-autostart.test.ts
+?? ui/tests/page-tours.test.ts
+?? ui/tests/projectQuota.test.ts
+?? ui/tests/tour-store.test.ts
+?? ui/tests/use-tour.test.ts

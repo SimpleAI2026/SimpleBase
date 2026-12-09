@@ -35,3 +35,23 @@ export type {
   SandboxesApi, SandboxInfo, SandboxCapabilities, SandboxCreateInput, SandboxUpdateInput,
   SandboxExecInput, SandboxExecResult, SandboxRunInput, SandboxFileEntry, SandboxFileContent
 } from './sandboxes.js'
+export type { KvApi } from './kv.js'
+export type {
+  FunctionsApi, FunctionVersionsApi, FunctionInfo, FunctionList, FunctionVersion,
+  FunctionVersionList, FunctionRunResult, FunctionActivationResult
+} from './functions.js'
+export type { CronJobsApi, CronJobInput, CronJob, CronJobList, CronRun, CronRunList, CronTriggerResult } from './cronJobs.js'
+export type { TriggersApi, FunctionTrigger, FunctionTriggerList } from './triggers.js'
+export type {
+  LogsApi, LogEvent, LogEventList, LogStatsResult, LogRetention, LogSearchOptions, LogStatsOptions
+} from './logs.js'
+export type { BackupsApi, Backup, BackupList } from './backups.js'
+export type { MigrationsApi, MigrationTableStatus, MigrationStatus, MigrationPlan } from './migrations.js'
+export type { ProjectsApi, Project, ProjectList, CreateProjectInput } from './projects.js'
+export type { APIKeysApi, APIKey, APIKeyList } from './apiKeys.js'
+export type { UsersApi, User, UserList, UserInput } from './users.js'
+export type { SettingsApi, Settings, QuotaSnapshot, AuditEntry, AuditList } from './settings.js'
+export type {
+  EndUsersApi, EndUsersOAuth2Api, EndUserSessionStore, EndUserAuthMethods, EndUserAuthProvider,
+  EndUser, EndUserSession, OAuth2StartResult, OAuth2ExchangeInput, OAuth2Options
+} from './endUsers.js'

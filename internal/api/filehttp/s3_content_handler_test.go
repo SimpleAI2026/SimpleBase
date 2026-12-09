@@ -45,7 +45,7 @@ func TestS3ContentMIMERangeLinkAndFolders(t *testing.T) {
 	e := echo.New()
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			c.SetRequest(c.Request().WithContext(httpkit.WithProject(c.Request().Context(), httpkit.ProjectContext{ID: "prj00001"})))
+			c.SetRequest(c.Request().WithContext(httpkit.WithProjectContext(c.Request().Context(), httpkit.ProjectContext{ID: "prj00001"})))
 			return next(c)
 		}
 	})

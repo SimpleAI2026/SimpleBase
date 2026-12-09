@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api/perfbench
+//	[上游] cmd/simplebase, bench/perfbench
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/app/startup_test.go
@@ -27,6 +27,8 @@ package app
 import (
 	"bytes"
 	"testing"
+
+	"go.uber.org/zap"
 
 	"github.com/linkxzhou/SimpleBase/internal/config"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
@@ -49,7 +51,7 @@ func TestStartupClockWritesSteps(t *testing.T) {
 	logger := observability.NewLogger("debug", "json", &buf)
 	c := newStartupClock(logger)
 	c.step("first")
-	c.step("second", observability.String("k", "v"))
+	c.step("second", zap.String("k", "v"))
 
 	out := buf.String()
 	for _, want := range []string{"startup step: first", "startup step: second", "elapsed_ms", "total_ms", `"k":"v"`} {

@@ -55,7 +55,7 @@ func setupBareEcho(injectPrincipal, injectProject bool, register func(*echo.Echo
 				})
 			}
 			if injectProject {
-				ctx = WithProject(ctx, ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+				ctx = WithProjectContext(ctx, ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			}
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

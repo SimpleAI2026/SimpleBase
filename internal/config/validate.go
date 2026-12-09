@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api, internal/api/perfbench 等
+//	[上游] cmd/simplebase, internal/api, bench/perfbench 等
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/config/validate.go
@@ -41,32 +41,42 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/utils/strutil"
 )
 
+type validationErrors []error
+
+func (e *validationErrors) add(condition bool, err error) {
+	if condition {
+		*e = append(*e, err)
+	}
+}
+
+func (e *validationErrors) addErr(err error) {
+	if err != nil {
+		*e = append(*e, err)
+	}
+}
+
 func validateLLMAgent(l LLMConfig) []error {
-	var errs []error
+	var errs validationErrors
 	switch strutil.Normalize(l.AgentToolProtocol) {
 	case "", AgentToolProtocolAuto, AgentToolProtocolNative, AgentToolProtocolText:
 	default:
 		errs = append(errs, fmt.Errorf("llm.agent_tool_protocol must be auto, native or text (got %q)", l.AgentToolProtocol))
 	}
-	if l.AgentMaxIterations < 0 || l.AgentMaxIterations > 20 {
-		errs = append(errs, fmt.Errorf("llm.agent_max_iterations must be 1-20 (got %d)", l.AgentMaxIterations))
-	}
-	if l.AgentRunTimeout != 0 && (l.AgentRunTimeout < 10*time.Second || l.AgentRunTimeout > 15*time.Minute) {
-		errs = append(errs, fmt.Errorf("llm.agent_run_timeout must be 10s-15m (got %s)", l.AgentRunTimeout))
-	}
+	errs.add(l.AgentMaxIterations < 0 || l.AgentMaxIterations > maxAgentMaxIterations, fmt.Errorf("llm.agent_max_iterations must be 1-%d (got %d)", maxAgentMaxIterations, l.AgentMaxIterations))
+	errs.add(l.AgentRunTimeout != 0 && (l.AgentRunTimeout < 10*time.Second || l.AgentRunTimeout > 15*time.Minute), fmt.Errorf("llm.agent_run_timeout must be 10s-15m (got %s)", l.AgentRunTimeout))
+	errs.add(l.AgentRunTimeoutMax != 0 && (l.AgentRunTimeoutMax < time.Minute || l.AgentRunTimeoutMax > 2*time.Hour), fmt.Errorf("llm.agent_run_timeout_max must be 1m-2h (got %s)", l.AgentRunTimeoutMax))
+	errs.add(l.AgentRunTimeoutMax != 0 && l.AgentRunTimeout != 0 && l.AgentRunTimeoutMax < l.AgentRunTimeout, fmt.Errorf("llm.agent_run_timeout_max must be >= llm.agent_run_timeout (got %s < %s)", l.AgentRunTimeoutMax, l.AgentRunTimeout))
 	return errs
 }
 
 func validateShellIsolation(c ShellIsolationConfig) []error {
-	var errs []error
+	var errs validationErrors
 	switch c.EffectiveMode() {
 	case "read-only", "workspace-write", "danger-full-access":
 	default:
 		errs = append(errs, fmt.Errorf("agent.shell_isolation.mode must be read-only, workspace-write or danger-full-access (got %q)", c.Mode))
 	}
-	if c.MemoryMaxBytes < 0 || c.PidsMax < 0 || c.Timeout < 0 {
-		errs = append(errs, errors.New("agent.shell_isolation.memory_max_bytes, pids_max and timeout must not be negative"))
-	}
+	errs.add(c.MemoryMaxBytes < 0 || c.PidsMax < 0 || c.Timeout < 0, errors.New("agent.shell_isolation.memory_max_bytes, pids_max and timeout must not be negative"))
 	if c.CPUMax != "" {
 		f := strings.Fields(c.CPUMax)
 		ok := len(f) >= 1 && len(f) <= 2
@@ -101,13 +111,9 @@ func validateShellIsolation(c ShellIsolationConfig) []error {
 }
 
 func validateAgent(a AgentConfig) []error {
-	var errs []error
-	if a.DelegationTTL != 0 && (a.DelegationTTL < time.Minute || a.DelegationTTL > 30*time.Minute) {
-		errs = append(errs, fmt.Errorf("agent.delegation_ttl must be 1m-30m (got %s)", a.DelegationTTL))
-	}
-	if a.ConfirmTimeout != 0 && (a.ConfirmTimeout < 10*time.Second || a.ConfirmTimeout > 10*time.Minute) {
-		errs = append(errs, fmt.Errorf("agent.confirm_timeout must be 10s-10m (got %s)", a.ConfirmTimeout))
-	}
+	var errs validationErrors
+	errs.add(a.DelegationTTL != 0 && (a.DelegationTTL < time.Minute || a.DelegationTTL > 30*time.Minute), fmt.Errorf("agent.delegation_ttl must be 1m-30m (got %s)", a.DelegationTTL))
+	errs.add(a.ConfirmTimeout != 0 && (a.ConfirmTimeout < 10*time.Second || a.ConfirmTimeout > 10*time.Minute), fmt.Errorf("agent.confirm_timeout must be 10s-10m (got %s)", a.ConfirmTimeout))
 	errs = append(errs, validateShellIsolation(a.ShellIsolation)...)
 	return errs
 }
@@ -115,20 +121,12 @@ func validateAgent(a AgentConfig) []error {
 // Validate 聚合校验字段。
 // 只有 storage.database=s3 或 storage.files=s3 时才要求 S3 配置完整。
 func (c Config) Validate() error {
-	var errs []error
+	var errs validationErrors
 
-	if c.HTTP.Address == "" {
-		errs = append(errs, errors.New("http.address is required"))
-	}
-	if c.HTTP.ReadTimeout <= 0 || c.HTTP.WriteTimeout <= 0 || c.HTTP.IdleTimeout <= 0 {
-		errs = append(errs, errors.New("http timeouts must be positive"))
-	}
-	if c.HTTP.ShutdownTimeout <= 0 {
-		errs = append(errs, errors.New("http.shutdown_timeout must be positive"))
-	}
-	if c.Instance.ID == "" {
-		errs = append(errs, errors.New("instance.id is required"))
-	}
+	errs.add(c.HTTP.Address == "", errors.New("http.address is required"))
+	errs.add(c.HTTP.ReadTimeout <= 0 || c.HTTP.WriteTimeout <= 0 || c.HTTP.IdleTimeout <= 0, errors.New("http timeouts must be positive"))
+	errs.add(c.HTTP.ShutdownTimeout <= 0, errors.New("http.shutdown_timeout must be positive"))
+	errs.add(c.Instance.ID == "", errors.New("instance.id is required"))
 	switch strutil.Normalize(c.Instance.Profile) {
 	case "", ProfileDevelopment, ProfileProduction:
 	default:
@@ -139,49 +137,29 @@ func (c Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("instance.lease.on_lost must be release_db or exit (got %q)", c.Instance.Lease.OnLost))
 	}
-	if c.Instance.Lease.TTL < 0 || c.Instance.Lease.Grace < 0 || c.Instance.Lease.RenewInterval < 0 {
-		errs = append(errs, errors.New("instance.lease durations must be non-negative"))
-	}
+	errs.add(c.Instance.Lease.TTL < 0 || c.Instance.Lease.Grace < 0 || c.Instance.Lease.RenewInterval < 0, errors.New("instance.lease durations must be non-negative"))
 	switch strutil.Normalize(c.Database.Engine) {
 	case "", EngineDuckDB, EngineSQLite:
 	default:
 		errs = append(errs, fmt.Errorf("database.engine must be duckdb or sqlite (got %q)", c.Database.Engine))
 	}
-	if c.Database.DuckLake.Threads < 0 {
-		errs = append(errs, errors.New("database.ducklake.threads must be non-negative"))
-	}
+	errs.add(c.Database.DuckLake.Threads < 0, errors.New("database.ducklake.threads must be non-negative"))
 	switch strutil.Normalize(c.Database.DuckLake.CatalogEngine) {
 	case "", CatalogEngineDuckDB, CatalogEngineSQLite:
 	default:
 		errs = append(errs, fmt.Errorf("database.ducklake.catalog_engine must be duckdb or sqlite (got %q)", c.Database.DuckLake.CatalogEngine))
 	}
-	if c.Database.CacheDir == "" {
-		errs = append(errs, errors.New("database.cache_dir is required"))
-	}
-	if c.Database.CacheMaxBytes <= 0 {
-		errs = append(errs, errors.New("database.cache_max_bytes must be positive"))
-	}
-	if c.Database.CacheMaxDatabases <= 0 {
-		errs = append(errs, errors.New("database.cache_max_databases must be positive"))
-	}
-	if c.Database.IdleTimeout <= 0 {
-		errs = append(errs, errors.New("database.idle_timeout must be positive"))
-	}
-	if c.Database.MaxOpen <= 0 {
-		errs = append(errs, errors.New("database.max_open must be positive"))
-	}
-	if c.Auth.APIKeyHashSecret == "" {
-		errs = append(errs, errors.New("auth.api_key_hash_secret is required"))
-	}
-	if c.Limits.MaxRequestBytes <= 0 || c.Limits.MaxQueryRows <= 0 ||
+	errs.add(c.Database.CacheDir == "", errors.New("database.cache_dir is required"))
+	errs.add(c.Database.CacheMaxBytes <= 0, errors.New("database.cache_max_bytes must be positive"))
+	errs.add(c.Database.CacheMaxDatabases <= 0, errors.New("database.cache_max_databases must be positive"))
+	errs.add(c.Database.IdleTimeout <= 0, errors.New("database.idle_timeout must be positive"))
+	errs.add(c.Database.MaxOpen <= 0, errors.New("database.max_open must be positive"))
+	errs.add(c.Auth.APIKeyHashSecret == "", errors.New("auth.api_key_hash_secret is required"))
+	errs.add(c.Limits.MaxRequestBytes <= 0 || c.Limits.MaxQueryRows <= 0 ||
 		c.Limits.QueryTimeout <= 0 || c.Limits.MaxConcurrentQueries <= 0 ||
-		c.Limits.MaxBatchStatements <= 0 || c.Limits.MaxSQLBytes <= 0 {
-		errs = append(errs, errors.New("limits fields must be positive"))
-	}
+		c.Limits.MaxBatchStatements <= 0 || c.Limits.MaxSQLBytes <= 0, errors.New("limits fields must be positive"))
 	// GF-RUN-04：负数拒绝；0 由 Load 的 normalize 回落到默认值。
-	if c.Limits.MaxConcurrentGoRuns < 0 {
-		errs = append(errs, errors.New("limits.max_concurrent_go_runs must not be negative"))
-	}
+	errs.add(c.Limits.MaxConcurrentGoRuns < 0, errors.New("limits.max_concurrent_go_runs must not be negative"))
 	switch strings.ToLower(c.Observability.LogFormat) {
 	case "", "json", "console":
 	default:
@@ -192,23 +170,15 @@ func (c Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("observability.log_output must be stderr or stdout (got %q)", c.Observability.LogOutput))
 	}
-	if c.SystemDatabase.LogKeepDays <= 0 {
-		errs = append(errs, errors.New("system_database.log_keep_days must be positive"))
-	}
-	if err := validateSandbox(c.Sandbox); err != nil {
-		errs = append(errs, err)
-	}
+	errs.add(c.SystemDatabase.LogKeepDays <= 0, errors.New("system_database.log_keep_days must be positive"))
+	errs.addErr(validateSandbox(c.Sandbox))
 	errs = append(errs, validateLLMAgent(c.LLM)...)
 	errs = append(errs, validateAgent(c.Agent)...)
 	errs = append(errs, validateHTTPBoundary(c)...)
-	if err := validateBackup(c.Backup); err != nil {
-		errs = append(errs, err)
-	}
+	errs.addErr(validateBackup(c.Backup))
 	errs = append(errs, validateSites(c.Sites)...)
 
-	if err := validateStorage(c.Storage, c.Database.CacheDir); err != nil {
-		errs = append(errs, err)
-	}
+	errs.addErr(validateStorage(c.Storage, c.Database.CacheDir))
 
 	// 只要有任一持久层走对象存储，就必须具备完整的 S3 连接信息。
 	if c.IsDBRemote() || c.IsFilesRemote() {
@@ -235,7 +205,7 @@ func (c Config) Validate() error {
 // validateStorage 校验 storage 段：模式取值合法，且两个目录不重叠。
 // cache_dir 会被缓存淘汰整体删除，因此绝不能落在 data_dir 之内（反之亦然）。
 func validateStorage(s StorageConfig, cacheDir string) error {
-	var errs []error
+	var errs validationErrors
 	switch strutil.Normalize(s.Database) {
 	case "", StorageModeLocal, StorageModeS3:
 	default:
@@ -246,12 +216,8 @@ func validateStorage(s StorageConfig, cacheDir string) error {
 	default:
 		errs = append(errs, fmt.Errorf("storage.files must be local or s3 (got %q)", s.Files))
 	}
-	if strings.TrimSpace(s.DataDir) == "" {
-		errs = append(errs, errors.New("storage.data_dir is required"))
-	}
-	if err := validateDirDisjoint(s.DataDir, cacheDir); err != nil {
-		errs = append(errs, err)
-	}
+	errs.add(strings.TrimSpace(s.DataDir) == "", errors.New("storage.data_dir is required"))
+	errs.addErr(validateDirDisjoint(s.DataDir, cacheDir))
 	if len(errs) > 0 {
 		return fmt.Errorf("storage validation failed: %w", joinErrors(errs))
 	}
@@ -293,7 +259,7 @@ func validateSandbox(s SandboxConfig) error {
 	if !s.Enabled {
 		return nil
 	}
-	var errs []error
+	var errs validationErrors
 	switch s.EffectiveBackend() {
 	case SandboxBackendLocal, SandboxBackendBox:
 		if s.BwrapPath != "" && !filepath.IsAbs(s.BwrapPath) {
@@ -314,9 +280,7 @@ func validateSandbox(s SandboxConfig) error {
 	default:
 		errs = append(errs, fmt.Errorf("sandbox.backend must be local, box, applevm or fake (got %q)", s.Backend))
 	}
-	if s.PidsMax < 0 {
-		errs = append(errs, errors.New("sandbox.pids_max must not be negative"))
-	}
+	errs.add(s.PidsMax < 0, errors.New("sandbox.pids_max must not be negative"))
 	if len(s.Images) > 0 && strings.TrimSpace(s.Image) != "" {
 		found := false
 		for _, img := range s.Images {
@@ -329,15 +293,9 @@ func validateSandbox(s SandboxConfig) error {
 			errs = append(errs, fmt.Errorf("sandbox.images must contain sandbox.image (%q)", s.Image))
 		}
 	}
-	if s.ExecTimeoutMax != 0 && s.ExecTimeoutMax < s.ExecTimeout {
-		errs = append(errs, errors.New("sandbox.exec_timeout must not exceed sandbox.exec_timeout_max"))
-	}
-	if s.MaxPerProject < 0 || s.MaxPerProject > 100 {
-		errs = append(errs, fmt.Errorf("sandbox.max_per_project must be 1-100 (got %d)", s.MaxPerProject))
-	}
-	if s.ReapInterval < 0 {
-		errs = append(errs, errors.New("sandbox.reap_interval must not be negative"))
-	}
+	errs.add(s.ExecTimeoutMax != 0 && s.ExecTimeoutMax < s.ExecTimeout, errors.New("sandbox.exec_timeout must not exceed sandbox.exec_timeout_max"))
+	errs.add(s.MaxPerProject < 0 || s.MaxPerProject > 100, fmt.Errorf("sandbox.max_per_project must be 1-100 (got %d)", s.MaxPerProject))
+	errs.add(s.ReapInterval < 0, errors.New("sandbox.reap_interval must not be negative"))
 	switch strutil.Normalize(s.Network) {
 	case "", "none", "egress":
 	case "egress-allowlist", "allowlist":
@@ -347,24 +305,12 @@ func validateSandbox(s SandboxConfig) error {
 	default:
 		errs = append(errs, fmt.Errorf("sandbox.network must be none or egress (got %q)", s.Network))
 	}
-	if s.DiskLimitMiB < 0 {
-		errs = append(errs, fmt.Errorf("sandbox.disk_limit_mib must not be negative (got %d)", s.DiskLimitMiB))
-	}
-	if s.CPUs < 1 || s.CPUs > 4 {
-		errs = append(errs, fmt.Errorf("sandbox.cpus must be 1-4 (got %d)", s.CPUs))
-	}
-	if s.MemoryMiB < 128 || s.MemoryMiB > 4096 {
-		errs = append(errs, fmt.Errorf("sandbox.memory_mib must be 128-4096 (got %d)", s.MemoryMiB))
-	}
-	if s.ExecTimeout < time.Second {
-		errs = append(errs, errors.New("sandbox.exec_timeout must be at least 1s"))
-	}
-	if s.MaxDuration <= 0 || s.IdleTimeout <= 0 {
-		errs = append(errs, errors.New("sandbox.max_duration and sandbox.idle_timeout must be positive"))
-	}
-	if s.MaxOutputBytes <= 0 || s.MaxFileBytes <= 0 {
-		errs = append(errs, errors.New("sandbox.max_output_bytes and sandbox.max_file_bytes must be positive"))
-	}
+	errs.add(s.DiskLimitMiB < 0, fmt.Errorf("sandbox.disk_limit_mib must not be negative (got %d)", s.DiskLimitMiB))
+	errs.add(s.CPUs < 1 || s.CPUs > 4, fmt.Errorf("sandbox.cpus must be 1-4 (got %d)", s.CPUs))
+	errs.add(s.MemoryMiB < 128 || s.MemoryMiB > 4096, fmt.Errorf("sandbox.memory_mib must be 128-4096 (got %d)", s.MemoryMiB))
+	errs.add(s.ExecTimeout < time.Second, errors.New("sandbox.exec_timeout must be at least 1s"))
+	errs.add(s.MaxDuration <= 0 || s.IdleTimeout <= 0, errors.New("sandbox.max_duration and sandbox.idle_timeout must be positive"))
+	errs.add(s.MaxOutputBytes <= 0 || s.MaxFileBytes <= 0, errors.New("sandbox.max_output_bytes and sandbox.max_file_bytes must be positive"))
 	// 终端子段零值 = 取默认（EffectiveTerminal），所以只校验显式设置过的值。
 	if n := s.Terminal.MaxSessionsPerSandbox; n != 0 && (n < 1 || n > 32) {
 		errs = append(errs, fmt.Errorf("sandbox.terminal.max_sessions_per_sandbox must be 1-32 (got %d)", n))
@@ -377,9 +323,7 @@ func validateSandbox(s SandboxConfig) error {
 			errs = append(errs, fmt.Errorf("sandbox.ssh.listen must be host:port (got %q)", s.SSH.Listen))
 		}
 	}
-	if s.SSH.HostKeyPath != "" && !filepath.IsAbs(s.SSH.HostKeyPath) {
-		errs = append(errs, errors.New("sandbox.ssh.host_key_path must be an absolute path"))
-	}
+	errs.add(s.SSH.HostKeyPath != "" && !filepath.IsAbs(s.SSH.HostKeyPath), errors.New("sandbox.ssh.host_key_path must be an absolute path"))
 	if len(errs) > 0 {
 		return fmt.Errorf("sandbox validation failed: %w", joinErrors(errs))
 	}

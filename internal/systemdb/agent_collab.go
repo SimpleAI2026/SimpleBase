@@ -143,18 +143,16 @@ func scanAgentTurn(sc rowScanner) (AgentTurn, error) {
 
 // collabSchemaReady 探测协作表是否就绪（未升级环境返回明文错误而非 SQL 错误）。
 func (s *Store) collabSchemaReady(ctx context.Context) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if _, err := sqlDB.ExecContext(ctx, `SELECT 1 FROM sys_agent_turns LIMIT 0`); err != nil {
-		if missingSystemTable(err) {
-			return ErrCollaborationUnavailable
+		if _, err := sqlDB.ExecContext(ctx, `SELECT 1 FROM sys_agent_turns LIMIT 0`); err != nil {
+			if missingSystemTable(err) {
+				return ErrCollaborationUnavailable
+			}
+			return err
 		}
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 // CollabSchemaReady 导出协作表就绪探测，供能力接口与写入口前置校验。
@@ -188,23 +186,18 @@ func (s *Store) CreateAgentThreadCollab(ctx context.Context, c AgentThreadCollab
 	return c, nil
 }
 
+func scanAgentThreadCollab(row rowScanner) (AgentThreadCollab, error) {
+	var c AgentThreadCollab
+	err := row.Scan(&c.ProjectID, &c.ThreadID, &c.TagID, &c.ThreadKind, &c.ProtocolVersion, &c.ActiveTurnID, &c.Version)
+	return c, err
+}
+
 // GetAgentThreadCollab 读取会话协作元数据；无行返回零值 + nil（旧会话）。
 func (s *Store) GetAgentThreadCollab(ctx context.Context, projectID, threadID string) (AgentThreadCollab, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentThreadCollab{}, connErr
-	}
-
-	var c AgentThreadCollab
-	err := sqlDB.QueryRowContext(ctx,
+	c, err := queryOne(ctx, s, scanAgentThreadCollab,
 		`SELECT project_id, thread_id, tag_id, thread_kind, protocol_version, active_turn_id, version
-		 FROM sys_agent_thread_collab WHERE project_id=? AND thread_id=? ORDER BY created_at, rowid LIMIT 1`,
-		projectID, threadID).Scan(&c.ProjectID, &c.ThreadID, &c.TagID, &c.ThreadKind,
-		&c.ProtocolVersion, &c.ActiveTurnID, &c.Version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentThreadCollab{}, nil
-	}
-	return c, err
+		 FROM sys_agent_thread_collab WHERE project_id=? AND thread_id=? ORDER BY created_at, rowid LIMIT 1`, projectID, threadID)
+	return mapNoRows(c, err, AgentThreadCollab{}, nil)
 }
 
 // ListAgentThreadCollabs 批量读取协作元数据（列表 DTO 补 thread_kind，避免 N+1）。
@@ -249,51 +242,47 @@ func (s *Store) ListAgentThreadCollabs(ctx context.Context, projectID string, th
 // ClaimAgentTurn 用 active_turn_id 做 CAS 抢占会话的活动轮次。
 // 已占用且不是自己时返回 ErrTurnBusy（调用方转 409 turn_busy）。
 func (s *Store) ClaimAgentTurn(ctx context.Context, projectID, threadID, turnID string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	res, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_agent_thread_collab SET active_turn_id=?, version=version+1, updated_at=?
+		res, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_thread_collab SET active_turn_id=?, version=version+1, updated_at=?
 		 WHERE project_id=? AND thread_id=? AND (active_turn_id='' OR active_turn_id=?)`,
-		turnID, time.Now().UTC(), projectID, threadID, turnID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		c, err := s.GetAgentThreadCollab(ctx, projectID, threadID)
+			turnID, time.Now().UTC(), projectID, threadID, turnID)
 		if err != nil {
 			return err
 		}
-		if c.ThreadID == "" {
-			// 旧会话没有协作行：按不可抢占处理，交由调用方建行后重试。
+		if n, _ := res.RowsAffected(); n == 0 {
+			c, err := s.GetAgentThreadCollab(ctx, projectID, threadID)
+			if err != nil {
+				return err
+			}
+			if c.ThreadID == "" {
+				// 旧会话没有协作行：按不可抢占处理，交由调用方建行后重试。
+				return ErrTurnBusy
+			}
+			if c.ActiveTurnID != "" && c.ActiveTurnID != turnID {
+				return ErrTurnBusy
+			}
 			return ErrTurnBusy
 		}
-		if c.ActiveTurnID != "" && c.ActiveTurnID != turnID {
-			return ErrTurnBusy
-		}
-		return ErrTurnBusy
-	}
-	s.notifyWrite(ctx)
-	return nil
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // ReleaseAgentTurn 释放活动轮次占用（只有持有者能释放，幂等）。
 func (s *Store) ReleaseAgentTurn(ctx context.Context, projectID, threadID, turnID string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if _, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_agent_thread_collab SET active_turn_id='', version=version+1, updated_at=?
+		if _, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_thread_collab SET active_turn_id='', version=version+1, updated_at=?
 		 WHERE project_id=? AND thread_id=? AND active_turn_id=?`,
-		time.Now().UTC(), projectID, threadID, turnID); err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+			time.Now().UTC(), projectID, threadID, turnID); err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // CreateAgentTurn 创建轮次。幂等键非空且已存在时直接返回既有轮次（不新建）。
@@ -351,19 +340,10 @@ func (s *Store) FindAgentTurnByIdempotencyKey(ctx context.Context, projectID, ke
 	if key == "" {
 		return AgentTurn{}, nil
 	}
-	sqlDB, err := s.conn()
-	if err != nil {
-		return AgentTurn{}, err
-	}
-	row := sqlDB.QueryRowContext(ctx,
+	t, err := queryOne(ctx, s, scanAgentTurn,
 		`SELECT `+agentTurnColumns+` FROM sys_agent_turns
-		 WHERE project_id=? AND idempotency_key=? ORDER BY created_at, rowid LIMIT 1`,
-		projectID, key)
-	t, err := scanAgentTurn(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentTurn{}, nil
-	}
-	return t, err
+		 WHERE project_id=? AND idempotency_key=? ORDER BY created_at, rowid LIMIT 1`, projectID, key)
+	return mapNoRows(t, err, AgentTurn{}, nil)
 }
 
 // findAgentTurnByKey 按会话内幂等键查已有轮次；无行返回零值 + nil。
@@ -373,10 +353,7 @@ func (s *Store) findAgentTurnByKey(ctx context.Context, projectID, threadID, key
 		 WHERE project_id=? AND thread_id=? AND idempotency_key=? ORDER BY created_at, rowid LIMIT 1`,
 		projectID, threadID, key)
 	t, err := scanAgentTurn(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentTurn{}, nil
-	}
-	return t, err
+	return mapNoRows(t, err, AgentTurn{}, nil)
 }
 
 // GetAgentTurn 按 ID 取轮次；无行返回 ErrTurnNotFound。
@@ -384,96 +361,85 @@ func (s *Store) GetAgentTurn(ctx context.Context, projectID, turnID string) (Age
 	t, err := queryOne(ctx, s, scanAgentTurn,
 		`SELECT `+agentTurnColumns+` FROM sys_agent_turns WHERE project_id=? AND id=?`,
 		projectID, turnID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentTurn{}, ErrTurnNotFound
-	}
-	return t, err
+	return mapNoRows(t, err, AgentTurn{}, ErrTurnNotFound)
 }
 
 // ListAgentTurns 列出会话的轮次（按创建时间倒序，keyset 分页）。
 func (s *Store) ListAgentTurns(ctx context.Context, projectID, threadID string, limit int) ([]AgentTurn, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
-	rows, err := sqlDB.QueryContext(ctx,
-		`SELECT `+agentTurnColumns+` FROM sys_agent_turns
-		 WHERE project_id=? AND thread_id=? ORDER BY created_at DESC, id DESC LIMIT ?`,
-		projectID, threadID, limit+1)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]AgentTurn, 0, limit)
-	for rows.Next() {
-		t, err := scanAgentTurn(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-		if len(out) > limit {
-			break
-		}
-	}
-	return out, rows.Err()
+	return queryList(ctx, s, scanAgentTurn, `SELECT `+agentTurnColumns+` FROM sys_agent_turns
+		WHERE project_id=? AND thread_id=? ORDER BY created_at DESC, id DESC LIMIT ?`, projectID, threadID, limit+1)
 }
 
 // UpdateAgentTurnStatus 以版本 CAS 推进轮次状态；expectedVersion<=0 表示不校验版本。
 // routeJSON / errCode 传空串表示保持原值（不会用空串覆盖已有内容）。
 func (s *Store) UpdateAgentTurnStatus(ctx context.Context, projectID, turnID, status, routeJSON, errCode string, expectedVersion int64) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	sets := []string{"status=?", "version=version+1", "updated_at=?"}
-	args := []any{status, time.Now().UTC()}
-	if routeJSON != "" {
-		sets = append(sets, "route_json=?")
-		args = append(args, routeJSON)
-	}
-	if errCode != "" {
-		sets = append(sets, "error_code=?")
-		args = append(args, errCode)
-	}
-	args = append(args, projectID, turnID)
-	query := `UPDATE sys_agent_turns SET ` + strings.Join(sets, ", ") + ` WHERE project_id=? AND id=?`
-	if expectedVersion > 0 {
-		query += ` AND version=?`
-		args = append(args, expectedVersion)
-	}
-	res, err := sqlDB.ExecContext(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if expectedVersion > 0 {
-			return ErrTurnConflict
+		sets := []string{"status=?", "version=version+1", "updated_at=?"}
+		args := []any{status, time.Now().UTC()}
+		if routeJSON != "" {
+			sets = append(sets, "route_json=?")
+			args = append(args, routeJSON)
 		}
-		return ErrTurnNotFound
-	}
-	s.notifyWrite(ctx)
-	return nil
+		if errCode != "" {
+			sets = append(sets, "error_code=?")
+			args = append(args, errCode)
+		}
+		args = append(args, projectID, turnID)
+		query := `UPDATE sys_agent_turns SET ` + strings.Join(sets, ", ") + ` WHERE project_id=? AND id=?`
+		if expectedVersion > 0 {
+			query += ` AND version=?`
+			args = append(args, expectedVersion)
+		}
+		res, err := sqlDB.ExecContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if expectedVersion > 0 {
+				return ErrTurnConflict
+			}
+			return ErrTurnNotFound
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
+}
+
+// UpdateAgentTurnResult 只更新轮次的 route_json（任务结果挂在其中）与 updated_at，
+// 不递增 version：任务推进不是轮次本身的状态变化，否则客户端基于版本的乐观锁
+// 会在长轮次里误报 turn_conflict。并发安全由调用方（单写实例 + 存储层互斥）保证。
+func (s *Store) UpdateAgentTurnResult(ctx context.Context, projectID, turnID, routeJSON string) error {
+	return s.onConn(func(sqlDB *sql.DB) error {
+		res, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_turns SET route_json=?, updated_at=? WHERE project_id=? AND id=?`,
+			routeJSON, time.Now().UTC(), projectID, turnID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrTurnNotFound
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // ClearAgentTurnError 清空轮次的错误码（重试成功后调用）。
 func (s *Store) ClearAgentTurnError(ctx context.Context, projectID, turnID string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if _, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_agent_turns SET error_code='', updated_at=? WHERE project_id=? AND id=?`,
-		time.Now().UTC(), projectID, turnID); err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+		if _, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_turns SET error_code='', updated_at=? WHERE project_id=? AND id=?`,
+			time.Now().UTC(), projectID, turnID); err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // ListRunningAgentTurns 列出仍在推进的轮次（进程启动时收敛为 interrupted）。

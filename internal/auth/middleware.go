@@ -86,6 +86,11 @@ type SessionAuthenticator interface {
 // AuthMiddlewareWithDelegation 在 JWT 通道里识别助手委托令牌。
 // registry 为 nil 时委托令牌走原登录态校验（通常会 401）。
 func AuthMiddlewareWithDelegation(sessions SessionAuthenticator, keys *Service, inject func(ctx context.Context, p Principal) context.Context, secret string, registry *DelegationRegistry) echo.MiddlewareFunc {
+	return AuthMiddlewareWithDelegationAndEndUser(sessions, keys, inject, secret, secret, registry)
+}
+
+// AuthMiddlewareWithDelegationAndEndUser 显式区分委托与终端用户会话的验签密钥。
+func AuthMiddlewareWithDelegationAndEndUser(sessions SessionAuthenticator, keys *Service, inject func(ctx context.Context, p Principal) context.Context, secret, endUserSecret string, registry *DelegationRegistry) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			raw, err := ExtractBearerToken(c.Request().Header.Get(echo.HeaderAuthorization))
@@ -94,7 +99,7 @@ func AuthMiddlewareWithDelegation(sessions SessionAuthenticator, keys *Service, 
 			}
 			if LooksLikeJWT(raw) {
 				// §8.2.6 密钥域隔离：aud=enduser 的 token 属于终端用户域，
-				// 在平台会话/委托/API Key 链上一律拒绝（防白名单漂移越权）。
+				// 不注入平台 Principal；仅六个精确路由模板可进入后续双主体守卫，其余一律拒绝。
 				//
 				// 同一次验签结果复用于 aud 判定与委托识别；判断顺序仍是「先 aud 后委托」。
 				now := time.Now()
@@ -103,6 +108,12 @@ func AuthMiddlewareWithDelegation(sessions SessionAuthenticator, keys *Service, 
 				if secret != "" {
 					if claims, err := VerifyJWT(secret, raw, now); err == nil {
 						platformClaims, platformVerified = claims, true
+					}
+				}
+				if endUserSecret != "" && IsEndUserCollectionRoute(c.Request().Method, c.Path()) {
+					claims, err := VerifyJWT(endUserSecret, raw, now)
+					if err == nil && claims.Audience == endUserAudience && claims.Type == "enduser" {
+						return next(c)
 					}
 				}
 				if platformVerified && platformClaims.Audience == endUserAudience {

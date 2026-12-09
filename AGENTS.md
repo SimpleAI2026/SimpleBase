@@ -23,7 +23,7 @@ SimpleBase 是**单写实例**的云端数据库服务：每个项目一个 Duck
 | 层 | 技术 |
 | --- | --- |
 | 后端 | Go 1.25（CGO，DuckDB 需要）· Echo v4 · DuckDB / SQLite / DuckLake · AWS SDK v2（S3 兼容）· litellm + CloudWeGo Eino · Zap · Prometheus |
-| 前端（`ui/`） | Vue 3 · TypeScript · Vite · Pinia · vue-router · vue-i18n · Tailwind CSS v4 · reka-ui 2.10.5（shadcn-vue 风格）· vue-sonner · ECharts · Monaco · Vitest；Node 22.22+ / Yarn 4.17 |
+| 前端（`ui/`） | Vue 3 · TypeScript · Vite · Pinia · vue-router · vue-i18n · Tailwind CSS v4 · reka-ui 2.10.5（shadcn-vue 风格）· vue-sonner · ECharts · Monaco · driver.js 1.5.x（控制台使用引导，唯一引导库）· Vitest；Node 22.22+ / Yarn 4.17 |
 | SDK | `packages/go-sdk`（根模块内）· `packages/js-sdk`（TypeScript，Yarn Classic 1.22） |
 | 工具 | `skills/simplebase/scripts/sbdev.py`（Python 3）· OpenSpec CLI |
 
@@ -38,7 +38,7 @@ SimpleBase 是**单写实例**的云端数据库服务：每个项目一个 Duck
 | `godatabase/` | 数据库运行时库；宿主类型经 `internal/dbbridge` 注入 | 仅自身 |
 | `gocloudagent/` | 通用 Agent 运行时；宿主能力经 `internal/agentbridge` 注入 | `gosandbox` |
 
-其余目录：`cmd/`（`simplebase` 服务与 CLI、`perfbench` 压测）、`ui/`（控制台与文档站）、`packages/`、`skills/simplebase/`（本地开发与云端重放）、`examples/`（站点与能力用例）、`scripts/`（测试 / 冒烟 / examples-verify）、`docs/`（用户文档）、`bench/agent/`（Python agent 评测）、`openspec/`（计划与变更规范唯一入口）。
+其余目录：`cmd/`（`simplebase` 服务与 CLI、`perfbench` 压测）、`ui/`（控制台与文档站）、`packages/`、`skills/simplebase/`（本地开发与云端重放）、`examples/`（站点与能力用例）、`scripts/`（测试 / 冒烟 / examples-verify）、`docs/`（用户文档）、`bench/agent/`（Python agent 评测）、`bench/perfbench/`（Go HTTP/DB/KV 压测）、`openspec/`（计划与变更规范唯一入口）。
 
 ## 2. 架构与边界
 
@@ -80,7 +80,7 @@ cmd/simplebase → app（唯一组合根：装配、启动收敛、关停、app 
 
 `internal/app/arch_gate_test.go`（`TestArchitectureGate`）强制：
 
-1. **R1** 只有 `app`（及既有例外 `api/perfbench`）可 import `internal/api`；**R4** `internal/api` 不 import `app`。
+1. **R1** 只有 `app` 可 import `internal/api`；**R4** `internal/api` 不 import `app`。
 2. **R2** `api/httpkit` 是叶子包：不 import `api`、`api/*`、`app`。
 3. **R3** `api/<context>http` 只依赖 `httpkit`、`agentrun` 与领域包，不 import `api`、`app`、同级子包。
 4. **R5** `agentrun` 不 import `api*` / `app` / Echo；**R6** `agentbridge` / `cronjob` 不 import `agentrun`（`agentrun` 实现其 `GroupCronRunner` / `RunFinalizer` 端口，由 `app` 注入）。
@@ -141,6 +141,7 @@ cmd/simplebase → app（唯一组合根：装配、启动收敛、关停、app 
 - 状态样式匹配 reka-ui 真实属性：写 `data-[state=checked]:…`，不写 `data-checked:…`。
 - 文案只在 `ui/src/locales/`，`zh-CN.ts` 与 `en-US.ts` key 集合必须一致；组件外用 `@/locales` 的 `t()`；裸 `@` 写成 `{'@'}`。
 - 组件测试不桩掉 `src/components/ui/` 的 reka 交互组件。详见 `ui/AGENTS.md`。
+- 使用引导只用 driver.js 1.5.x（`~1.5.0`），只经 `composables/useTour.ts` 调用并按需动态加载；锚点用 `data-tour`，不另引 intro.js / shepherd.js（AGPL）等引导库。细则见 `ui/AGENTS.md`「使用引导」。
 
 ### 脚本与样例
 
@@ -186,7 +187,7 @@ go test ./packages/...                                     # Go SDK
 scripts/examples-verify/verify.sh --ports 18090,18091 [--only shop]   # 0 FAIL；无 profile 时 LLM 项 SKIP 属预期
 ./examples/run_all.sh --start --skip-build --skip-agent --api-port 18087 [--only 01-project,13-dev-replay] [--fresh]
 SIMPLEBASE_BACKUP_ENABLED=true ./examples/run_all.sh ...   # 11-backup 需要开备份，否则 SKIP
-tests/e2e/run.sh [--only m[/c]] [--fresh] [--headed] [--report <dir>]   # 控制台 UI E2E（109 条，隔离 :18088）
+tests/e2e/run.sh [--only m[/c]] [--fresh] [--headed] [--report <dir>]   # 控制台 UI E2E（111 条，隔离 :18088）
 tests/e2e/sandbox-run.sh [--only m[,m...]] [--shards 1-4] [--report <dir>] # applevm 沙盒内 UI E2E（需签名与 Linux arm64 产物）
 
 # 运维 / 压测

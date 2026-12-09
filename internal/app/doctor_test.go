@@ -2,6 +2,7 @@
 package app
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +70,33 @@ func TestDoctorReportTrustedProxyWildcard(t *testing.T) {
 	r := RunDoctor(cfg)
 	if r.OK() {
 		t.Fatal("0.0.0.0/0 must fail doctor")
+	}
+}
+
+func TestDoctorReportSnapshot(t *testing.T) {
+	cfg := config.Config{
+		Instance: config.InstanceConfig{Profile: config.ProfileDevelopment},
+		Auth:     config.AuthConfig{APIKeyHashSecret: "k", SessionSecret: "explicit-secret", SessionSecretExplicit: true},
+	}
+	got := RunDoctor(cfg)
+	got.Time = time.Unix(0, 0).UTC()
+	want := DoctorReport{
+		Profile: config.ProfileDevelopment,
+		Time:    time.Unix(0, 0).UTC(),
+		Checks: []DoctorCheck{
+			{Name: "profile", Status: DoctorWarn, Detail: `instance.profile="development" (production 启用安全默认值)`},
+			{Name: "session-secret", Status: DoctorOK, Detail: "来源 explicit（SIMPLEBASE_AUTH_SESSION_SECRET）；长度 15"},
+			{Name: "bootstrap-password", Status: DoctorWarn, Detail: "未注入：使用内置默认口令（仅限 development）"},
+			{Name: "observability", Status: DoctorWarn, Detail: "/metrics 在业务端口开放（development 默认）"},
+			{Name: "log-level", Status: DoctorOK, Detail: "level=debug（默认） format= output="},
+			{Name: "trusted-proxies", Status: DoctorWarn, Detail: "未配置：X-Forwarded-For 不被信任（直连场景正确；有反代需配置）"},
+			{Name: "disk", Status: DoctorWarn, Detail: "storage.data_dir 未配置，跳过磁盘检查"},
+			{Name: "backup", Status: DoctorWarn, Detail: "备份未启用（development 可接受）"},
+			{Name: "rate-limit", Status: DoctorWarn, Detail: "限流未启用"},
+			{Name: "api-rate-limit", Status: DoctorWarn, Detail: "按 API 限频未启用"},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("doctor snapshot mismatch:\n got: %#v\nwant: %#v", got, want)
 	}
 }

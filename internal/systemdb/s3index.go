@@ -54,120 +54,60 @@ type S3Object struct {
 
 // UpsertS3Object 上传成功后写入索引。
 func (s *Store) UpsertS3Object(ctx context.Context, projectID, key string, size int64, etag, contentType string, lastMod time.Time) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	now := time.Now().UTC()
-	if lastMod.IsZero() {
-		lastMod = now
-	}
-	var id string
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT id FROM sys_s3_objects WHERE project_id = ? AND object_key = ?`,
-		projectID, key).Scan(&id)
-	if err == nil {
+		now := time.Now().UTC()
+		if lastMod.IsZero() {
+			lastMod = now
+		}
+		var id string
+		err := sqlDB.QueryRowContext(ctx,
+			`SELECT id FROM sys_s3_objects WHERE project_id = ? AND object_key = ?`,
+			projectID, key).Scan(&id)
+		if err == nil {
+			_, err = sqlDB.ExecContext(ctx,
+				`UPDATE sys_s3_objects SET size=?, etag=?, content_type=?, last_modified=?, deleted_at=NULL WHERE id=?`,
+				size, etag, contentType, lastMod.UTC(), id)
+			if err != nil {
+				return err
+			}
+			s.notifyWrite(ctx)
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		_, err = sqlDB.ExecContext(ctx,
-			`UPDATE sys_s3_objects SET size=?, etag=?, content_type=?, last_modified=?, deleted_at=NULL WHERE id=?`,
-			size, etag, contentType, lastMod.UTC(), id)
+			`INSERT INTO sys_s3_objects(id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			uuid.NewString(), projectID, key, size, etag, contentType, lastMod.UTC(), now)
 		if err != nil {
 			return err
 		}
 		s.notifyWrite(ctx)
 		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	_, err = sqlDB.ExecContext(ctx,
-		`INSERT INTO sys_s3_objects(id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-		uuid.NewString(), projectID, key, size, etag, contentType, lastMod.UTC(), now)
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+	})
 }
 
 // SoftDeleteS3Object 删除成功后软删索引行。
 func (s *Store) SoftDeleteS3Object(ctx context.Context, projectID, key string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	_, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_s3_objects SET deleted_at = ? WHERE project_id = ? AND object_key = ? AND deleted_at IS NULL`,
-		time.Now().UTC(), projectID, key)
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+		_, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_s3_objects SET deleted_at = ? WHERE project_id = ? AND object_key = ? AND deleted_at IS NULL`,
+			time.Now().UTC(), projectID, key)
+		if err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
-// ListS3Objects 从索引表列出未删除对象。
-func (s *Store) ListS3Objects(ctx context.Context, projectID, prefix string, limit int) ([]S3Object, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	limit = pagelimit.Normalize(limit, 1000, 1000)
-	q := `SELECT id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at
-	      FROM sys_s3_objects WHERE project_id = ? AND deleted_at IS NULL`
-	args := []any{projectID}
-	if prefix != "" {
-		q += " AND object_key LIKE ?"
-		args = append(args, prefix+"%")
-	}
-	q += " ORDER BY object_key ASC LIMIT ?"
-	args = append(args, int64(limit))
-	rows, err := sqlDB.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]S3Object, 0)
-	for rows.Next() {
-		var o S3Object
-		var lastMod sql.NullTime
-		var deleted sql.NullTime
-		if err := rows.Scan(&o.ID, &o.ProjectID, &o.Key, &o.Size, &o.ETag, &o.ContentType, &lastMod, &o.CreatedAt, &deleted); err != nil {
-			return nil, err
-		}
-		if lastMod.Valid {
-			o.LastModified = lastMod.Time
-		}
-		if deleted.Valid {
-			t := deleted.Time
-			o.DeletedAt = &t
-		}
-		out = append(out, o)
-	}
-	return out, rows.Err()
-}
-
-// GetS3Object 按项目内相对 key 取未删除对象。
-func (s *Store) GetS3Object(ctx context.Context, projectID, key string) (S3Object, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return S3Object{}, connErr
-	}
-
+func scanS3Object(row rowScanner) (S3Object, error) {
 	var o S3Object
-	var lastMod sql.NullTime
-	var deleted sql.NullTime
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at
-		 FROM sys_s3_objects WHERE project_id = ? AND object_key = ? AND deleted_at IS NULL`,
-		projectID, key).Scan(&o.ID, &o.ProjectID, &o.Key, &o.Size, &o.ETag, &o.ContentType, &lastMod, &o.CreatedAt, &deleted)
-	if errors.Is(err, sql.ErrNoRows) {
-		return S3Object{}, sql.ErrNoRows
-	}
-	if err != nil {
+	var lastMod, deleted sql.NullTime
+	if err := row.Scan(&o.ID, &o.ProjectID, &o.Key, &o.Size, &o.ETag, &o.ContentType, &lastMod, &o.CreatedAt, &deleted); err != nil {
 		return S3Object{}, err
 	}
 	if lastMod.Valid {
@@ -178,6 +118,28 @@ func (s *Store) GetS3Object(ctx context.Context, projectID, key string) (S3Objec
 		o.DeletedAt = &t
 	}
 	return o, nil
+}
+
+// ListS3Objects 从索引表列出未删除对象。
+func (s *Store) ListS3Objects(ctx context.Context, projectID, prefix string, limit int) ([]S3Object, error) {
+	limit = pagelimit.Normalize(limit, 1000, 1000)
+	q := `SELECT id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at
+	      FROM sys_s3_objects WHERE project_id = ? AND deleted_at IS NULL`
+	args := []any{projectID}
+	if prefix != "" {
+		q += " AND object_key LIKE ?"
+		args = append(args, prefix+"%")
+	}
+	q += " ORDER BY object_key ASC LIMIT ?"
+	args = append(args, int64(limit))
+	return queryList(ctx, s, scanS3Object, q, args...)
+}
+
+// GetS3Object 按项目内相对 key 取未删除对象。
+func (s *Store) GetS3Object(ctx context.Context, projectID, key string) (S3Object, error) {
+	return queryOne(ctx, s, scanS3Object,
+		`SELECT id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at
+		 FROM sys_s3_objects WHERE project_id = ? AND object_key = ? AND deleted_at IS NULL`, projectID, key)
 }
 
 // RefreshS3Index 用平面 A List 对账并更新表。

@@ -4,7 +4,6 @@
 //
 //	type BackupHandler = backuphttp.Handler   // Dependencies.BackupHandler 与路由注册使用
 //	type BackupService = backuphttp.Service
-//	var NewBackupHandler = backuphttp.New
 //
 // 调用架构
 //
@@ -20,7 +19,6 @@
 //
 //	type BackupHandler = backuphttp.Handler
 //	type BackupService = backuphttp.Service
-//	NewBackupHandler（函数变量）
 
 package api
 
@@ -29,5 +27,3 @@ import "github.com/linkxzhou/SimpleBase/internal/api/backuphttp"
 type (
 	BackupHandler = backuphttp.Handler
 )
-
-var NewBackupHandler = backuphttp.New

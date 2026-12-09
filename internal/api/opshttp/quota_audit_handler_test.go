@@ -66,7 +66,7 @@ func setupPlan79Router(t *testing.T, usage httpkit.UsageService, audit httpkit.A
 		return func(c echo.Context) error {
 			ctx := httpkit.WithPrincipal(c.Request().Context(), auth.Principal{APIKeyID: "k"})
 			if withProject {
-				ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
+				ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
 			}
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

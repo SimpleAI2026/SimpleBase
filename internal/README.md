@@ -8,14 +8,14 @@
 
 - `app`：依赖装配与服务生命周期。`assembleDeps` 按序创建对象存储、系统库、catalog、registry、auth、llmgateway、usage、audit、云 Agent、cron、备份等；`Close` 反向释放；`RunWithSignal` 监听 SIGINT/SIGTERM 并在超时内优雅退出；`reset.go` / `doctor.go` 是运维子命令。
 - `config`：从 `config.yaml` 加载非密钥配置，再用 `SIMPLEBASE_` 前缀环境变量覆盖（密钥与 `SIMPLEBASE_CONFIG_PATH` 引导路径除外）。`config.example.yaml` 是可加载的字段清单。
-- `api`：HTTP 入口内核（Echo v4）。`router.go` 装配全局中间件与 `/v1` 路由；`routes_*.go` 只做路由注册与守卫（`routeGuards` / `policyGate` / `projectContextMiddlewareEcho`）；`error.go` 是 Echo 错误兜底（E2B 分流 + `httpkit.ErrorHandler`）；`stage_timing.go` 只剩认证子阶段观察者；内置 MCP（`mcp_builtin*.go` / `mcp_dispatch.go` / `mcp_handler.go`）留在内核侧，因为它经 `subRequest` 回到完整路由树；`Dependencies` 直接引用业务子包类型，不保留 `*_compat.go` 转发层。业务 handler 全部在子包：`httpkit`（协议内核）、`agenthttp`（云 Agent / 协作群）、`datahttp`（数据库 / SQL / Schema / 集合 / KV / 实时）、`sandboxhttp`（沙盒 + E2B + SSH 终端）、`functionhttp`（云函数 / 触发器 / 定时任务）、`filehttp`（对象存储 + 站点）、`iamhttp`（登录 / 用户 / API Key / 终端用户）、`llmhttp`（OpenAI 兼容出口 + trace 查询）、`opshttp`（指标 / 日志 / 设置 / 配额审计 / 迁移状态）、`cataloghttp`（项目）、`backuphttp`（备份恢复）。`perfbench/` 是压测用例。`TestKernelResidueFiles` 锁定顶层文件清单。
+- `api`：HTTP 入口内核（Echo v4）。`router.go` 装配全局中间件与 `/v1` 路由；`routes_*.go` 只做路由注册与守卫（`routeGuards` / `policyGate` / `projectContextMiddlewareEcho`）；`error.go` 是 Echo 错误兜底（E2B 分流 + `httpkit.ErrorHandler`）；`stage_timing.go` 只剩认证子阶段观察者；内置 MCP（`mcp_builtin*.go` / `mcp_dispatch.go` / `mcp_handler.go`）留在内核侧，因为它经 `subRequest` 回到完整路由树；`Dependencies` 直接引用业务子包类型，不保留 `*_compat.go` 转发层。业务 handler 全部在子包：`httpkit`（协议内核）、`agenthttp`（云 Agent / 协作群）、`datahttp`（数据库 / SQL / Schema / 集合 / KV / 实时）、`sandboxhttp`（沙盒 + E2B + SSH 终端）、`functionhttp`（云函数 / 触发器 / 定时任务）、`filehttp`（对象存储 + 站点）、`iamhttp`（登录 / 用户 / API Key / 终端用户）、`llmhttp`（OpenAI 兼容出口 + trace 查询）、`opshttp`（指标 / 日志 / 设置 / 配额审计 / 迁移状态）、`cataloghttp`（项目）、`backuphttp`（备份恢复）。`TestKernelResidueFiles` 锁定顶层文件清单。压测实现位于 `bench/perfbench/`，不属于入口内核。
 - `web`：`go:embed` 内嵌的前端构建产物与 SPA fallback。
 
 ### 身份、元数据与数据
 
 - `auth`：`Principal`、`Permission`（`database:read/write/admin`、`llm:invoke`、`project:admin` 等）、API Key / 会话 / 终端用户校验、委托令牌；`Require` 在路由层按权限拦截。
 - `catalog`：单实例元数据（tenants / projects / databases / api_keys …）与状态机（creating→ready、deleting→deleted；degraded 保持降级）；`errors.go` 定义领域错误。
-- `systemdb`：系统库（DuckLake）bootstrap、最终态建表（`schema.go`，无版本化迁移）、常驻连接与各实体仓储（agents / cron / 沙盒 / 站点 / 审计 / 日志 …）。
+- `systemdb`：系统库（DuckLake）bootstrap、最终态建表（`schema.go`，无版本化迁移）、常驻连接与各实体仓储（agents / cron / 沙盒 / 站点 / 审计 / 日志 …）；`query.go` 统一连接、单行/列表/标量查询、无行映射与写入样板。
 - `dbbridge`：宿主与独立模块 `godatabase` 的适配层（`catalog.Database` ↔ `Spec`、`Logger`/`Observer` 适配、`Registry` 包装）。
 - `collection`：集合（文档）数据模型的纯逻辑。
 - `objectstore`：S3 边界（KeyBuilder、descriptor、文件存储、探测）。对象键使用内部 UUID，禁止用户可控字符串入键；磁盘契约的金标测试在本包。

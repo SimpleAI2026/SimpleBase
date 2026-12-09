@@ -416,6 +416,8 @@ describe('useAgentCollaboration · 子 run 续接与进度', () => {
     sub.onFrameContext?.({ runId: 'run-1', agentId: 'a1' })
     sub.onToken?.('实时')
     sub.onToolCall?.('readonly_sql', '{"sql":"SELECT 1"}', 'c9')
+    sub.onToolProgress?.('readonly_sql', 4000, 'c9')
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.toolCalls?.[0].duration_ms).toBe(4000)
     sub.onToolResult?.('readonly_sql', '{"rows":[]}', 'c9', 3)
     expect(messages.find((m) => m.taskId === 'turn-1-d1')?.content).toBe('实时')
     expect(messages.find((m) => m.taskId === 'turn-1-d1')?.toolCalls).toHaveLength(1)
@@ -426,6 +428,54 @@ describe('useAgentCollaboration · 子 run 续接与进度', () => {
     sub.onEnd?.('stop')
     expect(close).toHaveBeenCalled()
     h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', index: 1, total: 2, status: 'completed', result: '实时' })
+  })
+
+  it('子 run 使用固定 run 作用域，其他连接更新上下文后仍不写错气泡', () => {
+    const { h } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    h.onTask?.({ taskId: 'turn-1-d2', agentId: 'a2', runId: 'run-2', index: 2, total: 2, status: 'running' })
+    const first = api.agentThreads.attachRun.mock.calls[0][2] as AgentStreamHandlers
+    const second = api.agentThreads.attachRun.mock.calls[1][2] as AgentStreamHandlers
+    first.onToken?.('第一段')
+    second.onFrameContext?.({ runId: 'run-2', agentId: 'a2' })
+    second.onToken?.('第二段')
+    first.onToken?.('：迟到旧帧')
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.content).toBe('第一段：迟到旧帧')
+    expect(messages.find((m) => m.taskId === 'turn-1-d2')?.content).toBe('第二段')
+  })
+
+  it('子 run timeout 只收敛对应任务并显示可恢复超时', () => {
+    const { h } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    const sub = api.agentThreads.attachRun.mock.calls[0][2] as AgentStreamHandlers
+    sub.onToolCall?.('search_logs', '{}', 'c1')
+    sub.onEnd?.('timeout')
+    const bubble = messages.find((m) => m.taskId === 'turn-1-d1')
+    expect(bubble?.toolCalls?.[0].status).toBe('timeout')
+    expect(bubble).toMatchObject({ errorCode: 'llm_timeout', retryable: true, resumable: true })
+    expect(bubble?.error).toContain('超时')
+    expect(messages.find((m) => m.taskId === 'turn-1-d2')?.error).toBeUndefined()
+  })
+
+  it('子 run 的 end 帧带 run_timeout 时用 run 级超时文案', () => {
+    const { h } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    const sub = api.agentThreads.attachRun.mock.calls[0][2] as AgentStreamHandlers
+    sub.onEnd?.('timeout', 'run_timeout')
+    const bubble = messages.find((m) => m.taskId === 'turn-1-d1')
+    expect(bubble).toMatchObject({ errorCode: 'run_timeout', retryable: true, resumable: true })
+    expect(bubble?.error).toContain('任务运行超时')
+  })
+
+  it('stream_gap 只关闭续接，不把工具卡或气泡改成业务终态', () => {
+    const { h } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    const sub = api.agentThreads.attachRun.mock.calls[0][2] as AgentStreamHandlers
+    sub.onToolCall?.('search_logs', '{}', 'c1')
+    sub.onError?.(Object.assign(new Error('gap'), { code: 'stream_gap' }))
+    const bubble = messages.find((m) => m.taskId === 'turn-1-d1')
+    expect(bubble?.toolCalls?.[0].status).toBe('pending')
+    expect(bubble?.error).toBeUndefined()
   })
 
   it('任务完成但没收到流式帧：用完成帧的结果回填气泡', () => {
@@ -471,9 +521,12 @@ describe('useAgentCollaboration · 子 run 续接与进度', () => {
     const reload = vi.fn()
     const { h, collab } = startTwo(reload)
     h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    const sub = api.agentThreads.attachRun.mock.calls[0][2] as AgentStreamHandlers
+    sub.onToolCall?.('search_logs', '{}', 'c1')
     const close = api.agentThreads.attachRun.mock.results[0].value.close as ReturnType<typeof vi.fn>
     h.onEnd?.('done')
     expect(close).toHaveBeenCalled()
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.toolCalls?.[0].status).toBe('interrupted')
     expect(reload).toHaveBeenCalledTimes(1)
     expect(collab.running.value).toBe(false)
   })
@@ -493,6 +546,15 @@ describe('useAgentCollaboration · 子 run 续接与进度', () => {
     await collab.resolveConfirmation(collab.confirmationList.value[0], true)
     expect(api.agentThreads.confirm).toHaveBeenLastCalledWith('p1', 'run-1', 'c1', true)
     expect(collab.confirmationList.value).toHaveLength(0)
+  })
+
+  it('主动取消在断开 SSE 后仍将未完成工具卡收敛为 canceled', async () => {
+    const { h, collab } = startTwo()
+    h.onTask?.({ taskId: 'turn-1-d1', agentId: 'a1', runId: 'run-1', index: 1, total: 2, status: 'running' })
+    const sub = api.agentThreads.attachRun.mock.calls[0][2] as AgentStreamHandlers
+    sub.onToolCall?.('reflect', '{}', 'c1')
+    await collab.cancel()
+    expect(messages.find((m) => m.taskId === 'turn-1-d1')?.toolCalls?.[0].status).toBe('canceled')
   })
 
   it('离开会话（detach）关闭全部续接连接', () => {

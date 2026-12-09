@@ -37,6 +37,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -692,5 +693,33 @@ func TestPageAgentThreadsV2GeneralScopeAndKind(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("legacy thread without collab row should count as chat")
+	}
+}
+
+// UpdateAgentTurnResult 只改 route_json 与 updated_at，不递增版本：
+// 长轮次里任务推进不应让客户端的乐观锁失配。
+func TestUpdateAgentTurnResultKeepsVersion(t *testing.T) {
+	s := newTestStore(t)
+	ctx := collabCtx()
+	threadID := newCollabThread(t, s, "p1", "", ThreadKindChat)
+	turn, _, err := s.CreateAgentTurn(ctx, AgentTurn{ProjectID: "p1", ThreadID: threadID, Status: TurnStatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateAgentTurnResult(ctx, "p1", turn.ID, `{"results":{"x":"ok"}}`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetAgentTurn(ctx, "p1", turn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != turn.Version {
+		t.Fatalf("version = %d, want %d", got.Version, turn.Version)
+	}
+	if !strings.Contains(got.RouteJSON, `"x":"ok"`) {
+		t.Fatalf("route_json = %s", got.RouteJSON)
+	}
+	if err := s.UpdateAgentTurnResult(ctx, "p1", "missing", "{}"); !errors.Is(err, ErrTurnNotFound) {
+		t.Fatalf("err=%v, want ErrTurnNotFound", err)
 	}
 }

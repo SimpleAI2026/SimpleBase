@@ -47,21 +47,23 @@ type AgentMessageMeta struct {
 	CreatedAt   time.Time
 }
 
+func scanAgentTurnEvent(row rowScanner) (AgentTurnEvent, error) {
+	var ev AgentTurnEvent
+	err := row.Scan(&ev.ProjectID, &ev.TurnID, &ev.Seq, &ev.Kind, &ev.EntityID, &ev.PayloadJSON, &ev.CreatedAt)
+	return ev, err
+}
+
+func scanAgentMessageMeta(row rowScanner) (AgentMessageMeta, error) {
+	var m AgentMessageMeta
+	err := row.Scan(&m.ProjectID, &m.MessageID, &m.TurnID, &m.TaskID, &m.SpeakerKind, &m.SpeakerID, &m.Kind, &m.CreatedAt)
+	return m, err
+}
+
 // LastAgentTurnSeq 返回轮次事件的当前最大序号（0 表示还没有事件）。
 func (s *Store) LastAgentTurnSeq(ctx context.Context, projectID, turnID string) (int64, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, connErr
-	}
-
-	var seq sql.NullInt64
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT MAX(seq) FROM sys_agent_turn_events WHERE project_id=? AND turn_id=?`,
-		projectID, turnID).Scan(&seq)
-	if err != nil {
-		return 0, err
-	}
-	return seq.Int64, nil
+	seq, err := queryScalar[sql.NullInt64](ctx, s,
+		`SELECT MAX(seq) FROM sys_agent_turn_events WHERE project_id=? AND turn_id=?`, projectID, turnID)
+	return seq.Int64, err
 }
 
 // AppendAgentTurnEvent 追加一条轮次事件，序号由调用方保证单调递增。
@@ -112,62 +114,40 @@ func (s *Store) AppendAgentTurnEventAtomic(ctx context.Context, ev AgentTurnEven
 
 // ListAgentTurnEvents 返回 seq > after 的事件（快照 + 续传）。
 func (s *Store) ListAgentTurnEvents(ctx context.Context, projectID, turnID string, after int64, limit int) ([]AgentTurnEvent, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := sqlDB.QueryContext(ctx,
+	return queryList(ctx, s, scanAgentTurnEvent,
 		`SELECT project_id, turn_id, seq, kind, entity_id, payload_json, created_at
-		 FROM sys_agent_turn_events WHERE project_id=? AND turn_id=? AND seq>?
-		 ORDER BY seq LIMIT ?`, projectID, turnID, after, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]AgentTurnEvent, 0, 16)
-	for rows.Next() {
-		var ev AgentTurnEvent
-		if err := rows.Scan(&ev.ProjectID, &ev.TurnID, &ev.Seq, &ev.Kind, &ev.EntityID,
-			&ev.PayloadJSON, &ev.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, ev)
-	}
-	return out, rows.Err()
+		 FROM sys_agent_turn_events WHERE project_id=? AND turn_id=? AND seq>? ORDER BY seq LIMIT ?`, projectID, turnID, after, limit)
 }
 
 // AppendAgentMessageMeta 写入消息身份（幂等：同 message_id 已存在则跳过）。
 func (s *Store) AppendAgentMessageMeta(ctx context.Context, m AgentMessageMeta) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	var n int
-	if err := sqlDB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sys_agent_message_meta WHERE project_id=? AND message_id=?`,
-		m.ProjectID, m.MessageID).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
-	if m.CreatedAt.IsZero() {
-		m.CreatedAt = time.Now().UTC()
-	}
-	if _, err := sqlDB.ExecContext(ctx,
-		`INSERT INTO sys_agent_message_meta(project_id, message_id, turn_id, task_id,
+		var n int
+		if err := sqlDB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM sys_agent_message_meta WHERE project_id=? AND message_id=?`,
+			m.ProjectID, m.MessageID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		if m.CreatedAt.IsZero() {
+			m.CreatedAt = time.Now().UTC()
+		}
+		if _, err := sqlDB.ExecContext(ctx,
+			`INSERT INTO sys_agent_message_meta(project_id, message_id, turn_id, task_id,
 			speaker_kind, speaker_id, kind, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ProjectID, m.MessageID, m.TurnID, m.TaskID, m.SpeakerKind, m.SpeakerID, m.Kind,
-		m.CreatedAt); err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+			m.ProjectID, m.MessageID, m.TurnID, m.TaskID, m.SpeakerKind, m.SpeakerID, m.Kind,
+			m.CreatedAt); err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // ListAgentMessageMeta 批量读取消息身份（thread 维度，按 message_id 建索引）。
@@ -209,27 +189,7 @@ func (s *Store) ListAgentMessageMeta(ctx context.Context, projectID string, mess
 
 // ListAgentMessageMetaByTurn 返回轮次内全部消息身份（刷新后重建任务 ↔ 消息）。
 func (s *Store) ListAgentMessageMetaByTurn(ctx context.Context, projectID, turnID string) ([]AgentMessageMeta, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	rows, err := sqlDB.QueryContext(ctx,
+	return queryList(ctx, s, scanAgentMessageMeta,
 		`SELECT project_id, message_id, turn_id, task_id, speaker_kind, speaker_id, kind, created_at
-		 FROM sys_agent_message_meta WHERE project_id=? AND turn_id=? ORDER BY created_at, message_id`,
-		projectID, turnID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]AgentMessageMeta, 0, 8)
-	for rows.Next() {
-		var m AgentMessageMeta
-		if err := rows.Scan(&m.ProjectID, &m.MessageID, &m.TurnID, &m.TaskID, &m.SpeakerKind,
-			&m.SpeakerID, &m.Kind, &m.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+		 FROM sys_agent_message_meta WHERE project_id=? AND turn_id=? ORDER BY created_at, message_id`, projectID, turnID)
 }

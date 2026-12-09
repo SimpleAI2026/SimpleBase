@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api/perfbench
+//	[上游] cmd/simplebase, bench/perfbench
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/app/reset.go
@@ -126,7 +126,7 @@ func resetWith(ctx context.Context, cfg config.Config, opts ResetOptions, store 
 	var base string
 	if store != nil {
 		kb = objectstore.KeyBuilder{RootPrefix: cfg.S3.Prefix}
-		base = kb.RootListingPrefix() // "{prefix}/"；prefix 为空时是整个桶
+		base = kb.DB().RootListingPrefix() // "{prefix}/"；prefix 为空时是整个桶
 	}
 
 	// —— 列出本地目标 ——
@@ -345,7 +345,7 @@ func deleteRemote(ctx context.Context, store objectstore.BlobStore, base string,
 		return 0, fmt.Errorf("reset: list remote prefix: %w", err)
 	}
 	lockKey := kb.ResetLockKey()
-	formatKey := kb.InstanceFormatKey()
+	formatKey := kb.DB().InstanceFormatKey()
 	var data, tail []string
 	for _, k := range keys {
 		switch {

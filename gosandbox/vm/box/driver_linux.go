@@ -236,20 +236,6 @@ func (d *Driver) workdir(t vm.Target) string {
 	return d.opts.Workdir
 }
 
-// commandEnv 是沙盒内命令的环境：最小集 + 调用方传入的。
-func (d *Driver) commandEnv(workdir string, extra map[string]string) []string {
-	env := []string{
-		"PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-		"HOME=" + workdir,
-		"TMPDIR=/tmp",
-		"LANG=C.UTF-8",
-	}
-	for k, v := range extra {
-		env = append(env, k+"="+v)
-	}
-	return env
-}
-
 // Ensure 懒启动沙盒（幂等）。
 func (d *Driver) Ensure(ctx context.Context, t vm.Target) error {
 	_, err := d.ensure(ctx, t)

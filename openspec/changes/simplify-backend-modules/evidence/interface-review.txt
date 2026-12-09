@@ -1,0 +1,23 @@
+B-5 单实现接口复核
+
+完整 AST 实现者清单见 evidence/forensics/current-ultra.txt 的「包内接口」段。扫描结果只是候选；同包实现者为零通常表示实现位于其他包，不能据此删除。
+
+同包单一具名实现及处理：
+- cloudagent ConfirmationWaiter=ToolCallGate、ConfirmationPreparer/RunProvider=RunProviderFunc：宿主适配与函数适配端口，保留。
+- mcp Session=sdkSession、SessionSet=sessionSet：第三方 MCP SDK 适配边界，测试可替换，保留。
+- gosandbox host Proc=process、applevm machine=virtualMachine：操作系统/VM 后端端口，跨平台测试替换，保留。
+- vm/box ImageSource=ImageStore：驱动依赖倒置端口，保留。
+- agentbridge DatabaseAccess=cloudAgentDB、ObjectAccess=cloudAgentObj、LogReader=LogAccess、SettingsReader=SettingsAccess、CommandClassifier=CommandPolicy、DelegationTokens=DelegationIssuer：宿主 ACL 端口，保留。
+- datahttp DataService/SQLService=sqlServiceAdapter、DatabaseService=dbServiceAdapter、KVService=kvServiceAdapter：handler fake 大量使用，保留。
+- datahttp recordEventPublisher=RealtimeHandler：领域事件入口端口，保留。
+- filehttp SiteStore=systemSiteStore：handler 测试替身与系统库适配边界，保留。
+- httpkit Cache/Usage/Audit/LLM/LLMStreamReader 各适配器：任务 3.2 已确认测试 fake，保留。
+- api HealthChecker=HealthHandler（扫描误配）：真实实现是 app.healthService，属于跨包健康检查端口，保留。
+- auth SessionAuthenticator=SessionService、AuthObserver=noopAuthObserver、Repository/SessionRepository/UserRepository=各 SQL 仓储：鉴权端口且有测试 fake，保留。
+- backup projectLister/lastBackupReader=Repository：调度器窄端口，保留。
+- catalog QuotaStore/SiteTrafficStore/LLMProviderStore/TenantProjectValidator=sqlRepository：消费方窄接口，架构基线要求保留。
+- dbbridge RegistryService=Registry：同时服务 datahttp 与 gofunction host，避免暴露 *registry.Registry 和 Spec 转换，保留。
+- llmgateway Service=service、StreamReader=usageRecordingReader：外部网关端口及流式包装，HTTP 测试 fake 使用，保留。
+- objectstore Client/Deleter=s3Client：S3 API 适配与测试替换边界，保留。
+
+未发现符合「同包唯一实现 + 无 fake + 非跨层端口」全部条件的接口，因此本项不做具体类型内联。收缩候选为零是复核结果，不通过删除端口凑行数。

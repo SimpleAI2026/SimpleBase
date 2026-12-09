@@ -31,6 +31,17 @@ import (
 	"strings"
 )
 
+type commandHandler func(env []string, args []string, stdout, stderr *os.File) int
+
+var commandHandlers = map[string]commandHandler{
+	"run":      cmdRun,
+	"resume":   cmdResume,
+	"sessions": cmdSessions,
+	"config":   cmdConfig,
+	"mcp":      cmdMCP,
+	"group":    cmdGroup,
+}
+
 // RunCommand 处理子命令分派，返回退出码。
 //
 // 命令面刻意克制（§5.1）：不要把 sbcli 的 72 个命令再包一层。
@@ -39,19 +50,10 @@ func RunCommand(env []string, args []string, stdout, stderr *os.File) int {
 	if len(args) == 0 {
 		return Run(opts)
 	}
+	if handler, ok := commandHandlers[args[0]]; ok {
+		return handler(env, args[1:], stdout, stderr)
+	}
 	switch args[0] {
-	case "run":
-		return cmdRun(env, args[1:], stdout, stderr)
-	case "resume":
-		return cmdResume(env, args[1:], stdout, stderr)
-	case "sessions":
-		return cmdSessions(env, args[1:], stdout, stderr)
-	case "config":
-		return cmdConfig(env, args[1:], stdout, stderr)
-	case "mcp":
-		return cmdMCP(env, args[1:], stdout, stderr)
-	case "group":
-		return cmdGroup(env, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		printUsage(stdout)
 		return exitOK

@@ -188,26 +188,24 @@ func (s *Store) CountSandboxes(ctx context.Context, projectID string) (int, erro
 
 // UpdateSandbox 写回可变字段（名称、空闲超时、状态、错误、时间戳）。
 func (s *Store) UpdateSandbox(ctx context.Context, r SandboxRow) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	res, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_sandboxes SET name=?, idle_timeout_s=?, status=?, last_error=?,
+		res, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_sandboxes SET name=?, idle_timeout_s=?, status=?, last_error=?,
 			started_at=?, last_active_at=?, expires_at=?
 		 WHERE id=? AND project_id=? AND deleted_at IS NULL`,
-		r.Name, r.IdleTimeoutS, r.Status, r.LastError,
-		sqlval.NullTimeValue(r.StartedAt), sqlval.NullTimeValue(r.LastActiveAt), sqlval.NullTimeValue(r.ExpiresAt),
-		r.ID, r.ProjectID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	s.notifyWrite(ctx)
-	return nil
+			r.Name, r.IdleTimeoutS, r.Status, r.LastError,
+			sqlval.NullTimeValue(r.StartedAt), sqlval.NullTimeValue(r.LastActiveAt), sqlval.NullTimeValue(r.ExpiresAt),
+			r.ID, r.ProjectID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return sql.ErrNoRows
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // SoftDeleteSandbox 标 status=deleted 并写 deleted_at。
@@ -306,9 +304,6 @@ func scanSandbox(sc rowScanner) (SandboxRow, error) {
 	err := sc.Scan(&r.ID, &r.ProjectID, &r.Name, &r.CloudName, &r.Source, &thread, &r.Image, &cpus, &mem, &r.Network,
 		&r.IdleTimeoutS, &r.MaxDurationS, &r.Status, &r.LastError, &r.CreatedBy, &r.CreatedAt,
 		&started, &active, &expires, &deleted, &meta)
-	if errors.Is(err, sql.ErrNoRows) {
-		return SandboxRow{}, sql.ErrNoRows
-	}
 	if err != nil {
 		return SandboxRow{}, err
 	}

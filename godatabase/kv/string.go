@@ -150,42 +150,11 @@ func (r *StringRepo) SetWith(ctx context.Context, key string, value []byte, opts
 
 // GetMany 批量读取；values/found 与 keys 按下标一一对应。
 func (r *StringRepo) GetMany(ctx context.Context, keys ...string) ([][]byte, []bool, error) {
-	values := make([][]byte, len(keys))
-	found := make([]bool, len(keys))
-	if len(keys) == 0 {
-		return values, found, nil
-	}
-	args := make([]any, 0, len(keys)+1)
-	for _, k := range keys {
-		args = append(args, k)
-	}
-	args = append(args, r.t.nowMs())
-	rows, err := r.t.tx.QueryContext(ctx,
-		fmt.Sprintf(`SELECT s."key", s.value FROM __sb_kv_strings s
+	args := append(anyValues(keys), r.t.nowMs())
+	query := fmt.Sprintf(`SELECT s."key", s.value FROM __sb_kv_strings s
 		 JOIN __sb_kv_keys k ON k."key" = s."key"
-		 WHERE s."key" IN (%s) AND (k.etime IS NULL OR k.etime > ?)`, placeholders(len(keys))),
-		args...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("kv: string get many: %w", err)
-	}
-	defer rows.Close()
-	// B18：同一 key 重复出现时按下标全量回填（对齐 Redis MGET 的重复输入语义）。
-	idx := make(map[string][]int, len(keys))
-	for i, k := range keys {
-		idx[k] = append(idx[k], i)
-	}
-	for rows.Next() {
-		var k string
-		var v []byte
-		if err := rows.Scan(&k, &v); err != nil {
-			return nil, nil, fmt.Errorf("kv: string get many row: %w", err)
-		}
-		for _, i := range idx[k] {
-			values[i] = v
-			found[i] = true
-		}
-	}
-	return values, found, rows.Err()
+		 WHERE s."key" IN (%s) AND (k.etime IS NULL OR k.etime > ?)`, placeholders(len(keys)))
+	return getMany(ctx, r.t.tx, keys, query, "string get many", args...)
 }
 
 // SetMany 批量写入（同事务；全部清除 TTL，对齐 MSET 语义）。

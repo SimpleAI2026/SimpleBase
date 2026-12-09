@@ -21,9 +21,28 @@ import (
 
 const maxGroupContentChars = 2000
 
+// transientRunCodes 是「重跑可能成功」的子 run 瞬时错误码。
+// 这类失败不值得花再规划预算：模型/网络/时限的问题重规划一次还是一样，
+// 只会让界面一边显示「运行失败」一边继续派发任务，并烧掉再规划配额。
+var transientRunCodes = map[string]bool{
+	"run_timeout":        true,
+	"llm_timeout":        true,
+	"llm_rate_limited":   true,
+	"llm_upstream_error": true,
+}
+
+func isTransientRunCode(code string) bool { return transientRunCodes[code] }
+
+// transientRunError 把「子 run 瞬时失败」从 runOne 抛给 step：由 step 统一收尾成轮次失败。
+type transientRunError struct{ code string }
+
+func (e *transientRunError) Error() string { return "group: transient run failure: " + e.code }
+
 var (
-	errNeedReplan  = errors.New("group: assistant requested replan")
-	errReplanLimit = errors.New("group: replan disabled or budget exhausted")
+	errNeedReplan = errors.New("group: assistant requested replan")
+	// errReplanBudgetExhausted 是「再规划预算用尽」的稳定哨兵：轮次以可读错误码收尾，
+	// 而不是把内部错误文本塞进 error_code 列。
+	errReplanBudgetExhausted = errors.New("group: replan budget exhausted")
 )
 
 // ensureExecuting 保证轮次有执行循环在跑（动作推进后）。
@@ -178,9 +197,13 @@ func humanIDOf(d plan.Decision) string {
 	return ""
 }
 
+// defaultMaxReplans 是未配置时的再规划预算：一次 replan 通常来自「分工拆错」或
+// 「工具失败换了路径」，2 次偏少；4 次仍被 run 的硬上限与总成本兜住。
+const defaultMaxReplans = 4
+
 func maxReplans(g Group) int {
 	if g.Policy.MaxReplans == 0 {
-		return 2
+		return defaultMaxReplans
 	}
 	return g.Policy.MaxReplans
 }

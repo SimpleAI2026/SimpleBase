@@ -5,11 +5,12 @@
       :title="isAdmin ? t('pages.databases.cardTitleAdmin') : t('pages.databases.cardTitle')"
       :description="isAdmin ? t('pages.databases.cardDescAdmin') : t('pages.databases.cardDesc', { n: databases.length })"
       :pager="{ page, pageSize, total, pageCount }"
+      :card-attrs="{ 'data-tour': 'databases-card' }"
       @update:page="page = $event"
     >
       <template #actions>
         <SbRefreshButton :pending="pending" @click="doLoad" />
-        <Button v-if="canWrite" size="sm" @click="openCreate">
+        <Button v-if="canWrite" size="sm" data-tour="databases-create" @click="openCreate">
           <PlusIcon data-icon="inline-start" />
           {{ t('pages.databases.create') }}
         </Button>
@@ -133,7 +134,7 @@
                   </Tooltip>
                 </TableCell>
                 <TableCell class="sb-col-md text-xs text-muted-foreground">{{ formatTime(record.createdAt) }}</TableCell>
-                <TableCell>
+                <TableCell :data-tour="record === paged[0] ? 'databases-row-actions' : undefined">
                   <div class="flex flex-wrap items-center justify-center gap-1">
                     <Tooltip>
                       <TooltipTrigger as-child>
@@ -205,6 +206,7 @@
         </div>
         </div>
     </SbListCard>
+    <ExternalDataSourceCard v-if="!isAdmin" :project-id="projectStore.id" />
     <SbModal
       v-model:open="createVisible"
       :title="t('pages.databases.createTitle')"
@@ -257,6 +259,7 @@
       :project-id="projectStore.id"
       :database-id="activeDb?.id || ''"
       :collection="activeCollection"
+      :engine="projectStore.current?.engine"
       :reload-token="docReload"
       :readonly="isAdmin"
       @add-document="onAddDocumentFromList"
@@ -311,6 +314,7 @@ import SbModal from '@/components/modal/SbModal.vue'
 import SqlWorkModal from '@/components/databases/SqlWorkModal.vue'
 import CreateCollectionModal from '@/components/databases/CreateCollectionModal.vue'
 import DocumentListModal from '@/components/databases/DocumentListModal.vue'
+import ExternalDataSourceCard from '@/components/databases/ExternalDataSourceCard.vue'
 import DocumentKvModal from '@/components/databases/DocumentKvModal.vue'
 import DataTabs from '@/components/databases/DataTabs.vue'
 import SchemaPanel from '@/components/databases/SchemaPanel.vue'

@@ -10,6 +10,7 @@ import {
   setTokens
 } from '../services/http'
 import type { ApiError, AuthUser, UserRole } from '../services/types'
+import { useProjectStore } from './project'
 
 /** 「模型」页已迁至 /console/models（planv6.5 model-settings-and-trace-plan §3.5）。 */
 export type SettingsTab = 'connection' | 'storage' | 'backups'
@@ -72,6 +73,12 @@ export const useAuthStore = defineStore('auth', {
     canCreateProject(): boolean {
       if (!this.user) return true
       return this.isSuper || this.isUser
+    },
+    canManageProject(): boolean {
+      if (!this.user) return true
+      if (this.isSuper) return true
+      const projectId = useProjectStore().id
+      return Boolean(projectId && this.user.projects?.some((project) => project.id === projectId && project.owner))
     },
     displayName(): string {
       if (!this.user) return ''
@@ -170,17 +177,7 @@ export const useAuthStore = defineStore('auth', {
       }
       try {
         const me = await api.auth.me()
-        this.user = {
-          id: me.id,
-          username: me.username,
-          role: me.role,
-          displayName: me.displayName,
-          email: me.email,
-          status: me.status,
-          mustChangePassword: me.mustChangePassword,
-          createdAt: me.createdAt,
-          lastLoginAt: me.lastLoginAt
-        }
+        this.user = { ...me }
         this.mustChangePassword = Boolean(me.mustChangePassword)
         this.closeLogin()
         return true

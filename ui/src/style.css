@@ -1,5 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* 使用引导（driver.js）：进 components.driver 子层，优先级低于 components 自身与 utilities，
+   于是 .sb-tour 覆盖和按钮的 Tailwind class 都不需要 !important 就能生效（ui/AGENTS.md「使用引导」）。 */
+@import "driver.js/dist/driver.css" layer(components.driver);
 
 @custom-variant dark (&:is(.dark *));
 
@@ -108,6 +111,8 @@
      不要再写 6rem 之类的字面量——否则改这里会让那些页面的高度对不上。
      梯度对应原来的 p-4 sm:p-6 lg:p-8（16/24/32px），整体减半。 */
   --page-pad: 0.75rem;
+  /* 使用引导遮罩（driver.js overlayColor 取其计算值）；:root / .dark 各一份。 */
+  --tour-scrim: color-mix(in oklab, var(--foreground) 50%, transparent);
 
   /* 表格列宽分档（planv3.0 列宽策略）：sm 短枚举 / md 时间数字 / name 名称 / id 标识 / act 操作 */
   --sb-col-sm: 5.5rem;
@@ -156,6 +161,7 @@
   --control-border: #6b6b70;
   --composer-bg: #232325;
   --text-secondary: #a1a1a6;
+  --tour-scrim: rgb(0 0 0 / 0.62);
 }
 
 @layer base {
@@ -362,3 +368,91 @@
   }
 }
 
+
+/* 使用引导（driver.js）覆盖：仅限 .sb-tour 前缀，颜色 / 圆角 / 字体只引用语义 token。
+   driver.css 位于 components.driver 子层，这里直接放在 components 层即可压过它，无需 !important。
+   气泡内的「上一步 / 下一步」按钮由 useTour 的 onPopoverRender 追加 buttonVariants 的 Tailwind class。 */
+@layer components {
+  /* 引导期间锁滚动：滚轮 / 触摸滑动的拦截在 useTour 里，这里保证页面本身也不产生滚动位移。
+     scrollbar-gutter 保住滚动条占位，避免锁定时文档变宽导致锚点整体右移。 */
+  html.sb-tour-lock,
+  html.sb-tour-lock body {
+    overflow: hidden;
+    overscroll-behavior: none;
+    scrollbar-gutter: stable;
+  }
+  .driver-popover.sb-tour {
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px color-mix(in oklab, var(--foreground) 14%, transparent);
+    min-width: 0;
+    width: min(20rem, calc(100vw - 2rem));
+    max-width: min(20rem, calc(100vw - 2rem));
+    padding: 1rem;
+    font-family: var(--font-sans);
+  }
+  .sb-tour *,
+  .sb-tour .driver-popover-title,
+  .sb-tour .driver-popover-description {
+    font-family: var(--font-sans);
+  }
+  .sb-tour .driver-popover-title {
+    padding-right: 1.5rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .sb-tour .driver-popover-description {
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: var(--text-secondary);
+  }
+  .sb-tour .driver-popover-progress-text {
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+  }
+  .sb-tour .driver-popover-footer {
+    margin-top: 1rem;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .sb-tour .driver-popover-navigation-btns {
+    gap: 0.5rem;
+  }
+  .sb-tour .driver-popover-navigation-btns button + button {
+    margin-left: 0;
+  }
+  .sb-tour .driver-popover-close-btn {
+    color: var(--muted-foreground);
+    border-radius: var(--radius-md);
+  }
+  .sb-tour .driver-popover-close-btn:hover,
+  .sb-tour .driver-popover-close-btn:focus-visible {
+    color: var(--foreground);
+  }
+  .sb-tour .driver-popover-arrow {
+    border-color: var(--popover);
+  }
+  .sb-tour .driver-popover-arrow-side-left {
+    border-top-color: transparent;
+    border-bottom-color: transparent;
+    border-right-color: transparent;
+  }
+  .sb-tour .driver-popover-arrow-side-right {
+    border-top-color: transparent;
+    border-bottom-color: transparent;
+    border-left-color: transparent;
+  }
+  .sb-tour .driver-popover-arrow-side-top {
+    border-bottom-color: transparent;
+    border-left-color: transparent;
+    border-right-color: transparent;
+  }
+  .sb-tour .driver-popover-arrow-side-bottom {
+    border-top-color: transparent;
+    border-left-color: transparent;
+    border-right-color: transparent;
+  }
+}

@@ -5,8 +5,9 @@ import { api } from '@/services/api'
 import { t } from '@/locales'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
+import { USER_PROJECT_LIMIT, useProjectQuota } from '@/composables/useProjectQuota'
 import { findStarterTemplate } from '@/constants/starter-prompts'
-import { isConflict } from '@/utils/api-errors'
+import { isConflict, isProjectQuotaExceeded } from '@/utils/api-errors'
 import { errorMessage } from '@/utils/format'
 import { genDnsSafeId } from '@/utils/project-id'
 import { clearPendingStarter, savePendingStarter } from '@/utils/starter-storage'
@@ -33,6 +34,7 @@ export function useStarterLaunch() {
   const router = useRouter()
   const auth = useAuthStore()
   const project = useProjectStore()
+  const { used, quotaExceeded, canCreateProject, refresh } = useProjectQuota()
   const launching = ref(false)
 
   function loggedIn(): boolean {
@@ -61,6 +63,10 @@ export function useStarterLaunch() {
       toast.error(t('components.starter.noCreatePermission'))
       return false
     }
+    if (!canCreateProject.value) {
+      toast.warning(t('components.createProject.quotaExceeded', { used: used.value, limit: USER_PROJECT_LIMIT }))
+      return false
+    }
     if (launching.value) return false
     launching.value = true
     try {
@@ -76,12 +82,17 @@ export function useStarterLaunch() {
         }
       }
       if (!created) {
-        toast.error(errorMessage(lastError, t('components.starter.createFailed')))
+        if (isProjectQuotaExceeded(lastError)) {
+          await refresh()
+          toast.error(t('components.createProject.quotaExceeded', { used: used.value, limit: USER_PROJECT_LIMIT }))
+        } else {
+          toast.error(errorMessage(lastError, t('components.starter.createFailed')))
+        }
         return false
       }
       clearPendingStarter()
       project.setProject(created.id, created.name || name)
-      void project.loadProjects()
+      await project.loadProjects()
       await router.push({ name: 'agents', query: { starter: template.id } })
       return true
     } finally {

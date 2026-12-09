@@ -239,10 +239,10 @@ func TestDownloadFileErrorAndMemoryPutRead(t *testing.T) {
 
 func TestDuckLakeKeyErrors(t *testing.T) {
 	kb := KeyBuilder{RootPrefix: "r"}
-	if _, err := kb.DuckLakeSnapshotKey("bad", "33333333-3333-3333-3333-333333333333", 1, 1, "duckdb"); err == nil {
+	if _, err := kb.DB().DuckLakeSnapshotKey("bad", "33333333-3333-3333-3333-333333333333", 1, 1, "duckdb"); err == nil {
 		t.Fatal("snapshot key")
 	}
-	if _, err := kb.DuckLakeDataURI("b", "bad", "33333333-3333-3333-3333-333333333333"); err == nil {
+	if _, err := kb.DB().DuckLakeDataURI("b", "bad", "33333333-3333-3333-3333-333333333333"); err == nil {
 		t.Fatal("data uri")
 	}
 }

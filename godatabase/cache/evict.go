@@ -20,10 +20,12 @@
 //	type EvictionResult struct{…}
 //	const layoutLegacyUUID / layoutProjectDir
 //	type dbDir struct{…}
+//	type evictionCandidate struct{…}
 //	listDBDirs(root string) ([]dbDir, error)
 //	dirStats(dirPath string) (int64, time.Time, error)
 //	(m *Manager) Evict(ctx context.Context, targetBytes int64) (EvictionResult, error)
 //	(m *Manager) evict(ctx context.Context, targetBytes int64, maxCount int) (EvictionResult, error)
+//	(m *Manager) collectEvictionCandidates(res *EvictionResult, buckets []dbDir) []evictionCandidate
 //	(m *Manager) EnsureCapacity(ctx context.Context, needBytes int64) error
 //	... 另有 1 个顶层符号
 
@@ -63,6 +65,13 @@ type dbDir struct {
 	id     string // registry key（UUID 或 projectID）；无法识别时空串
 	path   string
 	layout int
+}
+
+type evictionCandidate struct {
+	id       string // registry key（UUID 或 projectID）；未知时为空
+	path     string
+	size     int64
+	lastUsed time.Time
 }
 
 // listDBDirs 枚举 root 下的一级库目录，识别 UUID 与 projects/ 布局。
@@ -134,35 +143,6 @@ func (m *Manager) Evict(ctx context.Context, targetBytes int64) (EvictionResult,
 func (m *Manager) evict(ctx context.Context, targetBytes int64, maxCount int) (EvictionResult, error) {
 	res := EvictionResult{TargetBytes: targetBytes}
 
-	// P5：候选按「库目录」枚举，同时识别两种布局：
-	//   - {uuid}/            （database 维度缓存）
-	//   - projects/{projectID}/（项目维度缓存；目录名是 8 位短项目 ID）
-	type candidate struct {
-		id       string // registry key（UUID 或 projectID）；未知时为空
-		path     string
-		size     int64
-		lastUsed time.Time
-	}
-	var cands []candidate
-	// 单次 walk 同时收集 size 与最新 mtime（R2：消除同目录二次扫描）。
-	collect := func(dirPath, id string) {
-		size, mtime, serr := dirStats(dirPath)
-		if serr != nil {
-			res.SkippedMissing++
-			return
-		}
-		// registry 的真实 LastUsed 优先（P5：目录 mtime 不反映读活跃度）。
-		lastUsed := mtime
-		if id != "" && m.registry != nil {
-			if lc, ok := m.registry.(lastUsedChecker); ok {
-				if t, ok := lc.LastUsedOf(id); ok {
-					lastUsed = t
-				}
-			}
-		}
-		cands = append(cands, candidate{id: id, path: dirPath, size: size, lastUsed: lastUsed})
-	}
-
 	buckets, err := listDBDirs(m.root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -170,44 +150,7 @@ func (m *Manager) evict(ctx context.Context, targetBytes int64, maxCount int) (E
 		}
 		return res, fmt.Errorf("cache: read root for eviction: %w", err)
 	}
-	for _, b := range buckets {
-		switch b.layout {
-		case layoutLegacyUUID:
-			// UUID 布局：registry 活跃的跳过。
-			if m.registry != nil && m.registry.IsActive(b.id) {
-				res.SkippedActive++
-				continue
-			}
-			collect(b.path, b.id)
-		case layoutProjectDir:
-			// 项目布局（B13 修复）：真实布局是 projects/{projectID}/database.ext，
-			// 目录名是 8 位短项目 ID 而非 UUID；registry 的 findEntryLocked
-			// 支持按 ProjectID 匹配，IsActive/CloseDatabase 直接用目录名即可。
-			// 每个项目目录独立参与淘汰；projects/ 根目录绝不作为候选，
-			// 仅当其下无任何项目目录时才回收空壳。
-			subs, serr := os.ReadDir(b.path)
-			if serr != nil {
-				res.SkippedMissing++
-				continue
-			}
-			projectDirs := 0
-			for _, sub := range subs {
-				if !sub.IsDir() {
-					continue
-				}
-				projectDirs++
-				id := sub.Name()
-				if m.registry != nil && m.registry.IsActive(id) {
-					res.SkippedActive++
-					continue
-				}
-				collect(filepath.Join(b.path, id), id)
-			}
-			if projectDirs == 0 {
-				collect(b.path, "")
-			}
-		}
-	}
+	cands := m.collectEvictionCandidates(&res, buckets)
 
 	// LRU：按 lastUsed 升序，先淘汰最久未使用。
 	sort.Slice(cands, func(i, j int) bool {
@@ -265,6 +208,67 @@ func (m *Manager) evict(ctx context.Context, targetBytes int64, maxCount int) (E
 		return res, ErrCacheCapacityExceeded
 	}
 	return res, nil
+}
+
+func (m *Manager) collectEvictionCandidates(res *EvictionResult, buckets []dbDir) []evictionCandidate {
+	var cands []evictionCandidate
+	// 单次 walk 同时收集 size 与最新 mtime（R2：消除同目录二次扫描）。
+	collect := func(dirPath, id string) {
+		size, mtime, err := dirStats(dirPath)
+		if err != nil {
+			res.SkippedMissing++
+			return
+		}
+		// registry 的真实 LastUsed 优先（P5：目录 mtime 不反映读活跃度）。
+		lastUsed := mtime
+		if id != "" && m.registry != nil {
+			if lc, ok := m.registry.(lastUsedChecker); ok {
+				if t, ok := lc.LastUsedOf(id); ok {
+					lastUsed = t
+				}
+			}
+		}
+		cands = append(cands, evictionCandidate{id: id, path: dirPath, size: size, lastUsed: lastUsed})
+	}
+	add := func(id, path string) {
+		if m.registry != nil && m.registry.IsActive(id) {
+			res.SkippedActive++
+			return
+		}
+		collect(path, id)
+	}
+	// P5：候选按「库目录」枚举，同时识别两种布局：
+	//   - {uuid}/            （database 维度缓存）
+	//   - projects/{projectID}/（项目维度缓存；目录名是 8 位短项目 ID）
+	for _, b := range buckets {
+		switch b.layout {
+		case layoutLegacyUUID:
+			add(b.id, b.path)
+		case layoutProjectDir:
+			// 项目布局（B13 修复）：真实布局是 projects/{projectID}/database.ext，
+			// 目录名是 8 位短项目 ID 而非 UUID；registry 的 findEntryLocked
+			// 支持按 ProjectID 匹配，IsActive/CloseDatabase 直接用目录名即可。
+			// 每个项目目录独立参与淘汰；projects/ 根目录绝不作为候选，
+			// 仅当其下无任何项目目录时才回收空壳。
+			subs, err := os.ReadDir(b.path)
+			if err != nil {
+				res.SkippedMissing++
+				continue
+			}
+			projectDirs := 0
+			for _, sub := range subs {
+				if !sub.IsDir() {
+					continue
+				}
+				projectDirs++
+				add(sub.Name(), filepath.Join(b.path, sub.Name()))
+			}
+			if projectDirs == 0 {
+				collect(b.path, "")
+			}
+		}
+	}
+	return cands
 }
 
 // EnsureCapacity 确保缓存中有至少 needBytes 可用空间。

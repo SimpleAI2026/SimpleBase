@@ -75,7 +75,7 @@ func setupBareEcho(injectPrincipal, injectProject bool, register func(*echo.Echo
 				})
 			}
 			if injectProject {
-				ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+				ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			}
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

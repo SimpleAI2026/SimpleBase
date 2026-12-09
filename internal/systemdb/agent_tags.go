@@ -59,12 +59,10 @@ type AgentTagPrompt struct {
 }
 
 // HumanPolicy 是群的人工参与策略（v2 §6.4）：是否允许路由把任务交给当前人。
-// 空串等价 HumanPolicyAllowed，兼容旧配置。
+// 空串表示允许，兼容旧配置。
 type HumanPolicy = string
 
 const (
-	// HumanPolicyAllowed 允许路由请求 @当前人（默认）。
-	HumanPolicyAllowed = ""
 	// HumanPolicyDisabled 群内不产生人工任务；需要人时按 routing_failed 结束。
 	HumanPolicyDisabled = "disabled"
 )
@@ -83,6 +81,9 @@ type AgentTagConfig struct {
 	HumanPolicy HumanPolicy `json:"human_policy,omitempty"`
 	// ConfirmPolicy 是 Plan 确认策略：auto（默认）/ always / never。
 	ConfirmPolicy string `json:"confirm_policy,omitempty"`
+	// MaxReplans 是该群的再规划预算：nil / 0 取默认 4，负数为关闭再规划。
+	// 用指针区分「未设置」与「显式 0」，避免老配置被静默改成 0。
+	MaxReplans *int `json:"max_replans,omitempty"`
 	// SchemaVersion 是配置形状版本，便于后续演进；0/1 视为旧配置。
 	SchemaVersion int `json:"schema_version,omitempty"`
 }
@@ -353,28 +354,26 @@ func (s *Store) UpdateAgentTag(ctx context.Context, projectID, id, name string, 
 // 历史仍可在群下查看，只是该群不再接受新发送与新调度（候选范围不扩大）。
 // 预置标签返回 ErrAgentTagBuiltin。
 func (s *Store) ArchiveAgentTag(ctx context.Context, projectID, id string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if IsBuiltinAgentTag(id) {
-		return ErrAgentTagBuiltin
-	}
-	res, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_agent_workspace_tags SET archived_at=?, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`,
-		time.Now().UTC(), time.Now().UTC(), id, projectID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := s.GetAgentTagRow(ctx, projectID, id); errors.Is(err, sql.ErrNoRows) {
+		if IsBuiltinAgentTag(id) {
+			return ErrAgentTagBuiltin
+		}
+		res, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_workspace_tags SET archived_at=?, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`,
+			time.Now().UTC(), time.Now().UTC(), id, projectID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := s.GetAgentTagRow(ctx, projectID, id); errors.Is(err, sql.ErrNoRows) {
+				return ErrAgentTagNotFound
+			}
 			return ErrAgentTagNotFound
 		}
-		return ErrAgentTagNotFound
-	}
-	s.notifyWrite(ctx)
-	return nil
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // CreateAgentThreadWithWorkspace 在同一事务内插入会话与工作台元数据；
@@ -425,23 +424,19 @@ func (s *Store) CreateAgentThreadWithWorkspace(ctx context.Context, t AgentThrea
 	return t, nil
 }
 
+func scanAgentThreadWorkspace(row rowScanner) (AgentThreadWorkspace, error) {
+	var ws AgentThreadWorkspace
+	err := row.Scan(&ws.ProjectID, &ws.ThreadID, &ws.TagID, &ws.DispatchMode, &ws.Source)
+	return ws, err
+}
+
 // GetAgentThreadWorkspace 读取会话工作台元数据；旧会话无行返回零值 + nil。
 // DuckLake 无唯一约束，遇多行取最早一行（正常不应发生，见 §9 风险）。
 func (s *Store) GetAgentThreadWorkspace(ctx context.Context, projectID, threadID string) (AgentThreadWorkspace, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentThreadWorkspace{}, connErr
-	}
-
-	var ws AgentThreadWorkspace
-	err := sqlDB.QueryRowContext(ctx,
+	ws, err := queryOne(ctx, s, scanAgentThreadWorkspace,
 		`SELECT project_id, thread_id, tag_id, dispatch_mode, source FROM sys_agent_thread_workspace
-		 WHERE project_id=? AND thread_id=? ORDER BY created_at, rowid LIMIT 1`,
-		projectID, threadID).Scan(&ws.ProjectID, &ws.ThreadID, &ws.TagID, &ws.DispatchMode, &ws.Source)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentThreadWorkspace{}, nil
-	}
-	return ws, err
+		 WHERE project_id=? AND thread_id=? ORDER BY created_at, rowid LIMIT 1`, projectID, threadID)
+	return mapNoRows(ws, err, AgentThreadWorkspace{}, nil)
 }
 
 // ListAgentThreadWorkspaces 批量读取会话元数据（列表 DTO 补字段，避免 N+1）。

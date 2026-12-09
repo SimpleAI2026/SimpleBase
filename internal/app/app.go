@@ -10,7 +10,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api/perfbench
+//	[上游] cmd/simplebase, bench/perfbench
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/app/app.go
@@ -63,6 +63,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
 	"github.com/linkxzhou/SimpleBase/internal/config"
 	"github.com/linkxzhou/SimpleBase/internal/cronjob"
+	"github.com/linkxzhou/SimpleBase/internal/datasource"
 	"github.com/linkxzhou/SimpleBase/internal/llmgateway"
 	"github.com/linkxzhou/SimpleBase/internal/objectstore"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
@@ -105,12 +106,16 @@ type App struct {
 	users      *auth.UserService
 	sessions   *auth.SessionService
 	// endUsers 是终端用户服务（§8.2.6；独立密钥域 aud=enduser）。
-	endUsers   *auth.EndUserService
-	cacheMgr   *cache.Manager
-	usageSvc   *usage.Service
-	auditSvc   *audit.Service
-	llmSvc     llmgateway.Service
-	sandboxMgr *sandbox.Manager
+	endUsers *auth.EndUserService
+	// oauth2 是项目级 OAuth2 登录服务（add-project-oauth2-provider）。
+	oauth2 *auth.OAuth2Service
+	// dataSources 是外部 SQL 数据源服务（add-row-rules-remote-databases-and-vectors）。
+	dataSources *datasource.Service
+	cacheMgr    *cache.Manager
+	usageSvc    *usage.Service
+	auditSvc    *audit.Service
+	llmSvc      llmgateway.Service
+	sandboxMgr  *sandbox.Manager
 	// imageStore 是沙盒镜像的 store；未配置 sandbox.images_dir 时为 nil。
 	imageStore *image.Store
 	// sshHostKey 是沙盒终端的 SSH 主机密钥（setupSandboxTerminal 装配）。

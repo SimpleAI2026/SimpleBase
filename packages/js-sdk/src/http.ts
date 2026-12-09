@@ -47,6 +47,7 @@ function buildQuery(query?: Record<string, string | number | boolean | undefined
 export function createHttpClient(opts: CreateClientOptions): HttpClient {
   const baseUrl = opts.url.replace(/\/+$/, '')
   const f = opts.fetch ?? fetch
+  const credential = opts.endUserToken || opts.apiKey || ''
 
   return {
     baseUrl,
@@ -63,7 +64,7 @@ export function createHttpClient(opts: CreateClientOptions): HttpClient {
     ): Promise<T> {
       const url = joinUrl(baseUrl, path) + buildQuery(req.query)
       const headers: Record<string, string> = {
-        Authorization: `Bearer ${opts.apiKey}`,
+        Authorization: `Bearer ${credential}`,
         Accept: 'application/json',
         ...(opts.headers || {}),
         ...(req.headers || {})
@@ -112,7 +113,7 @@ export function createHttpClient(opts: CreateClientOptions): HttpClient {
     async requestRaw(method, path, req = {}) {
       const url = joinUrl(baseUrl, path) + buildQuery(req.query)
       const headers: Record<string, string> = {
-        Authorization: `Bearer ${opts.apiKey}`,
+        Authorization: `Bearer ${credential}`,
         ...(opts.headers || {}),
         ...(req.headers || {})
       }

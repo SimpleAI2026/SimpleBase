@@ -34,6 +34,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -187,6 +188,52 @@ func dispatch(resource, action string) commandFunc {
 	return commandSpecs[resource+" "+action].fn
 }
 
+type requiredIDFlags struct {
+	ID string `flag:"id,required"`
+}
+
+func decodeFlags(args []string, dst any, optional ...string) (map[string]*string, error) {
+	set := flag.NewFlagSet("simplebase", flag.ContinueOnError)
+	set.SetOutput(io.Discard)
+	out := map[string]*string{}
+	for _, name := range optional {
+		out[name] = set.String(name, "", "")
+	}
+	type target struct {
+		index    int
+		name     string
+		value    *string
+		required bool
+	}
+	var targets []target
+	fields := reflect.ValueOf(dst).Elem()
+	for i := 0; i < fields.NumField(); i++ {
+		parts := strings.Split(fields.Type().Field(i).Tag.Get("flag"), ",")
+		if len(parts) == 0 || parts[0] == "" {
+			continue
+		}
+		name := parts[0]
+		ptr := set.String(name, "", "")
+		out[name] = ptr
+		required := len(parts) > 1 && parts[1] == "required"
+		targets = append(targets, target{index: i, name: name, value: ptr, required: required})
+	}
+	if err := set.Parse(args); err != nil {
+		return nil, usagef("%s", err.Error())
+	}
+	for _, target := range targets {
+		value := *target.value
+		if target.required {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return nil, usagef("--%s is required", target.name)
+			}
+		}
+		fields.Field(target.index).SetString(value)
+	}
+	return out, nil
+}
+
 func mustFlags(args []string, names ...string) (map[string]*string, *flag.FlagSet, error) {
 	set := flag.NewFlagSet("simplebase", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
@@ -320,7 +367,7 @@ func cmdLogRetention(ctx context.Context, c *gosdk.Client, _ loadedConfig, args 
 	switch args[0] {
 	case "get":
 		raw, err := c.GetLogRetention(ctx)
-		return decodeRaw(raw), err
+		return resultOf(raw), err
 	case "set":
 		f, _, err := mustFlags(args[1:], "days")
 		if err != nil {
@@ -331,7 +378,7 @@ func cmdLogRetention(ctx context.Context, c *gosdk.Client, _ loadedConfig, args 
 			return nil, usagef("--days is required")
 		}
 		raw, err := c.SetLogRetention(ctx, days)
-		return decodeRaw(raw), err
+		return resultOf(raw), err
 	default:
 		return nil, usagef("unknown log retention action")
 	}

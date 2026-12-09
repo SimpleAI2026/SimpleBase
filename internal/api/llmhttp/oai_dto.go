@@ -373,6 +373,12 @@ func writeOAIErrorFrom(c echo.Context, err error) error {
 	if ae := httpkit.Error(err, rid); ae != nil {
 		return writeOAIError(c, ae.HTTPStatus, ae.Body.Error.Code, ae.Body.Error.Message)
 	}
+	if errors.Is(err, llmgateway.ErrEmbeddingsUnsupported) {
+		return writeOAIError(c, http.StatusBadRequest, "embeddings_not_supported", "the configured provider does not support embeddings")
+	}
+	if errors.Is(err, llmgateway.ErrEmbeddingsFailed) {
+		return writeOAIError(c, http.StatusBadGateway, "embeddings_failed", "the embeddings provider request failed")
+	}
 	if isLLMSideError(err) {
 		return writeOAILLMError(c, err, rid)
 	}

@@ -10,6 +10,8 @@ import type {
   DatabaseSchema,
   DocumentItem,
   DocumentPage,
+  ExternalDataSource,
+  ExternalDataSourceTable,
   SchemaColumn,
   SchemaDryRunResult,
   SchemaTable,
@@ -149,9 +151,15 @@ export function toCollectionInfo(value: unknown): CollectionInfo {
 export function toCollectionAccessRule(value: unknown): CollectionAccessRule {
   const raw = objectOf(value) ?? {}
   const mode = raw.mode === 'owner_read' || raw.mode === 'owner_write' ? raw.mode : 'off'
+  const rules: CollectionAccessRule['rules'] = {}
+  const rawRules = objectOf(raw.rules) ?? {}
+  for (const op of ['list', 'view', 'create', 'update', 'delete'] as const) {
+    if (typeof rawRules[op] === 'string' && rawRules[op]) rules[op] = rawRules[op]
+  }
   return {
     mode,
     ownerField: String(raw.owner_field ?? 'owner_id'),
+    rules: Object.keys(rules).length ? rules : undefined,
     enforced: raw.enforced === true
   }
 }
@@ -186,7 +194,8 @@ export function toCollectionSchema(value: unknown): CollectionSchema {
           maxSize: options.max_size ? Number(options.max_size) : undefined,
           onlyInt: options.only_int === true,
           exceptDomains: Array.isArray(options.except_domains) ? options.except_domains.map(String) : undefined,
-          onlyDomains: Array.isArray(options.only_domains) ? options.only_domains.map(String) : undefined
+          onlyDomains: Array.isArray(options.only_domains) ? options.only_domains.map(String) : undefined,
+          dimensions: options.dimensions === undefined ? undefined : Number(options.dimensions)
         }
       }
     })
@@ -260,4 +269,25 @@ export function toSchemaDryRun(value: unknown): SchemaDryRunResult {
     scanned: Number(raw.scanned ?? 0),
     truncated: raw.truncated === true
   }
+}
+
+export function toExternalDataSource(raw: WireRecord): ExternalDataSource {
+  return {
+    id: String(raw.id ?? ''),
+    kind: raw.kind === 'mysql' ? 'mysql' : 'postgres',
+    host: String(raw.host ?? ''),
+    port: Number(raw.port ?? 0),
+    database: String(raw.database ?? ''),
+    username: String(raw.username ?? ''),
+    readOnly: raw.read_only === true,
+    status: String(raw.status ?? '')
+  }
+}
+
+export function toExternalDataSourceTables(raw: unknown): ExternalDataSourceTable[] {
+  const root = objectOf(raw) ?? {}
+  return listOf(root.tables, (table: WireRecord) => ({
+    name: String(table.name ?? ''),
+    columns: listOf(table.columns, (column: WireRecord) => ({ name: String(column.name ?? ''), dataType: String(column.data_type ?? '') }))
+  }))
 }

@@ -70,6 +70,10 @@ type Context struct {
 	// Context 生命周期（每次 Run 一个），跨 Run 复用会拿到绑定已
 	// 取消 context 的闭包（探针 TestProbeStaleContext 复现）。
 	funcCache sync.Map
+	// Host 是本次调用的宿主数据绑定（simplebase/sdk 的后端）。
+	// 只存在 Context（每次 Run 新建），不进入 Program/importer，
+	// 因此 programCache.fork 共享编译产物时不会串项目。
+	Host any
 }
 
 // defaultOutputLimit 单次执行的 print 输出上限，防止恶意脚本刷爆内存。
@@ -87,8 +91,14 @@ func (p *Context) Output() string {
 func (p *Context) writeOutput(s string) {
 	p.outBufferMu.Lock()
 	defer p.outBufferMu.Unlock()
-	if p.outBufferCap > 0 && p.outBuffer.Len() >= p.outBufferCap {
-		return
+	if p.outBufferCap > 0 {
+		remaining := p.outBufferCap - p.outBuffer.Len()
+		if remaining <= 0 {
+			return
+		}
+		if len(s) > remaining {
+			s = s[:remaining]
+		}
 	}
 	p.outBuffer.WriteString(s)
 }

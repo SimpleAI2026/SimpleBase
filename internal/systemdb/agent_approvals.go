@@ -48,6 +48,7 @@ import (
 
 	"github.com/google/uuid"
 	pagelimit "github.com/linkxzhou/SimpleBase/godatabase/limit"
+	"github.com/linkxzhou/SimpleBase/godatabase/sqlval"
 )
 
 const (
@@ -112,10 +113,7 @@ func (s *Store) CreateAgentApproval(ctx context.Context, a AgentApproval) (Agent
 		a.ArgvJSON = "[]"
 	}
 	a.CreatedAt = now
-	var expires any
-	if !a.ExpiresAt.IsZero() {
-		expires = a.ExpiresAt.UTC()
-	}
+	expires := sqlval.NullTimeValue(a.ExpiresAt)
 	_, err := sqlDB.ExecContext(ctx,
 		`INSERT INTO sys_agent_approvals(id, project_id, run_id, call_id, thread_id, agent_id, tool_name, argv_json, message, status, initiator_id, resolved_by, created_at, expires_at, resolved_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL)`,
@@ -159,44 +157,35 @@ func (s *Store) ListAgentApprovals(ctx context.Context, projectID, status string
 
 // CountPendingAgentApprovals 返回项目内 pending 数量（侧栏角标用）。
 func (s *Store) CountPendingAgentApprovals(ctx context.Context, projectID string) (int, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, connErr
-	}
-
-	var n int64
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sys_agent_approvals WHERE project_id = ? AND status = ?`,
-		projectID, AgentApprovalPending).Scan(&n)
+	n, err := queryScalar[int64](ctx, s,
+		`SELECT COUNT(*) FROM sys_agent_approvals WHERE project_id = ? AND status = ?`, projectID, AgentApprovalPending)
 	return int(n), err
 }
 
 // ResolveAgentApproval 把 pending 审批收敛到终态。
 // 条件更新保证单向迁移：已收敛的行不会被二次改写，返回 sql.ErrNoRows。
 func (s *Store) ResolveAgentApproval(ctx context.Context, projectID, id, status, resolvedBy string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	switch status {
-	case AgentApprovalApproved, AgentApprovalDenied, AgentApprovalExpired, AgentApprovalCanceled:
-	default:
-		return errors.New("systemdb: invalid agent approval status")
-	}
-	now := time.Now().UTC()
-	res, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_agent_approvals SET status=?, resolved_by=?, resolved_at=?
+		switch status {
+		case AgentApprovalApproved, AgentApprovalDenied, AgentApprovalExpired, AgentApprovalCanceled:
+		default:
+			return errors.New("systemdb: invalid agent approval status")
+		}
+		now := time.Now().UTC()
+		res, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_approvals SET status=?, resolved_by=?, resolved_at=?
 		 WHERE id=? AND project_id=? AND status=?`,
-		status, resolvedBy, now, id, projectID, AgentApprovalPending)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	s.notifyWrite(ctx)
-	return nil
+			status, resolvedBy, now, id, projectID, AgentApprovalPending)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return sql.ErrNoRows
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // ExpireAgentApprovals 把已过确认窗口的 pending 收敛为 expired，返回收敛条数。
@@ -224,23 +213,21 @@ func (s *Store) ExpireAgentApprovals(ctx context.Context, projectID string) (int
 
 // CancelRunApprovals 在 run 结束时作废其残留 pending 审批。
 func (s *Store) CancelRunApprovals(ctx context.Context, projectID, runID string) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	now := time.Now().UTC()
-	res, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_agent_approvals SET status=?, resolved_at=?
+		now := time.Now().UTC()
+		res, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_agent_approvals SET status=?, resolved_at=?
 		 WHERE project_id=? AND run_id=? AND status=?`,
-		AgentApprovalCanceled, now, projectID, runID, AgentApprovalPending)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		s.notifyWrite(ctx)
-	}
-	return nil
+			AgentApprovalCanceled, now, projectID, runID, AgentApprovalPending)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.notifyWrite(ctx)
+		}
+		return nil
+	})
 }
 
 func scanAgentApproval(sc rowScanner) (AgentApproval, error) {

@@ -103,7 +103,7 @@ func kvTestPrincipalMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 			},
 		}
 		ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-		ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+		ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 		c.SetRequest(c.Request().WithContext(ctx))
 		return next(c)
 	}
@@ -186,7 +186,7 @@ func TestKVReadOnlyPrincipal(t *testing.T) {
 			p := auth.Principal{TenantID: "tenant-1", ProjectIDs: map[string]struct{}{"proj-1": {}},
 				Permissions: map[auth.Permission]struct{}{auth.DatabaseRead: {}}}
 			ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}
@@ -238,7 +238,7 @@ func TestKVSystemProjectRejected(t *testing.T) {
 		return func(c echo.Context) error {
 			ctx := httpkit.WithPrincipal(c.Request().Context(), auth.Principal{TenantID: "tenant-1",
 				Permissions: map[auth.Permission]struct{}{auth.DatabaseRead: {}, auth.DatabaseWrite: {}}})
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: catalog.ReservedSystemProjectID, TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: catalog.ReservedSystemProjectID, TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

@@ -47,3 +47,25 @@ await sb.sandboxes.listPage({ limit: 20 })       // 云沙盒（需部署启用�
 ```
 
 需要完整可跑的例子，直接看[示例](/docs/sdk/examples)里的「从建库到上传」脚本。文档变更订阅与写后自动化分别见[文档 Realtime](/docs/data/realtime)和[事件触发器](/docs/automation/function-triggers)；生产备份接口见[备份与恢复](/docs/ops/backups)。
+
+## 能力对照
+
+| 能力 | JavaScript | Go |
+| --- | --- | --- |
+| 数据库与 Schema | `databases.*` | `List/Get/Create/DeleteDatabase`、`DatabaseSchema` |
+| SQL | `database(id).sql.*` / 默认库 `sql.*` | `Query`、`Execute`、`Batch` |
+| 文档与集合 Schema | `database(id).collection(name).*` | `*Document*`、`*CollectionSchema`、`DryRunView` |
+| 对象存储与站点 | `storage.*` | `*Object`、`GetSite`、`SetPublic` |
+| 云沙盒 | `sandboxes.*` | `*Sandbox*` |
+| KV | `kv.exec(argv)` | `KVExec` |
+| 云函数与版本 | `functions.*`、`functions.versions.*` | `*Function*` |
+| 定时任务 | `cronJobs.*` | `*CronJob*`、`ListCronRuns` |
+| 事件触发器 | `triggers.*` | `*FunctionTrigger*` |
+| 项目日志与保留期 | `logs.*` | `SearchLogs*`、`LogStats`、`*LogRetention` |
+| 备份 | `backups.*` | `List/Create/Delete/RestoreBackup` |
+| 迁移状态 | `migrations.status/plan()` | `MigrationStatus`、`MigrationPlan` |
+| 项目与 API Key | `projects.*`、`apiKeys.*` | `List/CreateProject*`、`*APIKey*` |
+| 用户管理 | `users.*` | `List/Get/Create/Update/DeleteUser` |
+| 设置、配额与审计 | `settings.*` | `Get/PutSettings`、`GetQuota`、`ListAudit` |
+
+两侧共享 `packages/testdata/sdk-contract.json` 协议用例。除显式 `raw.request` / `Raw` 逃生口外，常规方法返回具名类型；HTTP 错误统一包含状态、业务码与请求 ID。

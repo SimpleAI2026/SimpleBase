@@ -9,8 +9,10 @@ export type Json =
 export interface CreateClientOptions {
   /** API origin, e.g. http://127.0.0.1:8080 */
   url: string
-  /** Bearer API key */
-  apiKey: string
+  /** Bearer API key; optional when endUserToken is supplied */
+  apiKey?: string
+  /** End-user session token; takes precedence over apiKey */
+  endUserToken?: string
   /** Project UUID */
   projectId: string
   /** Default database id for sql/collection helpers */

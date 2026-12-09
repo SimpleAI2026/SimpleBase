@@ -140,23 +140,37 @@ func TestFinishRunPriority(t *testing.T) {
 	defer stop()
 	<-expired.Done()
 	boom := errors.New("boom")
+	idleCtx, idleCancel := context.WithCancelCause(context.Background())
+	idleCancel(errRunIdle)
 	cases := []struct {
-		name    string
-		out     runOutcome
-		reason  string
-		wantErr error
+		name     string
+		out      runOutcome
+		reason   string
+		wantErr  error
+		wantCode string
 	}{
-		{"max_iterations", runOutcome{runErr: adk.ErrExceedMaxIterations, runCtx: context.Background()}, "max_iterations", nil},
-		{"length", runOutcome{runErr: agentcore.ErrMaxTokensExceeded, runCtx: context.Background()}, "length", nil},
-		{"canceled via ctx", runOutcome{runCtx: canceled}, "canceled", context.Canceled},
-		{"timeout via ctx", runOutcome{runCtx: expired}, "timeout", context.DeadlineExceeded},
-		{"error", runOutcome{runErr: boom, runCtx: context.Background()}, "error", boom},
-		{"stop", runOutcome{runCtx: context.Background()}, "stop", nil},
+		{"max_iterations", runOutcome{runErr: adk.ErrExceedMaxIterations, runCtx: context.Background()}, "max_iterations", nil, ""},
+		{"length", runOutcome{runErr: agentcore.ErrMaxTokensExceeded, runCtx: context.Background()}, "length", nil, ""},
+		{"canceled via ctx", runOutcome{runCtx: canceled}, "canceled", context.Canceled, ""},
+		{"timeout via hard deadline", runOutcome{runCtx: expired}, "timeout", nil, RunErrorCodeRunTimeout},
+		{"timeout via idle", runOutcome{runCtx: idleCtx}, "timeout", nil, RunErrorCodeRunTimeout},
+		{"error", runOutcome{runErr: boom, runCtx: context.Background()}, "error", boom, ""},
+		{"stop", runOutcome{runCtx: context.Background()}, "stop", nil, ""},
 	}
 	for _, tc := range cases {
 		res, err := finishRun(RunRequest{}, Tracer{}, time.Now(), tc.out)
-		if res.Reason != tc.reason || !errors.Is(err, tc.wantErr) && err != tc.wantErr {
-			t.Fatalf("%s: reason=%q err=%v", tc.name, res.Reason, err)
+		if res.Reason != tc.reason {
+			t.Fatalf("%s: reason=%q", tc.name, res.Reason)
+		}
+		if tc.wantCode != "" {
+			var re *RunError
+			if !errors.As(err, &re) || re.Code != tc.wantCode {
+				t.Fatalf("%s: err=%v, want code %s", tc.name, err, tc.wantCode)
+			}
+			continue
+		}
+		if !errors.Is(err, tc.wantErr) && err != tc.wantErr {
+			t.Fatalf("%s: err=%v", tc.name, err)
 		}
 	}
 }

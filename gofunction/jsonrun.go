@@ -51,7 +51,7 @@ var (
 
 // ValidateHTTPFuncs 编译源码并校验全部包级导出函数符合 HTTP 约定：
 // Params==1 且 Results==1，且参数/返回类型可通过 typeChange 预演
-// （拦截未导出 struct 字段、解释器不支持的类型），把问题提前到保存时。
+// （拦截解释器不支持的类型），把问题提前到保存时。
 // 错误信息列出每个不合规函数的名字与原因，可原样透传给前端。
 func ValidateHTTPFuncs(source string) ([]FuncInfo, error) {
 	return interp.ValidateHTTPFuncs(source)

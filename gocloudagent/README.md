@@ -13,7 +13,7 @@
 | `cloudagent/` | 单助手运行循环 `Runtime`（`RunProvider`、`RunPreparation`、事件、线程占用、超时与取消覆盖准备期）、`AwaitConfirmation`（工具级确认）、`ToolCallGate`、`ProcessRunner`（argv 子进程 + 有界输出）、MCP 工具装配（`MCPPolicy` fail-closed）、`AssembleInstruction`。 |
 | `mcp/` | MCP HTTP / stdio / in-memory client、in-memory server、分页上限、`HeaderTransport`。 |
 | `skills/` | 从任意 `fs.FS` 加载 Markdown 技能文档（`ReadDocument` 去 frontmatter）；不内置任何平台技能或命令白名单。 |
-| `cli/` | 本地命令行：REPL、一次性运行、JSONL 会话、压缩、MCP 配置、规划工具组接线。 |
+| `cli/` | 本地命令行：REPL、一次性运行、JSONL 会话、压缩、MCP 配置、规划工具组接线；`commandHandlers` 是子命令分发表。 |
 | `cmd/` | CLI 入口，只依赖模块根包的 `RunCLI` / `SetCLIVersion` 门面。 |
 | `docs/` | 设计笔记（Eino / Pi 调研），不是 API 契约。 |
 

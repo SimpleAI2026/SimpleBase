@@ -24,7 +24,7 @@ func testClient(t *testing.T, handler http.HandlerFunc) *Client {
 }
 
 func TestNewClientValidation(t *testing.T) {
-	for _, endpoint := range []string{"", "file:///tmp/a", "http://example.com/path", "http://user@example.com", "http://example.com?x=1"} {
+	for _, endpoint := range []string{"", "example.com", "file:///tmp/a", "http://example.com/path", "http://user@example.com", "http://user:pass@example.com", "http://example.com?x=1", "http://example.com#fragment"} {
 		if _, err := NewClient(Options{URL: endpoint, APIKey: "a", ProjectID: "p"}); err == nil {
 			t.Errorf("accepted URL %q", endpoint)
 		}
@@ -278,12 +278,12 @@ func TestLogSearchAndStatsProtocol(t *testing.T) {
 			}
 			io.WriteString(w, `{"events":[]}`)
 		case 2:
-			if query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("to") != "2026-11-27T01:00:00Z" {
+			if query.Get("from") != "2026-11-27T00:00:00.000Z" || query.Get("to") != "2026-11-27T01:00:00.000Z" {
 				t.Errorf("search window: %s", r.URL.String())
 			}
 			io.WriteString(w, `{"events":[]}`)
 		case 3:
-			if r.URL.Path != "/v1/projects/project/one/logs/stats" || query.Get("group_by") != "level" || query.Get("from") != "2026-11-27T00:00:00Z" || query.Get("to") != "2026-11-27T01:00:00Z" {
+			if r.URL.Path != "/v1/projects/project/one/logs/stats" || query.Get("group_by") != "level" || query.Get("from") != "2026-11-27T00:00:00.000Z" || query.Get("to") != "2026-11-27T01:00:00.000Z" {
 				t.Errorf("stats: %s", r.URL.String())
 			}
 			io.WriteString(w, `{"items":[]}`)
@@ -311,5 +311,22 @@ func TestLogSearchAndStatsProtocol(t *testing.T) {
 	}
 	if calls != 4 {
 		t.Fatalf("calls=%d, want 4", calls)
+	}
+}
+
+func TestTokenOverridesAPIKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer token" {
+			t.Errorf("Authorization = %q", got)
+		}
+		_, _ = io.WriteString(w, `{"id":"db"}`)
+	}))
+	defer server.Close()
+	client, err := NewClient(Options{URL: server.URL, APIKey: "api-key", Token: "token", ProjectID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.GetDatabase(context.Background(), "db"); err != nil {
+		t.Fatal(err)
 	}
 }

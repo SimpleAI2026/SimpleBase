@@ -80,8 +80,10 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 	}
 	rt := &cloudagent.Runtime{
 		LLM: agentbridge.NewCloudAgentLLM(a.llmSvc), Provider: provider,
-		MaxIterations: a.cfg.LLM.EffectiveAgentMaxIterations(), RunTimeout: a.cfg.LLM.EffectiveAgentRunTimeout(),
-		ToolProtocol: a.cfg.LLM.EffectiveAgentToolProtocol(), ConfirmTimeout: a.cfg.Agent.EffectiveConfirmTimeout(),
+		MaxIterations: a.cfg.LLM.EffectiveAgentMaxIterations(),
+		RunTimeout:    a.cfg.LLM.EffectiveAgentRunTimeout(),
+		RunTimeoutMax: a.cfg.LLM.EffectiveAgentRunTimeoutMax(),
+		ToolProtocol:  a.cfg.LLM.EffectiveAgentToolProtocol(), ConfirmTimeout: a.cfg.Agent.EffectiveConfirmTimeout(),
 		Logger: a.logger, TraceLog: a.cfg.Agent.TraceLog, Confirm: confirms,
 	}
 	// MCP（planv6.2 §6-4）：默认关闭；关闭时不装配连接器，

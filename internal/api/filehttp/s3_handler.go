@@ -95,53 +95,51 @@ func StripProject(projectID, key string) string {
 
 // ListObjects 列出当前项目下的对象。默认读 sys_s3_objects；refresh=1 时对账平面 A。
 func (h *S3Handler) ListObjects(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	prefix := c.QueryParam("prefix")
-	if prefix != "" {
-		if err := objectstore.ValidateFileKey(prefix); err != nil {
-			return httpkit.WriteError(c, err)
-		}
-	}
-	refresh := c.QueryParam("refresh") == "1" || c.QueryParam("refresh") == "true"
-	if refresh && h.index != nil {
-		listed, err := h.store.List(c.Request().Context(), JoinKey(pc.ID, prefix), 1000)
-		if err != nil {
-			return httpkit.WriteError(c, err)
-		}
-		stripped := make([]objectstore.FileObject, 0, len(listed))
-		for _, obj := range listed {
-			obj.Key = StripProject(pc.ID, obj.Key)
-			stripped = append(stripped, obj)
-		}
-		_, _, _ = h.index.RefreshS3Index(c.Request().Context(), pc.ID, stripped)
-	}
-	if h.index != nil && !refresh {
-		rows, err := h.index.ListS3Objects(c.Request().Context(), pc.ID, prefix, 1000)
-		if err != nil {
-			return httpkit.WriteError(c, err)
-		}
-		dtos := make([]s3ObjectDTO, 0, len(rows))
-		for _, obj := range rows {
-			dto := s3ObjectDTO{Key: obj.Key, Size: obj.Size}
-			if !obj.LastModified.IsZero() {
-				dto.LastModified = obj.LastModified.UTC().Format(time.RFC3339)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		prefix := c.QueryParam("prefix")
+		if prefix != "" {
+			if err := objectstore.ValidateFileKey(prefix); err != nil {
+				return httpkit.WriteError(c, err)
 			}
-			dtos = append(dtos, dto)
+		}
+		refresh := c.QueryParam("refresh") == "1" || c.QueryParam("refresh") == "true"
+		if refresh && h.index != nil {
+			listed, err := h.store.List(c.Request().Context(), JoinKey(pc.ID, prefix), 1000)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			stripped := make([]objectstore.FileObject, 0, len(listed))
+			for _, obj := range listed {
+				obj.Key = StripProject(pc.ID, obj.Key)
+				stripped = append(stripped, obj)
+			}
+			_, _, _ = h.index.RefreshS3Index(c.Request().Context(), pc.ID, stripped)
+		}
+		if h.index != nil && !refresh {
+			rows, err := h.index.ListS3Objects(c.Request().Context(), pc.ID, prefix, 1000)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			dtos := make([]s3ObjectDTO, 0, len(rows))
+			for _, obj := range rows {
+				dto := s3ObjectDTO{Key: obj.Key, Size: obj.Size}
+				if !obj.LastModified.IsZero() {
+					dto.LastModified = obj.LastModified.UTC().Format(time.RFC3339)
+				}
+				dtos = append(dtos, dto)
+			}
+			return h.listResponse(c, pc.ID, prefix, dtos)
+		}
+		objects, err := h.store.List(c.Request().Context(), JoinKey(pc.ID, prefix), 1000)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		dtos := make([]s3ObjectDTO, 0, len(objects))
+		for _, obj := range objects {
+			dtos = append(dtos, toDTO(obj, pc.ID))
 		}
 		return h.listResponse(c, pc.ID, prefix, dtos)
-	}
-	objects, err := h.store.List(c.Request().Context(), JoinKey(pc.ID, prefix), 1000)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	dtos := make([]s3ObjectDTO, 0, len(objects))
-	for _, obj := range objects {
-		dtos = append(dtos, toDTO(obj, pc.ID))
-	}
-	return h.listResponse(c, pc.ID, prefix, dtos)
+	})
 }
 
 // UploadObject 上传一个文件。使用 multipart/form-data，字段：key + file。
@@ -149,41 +147,39 @@ func (h *S3Handler) UploadObject(c echo.Context) error {
 	if !h.writable {
 		return httpkit.WriteError(c, godatabase.ErrWriterUnavailable)
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	key := c.FormValue("key")
-	if key == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "key is required")
-	}
-	if err := objectstore.ValidateFileKey(key); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	file, err := c.FormFile("file")
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "file is required")
-	}
-	src, err := file.Open()
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	defer src.Close()
-	uploadReader, contentType, err := sniffUploadMIME(src, key, file.Header.Get("Content-Type"), h.allowedMIME)
-	if err != nil {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusUnsupportedMediaType, "mime_mismatch", "file MIME type is not allowed or does not match", httpkit.RequestID(c)))
-	}
-	obj, err := h.store.Put(c.Request().Context(), JoinKey(pc.ID, key), uploadReader, file.Size, contentType)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.index != nil {
-		_ = h.index.UpsertS3Object(c.Request().Context(), pc.ID, key, obj.Size, "", contentType, obj.LastModified)
-	}
-	if h.events != nil {
-		h.events.PublishObject(objectstore.ObjectEvent{ProjectID: pc.ID, Key: key, Action: "upload"})
-	}
-	return c.JSON(http.StatusOK, toDTO(obj, pc.ID))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		key := c.FormValue("key")
+		if key == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "key is required")
+		}
+		if err := objectstore.ValidateFileKey(key); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		file, err := c.FormFile("file")
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "file is required")
+		}
+		src, err := file.Open()
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		defer src.Close()
+		uploadReader, contentType, err := sniffUploadMIME(src, key, file.Header.Get("Content-Type"), h.allowedMIME)
+		if err != nil {
+			return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusUnsupportedMediaType, "mime_mismatch", "file MIME type is not allowed or does not match", httpkit.RequestID(c)))
+		}
+		obj, err := h.store.Put(c.Request().Context(), JoinKey(pc.ID, key), uploadReader, file.Size, contentType)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if h.index != nil {
+			_ = h.index.UpsertS3Object(c.Request().Context(), pc.ID, key, obj.Size, "", contentType, obj.LastModified)
+		}
+		if h.events != nil {
+			h.events.PublishObject(objectstore.ObjectEvent{ProjectID: pc.ID, Key: key, Action: "upload"})
+		}
+		return c.JSON(http.StatusOK, toDTO(obj, pc.ID))
+	})
 }
 
 // DeleteObject 删除指定 key 的对象。
@@ -191,51 +187,47 @@ func (h *S3Handler) DeleteObject(c echo.Context) error {
 	if !h.writable {
 		return httpkit.WriteError(c, godatabase.ErrWriterUnavailable)
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	key := c.QueryParam("key")
-	if key == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "key is required")
-	}
-	if err := objectstore.ValidateFileKey(key); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if err := h.store.Delete(c.Request().Context(), JoinKey(pc.ID, key)); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.index != nil {
-		_ = h.index.SoftDeleteS3Object(c.Request().Context(), pc.ID, key)
-	}
-	// planv6.5 §5.6：删除对象时清理 file 精确公开行（folder 行保留）。
-	if h.sites != nil {
-		_ = h.sites.DeletePublicFile(c.Request().Context(), pc.ID, key)
-	}
-	if h.events != nil {
-		h.events.PublishObject(objectstore.ObjectEvent{ProjectID: pc.ID, Key: key, Action: "delete"})
-	}
-	return c.JSON(http.StatusOK, map[string]any{"ok": true})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		key := c.QueryParam("key")
+		if key == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "key is required")
+		}
+		if err := objectstore.ValidateFileKey(key); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if err := h.store.Delete(c.Request().Context(), JoinKey(pc.ID, key)); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if h.index != nil {
+			_ = h.index.SoftDeleteS3Object(c.Request().Context(), pc.ID, key)
+		}
+		// planv6.5 §5.6：删除对象时清理 file 精确公开行（folder 行保留）。
+		if h.sites != nil {
+			_ = h.sites.DeletePublicFile(c.Request().Context(), pc.ID, key)
+		}
+		if h.events != nil {
+			h.events.PublishObject(objectstore.ObjectEvent{ProjectID: pc.ID, Key: key, Action: "delete"})
+		}
+		return c.JSON(http.StatusOK, map[string]any{"ok": true})
+	})
 }
 
 // PresignObject 生成预签名下载 URL。
 func (h *S3Handler) PresignObject(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	key := c.QueryParam("key")
-	if key == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "key is required")
-	}
-	if err := objectstore.ValidateFileKey(key); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	url, err := h.store.PresignGet(c.Request().Context(), JoinKey(pc.ID, key), 15*time.Minute)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, presignDTO{URL: url})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		key := c.QueryParam("key")
+		if key == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "key is required")
+		}
+		if err := objectstore.ValidateFileKey(key); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		url, err := h.store.PresignGet(c.Request().Context(), JoinKey(pc.ID, key), 15*time.Minute)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, presignDTO{URL: url})
+	})
 }
 
 // toDTO 把 FileObject 转为 DTO，去掉项目前缀。

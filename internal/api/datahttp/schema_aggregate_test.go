@@ -53,7 +53,7 @@ func setupSchemaAggregateRouter(t *testing.T, svc *fakeDataService) *echo.Echo {
 		return func(c echo.Context) error {
 			p := auth.Principal{APIKeyID: "key-test", TenantID: "tenant-1", ProjectIDs: map[string]struct{}{"proj-1": {}}}
 			ctx := httpkit.WithPrincipal(c.Request().Context(), p)
-			ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+			ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

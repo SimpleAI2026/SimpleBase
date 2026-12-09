@@ -92,7 +92,7 @@ func TestGoFunctionInvoke_Semaphore503(t *testing.T) {
 	})
 
 	r := httptest.NewRequest(http.MethodPost, "/go/"+"testprj1"+"/nosuch/Fn", nil)
-	ctx := httpkit.WithProject(r.Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
+	ctx := httpkit.WithProjectContext(r.Context(), httpkit.ProjectContext{ID: "testprj1", TenantID: catalog.ReservedTenantID})
 	r = r.WithContext(ctx)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, r)

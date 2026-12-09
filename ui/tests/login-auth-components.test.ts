@@ -202,6 +202,33 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
     modal.wrapper.unmount()
   })
 
+  it('UserMenu 页面引导开关图标尺寸一致，重开清空页面记录并收起菜单', async () => {
+    const { default: UserMenu } = await import('@/components/UserMenu.vue')
+    const { useTourStore } = await import('@/stores/tour')
+    const { wrapper, pinia } = await mountWithApp(UserMenu, { path: '/', attachTo: document.body, stubs: realPopoverStubs })
+    const store = useTourStore(pinia)
+    store.markSeen('completed', 1, 'databases')
+    store.markSeen('completed', 1)
+    await openPopover(wrapper)
+
+    const toggle = document.body.querySelector<HTMLElement>('[role=switch][aria-label="显示页面引导"]')!
+    const icon = toggle.closest('label')?.querySelector('svg')
+    expect(icon?.getAttribute('class')).toContain('size-4')
+    expect(icon?.getAttribute('class')).toContain('shrink-0')
+
+    toggle.click()
+    await flushPromises()
+    expect(store.autoPage).toBe(false)
+    expect(store.hasSeen('databases', 1)).toBe(true)
+    toggle.click()
+    await flushPromises()
+    expect(store.autoPage).toBe(true)
+    expect(store.pages).toEqual({})
+    expect(store.console).not.toBeNull()
+    expect(document.body.querySelector('[role=switch][aria-label="显示页面引导"]')).toBeNull()
+    wrapper.unmount()
+  })
+
   it('UserMenu renders and can logout', async () => {
     setTokens('a', 'r')
     const { default: UserMenu } = await import('@/components/UserMenu.vue')

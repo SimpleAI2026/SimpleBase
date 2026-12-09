@@ -78,50 +78,24 @@ type GoFuncVersion struct {
 	CreatedAt time.Time
 }
 
+func scanGoFunc(row rowScanner) (GoFunc, error) {
+	var f GoFunc
+	err := row.Scan(&f.ID, &f.ProjectID, &f.Name, &f.ActiveVersion, &f.Description, &f.CreatedBy, &f.CreatedAt, &f.UpdatedAt)
+	return f, err
+}
+
 // ListGoFuncs 列出项目内未归档云函数。
 func (s *Store) ListGoFuncs(ctx context.Context, projectID string) ([]GoFunc, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	rows, err := sqlDB.QueryContext(ctx,
+	return queryList(ctx, s, scanGoFunc,
 		`SELECT id, project_id, name, active_version, description, created_by, created_at, updated_at
-		 FROM sys_go_funcs WHERE project_id = ? AND archived_at IS NULL
-		 ORDER BY created_at ASC`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]GoFunc, 0)
-	for rows.Next() {
-		var f GoFunc
-		if err := rows.Scan(&f.ID, &f.ProjectID, &f.Name, &f.ActiveVersion, &f.Description,
-			&f.CreatedBy, &f.CreatedAt, &f.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
+		 FROM sys_go_funcs WHERE project_id = ? AND archived_at IS NULL ORDER BY created_at ASC`, projectID)
 }
 
 // GetGoFunc 按项目 + 名称取未归档实体。
 func (s *Store) GetGoFunc(ctx context.Context, projectID, name string) (GoFunc, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return GoFunc{}, connErr
-	}
-
-	var f GoFunc
-	err := sqlDB.QueryRowContext(ctx,
+	return queryOne(ctx, s, scanGoFunc,
 		`SELECT id, project_id, name, active_version, description, created_by, created_at, updated_at
-		 FROM sys_go_funcs WHERE name = ? AND project_id = ? AND archived_at IS NULL`,
-		name, projectID).Scan(&f.ID, &f.ProjectID, &f.Name, &f.ActiveVersion, &f.Description,
-		&f.CreatedBy, &f.CreatedAt, &f.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return GoFunc{}, sql.ErrNoRows
-	}
-	return f, err
+		 FROM sys_go_funcs WHERE name = ? AND project_id = ? AND archived_at IS NULL`, name, projectID)
 }
 
 // CountGoFuncs 未归档实体数。
@@ -165,34 +139,32 @@ func (s *Store) UpdateGoFuncMeta(ctx context.Context, f GoFunc) error {
 
 // ActivateGoFuncVersion 设置生效版本。
 func (s *Store) ActivateGoFuncVersion(ctx context.Context, projectID, name string, version int64) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	var exists int
-	if err := sqlDB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sys_go_func_versions WHERE project_id=? AND name=? AND version=?`,
-		projectID, name, version).Scan(&exists); err != nil {
-		return err
-	}
-	if exists == 0 {
-		return sql.ErrNoRows
-	}
-	now := time.Now().UTC()
-	res, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_go_funcs SET active_version=?, updated_at=?
+		var exists int
+		if err := sqlDB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM sys_go_func_versions WHERE project_id=? AND name=? AND version=?`,
+			projectID, name, version).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return sql.ErrNoRows
+		}
+		now := time.Now().UTC()
+		res, err := sqlDB.ExecContext(ctx,
+			`UPDATE sys_go_funcs SET active_version=?, updated_at=?
 		 WHERE project_id=? AND name=? AND archived_at IS NULL`,
-		version, now, projectID, name)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return sql.ErrNoRows
-	}
-	s.notifyWrite(ctx)
-	return nil
+			version, now, projectID, name)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			return sql.ErrNoRows
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // ArchiveGoFunc 软删实体（版本行保留）。
@@ -261,57 +233,26 @@ func (s *Store) AppendGoFuncVersion(ctx context.Context, v GoFuncVersion) (GoFun
 
 // ListGoFuncVersions 版本摘要（source 置空），按 version 降序。
 func (s *Store) ListGoFuncVersions(ctx context.Context, projectID, name string) ([]GoFuncVersion, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	rows, err := sqlDB.QueryContext(ctx,
-		`SELECT id, func_id, project_id, name, version, source, exports_json, note, created_by, created_at
-		 FROM sys_go_func_versions WHERE project_id = ? AND name = ?
-		 ORDER BY version DESC`, projectID, name)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]GoFuncVersion, 0)
-	for rows.Next() {
-		v, err := scanGoFuncVersion(rows)
-		if err != nil {
-			return nil, err
-		}
+	return queryList(ctx, s, func(row rowScanner) (GoFuncVersion, error) {
+		v, err := scanGoFuncVersion(row)
 		v.Source = "" // 列表不带源码
-		out = append(out, v)
-	}
-	return out, rows.Err()
+		return v, err
+	}, `SELECT id, func_id, project_id, name, version, source, exports_json, note, created_by, created_at
+		FROM sys_go_func_versions WHERE project_id = ? AND name = ? ORDER BY version DESC`, projectID, name)
 }
 
 // GetGoFuncVersion 取指定版本（含 source）。
 func (s *Store) GetGoFuncVersion(ctx context.Context, projectID, name string, version int64) (GoFuncVersion, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return GoFuncVersion{}, connErr
-	}
-
-	row := sqlDB.QueryRowContext(ctx,
+	return queryOne(ctx, s, scanGoFuncVersion,
 		`SELECT id, func_id, project_id, name, version, source, exports_json, note, created_by, created_at
-		 FROM sys_go_func_versions WHERE project_id = ? AND name = ? AND version = ?`,
-		projectID, name, version)
-	return scanGoFuncVersion(row)
+		 FROM sys_go_func_versions WHERE project_id = ? AND name = ? AND version = ?`, projectID, name, version)
 }
 
 // LatestGoFuncVersion 最新版本（含 source）。
 func (s *Store) LatestGoFuncVersion(ctx context.Context, projectID, name string) (GoFuncVersion, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return GoFuncVersion{}, connErr
-	}
-
-	row := sqlDB.QueryRowContext(ctx,
+	return queryOne(ctx, s, scanGoFuncVersion,
 		`SELECT id, func_id, project_id, name, version, source, exports_json, note, created_by, created_at
-		 FROM sys_go_func_versions WHERE project_id = ? AND name = ?
-		 ORDER BY version DESC LIMIT 1`, projectID, name)
-	return scanGoFuncVersion(row)
+		 FROM sys_go_func_versions WHERE project_id = ? AND name = ? ORDER BY version DESC LIMIT 1`, projectID, name)
 }
 
 // ResolveActiveSource 解析生效版源码（/go 与定时任务统一入口，plan §2.1）。
@@ -324,24 +265,6 @@ func (s *Store) ResolveActiveSource(ctx context.Context, projectID, name string)
 		return GoFuncVersion{}, ErrNoActiveVersion
 	}
 	return s.GetGoFuncVersion(ctx, projectID, name, f.ActiveVersion)
-}
-
-// LatestGoFuncVersionNumber 最新版本号（0=无）。
-func (s *Store) LatestGoFuncVersionNumber(ctx context.Context, funcID string) (int64, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, connErr
-	}
-
-	var n sql.NullInt64
-	if err := sqlDB.QueryRowContext(ctx,
-		`SELECT MAX(version) FROM sys_go_func_versions WHERE func_id = ?`, funcID).Scan(&n); err != nil {
-		return 0, err
-	}
-	if !n.Valid {
-		return 0, nil
-	}
-	return n.Int64, nil
 }
 
 // RecordGoFuncInvoke 写调用流水（不含 body/响应）。
@@ -369,9 +292,6 @@ func scanGoFuncVersion(row rowScanner) (GoFuncVersion, error) {
 	err := row.Scan(&v.ID, &v.FuncID, &v.ProjectID, &v.Name, &v.Version, &v.Source,
 		&exportsJSON, &v.Note, &v.CreatedBy, &v.CreatedAt)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return GoFuncVersion{}, sql.ErrNoRows
-		}
 		return GoFuncVersion{}, err
 	}
 	v.Exports = []string{}

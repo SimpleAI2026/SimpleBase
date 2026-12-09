@@ -139,6 +139,47 @@ describe('ApiPreview', () => {
     expect(api.preview.request).not.toHaveBeenCalled()
   })
 
+  it('OAuth2 provider secret 使用密码框，正文与代码示例只保留占位符', async () => {
+    api.preview.document.mockResolvedValueOnce({
+      openapi: '3.0.3',
+      paths: {
+        '/v1/projects/{projectID}/end-users/oauth2/providers/{provider}': {
+          put: {
+            operationId: 'putOAuthProvider',
+            'x-tryable': true,
+            parameters: [
+              { name: 'projectID', in: 'path', required: true },
+              { name: 'provider', in: 'path', required: true }
+            ],
+            requestBody: { required: true, content: { 'application/json': {} } },
+            'x-sb-request-example': { enabled: true, client_id: '<GOOGLE_CLIENT_ID>', client_secret: '<CLIENT_SECRET>' },
+            'x-sb-password-fields': ['client_secret'],
+            'x-sb-response-example': { name: 'google', secret_configured: true }
+          }
+        }
+      }
+    })
+    const { wrapper } = await mountWithApp(ApiPreview, { stubs, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('textarea').element.value).toContain('<GOOGLE_CLIENT_ID>')
+    expect(wrapper.get('textarea').element.value).not.toContain('client_secret')
+    expect(wrapper.text()).toContain('响应示例')
+    expect(wrapper.text()).toContain('secret_configured')
+    expect(wrapper.text()).toContain('<CLIENT_SECRET>')
+    const secret = wrapper.get('input[type="password"]')
+    expect(secret.attributes('placeholder')).toBe('<client_secret>')
+    await secret.setValue('actual-secret')
+    await wrapper.get('input[placeholder="projectID"]').setValue('p1')
+    await wrapper.get('input[placeholder="provider"]').setValue('google')
+    await wrapper.findAll('button').find((button) => button.text() === '发送请求')!.trigger('click')
+    await clickAlertDialog('确定')
+    await flushPromises()
+    expect(api.preview.request).toHaveBeenCalledWith('PUT', '/v1/projects/p1/end-users/oauth2/providers/google', {
+      enabled: true, client_id: '<GOOGLE_CLIENT_ID>', client_secret: 'actual-secret'
+    })
+    expect(wrapper.text()).not.toContain('actual-secret')
+  })
+
   describe('参数下拉（x-sb-source）', () => {
     beforeEach(() => {
       api.preview.document.mockResolvedValue(sourceDocument)

@@ -178,7 +178,7 @@ func (d *Dispatcher) execute(item task) {
 			case <-timer.C:
 			}
 		}
-		_, err := d.runner.Run(d.ctx, functionrun.Request{ProjectID: item.trigger.ProjectID, FuncFile: item.trigger.FuncFile, FuncExport: item.trigger.FuncExport, Input: payload, Channel: "trigger", RequestID: item.trigger.ID, Actor: auth.ActorTrigger})
+		_, err := d.runner.Run(d.ctx, functionrun.Request{ProjectID: item.trigger.ProjectID, FuncFile: item.trigger.FuncFile, FuncExport: item.trigger.FuncExport, Input: payload, Channel: "trigger", RequestID: item.trigger.ID, Actor: auth.ActorTrigger, Permissions: []auth.Permission{auth.DatabaseRead, auth.DatabaseWrite}})
 		if err == nil {
 			return
 		}

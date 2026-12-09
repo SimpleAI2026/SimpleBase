@@ -299,7 +299,8 @@ func (s *Service) RetryTask(ctx context.Context, projectID string, principal aut
 	return err
 }
 
-// ResumeTurn 恢复中断 / 等人的轮次，后台推进由引擎负责。
+// ResumeTurn 恢复中断 / 失败 / 等人的轮次，后台推进由引擎负责。
+// 已完成的轮次是无操作；running 轮次幂等（不会重复启动执行循环）。
 func (s *Service) ResumeTurn(ctx context.Context, projectID string, principal auth.Principal, turnID string) error {
 	engine, err := s.groupEngineFor(projectID)
 	if err != nil {

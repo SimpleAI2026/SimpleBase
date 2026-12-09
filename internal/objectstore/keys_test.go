@@ -42,7 +42,7 @@ const (
 
 func TestKeyBuilderDatabasePrefix(t *testing.T) {
 	kb := KeyBuilder{RootPrefix: "simplebase"}
-	got, err := kb.DatabasePrefix(testProject, testDB)
+	got, err := kb.DB().DatabasePrefix(testProject, testDB)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestKeyBuilderDescriptorKey(t *testing.T) {
 
 func TestKeyBuilderEmptyRoot(t *testing.T) {
 	kb := KeyBuilder{}
-	got, err := kb.DatabasePrefix(testProject, testDB)
+	got, err := kb.DB().DatabasePrefix(testProject, testDB)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestKeyBuilderRejectsBadIDs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := kb.DatabasePrefix(tc.project, tc.db); err == nil {
+			if _, err := kb.DB().DatabasePrefix(tc.project, tc.db); err == nil {
 				t.Fatalf("expected error for project=%q db=%q", tc.project, tc.db)
 			}
 		})
@@ -98,11 +98,11 @@ func TestKeyBuilderRejectsBadIDs(t *testing.T) {
 
 func TestKeyBuilderProjectIsolation(t *testing.T) {
 	kb := KeyBuilder{RootPrefix: "simplebase"}
-	p1, err := kb.DatabasePrefix(testProject, testDB)
+	p1, err := kb.DB().DatabasePrefix(testProject, testDB)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p2, err := kb.DatabasePrefix(testProject2, testDB)
+	p2, err := kb.DB().DatabasePrefix(testProject2, testDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestKeyBuilderSystemAndCatalogPrefix(t *testing.T) {
 	if got := kb.SystemKey("reset.lock"); got != "simplebase/_system/reset.lock" {
 		t.Fatalf("SystemKey = %q", got)
 	}
-	if got := kb.InstanceFormatKey(); got != "simplebase/_system/instance-format.json" {
+	if got := kb.DB().InstanceFormatKey(); got != "simplebase/_system/instance-format.json" {
 		t.Fatalf("InstanceFormatKey = %q", got)
 	}
 	if got := kb.ResetLockKey(); got != "simplebase/_system/reset.lock" {

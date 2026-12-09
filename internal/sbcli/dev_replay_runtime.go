@@ -44,18 +44,15 @@ func (r *devReplayer) testFunction(ctx context.Context, f devFunction, version i
 	if f.test == nil {
 		return nil
 	}
-	raw, err := r.c.TestFunction(ctx, f.name, strconv.FormatInt(version, 10), f.test.export, json.RawMessage(f.test.body))
+	res, err := r.c.TestFunction(ctx, f.name, strconv.FormatInt(version, 10), f.test.export, json.RawMessage(f.test.body))
 	if err != nil {
 		return err
 	}
-	var res struct {
-		OK    bool            `json:"ok"`
-		Error json.RawMessage `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &res); err != nil || !res.OK {
-		detail := strings.Trim(string(res.Error), `"`)
-		if detail == "" || detail == "null" {
-			detail = string(raw)
+	if !res.OK {
+		detail := res.Error
+		if detail == "" {
+			encoded, _ := json.Marshal(res)
+			detail = string(encoded)
 		}
 		return &devError{code: "function_test_failed", exit: exitAPI,
 			msg: fmt.Sprintf("函数 %s v%d 试跑失败：%s", f.name, version, detail)}
@@ -63,23 +60,19 @@ func (r *devReplayer) testFunction(ctx context.Context, f devFunction, version i
 	return nil
 }
 
-func (r *devReplayer) latestVersion(ctx context.Context, name string, created json.RawMessage) (int64, error) {
-	var c struct {
-		LatestVersion int64 `json:"latest_version"`
+func (r *devReplayer) latestVersion(ctx context.Context, name string, created any) (int64, error) {
+	var latest int64
+	switch value := created.(type) {
+	case *gosdk.Function:
+		latest = value.LatestVersion
+	case *gosdk.FunctionVersion:
+		latest = value.Version
 	}
-	if json.Unmarshal(created, &c) == nil && c.LatestVersion > 0 {
-		return c.LatestVersion, nil
+	if latest > 0 {
+		return latest, nil
 	}
-	raw, err := r.c.ListFunctionVersions(ctx, name)
+	listed, err := r.c.ListFunctionVersions(ctx, name)
 	if err != nil {
-		return 0, err
-	}
-	var listed struct {
-		Versions []struct {
-			Version int64 `json:"version"`
-		} `json:"versions"`
-	}
-	if err := json.Unmarshal(raw, &listed); err != nil {
 		return 0, err
 	}
 	var max int64
@@ -115,13 +108,12 @@ func (r *devReplayer) functions(ctx context.Context) error {
 }
 
 func (r *devReplayer) remoteFunction(ctx context.Context, name string) (*devRemoteFunc, error) {
-	raw, err := r.c.GetFunction(ctx, name)
+	remote, err := r.c.GetFunction(ctx, name)
 	if err == nil {
-		remote := &devRemoteFunc{}
-		if err := json.Unmarshal(raw, remote); err != nil {
-			return nil, err
-		}
-		return remote, nil
+		return &devRemoteFunc{
+			Description: remote.Description, ActiveVersion: remote.ActiveVersion,
+			LatestVersion: remote.LatestVersion, Source: remote.Source,
+		}, nil
 	}
 	var apiErr *gosdk.APIError
 	if !errors.As(err, &apiErr) || (apiErr.Code != "not_found" && apiErr.Code != "gofunction_not_found") {
@@ -193,14 +185,11 @@ func (r *devReplayer) reusableFunctionVersion(ctx context.Context, f devFunction
 	if remote.LatestVersion <= 0 || remote.LatestVersion == remote.ActiveVersion {
 		return 0, nil
 	}
-	raw, err := r.c.GetFunctionVersion(ctx, f.name, strconv.FormatInt(remote.LatestVersion, 10))
+	version, err := r.c.GetFunctionVersion(ctx, f.name, strconv.FormatInt(remote.LatestVersion, 10))
 	if err != nil {
 		return 0, err
 	}
-	var v struct {
-		Source string `json:"source"`
-	}
-	if json.Unmarshal(raw, &v) == nil && hashx.SumString(v.Source) == f.sha {
+	if hashx.SumString(version.Source) == f.sha {
 		return remote.LatestVersion, nil
 	}
 	return 0, nil
@@ -230,20 +219,7 @@ func (r *devReplayer) updateReplayedDescription(ctx context.Context, f devFuncti
 	return nil
 }
 
-type devRemoteCron struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	ScheduleKind    string `json:"schedule_kind"`
-	CronExpr        string `json:"cron_expr"`
-	IntervalSeconds int64  `json:"interval_seconds"`
-	RunAt           string `json:"run_at"`
-	TargetKind      string `json:"target_kind"`
-	FuncFile        string `json:"func_file"`
-	FuncExport      string `json:"func_export"`
-	InputJSON       string `json:"input_json"`
-	Enabled         bool   `json:"enabled"`
-}
+type devRemoteCron = gosdk.CronJob
 
 func devCronInput(w devCron) gosdk.CronJobInput {
 	enabled := w.enabled
@@ -331,14 +307,8 @@ func (r *devReplayer) cron(ctx context.Context) error {
 		return nil
 	}
 	r.step = "cron list"
-	raw, err := r.c.ListCronJobs(ctx)
+	listed, err := r.c.ListCronJobs(ctx)
 	if err != nil {
-		return err
-	}
-	var listed struct {
-		Jobs []devRemoteCron `json:"jobs"`
-	}
-	if err := json.Unmarshal(raw, &listed); err != nil {
 		return err
 	}
 	if r.entry.Cron == nil {
@@ -367,11 +337,7 @@ func (r *devReplayer) cron(ctx context.Context) error {
 				if err != nil {
 					return err
 				}
-				var j struct {
-					ID string `json:"id"`
-				}
-				_ = json.Unmarshal(created, &j)
-				r.entry.Cron[w.name] = devLockCron{ID: j.ID}
+				r.entry.Cron[w.name] = devLockCron{ID: created.ID}
 			}
 			continue
 		}

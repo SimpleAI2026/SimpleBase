@@ -113,73 +113,57 @@ func (h *CloudAgentHandler) buildTurnDTO(ctx context.Context, projectID string, 
 
 // ListThreadTurns 返回会话的轮次列表（GET /agent-threads/:threadID/turns）。
 func (h *CloudAgentHandler) ListThreadTurns(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	threadID := c.Param("threadID")
-	if _, err := h.store.GetAgentThread(c.Request().Context(), pc.ID, threadID); errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "thread not found"))
-	} else if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	limit := 20
-	list, err := h.store.ListAgentTurns(c.Request().Context(), pc.ID, threadID, limit)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	out := make([]turnDTO, 0, len(list))
-	for _, turn := range list {
-		dto, err := h.buildTurnDTO(c.Request().Context(), pc.ID, turn)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		threadID := c.Param("threadID")
+		if _, err := h.store.GetAgentThread(c.Request().Context(), pc.ID, threadID); errors.Is(err, sql.ErrNoRows) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "thread not found"))
+		} else if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		limit := 20
+		list, err := h.store.ListAgentTurns(c.Request().Context(), pc.ID, threadID, limit)
 		if err != nil {
 			return httpkit.WriteError(c, err)
 		}
-		out = append(out, dto)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"turns": out})
+		out := make([]turnDTO, 0, len(list))
+		for _, turn := range list {
+			dto, err := h.buildTurnDTO(c.Request().Context(), pc.ID, turn)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			out = append(out, dto)
+		}
+		return c.JSON(http.StatusOK, map[string]any{"turns": out})
+	})
 }
 
 // GetTurn 返回单个轮次快照（GET /agent-turns/:turnID）。
 func (h *CloudAgentHandler) GetTurn(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	turn, err := h.store.GetAgentTurn(c.Request().Context(), pc.ID, c.Param("turnID"))
-	if errors.Is(err, systemdb.ErrTurnNotFound) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "turn not found"))
-	} else if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	dto, err := h.buildTurnDTO(c.Request().Context(), pc.ID, turn)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, dto)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		turn, err := h.store.GetAgentTurn(c.Request().Context(), pc.ID, c.Param("turnID"))
+		if errors.Is(err, systemdb.ErrTurnNotFound) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "turn not found"))
+		} else if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		dto, err := h.buildTurnDTO(c.Request().Context(), pc.ID, turn)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, dto)
+	})
 }
 
 // TurnEvents 是轮次事件的 SSE：先按 after 回放事件表，再等待新事件或结束。
 func (h *CloudAgentHandler) TurnEvents(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	turn, err := h.store.GetAgentTurn(c.Request().Context(), pc.ID, c.Param("turnID"))
-	if errors.Is(err, systemdb.ErrTurnNotFound) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "turn not found"))
-	} else if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	after, _ := strconv.ParseInt(c.QueryParam("after"), 10, 64)
-	return h.streamGroupTurn(c, pc.ID, turn.ID, int(after))
-}
-
-// terminalTurn 报告轮次是否已经结束（无需保持 SSE）。
-func terminalTurn(status string) bool {
-	switch status {
-	case systemdb.TurnStatusCompleted, systemdb.TurnStatusFailed,
-		systemdb.TurnStatusCanceled, systemdb.TurnStatusInterrupted, group.TurnRejected:
-		return true
-	}
-	return false
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		turn, err := h.store.GetAgentTurn(c.Request().Context(), pc.ID, c.Param("turnID"))
+		if errors.Is(err, systemdb.ErrTurnNotFound) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "turn not found"))
+		} else if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		after, _ := strconv.ParseInt(c.QueryParam("after"), 10, 64)
+		return h.streamGroupTurn(c, pc.ID, turn.ID, int(after))
+	})
 }

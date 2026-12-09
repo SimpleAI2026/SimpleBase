@@ -27,6 +27,7 @@
 //	(r *KeyRepo) getMetaOf(ctx context.Context, key string, want TypeID) (KeyMeta, error)
 //	(r *KeyRepo) insertKey(ctx context.Context, key string, typ TypeID, etime *int64, initialLen *int64) error
 //	(r *KeyRepo) touchAfterWrite(ctx context.Context, key string, lenDelta int64) error
+//	(r *KeyRepo) writeCollectionMeta(ctx context.Context, key string, typ TypeID, exists bool, lenDelta int64) error
 //	... 另有 18 个顶层符号
 
 package kv
@@ -139,6 +140,13 @@ func (r *KeyRepo) touchAfterWrite(ctx context.Context, key string, lenDelta int6
 		return fmt.Errorf("kv: touch key meta: %w", err)
 	}
 	return nil
+}
+
+func (r *KeyRepo) writeCollectionMeta(ctx context.Context, key string, typ TypeID, exists bool, lenDelta int64) error {
+	if exists {
+		return r.touchAfterWrite(ctx, key, lenDelta)
+	}
+	return r.insertKey(ctx, key, typ, nil, &lenDelta)
 }
 
 // deleteCascade 删除 key 及其数据表所有行（外键 ON DELETE CASCADE 的应用层替代）。
@@ -315,10 +323,7 @@ func (r *KeyRepo) Delete(ctx context.Context, keys ...string) (int64, error) {
 		return 0, nil
 	}
 	// K3：一条 IN 查询取回全部候选 meta（含已过期），替代逐 key getMetaAny。
-	args := make([]any, len(keys))
-	for i, k := range keys {
-		args[i] = k
-	}
+	args := anyValues(keys)
 	rows, err := r.t.tx.QueryContext(ctx,
 		fmt.Sprintf(`SELECT "key", "type", etime FROM __sb_kv_keys WHERE "key" IN (%s)`,
 			placeholders(len(keys))), args...)

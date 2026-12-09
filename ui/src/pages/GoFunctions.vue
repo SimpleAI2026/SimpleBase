@@ -4,7 +4,7 @@
       <SbListCard :title="t('pages.gofunctions.cardTitle')" :pager="{ page, pageSize, total, pageCount }" @update:page="page = $event">
         <template #description>
           {{ t('pages.gofunctions.cardDesc', { n: total }) }}
-          <code class="sb-code-view sb-mono text-xs">POST /go/{{ projectId }}/{name}/{FunctionName}</code>
+          <code class="sb-code-view sb-mono text-xs" data-tour="gofunctions-endpoint">POST /go/{{ projectId }}/{name}/{FunctionName}</code>
         </template>
         <template #actions>
           <SbRefreshButton :pending="pending" @click="load" />
@@ -43,7 +43,7 @@
                     <span class="truncate">{{ record.file }}</span>
                   </span>
                 </TableCell>
-                <TableCell>
+                <TableCell :data-tour="record === paged[0] && record.exports.length > 0 ? 'gofunctions-exports' : undefined">
                   <div class="flex max-w-md flex-wrap gap-1.5">
                     <Badge
                       v-for="fn in record.exports"
@@ -60,7 +60,7 @@
                     <span v-if="!record.exports.length" class="text-sm text-muted-foreground">—</span>
                   </div>
                 </TableCell>
-                <TableCell class="w-18 max-w-18">
+                <TableCell class="w-18 max-w-18" :data-tour="record === paged[0] ? 'gofunctions-versions' : undefined">
                   <Badge v-if="record.activeVersion > 0" variant="success" class="px-1.5">
                     v{{ record.activeVersion }}
                   </Badge>
@@ -78,7 +78,7 @@
                 <TableCell class="sb-col-md text-xs text-muted-foreground">
                   {{ formatTime(record.updatedAt) }}
                 </TableCell>
-                <TableCell class="sb-col-act min-w-40">
+                <TableCell class="sb-col-act min-w-40" :data-tour="record === paged[0] ? 'gofunctions-row-actions' : undefined">
                   <div class="flex flex-wrap items-center justify-center gap-1">
                     <Button v-if="canWrite" variant="ghost" size="sm" @click="openTest(record)">
                       {{ t('pages.gofunctions.test') }}

@@ -37,6 +37,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/gosandbox/vm"
 )
 
+// TestFileKindContract 覆盖 proto.FileKind.KindName 这张唯一映射表。
 func TestFileKindContract(t *testing.T) {
 	for _, tc := range []struct {
 		kind proto.FileKind
@@ -44,10 +45,10 @@ func TestFileKindContract(t *testing.T) {
 	}{
 		{proto.FileRegular, "file"}, {proto.FileDir, "directory"}, {proto.FileSymlink, "symlink"}, {proto.FileOther, "other"}, {0, "other"}, {255, "other"},
 	} {
-		if got := kindOf(tc.kind); got != tc.want {
+		if got := tc.kind.KindName(); got != tc.want {
 			t.Fatalf("kind %d: %q", tc.kind, got)
 		}
-		if got := kindOf(tc.kind); got != tc.want {
+		if got := tc.kind.KindName(); got != tc.want {
 			t.Fatalf("watch kind %d: %q", tc.kind, got)
 		}
 	}

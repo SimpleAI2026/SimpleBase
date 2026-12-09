@@ -20,7 +20,6 @@ package sbcli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -116,7 +115,7 @@ func (r *devReplayer) run(ctx context.Context) (err error) {
 // 迁移只按一种方言写，本地与云端引擎不一致时应当提醒（服务端没给库级引擎，只能读项目级）。
 func (r *devReplayer) checkEngine(ctx context.Context, lock *devLock) {
 	r.step = "project list"
-	raw, err := r.c.ListProjects(ctx)
+	projects, err := r.c.ListProjects(ctx)
 	if err != nil {
 		// 不阻断重放，但要说清楚「没校验成」，别让人以为已经校验过。
 		var api *gosdk.APIError
@@ -131,18 +130,8 @@ func (r *devReplayer) checkEngine(ctx context.Context, lock *devLock) {
 		r.warn("读取项目引擎失败（%v）：跳过引擎一致性检查", err)
 		return
 	}
-	var listed struct {
-		Projects []struct {
-			ID     string `json:"id"`
-			Engine string `json:"engine"`
-		} `json:"projects"`
-	}
-	if json.Unmarshal(raw, &listed) != nil {
-		r.warn("项目列表格式无法解析：跳过引擎一致性检查")
-		return
-	}
 	engine := ""
-	for _, p := range listed.Projects {
+	for _, p := range projects.Projects {
 		if p.ID == r.target.Project {
 			engine = p.Engine
 			break

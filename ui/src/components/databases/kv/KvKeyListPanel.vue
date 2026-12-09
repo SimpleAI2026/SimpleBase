@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col gap-3">
     <!-- 工具条：搜索 / 类型过滤。刷新与新建在页面标题右侧 -->
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2" data-tour="key-value-search">
       <Input
         :model-value="pattern"
         :placeholder="t('components.kvPanel.searchPlaceholder')"

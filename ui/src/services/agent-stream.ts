@@ -283,10 +283,13 @@ function openAgentRunStream(
   let lastId = ''
   let runId = initialRunId
   let turnId = ''
-  const fireEnd = (reason?: string) => {
+  const fireEnd = (reason?: string, code?: string) => {
     if (!ended && !closed) {
       ended = true
-      if (!failed) handlers.onEnd?.(reason)
+      if (failed) return
+      // 只在有错误码时多传一个参数：普通结束保持单参数调用，回调签名更窄的调用方不受影响。
+      if (code) handlers.onEnd?.(reason, code)
+      else handlers.onEnd?.(reason)
     }
   }
   const onEvent = (obj: WireRecord) => {
@@ -305,7 +308,10 @@ function openAgentRunStream(
       })
     }
     if (obj?.type === 'end') {
-      fireEnd(typeof obj.reason === 'string' ? obj.reason : undefined)
+      fireEnd(
+        typeof obj.reason === 'string' ? obj.reason : undefined,
+        typeof obj.code === 'string' && obj.code ? obj.code : undefined
+      )
       return
     }
     if (obj?.type === 'run' && obj.run_id) {

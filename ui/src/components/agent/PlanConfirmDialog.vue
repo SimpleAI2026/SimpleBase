@@ -57,7 +57,7 @@
               :data-plan-message="dispatch.ref"
               rows="2"
             />
-            <p v-if="dispatch.dependsOn.length" class="mt-1 text-[10px] text-muted-foreground">
+            <p v-if="dispatch.dependsOn.length" class="mt-1 text-xs text-muted-foreground">
               {{ dispatch.dependsOn.join(' → ') }} → {{ dispatch.ref }}
             </p>
           </div>

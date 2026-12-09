@@ -35,6 +35,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -66,9 +67,14 @@ func ValidateSchema(schema Collection) error {
 		}
 		seen[f.Name] = struct{}{}
 		switch f.Type {
-		case "text", "number", "bool", "date", "email", "url", "select", "json":
+		case "text", "number", "bool", "date", "email", "url", "select", "json", "vector":
 		default:
 			return &ValidationError{Code: "invalid_field_type", Field: f.Name, Message: "unsupported field type"}
+		}
+		if f.Type == "vector" {
+			if f.Options.Dimensions < 1 || f.Options.Dimensions > MaxVectorDimensions {
+				return &ValidationError{Code: "invalid_field_options", Field: f.Name, Message: "vector dimensions must be 1.." + strconv.Itoa(MaxVectorDimensions)}
+			}
 		}
 		if f.Options.Pattern != "" {
 			if _, err := regexp.Compile(f.Options.Pattern); err != nil {
@@ -261,6 +267,41 @@ func ValidateField(f Field, value any) *ValidationError {
 		}
 		if len(body) > max {
 			return fail("field_too_large", fmt.Sprintf("JSON exceeds %d bytes", max))
+		}
+	case "vector":
+		return validateVector(f, value)
+	}
+	return nil
+}
+
+// MaxVectorDimensions 是向量字段允许的最大维度。
+const MaxVectorDimensions = 4096
+
+// VectorDimensions 返回向量字段的声明维度（非向量字段或未声明返回 0）。
+func VectorDimensions(f Field) int {
+	if f.Type != "vector" || f.Options.Dimensions < 1 {
+		return 0
+	}
+	return f.Options.Dimensions
+}
+
+// validateVector 校验向量值：长度等于声明维度，且全部为有限数字。
+func validateVector(f Field, value any) *ValidationError {
+	fail := func(code, message string) *ValidationError {
+		return &ValidationError{Code: code, Field: f.Name, Message: message}
+	}
+	list, ok := value.([]any)
+	if !ok {
+		return fail("field_type_mismatch", "expected number array")
+	}
+	dimensions := VectorDimensions(f)
+	if dimensions > 0 && len(list) != dimensions {
+		return fail("vector_dimension_mismatch", fmt.Sprintf("expected %d dimensions, got %d", dimensions, len(list)))
+	}
+	for _, item := range list {
+		n, ok := item.(float64)
+		if !ok || math.IsNaN(n) || math.IsInf(n, 0) {
+			return fail("field_type_mismatch", "vector items must be finite numbers")
 		}
 	}
 	return nil

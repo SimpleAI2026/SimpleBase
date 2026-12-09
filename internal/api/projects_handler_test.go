@@ -50,6 +50,7 @@ import (
 type fakeProjectCatalog struct {
 	list    []catalog.Project
 	created catalog.Project
+	input   catalog.CreateProjectInput
 	err     error
 }
 
@@ -78,6 +79,7 @@ func (f *fakeProjectCatalog) ListProjects(context.Context, auth.Principal) ([]ca
 	return f.list, nil
 }
 func (f *fakeProjectCatalog) CreateProject(_ context.Context, _ auth.Principal, in catalog.CreateProjectInput) (catalog.Project, error) {
+	f.input = in
 	if f.err != nil {
 		return catalog.Project{}, f.err
 	}
@@ -91,8 +93,6 @@ func (f *fakeProjectCatalog) CreateProject(_ context.Context, _ auth.Principal, 
 
 func setupProjectsRouter(t *testing.T, cat datahttp.CatalogService, perms ...auth.Permission) *echo.Echo {
 	t.Helper()
-	e := echo.New()
-	e.HideBanner = true
 	if len(perms) == 0 {
 		perms = []auth.Permission{auth.DatabaseRead, auth.ProjectAdmin}
 	}
@@ -100,14 +100,20 @@ func setupProjectsRouter(t *testing.T, cat datahttp.CatalogService, perms ...aut
 	for _, p := range perms {
 		pm[p] = struct{}{}
 	}
+	return setupProjectsRouterForPrincipal(cat, auth.Principal{
+		APIKeyID:    "key-test",
+		TenantID:    catalog.ReservedTenantID,
+		ProjectIDs:  map[string]struct{}{"testprj1": {}},
+		Permissions: pm,
+	})
+}
+
+func setupProjectsRouterForPrincipal(cat datahttp.CatalogService, principal auth.Principal) *echo.Echo {
+	e := echo.New()
+	e.HideBanner = true
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			ctx := WithPrincipal(c.Request().Context(), auth.Principal{
-				APIKeyID:    "key-test",
-				TenantID:    catalog.ReservedTenantID,
-				ProjectIDs:  map[string]struct{}{"testprj1": {}},
-				Permissions: pm,
-			})
+			ctx := WithPrincipal(c.Request().Context(), principal)
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}
@@ -119,9 +125,10 @@ func setupProjectsRouter(t *testing.T, cat datahttp.CatalogService, perms ...aut
 }
 
 func TestListProjects_OK(t *testing.T) {
-	cat := &fakeProjectCatalog{list: []catalog.Project{{
-		ID: "testprj1", Name: "商城后台", CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-	}}}
+	cat := &fakeProjectCatalog{list: []catalog.Project{
+		{ID: "testprj1", Name: "商城后台", CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{ID: "personal", Name: "myspace", Personal: true, CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}}
 	e := setupProjectsRouter(t, cat)
 	rec := doRequest(e, http.MethodGet, "/v1/projects", nil)
 	if rec.Code != http.StatusOK {
@@ -131,7 +138,7 @@ func TestListProjects_OK(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Projects) != 1 || out.Projects[0].ID != "testprj1" || out.Projects[0].Name != "商城后台" {
+	if len(out.Projects) != 2 || out.Projects[0].ID != "testprj1" || out.Projects[0].Name != "商城后台" || out.Projects[0].Personal || !out.Projects[1].Personal {
 		t.Fatalf("unexpected body: %+v", out)
 	}
 }
@@ -180,5 +187,35 @@ func TestCreateProject_UnknownField(t *testing.T) {
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCreateProject_OwnerAndQuotaErrors(t *testing.T) {
+	cat := &fakeProjectCatalog{}
+	principal := auth.Principal{
+		UserID: "super", Role: auth.RoleSuperAdmin, TenantID: catalog.ReservedTenantID,
+		Permissions: map[auth.Permission]struct{}{auth.ProjectAdmin: {}},
+	}
+	e := setupProjectsRouterForPrincipal(cat, principal)
+	rec := doRequest(e, http.MethodPost, "/v1/projects", CreateProjectRequest{Name: "assigned", OwnerUserID: "user-1"})
+	if rec.Code != http.StatusCreated || cat.input.OwnerUserID != "user-1" {
+		t.Fatalf("owner input=%+v status=%d body=%s", cat.input, rec.Code, rec.Body.String())
+	}
+
+	for _, tt := range []struct {
+		name string
+		err  error
+		code string
+	}{
+		{name: "quota", err: catalog.ErrProjectQuotaExceeded, code: "project_quota_exceeded"},
+		{name: "personal delete", err: catalog.ErrMyspaceProtected, code: "myspace_protected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := setupProjectsRouterForPrincipal(&fakeProjectCatalog{err: tt.err}, principal)
+			rec := doRequest(e, http.MethodPost, "/v1/projects", CreateProjectRequest{Name: "limited"})
+			if rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte(tt.code)) {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

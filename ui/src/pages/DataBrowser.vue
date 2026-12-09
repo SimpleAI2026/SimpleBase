@@ -3,6 +3,7 @@
     <PageContainer :subtitle="t('pages.dataBrowser.subtitle')">
       <Card>
         <CardContent class="flex flex-col gap-4 p-4 sm:p-5">
+          <div data-tour="data-browser-toolbar">
           <BiToolbar
             :databases="ds.databases.value"
             :database-id="ds.databaseId.value"
@@ -20,6 +21,7 @@
             @refresh="manualRefresh"
             @action="onAction"
           />
+          </div>
 
           <SbAsyncRegion
             v-if="ds.databasesError.value || ds.sourcesError.value"
@@ -79,6 +81,7 @@
           </Button>
         </div>
 
+        <div data-tour="data-browser-detail">
         <BiDetailTable
           :storage-key="detailColsKey"
           :columns="detail.columns.value"
@@ -92,8 +95,9 @@
           @update:page="detail.goTo"
           @retry="detail.load"
         />
+        </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2" data-tour="data-browser-board">
           <Button size="sm" variant="outline" data-action="add-widget" @click="openEditor(null)">
             <PlusIcon data-icon="inline-start" />{{ t('components.bi.widget.add') }}
           </Button>

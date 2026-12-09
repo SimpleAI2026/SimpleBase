@@ -49,6 +49,7 @@ func ClassifyError(err error) *cloudagent.RunError {
 	case errors.Is(err, llmgateway.ErrNoProviders),
 		errors.Is(err, llmgateway.ErrProviderNotFound),
 		errors.Is(err, llmgateway.ErrModelNotConfigured):
+		// 一次性错误：重试与续跑都只会再失败，两个入口都不给。
 		return &cloudagent.RunError{Code: "llm_not_configured", Message: "模型服务未配置"}
 	}
 	return cloudagent.ClassifyError(err)

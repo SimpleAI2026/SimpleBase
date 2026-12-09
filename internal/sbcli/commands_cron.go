@@ -40,7 +40,7 @@ func cronFlags(args []string) (map[string]*string, error) {
 
 func cmdCronList(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
 	raw, err := c.ListCronJobs(ctx)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdCronCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
@@ -53,15 +53,12 @@ func cmdCronCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []
 		return nil, err
 	}
 	raw, err := c.CreateCronJob(ctx, in)
-	return decodeRaw(raw), err
+	return resultOf(raw), err
 }
 
 func cmdCronUpdate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, err := cronFlags(args)
-	if err != nil {
-		return nil, err
-	}
-	id, err := need(f, "id")
+	var id requiredIDFlags
+	f, err := decodeFlags(args, &id, "name", "description", "schedule-kind", "cron", "interval-seconds", "run-at", "func-file", "func-export", "input", "enabled")
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +66,6 @@ func cmdCronUpdate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []
 	if err != nil {
 		return nil, err
 	}
-	raw, err := c.UpdateCronJob(ctx, id, in)
-	return decodeRaw(raw), err
+	raw, err := c.UpdateCronJob(ctx, id.ID, in)
+	return resultOf(raw), err
 }

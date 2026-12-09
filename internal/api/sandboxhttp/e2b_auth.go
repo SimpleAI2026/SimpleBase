@@ -295,7 +295,7 @@ func e2bProjectMiddleware(deps Deps) echo.MiddlewareFunc {
 				return WriteE2BErr(c, err)
 			}
 			ctx := catalog.WithResolvedProjectTenant(c.Request().Context(), pc.ID, pc.TenantID)
-			ctx = httpkit.WithProject(ctx, pc)
+			ctx = httpkit.WithProjectContext(ctx, pc)
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

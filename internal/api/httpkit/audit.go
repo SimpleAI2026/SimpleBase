@@ -275,6 +275,10 @@ func (a *llmServiceAdapter) Stream(ctx context.Context, projectID string, req LL
 	return &LLMStreamReaderAdapter{Inner: reader}, nil
 }
 
+func (a *llmServiceAdapter) Embeddings(ctx context.Context, projectID string, req llmgateway.EmbeddingsRequest) (llmgateway.EmbeddingsResponse, error) {
+	return a.s.Embeddings(ctx, projectID, req)
+}
+
 // ToGatewayRequest 把 api 层请求映射为 litellm 形状；工具与工具往返消息原样透传。
 func ToGatewayRequest(req LLMRequest) llmgateway.Request {
 	msgs := make([]providers.Message, len(req.Messages))

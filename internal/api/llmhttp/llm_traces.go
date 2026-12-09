@@ -23,46 +23,44 @@ func (h *TracesHandler) List(c echo.Context) error {
 	if h.store == nil {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "system store unavailable")
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	q := systemdb.LLMTraceQuery{ProjectID: pc.ID}
-	q.Status = c.QueryParam("status")
-	if q.Status != "" && q.Status != "ok" && q.Status != "error" {
-		q.Status = ""
-	}
-	q.Model = c.QueryParam("model")
-	q.RequestID = c.QueryParam("request_id")
-	if raw := c.QueryParam("from"); raw != "" {
-		if t, err := time.Parse(time.RFC3339, raw); err == nil {
-			q.From = t
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		q := systemdb.LLMTraceQuery{ProjectID: pc.ID}
+		q.Status = c.QueryParam("status")
+		if q.Status != "" && q.Status != "ok" && q.Status != "error" {
+			q.Status = ""
 		}
-	}
-	if raw := c.QueryParam("to"); raw != "" {
-		if t, err := time.Parse(time.RFC3339, raw); err == nil {
-			q.To = t
+		q.Model = c.QueryParam("model")
+		q.RequestID = c.QueryParam("request_id")
+		if raw := c.QueryParam("from"); raw != "" {
+			if t, err := time.Parse(time.RFC3339, raw); err == nil {
+				q.From = t
+			}
 		}
-	}
-	if raw := c.QueryParam("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			q.Limit = n
+		if raw := c.QueryParam("to"); raw != "" {
+			if t, err := time.Parse(time.RFC3339, raw); err == nil {
+				q.To = t
+			}
 		}
-	}
-	if raw := c.QueryParam("offset"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			q.Offset = n
+		if raw := c.QueryParam("limit"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				q.Limit = n
+			}
 		}
-	}
-	traces, err := h.store.QueryLLMTraces(c.Request().Context(), q)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-	}
-	total, err := h.store.CountLLMTraces(c.Request().Context(), q)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-	}
-	return c.JSON(http.StatusOK, map[string]any{"traces": traces, "total": total})
+		if raw := c.QueryParam("offset"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				q.Offset = n
+			}
+		}
+		traces, err := h.store.QueryLLMTraces(c.Request().Context(), q)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		}
+		total, err := h.store.CountLLMTraces(c.Request().Context(), q)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		}
+		return c.JSON(http.StatusOK, map[string]any{"traces": traces, "total": total})
+	})
 }
 
 // —— 二期（planv6.5 §9.3）：分组列表 + span 详情 ——
@@ -89,40 +87,38 @@ func (h *TracesHandler) Groups(c echo.Context) error {
 	if h.store == nil {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "system store unavailable")
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	q := systemdb.LLMTraceGroupQuery{ProjectID: pc.ID}
-	q.Caller = c.QueryParam("caller")
-	if q.Caller != "" && q.Caller != "api" && q.Caller != "agent" && q.Caller != "cron" {
-		q.Caller = ""
-	}
-	q.Status = c.QueryParam("status")
-	if q.Status != "" && q.Status != "ok" && q.Status != "error" {
-		q.Status = ""
-	}
-	q.Model = c.QueryParam("model")
-	q.From, q.To = parseTraceTimeRange(c)
-	if raw := c.QueryParam("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			q.Limit = n
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		q := systemdb.LLMTraceGroupQuery{ProjectID: pc.ID}
+		q.Caller = c.QueryParam("caller")
+		if q.Caller != "" && q.Caller != "api" && q.Caller != "agent" && q.Caller != "cron" {
+			q.Caller = ""
 		}
-	}
-	if raw := c.QueryParam("offset"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			q.Offset = n
+		q.Status = c.QueryParam("status")
+		if q.Status != "" && q.Status != "ok" && q.Status != "error" {
+			q.Status = ""
 		}
-	}
-	groups, err := h.store.QueryLLMTraceGroups(c.Request().Context(), q)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-	}
-	total, err := h.store.CountLLMTraceGroups(c.Request().Context(), q)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-	}
-	return c.JSON(http.StatusOK, map[string]any{"groups": groups, "total": total})
+		q.Model = c.QueryParam("model")
+		q.From, q.To = parseTraceTimeRange(c)
+		if raw := c.QueryParam("limit"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				q.Limit = n
+			}
+		}
+		if raw := c.QueryParam("offset"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				q.Offset = n
+			}
+		}
+		groups, err := h.store.QueryLLMTraceGroups(c.Request().Context(), q)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		}
+		total, err := h.store.CountLLMTraceGroups(c.Request().Context(), q)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		}
+		return c.JSON(http.StatusOK, map[string]any{"groups": groups, "total": total})
+	})
 }
 
 // Detail 处理 GET /v1/projects/:id/llm/trace-groups/:traceId：一个 trace 的全部 span。
@@ -130,17 +126,15 @@ func (h *TracesHandler) Detail(c echo.Context) error {
 	if h.store == nil {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "system store unavailable")
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	traceID := c.Param("traceId")
-	if traceID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "trace id required")
-	}
-	spans, err := h.store.QueryTraceSpans(c.Request().Context(), pc.ID, traceID)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-	}
-	return c.JSON(http.StatusOK, map[string]any{"spans": spans})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		traceID := c.Param("traceId")
+		if traceID == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "trace id required")
+		}
+		spans, err := h.store.QueryTraceSpans(c.Request().Context(), pc.ID, traceID)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		}
+		return c.JSON(http.StatusOK, map[string]any{"spans": spans})
+	})
 }

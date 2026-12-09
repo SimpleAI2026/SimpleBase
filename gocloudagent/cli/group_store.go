@@ -221,40 +221,38 @@ func (s *fileGroupStore) CreateTasks(_ context.Context, turnID string, tasks []g
 	})
 }
 
-func (s *fileGroupStore) TransitionTask(_ context.Context, taskID, from, to, result, errorCode string) error {
+func (s *fileGroupStore) mutateTask(taskID string, mutate func(*group.Task) error) error {
 	return s.update(func() error {
 		for _, st := range s.st.Turns {
 			for i := range st.Tasks {
-				if st.Tasks[i].ID != taskID {
-					continue
+				if st.Tasks[i].ID == taskID {
+					return mutate(&st.Tasks[i])
 				}
-				if st.Tasks[i].Status != from {
-					return group.ErrIllegalTransition
-				}
-				st.Tasks[i].Status = to
-				st.Tasks[i].Version++
-				st.Tasks[i].ErrorCode = errorCode
-				if result != "" {
-					st.Tasks[i].Result = result
-				}
-				return nil
 			}
 		}
 		return group.ErrIllegalTransition
 	})
 }
 
-func (s *fileGroupStore) SetTaskRunID(_ context.Context, taskID, runID string) error {
-	return s.update(func() error {
-		for _, st := range s.st.Turns {
-			for i := range st.Tasks {
-				if st.Tasks[i].ID == taskID {
-					st.Tasks[i].RunID = runID
-					return nil
-				}
-			}
+func (s *fileGroupStore) TransitionTask(_ context.Context, taskID, from, to, result, errorCode string) error {
+	return s.mutateTask(taskID, func(task *group.Task) error {
+		if task.Status != from {
+			return group.ErrIllegalTransition
 		}
-		return group.ErrIllegalTransition
+		task.Status = to
+		task.Version++
+		task.ErrorCode = errorCode
+		if result != "" {
+			task.Result = result
+		}
+		return nil
+	})
+}
+
+func (s *fileGroupStore) SetTaskRunID(_ context.Context, taskID, runID string) error {
+	return s.mutateTask(taskID, func(task *group.Task) error {
+		task.RunID = runID
+		return nil
 	})
 }
 
@@ -324,12 +322,12 @@ func (s *fileGroupStore) Release(_ context.Context, threadID, turnID string) err
 	})
 }
 
-func (s *fileGroupStore) ListUnfinishedTurns(_ context.Context) ([]group.Turn, error) {
+func (s *fileGroupStore) listTurns(include func(string) bool) ([]group.Turn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []group.Turn
 	for _, st := range s.st.Turns {
-		if !group.TerminalTurn(st.Turn.Status) {
+		if include(st.Turn.Status) {
 			out = append(out, st.Turn)
 		}
 	}
@@ -337,17 +335,14 @@ func (s *fileGroupStore) ListUnfinishedTurns(_ context.Context) ([]group.Turn, e
 	return out, nil
 }
 
+func (s *fileGroupStore) ListUnfinishedTurns(_ context.Context) ([]group.Turn, error) {
+	return s.listTurns(func(status string) bool { return !group.TerminalTurn(status) })
+}
+
 // ListResumableTurns 返回可由用户显式恢复的轮次（非终态 + interrupted），时间升序。
 // 与 ListUnfinishedTurns（只给 Converge 用）分开：interrupted 是终态，但 /group resume 应当认它。
 func (s *fileGroupStore) ListResumableTurns(_ context.Context) ([]group.Turn, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []group.Turn
-	for _, st := range s.st.Turns {
-		if !group.TerminalTurn(st.Turn.Status) || st.Turn.Status == group.TurnInterrupted {
-			out = append(out, st.Turn)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
-	return out, nil
+	return s.listTurns(func(status string) bool {
+		return !group.TerminalTurn(status) || status == group.TurnInterrupted
+	})
 }

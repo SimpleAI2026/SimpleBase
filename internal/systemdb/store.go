@@ -155,25 +155,23 @@ func (s *Store) NotifyWrite(ctx context.Context) {
 
 // Ping 检查系统库是否可查询。
 func (s *Store) Ping(ctx context.Context) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	s.mu.Lock()
-	closed := s.closed
-	s.mu.Unlock()
-	if closed {
-		return ErrUnavailable
-	}
-	if err := sqlDB.PingContext(ctx); err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
-	var n int64
-	if err := sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys_tenants`).Scan(&n); err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
-	return nil
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		if closed {
+			return ErrUnavailable
+		}
+		if err := sqlDB.PingContext(ctx); err != nil {
+			return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		var n int64
+		if err := sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys_tenants`).Scan(&n); err != nil {
+			return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		return nil
+	})
 }
 
 // Close 同步系统库并关闭连接。
@@ -236,31 +234,29 @@ func (s *Store) SetDefaultLogKeepDays(days int) {
 
 // SeedGlobalRetention inserts a global sys_log_retention row when missing.
 func (s *Store) SeedGlobalRetention(ctx context.Context, keepDays int) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if keepDays <= 0 {
-		keepDays = 14
-	}
-	var existing int64
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT keep_days FROM sys_log_retention WHERE scope = 'global' LIMIT 1`).Scan(&existing)
-	if err == nil {
+		if keepDays <= 0 {
+			keepDays = 14
+		}
+		var existing int64
+		err := sqlDB.QueryRowContext(ctx,
+			`SELECT keep_days FROM sys_log_retention WHERE scope = 'global' LIMIT 1`).Scan(&existing)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		_, err = sqlDB.ExecContext(ctx,
+			`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('global', NULL, ?, ?)`,
+			int64(keepDays), time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
 		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	_, err = sqlDB.ExecContext(ctx,
-		`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('global', NULL, ?, ?)`,
-		int64(keepDays), time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+	})
 }
 
 // StartPeriodicFlush starts tickers that flush log/metric buffers in addition to the size-64 path.

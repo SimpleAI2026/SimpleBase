@@ -57,8 +57,19 @@ func TestRunMaxIterationsReturnsPartialConclusion(t *testing.T) {
 		ThreadID: "t", RunID: "r", UserText: "run",
 		Agent: Agent{ID: "a", Name: "Agent"},
 	}, nil)
-	if err != nil || result.Reason != "max_iterations" || !strings.Contains(result.Content, "模型调用轮数上限（1 轮）") {
+	if err != nil || result.Reason != "max_iterations" || !strings.Contains(result.Content, "本轮预算已用尽（1 轮模型调用）") {
 		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if strings.Contains(result.Content, "上限") {
+		t.Fatalf("budget notice must not read as a failure: %q", result.Content)
+	}
+}
+
+// 未配置 MaxIterations 时兜底 36：长任务不应因为默认值过小提前收尾。
+func TestRunDefaultMaxIterations(t *testing.T) {
+	rt := &Runtime{}
+	if got := rt.maxIterations(); got != 36 {
+		t.Fatalf("maxIterations=%d, want 36", got)
 	}
 }
 
@@ -150,7 +161,7 @@ func TestRunMaxIterationsWrapUpWithoutTools(t *testing.T) {
 	if err != nil || result.Reason != "max_iterations" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	if !strings.Contains(result.Content, "结论：已执行 1 次工具") || !strings.Contains(result.Content, "轮数上限") {
+	if !strings.Contains(result.Content, "结论：已执行 1 次工具") || !strings.Contains(result.Content, "本轮预算已用尽") {
 		t.Fatalf("wrap-up conclusion missing: %+v", result)
 	}
 	last := llm.last()
@@ -176,7 +187,7 @@ func TestRunMaxIterationsWrapUpFailureKeepsResult(t *testing.T) {
 	llm := &wrapUpLLM{wrapErr: errors.New("upstream down")}
 	rt := &Runtime{LLM: llm, Tools: []einotool.BaseTool{testTool(t, "echo", nil)}, MaxIterations: 1}
 	result, err := rt.StartRun(context.Background(), RunRequest{ThreadID: "t", RunID: "r", UserText: "run", Agent: Agent{ID: "a", Name: "Agent"}}, nil)
-	if err != nil || result.Reason != "max_iterations" || !strings.Contains(result.Content, "轮数上限") {
+	if err != nil || result.Reason != "max_iterations" || !strings.Contains(result.Content, "本轮预算已用尽") {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }

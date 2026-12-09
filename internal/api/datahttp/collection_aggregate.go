@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
+	"github.com/linkxzhou/SimpleBase/internal/collection"
 
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 )
@@ -121,9 +122,15 @@ func (h *DataHandler) Aggregate(c echo.Context) error {
 	}
 	extraWhere := ""
 	var extraArgs []any
-	if rule.RestrictsRead() && !admin {
-		extraWhere = collectionquery.OwnerCondition(dialect, rule.OwnerField)
-		extraArgs = []any{actor}
+	if !admin {
+		if cond, ok, cerr := h.expressionCondition(c, rule, name, collection.AccessOpList, dialect); cerr != nil {
+			return h.ruleError(c, cerr)
+		} else if ok {
+			extraWhere, extraArgs = cond.SQL, cond.Args
+		} else if rule.RestrictsRead() {
+			extraWhere = collectionquery.OwnerCondition(dialect, rule.OwnerField)
+			extraArgs = []any{actor}
+		}
 	}
 	query, err := collectionquery.ParseAggregateQueryFiltered(c.QueryParams(), collectionSource(name, schema), schema, dialect, extraWhere, extraArgs)
 	if err != nil {

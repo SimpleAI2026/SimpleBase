@@ -48,7 +48,11 @@ describe('Users page', () => {
     api.users.list
       .mockResolvedValueOnce({ users: [{ ...rows[0] }], nextCursor: 'c-page2' })
       .mockResolvedValueOnce({ users: [{ ...rows[1] }], nextCursor: '' })
-    const { wrapper } = await mountWithApp(Users, { stubs: { ...formStub, ...realSelectStubs }, attachTo: document.body })
+    const { wrapper, pinia } = await mountWithApp(Users, { stubs: { ...formStub, ...realSelectStubs }, attachTo: document.body })
+    useAuthStore(pinia).applyTokens({
+      accessToken: 'a', refreshToken: 'r',
+      user: { id: 'u-self', username: 'root', role: 'superadminl1', displayName: 'Root', email: '', status: 'active', mustChangePassword: false }
+    })
     await flushPromises()
     expect(api.users.list).toHaveBeenNthCalledWith(1, 20, undefined)
     expect(wrapper.text()).toContain('root')

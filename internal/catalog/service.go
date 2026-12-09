@@ -42,6 +42,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/objectstore"
 	"github.com/linkxzhou/SimpleBase/internal/observability"
+	"github.com/linkxzhou/SimpleBase/internal/utils/keyedlock"
 	"go.uber.org/zap"
 )
 
@@ -69,6 +70,8 @@ type Service struct {
 	now     Clock
 	// defaultEngine 是新建项目的默认单文件引擎（实例配置 database.engine）。
 	defaultEngine string
+	owners        ProjectOwnerResolver
+	projectLocks  keyedlock.Map
 
 	// §7.2 P1.3/P1.4：读路径进程内缓存（写入路径同步失效）。
 	tenantCache *ttlCache[string]
@@ -103,7 +106,7 @@ func (s *Service) ResolveProjectStorage(ctx context.Context, tenantID, projectID
 
 // NewService 构造 Service。descriptor 可为 nil（本地模式 / 测试未配置 S3 时跳过 descriptor 写入）。
 // storage 在 descriptor 非 nil 时应提供 bucket/region 等（Prefix 按库生成）。
-func NewService(repo Repository, keys objectstore.KeyBuilder, descriptor DescriptorWriter, storage objectstore.DuckLakeStorage, logger observability.Logger) *Service {
+func NewService(repo Repository, keys objectstore.KeyBuilder, descriptor DescriptorWriter, storage objectstore.DuckLakeStorage, logger observability.Logger, owners ...ProjectOwnerResolver) *Service {
 	s := &Service{
 		repo:       repo,
 		keys:       keys,
@@ -112,8 +115,16 @@ func NewService(repo Repository, keys objectstore.KeyBuilder, descriptor Descrip
 		logger:     logger,
 		now:        time.Now,
 	}
+	if len(owners) > 0 {
+		s.owners = owners[0]
+	}
 	s.enableCache()
 	return s
+}
+
+// SetProjectOwnerResolver 在组合根装配阶段注入项目所有者查询。
+func (s *Service) SetProjectOwnerResolver(owners ProjectOwnerResolver) {
+	s.owners = owners
 }
 
 // SetDefaultEngine 设置新建项目的默认文件引擎（duckdb|sqlite）。
@@ -403,14 +414,16 @@ func (s *Service) ListProjects(ctx context.Context, principal auth.Principal) ([
 
 // CreateProjectInput 是创建项目的输入。ID 为空时由服务端生成 8 位项目 ID。
 type CreateProjectInput struct {
-	Name   string
-	ID     string
-	Engine string
+	Name        string
+	ID          string
+	Engine      string
+	OwnerUserID string
 }
 
 // CreateProject 在 principal 所属租户下创建项目。需要 ProjectAdmin。
 // Role=admin 全局只读，禁止创建（login-auth-plan D4）。
-// ID 省略则生成 8 位 ID；与已有 id/name 冲突返回 ErrAlreadyExists。
+// 登录用户的项目与最终所有者在一个事务中写入；普通用户最多拥有两个非个人项目。
+// 无用户身份的 API Key 保持原有无归属创建路径。
 func (s *Service) CreateProject(ctx context.Context, principal auth.Principal, in CreateProjectInput) (Project, error) {
 	if principal.Role.IsAdmin() {
 		return Project{}, auth.ErrForbidden
@@ -422,41 +435,37 @@ func (s *Service) CreateProject(ctx context.Context, principal auth.Principal, i
 		return Project{}, fmt.Errorf("%w: tenant required", ErrInvalidName)
 	}
 	name := strings.TrimSpace(in.Name)
-	if err := validateName(name); err != nil {
-		return Project{}, err
+	if name == PersonalProjectName {
+		return Project{}, fmt.Errorf("%w: %q is reserved", ErrInvalidName, PersonalProjectName)
 	}
-	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		id = objectstore.NewProjectID()
-	} else {
-		if err := objectstore.ValidateProjectID(id); err != nil {
-			return Project{}, fmt.Errorf("%w: id must be 8 chars [A-Za-z0-9-]", ErrInvalidName)
-		}
-		if IsSystemProject(id) {
-			return Project{}, fmt.Errorf("%w: reserved project id", ErrInvalidName)
-		}
-	}
-
-	engine := in.Engine
-	if strings.TrimSpace(engine) == "" {
-		engine = s.defaultEngine
-	}
-	databasePath, err := DatabasePathForProject(id, engine)
+	p, err := s.newProject(principal.TenantID, name, in.ID, in.Engine)
 	if err != nil {
 		return Project{}, err
 	}
-	now := s.now().UTC()
-	p := Project{
-		ID:           id,
-		TenantID:     principal.TenantID,
-		Name:         name,
-		DatabasePath: databasePath,
-		CreatedAt:    now,
+	ownerID := principal.UserID
+	if principal.Role.IsSuper() && strings.TrimSpace(in.OwnerUserID) != "" {
+		ownerID = strings.TrimSpace(in.OwnerUserID)
 	}
-	if err := s.repo.CreateProject(ctx, p); err != nil {
+	if ownerID == "" {
+		if err := s.repo.CreateProject(ctx, p); err != nil {
+			return Project{}, err
+		}
+		return p, nil
+	}
+	owner, err := s.resolveProjectOwner(ctx, principal, ownerID)
+	if err != nil {
 		return Project{}, err
 	}
-	return p, nil
+	unlock, err := s.projectLocks.Lock(ctx, projectOwnerLockKey(owner.ID))
+	if err != nil {
+		return Project{}, err
+	}
+	defer unlock()
+	maxProjects := 0
+	if owner.Role.IsUser() {
+		maxProjects = DefaultMaxNonPersonalProjects
+	}
+	return s.repo.CreateOwnedProject(ctx, p, owner.ID, maxProjects)
 }
 
 // ensureProjectAccess 校验 principal 可操作 projectID。

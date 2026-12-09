@@ -22,7 +22,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -110,10 +109,7 @@ func (s *Store) CreateAgentTask(ctx context.Context, t AgentTask) (AgentTask, er
 func (s *Store) GetAgentTask(ctx context.Context, projectID, taskID string) (AgentTask, error) {
 	t, err := queryOne(ctx, s, scanAgentTask,
 		`SELECT `+agentTaskColumns+` FROM sys_agent_tasks WHERE project_id=? AND id=?`, projectID, taskID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentTask{}, ErrTaskNotFound
-	}
-	return t, err
+	return mapNoRows(t, err, AgentTask{}, ErrTaskNotFound)
 }
 
 // ListAgentTasks 按 seq 升序返回轮次内的任务。
@@ -245,19 +241,17 @@ func (s *Store) UpdateAgentTask(ctx context.Context, t AgentTask, expectedVersio
 
 // AppendAgentTaskRun 记录任务的一次运行尝试（保留历史，不覆盖）。
 func (s *Store) AppendAgentTaskRun(ctx context.Context, r AgentTaskRun) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	if _, err := sqlDB.ExecContext(ctx,
-		`INSERT INTO sys_agent_task_runs(project_id, task_id, attempt, run_id, status, created_at)
+		if _, err := sqlDB.ExecContext(ctx,
+			`INSERT INTO sys_agent_task_runs(project_id, task_id, attempt, run_id, status, created_at)
 		 VALUES(?, ?, ?, ?, ?, ?)`,
-		r.ProjectID, r.TaskID, r.Attempt, r.RunID, r.Status, time.Now().UTC()); err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+			r.ProjectID, r.TaskID, r.Attempt, r.RunID, r.Status, time.Now().UTC()); err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }
 
 // MarshalAgentTaskDepends 把依赖任务 ID 列表序列化成 depends_json。

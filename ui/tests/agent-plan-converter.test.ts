@@ -1,6 +1,6 @@
 // fix-agent-skill-rejection-and-plan-output F2：plan 决策转换对齐后端字段（evidence / summary+next / confirm.* / need_summary）。
 import { describe, expect, it } from 'vitest'
-import { toAgentPlanDecision, toAgentProgress } from '@/services/converters/agent'
+import { fromAgentTagInput, toAgentPlanDecision, toAgentProgress, toAgentTag } from '@/services/converters/agent'
 
 describe('toAgentPlanDecision', () => {
   it('映射后端 snake_case 字段，不再读不存在的 note / reasons / should_summarize', () => {
@@ -31,5 +31,16 @@ describe('toAgentPlanDecision', () => {
     expect(toAgentProgress({ percent: 75, summary: 's', steps: [{ id: 's1', title: 't', status: 'in_progress' }] }, 'turn-9')).toEqual({
       turnId: 'turn-9', percent: 75, summary: 's', steps: [{ id: 's1', title: 't', status: 'in_progress', note: '' }]
     })
+  })
+})
+
+describe('标签配置的再规划预算', () => {
+  it('读写 max_replans 往返一致，缺省为 undefined', () => {
+    const tag = toAgentTag({ id: 't1', name: 'g', agent_ids: [], prompts: [], max_replans: 3, version: 1 })
+    expect(tag.maxReplans).toBe(3)
+    expect(fromAgentTagInput({ agentIds: [], prompts: [], maxReplans: 0 })).toMatchObject({ max_replans: 0 })
+    const noBudget = toAgentTag({ id: 't2', name: 'g2', agent_ids: [], prompts: [], version: 1 })
+    expect(noBudget.maxReplans).toBeUndefined()
+    expect(fromAgentTagInput({ agentIds: [], prompts: [] })).not.toHaveProperty('max_replans')
   })
 })

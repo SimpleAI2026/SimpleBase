@@ -33,6 +33,7 @@ package agentrun
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -183,4 +184,132 @@ func TestAgentRunFailureStoresErrorDetail(t *testing.T) {
 			t.Fatalf("run=%+v", row)
 		}
 	})
+}
+
+// seedContinueFixture 造一条 thread + 一个已终态的 run 及其产出消息，供续跑/重试用例使用。
+func seedContinueFixture(t *testing.T, store *systemdb.Store, runID, status, errCode string, withToolCard bool) (systemdb.AgentThread, systemdb.CloudAgent) {
+	t.Helper()
+	ctx := context.Background()
+	if err := store.SeedDefaultCloudAgentsWithCapabilities(ctx, "testprj1", false, false); err != nil {
+		t.Fatal(err)
+	}
+	agents, err := store.ListCloudAgents(ctx, "testprj1")
+	if err != nil || len(agents) == 0 {
+		t.Fatalf("agents=%v err=%v", agents, err)
+	}
+	agent := agents[0]
+	thread, err := store.CreateAgentThread(ctx, systemdb.AgentThread{ProjectID: "testprj1", Title: "t", AgentID: agent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateAgentRun(ctx, systemdb.AgentRun{
+		ID: runID, ThreadID: thread.ID, ProjectID: "testprj1", AgentID: agent.ID, Status: systemdb.AgentRunRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendAgentMessage(ctx, systemdb.AgentMessage{
+		ThreadID: thread.ID, ProjectID: "testprj1", Role: "user", Content: "原始问题", AgentID: agent.ID, RunID: runID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cards := "[]"
+	if withToolCard {
+		cards = `[{"name":"list_databases","arguments":"{}","content":"ok","is_error":false}]`
+	}
+	if _, err := store.AppendAgentMessage(ctx, systemdb.AgentMessage{
+		ThreadID: thread.ID, ProjectID: "testprj1", Role: "assistant", Content: "已完成第一步",
+		AgentID: agent.ID, RunID: runID, ToolCallsJSON: cards,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAgentRunStatus(ctx, "testprj1", runID, status, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if errCode != "" {
+		if err := store.UpdateAgentRunMetrics(ctx, "testprj1", runID, systemdb.AgentRun{ErrorCode: errCode}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return thread, agent
+}
+
+// 续跑：目标 run 的产出保留在历史里，用户输入前置「从中断处继续」。
+func TestLoadContinueKeepsHistory(t *testing.T) {
+	store := openAgentStore(t)
+	thread, agent := seedContinueFixture(t, store, "run-continue", systemdb.AgentRunFailed, "llm_timeout", true)
+	s := NewService(Config{}, FromStore(store), nil, nil)
+	src, err := s.loadContinue(context.Background(), "testprj1", thread.ID, "run-continue")
+	if err != nil {
+		t.Fatalf("loadContinue: %v", err)
+	}
+	if src == nil || len(src.Msgs) != 2 {
+		t.Fatalf("src=%+v", src)
+	}
+	inst := continueInstruction(src)
+	for _, want := range []string{"从中断处继续", "已完成第一步", "list_databases", "不要重复"} {
+		if !strings.Contains(inst, want) {
+			t.Fatalf("instruction missing %q:\n%s", want, inst)
+		}
+	}
+	// 续跑历史保留目标 run 的 assistant 消息（重试则剔除）。
+	msgs, err := store.ListAgentMessages(context.Background(), "testprj1", thread.ID, 10)
+	if err != nil || len(msgs) != 2 {
+		t.Fatalf("msgs=%d err=%v", len(msgs), err)
+	}
+	hist, err := s.historyForRun(context.Background(), "testprj1", thread.ID, msgs[0], "run-continue", historyModeContinue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 1 || hist[0].Role != "assistant" {
+		t.Fatalf("continue history=%+v", hist)
+	}
+	retryHist, err := s.historyForRun(context.Background(), "testprj1", thread.ID, msgs[0], "run-continue", historyModeRetry)
+	if err != nil || len(retryHist) != 0 {
+		t.Fatalf("retry history=%+v err=%v", retryHist, err)
+	}
+	_ = agent
+}
+
+// 续跑校验：一次性错误、非本会话、运行中都不允许续跑。
+func TestLoadContinueRejects(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  string
+		errCode string
+		other   bool
+	}{
+		{"auth-not-continuable", systemdb.AgentRunFailed, "llm_auth_failed", false},
+		{"model-not-allowed", systemdb.AgentRunFailed, "llm_model_not_allowed", false},
+		{"still-running", systemdb.AgentRunRunning, "", false},
+		{"other-thread", systemdb.AgentRunFailed, "llm_timeout", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openAgentStore(t)
+			thread, _ := seedContinueFixture(t, store, "run-x", tc.status, tc.errCode, false)
+			s := NewService(Config{}, FromStore(store), nil, nil)
+			threadID := thread.ID
+			if tc.other {
+				threadID = "another-thread"
+			}
+			if _, err := s.loadContinue(context.Background(), "testprj1", threadID, "run-x"); !errors.Is(err, ErrInvalidContinue) {
+				t.Fatalf("err=%v, want ErrInvalidContinue", err)
+			}
+		})
+	}
+	if _, err := NewService(Config{}, Ports{}, nil, nil).loadContinue(context.Background(), "p", "t", ""); err != nil {
+		t.Fatalf("empty id must be a no-op: %v", err)
+	}
+}
+
+// 续跑与重试互斥。
+func TestStartDirectRunRejectsBothFlags(t *testing.T) {
+	store := openAgentStore(t)
+	thread, _ := seedContinueFixture(t, store, "run-both", systemdb.AgentRunFailed, "llm_timeout", false)
+	s := NewService(Config{}, FromStore(store), nil, nil)
+	_, err := s.StartDirectRun(context.Background(), DirectRunInput{
+		ProjectID: "testprj1", Thread: thread, RetryOfRunID: "run-both", ContinueOfRunID: "run-both",
+	})
+	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("err=%v", err)
+	}
 }

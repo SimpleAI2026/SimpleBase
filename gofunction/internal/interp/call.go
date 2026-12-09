@@ -37,6 +37,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gofunction/host"
 	"github.com/linkxzhou/SimpleBase/gofunction/value"
 	"golang.org/x/tools/go/ssa"
 )
@@ -45,8 +46,20 @@ import (
 // B3：参数类型恰好可赋值（绝大多数调用——脚本与宿主签名一致）时
 // 跳过逐参 Convert 反射拷贝，直接传 RValue；仅不匹配时走 Convert。
 func callExternal(fn reflect.Value, args []value.Value) value.Value {
+	return callExternalHost(fn, args, nil)
+}
+
+// callExternalHost 与 callExternal 相同，但会把 host 注入到首形参为
+// hostHostType 的函数。h 为 nil 时等价于 callExternal。
+func callExternalHost(fn reflect.Value, args []value.Value, h any) value.Value {
 	if !fn.IsValid() || fn.Kind() != reflect.Func {
 		panic(fmt.Sprintf("callExternal: not a function: %s", fn.String()))
+	}
+	// 声明签名不含宿主绑定首参（见 packages.hostedFuncObj）：实现需要
+	// 首参 host.Host，脚本按声明签名传参。此处补齐首参；绑定未注入时
+	// 传 nil 接口，由实现返回 ErrHostUnavailable。
+	if takesHost(fn.Type()) {
+		args = append([]value.Value{hostArg(h)}, args...)
 	}
 	fnType := fn.Type()
 	numIn := fnType.NumIn()
@@ -99,6 +112,34 @@ func callExternal(fn reflect.Value, args []value.Value) value.Value {
 	return value.Package(out)
 }
 
+// hostArg 返回首参的反射值：绑定存在时为其接口值，否则为带正确类型的 nil。
+// 必须用接口类型的 reflect.Value（reflect.ValueOf(hh) 得到的是具体类型，
+// AssignableTo(host.Host) 为 false 后会走 Convert，而接口不可 Convert）。
+func hostArg(h any) value.Value {
+	var hh host.Host
+	if v, ok := h.(host.Host); ok {
+		hh = v
+	}
+	return value.RValue{Value: reflect.ValueOf(&hh).Elem()}
+}
+
+// hostIfaceType 是 host.Host 的反射类型，用于识别需要注入绑定的宿主函数。
+var hostIfaceType = reflect.TypeOf((*host.Host)(nil)).Elem()
+
+// takesHostCache 缓存「函数类型是否需要注入 host」的判定结果，
+// 避免热路径上每次调用都做 NumIn/Implements 反射检查。
+var takesHostCache sync.Map // reflect.Type -> bool
+
+// takesHost 判断 fn 的第 0 个形参是否为 host.Host。
+func takesHost(fnType reflect.Type) bool {
+	if v, ok := takesHostCache.Load(fnType); ok {
+		return v.(bool)
+	}
+	ok := fnType.NumIn() > 0 && fnType.In(0) == hostIfaceType
+	takesHostCache.Store(fnType, ok)
+	return ok
+}
+
 // call 函数调用（分发到 ssa 函数 / 内置函数 / 外部函数）
 func call(caller *frame, callpos token.Pos, fn interface{}, args []value.Value) value.Value {
 	switch fun := fn.(type) {
@@ -110,14 +151,14 @@ func call(caller *frame, callpos token.Pos, fn interface{}, args []value.Value) 
 	case *ssa.Builtin:
 		return callBuiltin(caller, callpos, fun, args)
 	case *value.ExternalValue:
-		return callExternal(fun.Object.Value, args)
+		return callExternalHost(fun.Object.Value, args, caller.host())
 	case reflect.Value:
-		return callExternal(fun, args)
+		return callExternalHost(fun, args, caller.host())
 	case ssa.Value:
 		// 动态函数值（存于槽位/全局/常量等），统一走 fr.get 取值
 		f := caller.get(fun).Interface()
 		if rv, ok := f.(reflect.Value); ok {
-			return callExternal(rv, args)
+			return callExternalHost(rv, args, caller.host())
 		}
 		return call(caller, callpos, f, args)
 	default:
@@ -125,8 +166,16 @@ func call(caller *frame, callpos token.Pos, fn interface{}, args []value.Value) 
 		if rv.Kind() == reflect.Interface {
 			rv = rv.Elem()
 		}
-		return callExternal(rv, args)
+		return callExternalHost(rv, args, caller.host())
 	}
+}
+
+// host 返回本次调用的宿主数据绑定；未注入时为 nil。
+func (fr *frame) host() any {
+	if fr == nil || fr.context == nil {
+		return nil
+	}
+	return fr.context.Host
 }
 
 // framePool 复用已执行完的 frame 及其 env 槽位数组。
@@ -180,7 +229,7 @@ func callSSA(caller *frame, fn *ssa.Function, args []value.Value, env []*value.V
 	// 外部函数（无函数体，来自宿主注册包）：从注册表查找实现并调用
 	if len(fn.Blocks) == 0 {
 		if ext := caller.program.externalFunction(fn); ext != nil {
-			return callExternal(*ext, args)
+			return callExternalHost(*ext, args, caller.host())
 		}
 		if imported := caller.program.importedFunction(fn); imported != nil && imported != fn {
 			return callSSA(caller, imported, args, env)

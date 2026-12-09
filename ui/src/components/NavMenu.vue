@@ -88,6 +88,7 @@ function isVisible(name: string): boolean {
   if (!r || r.meta?.hidden || !iconMap[name]) return false
   const need = r.meta?.requiresRole as string | undefined
   if (need === 'superadminl1' && !auth.isSuper) return false
+  if (r.meta?.requiresProjectAdmin && !auth.canManageProject) return false
   return true
 }
 

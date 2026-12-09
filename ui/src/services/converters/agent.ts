@@ -134,6 +134,7 @@ export function toAgentTag(raw: WireRecord): AgentTag {
     fallbackAgentId: raw?.fallback_agent_id ? String(raw.fallback_agent_id) : undefined,
     humanPolicy: raw?.human_policy === 'disabled' ? 'disabled' : undefined,
     confirmPolicy: raw?.confirm_policy === 'always' || raw?.confirm_policy === 'never' ? raw.confirm_policy : 'auto',
+    maxReplans: typeof raw?.max_replans === 'number' ? raw.max_replans : undefined,
     threadKinds,
     version: Number(raw?.version ?? 0),
     updatedAt: raw?.updated_at ? String(raw.updated_at) : undefined
@@ -152,6 +153,7 @@ export function fromAgentTagInput(input: AgentTagInput): Record<string, unknown>
   if (input.fallbackAgentId !== undefined) body.fallback_agent_id = input.fallbackAgentId
   if (input.humanPolicy !== undefined) body.human_policy = input.humanPolicy
   if (input.confirmPolicy !== undefined) body.confirm_policy = input.confirmPolicy
+  if (input.maxReplans !== undefined) body.max_replans = input.maxReplans
   return body
 }
 

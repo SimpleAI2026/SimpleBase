@@ -48,11 +48,8 @@ func cmdSandboxCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args
 }
 
 func cmdSandboxConnect(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	f, _, err := mustFlags(args, "id", "timeout")
-	if err != nil {
-		return nil, err
-	}
-	id, err := need(f, "id")
+	var in requiredIDFlags
+	f, err := decodeFlags(args, &in, "timeout")
 	if err != nil {
 		return nil, err
 	}
@@ -64,5 +61,5 @@ func cmdSandboxConnect(ctx context.Context, c *gosdk.Client, _ loadedConfig, arg
 		}
 		timeout = n
 	}
-	return c.ConnectSandbox(ctx, id, timeout)
+	return c.ConnectSandbox(ctx, in.ID, timeout)
 }

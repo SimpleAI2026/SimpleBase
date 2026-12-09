@@ -1,5 +1,7 @@
 <template>
   <PageContainer :subtitle="t('pages.users.subtitle')">
+    <SbTabsPanel v-if="tabItems.length" v-model="activeTab" :items="tabItems" content-class="mt-6">
+      <template v-if="auth.isSuper" #platform>
     <SbListCard
       :title="t('pages.users.cardTitle')"
       :description="t('pages.users.cardDesc')"
@@ -111,11 +113,20 @@
       @update:open="formOpen = $event"
       @saved="onSaved"
     />
+      </template>
+      <template v-if="auth.canManageProject" #end-users>
+        <EndUsersPanel :project-id="projectStore.id" />
+      </template>
+      <template v-if="auth.canManageProject" #oauth2>
+        <OAuth2ProvidersPanel :project-id="projectStore.id" />
+      </template>
+    </SbTabsPanel>
+    <SbEmptyState v-else :description="t('pages.users.noProjectAccess')" />
   </PageContainer>
 </template>
 <script setup lang="ts">
 import { errorMessage } from '@/utils/format'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { PlusIcon, XIcon } from '@lucide/vue'
@@ -143,14 +154,34 @@ import SbRefreshButton from '@/components/SbRefreshButton.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import SbEmptyState from '@/components/SbEmptyState.vue'
 import UserFormModal from '@/components/platform/UserFormModal.vue'
+import EndUsersPanel from '@/components/platform/EndUsersPanel.vue'
+import OAuth2ProvidersPanel from '@/components/platform/OAuth2ProvidersPanel.vue'
+import SbTabsPanel from '@/components/SbTabsPanel.vue'
 import { api } from '@/services/api'
 import type { UserItem, UserRole } from '@/services/types'
 import { BOOTSTRAP_USERNAME, useAuthStore } from '@/stores/auth'
+import { useProjectStore } from '@/stores/project'
 import { useLoadState } from '@/composables/useLoadState'
 import { formatTime } from '@/utils/format'
 
 const auth = useAuthStore()
+const projectStore = useProjectStore()
 const { t } = useI18n()
+const activeTab = ref('')
+const tabItems = computed(() => {
+  const items: { value: string; label: string }[] = []
+  if (auth.isSuper) items.push({ value: 'platform', label: t('pages.users.tabs.platform') })
+  if (auth.canManageProject && projectStore.id) {
+    items.push(
+      { value: 'end-users', label: t('pages.users.tabs.endUsers') },
+      { value: 'oauth2', label: t('pages.users.tabs.oauth2') }
+    )
+  }
+  return items
+})
+watch(tabItems, (items) => {
+  if (!items.some((item) => item.value === activeTab.value)) activeTab.value = items[0]?.value || ''
+}, { immediate: true })
 const users = ref<UserItem[]>([])
 const keyword = ref('')
 /** 游标分页（后端 /v1/users 按 cursor 翻页，上限 100/页）。 */
@@ -241,5 +272,10 @@ function onSaved() {
   void load()
 }
 
-void load()
+watch(() => auth.isSuper, (canLoad) => {
+  if (canLoad) {
+    activeTab.value = 'platform'
+    void load()
+  }
+}, { immediate: true })
 </script>

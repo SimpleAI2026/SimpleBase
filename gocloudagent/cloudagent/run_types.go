@@ -32,34 +32,37 @@ import "encoding/json"
 
 // Event is a streaming run event for SSE/NDJSON.
 type Event struct {
-	Type             string      `json:"type"`
-	Content          string      `json:"content,omitempty"`
-	Name             string      `json:"name,omitempty"`
-	Arguments        string      `json:"arguments,omitempty"`
-	CallID           string      `json:"call_id,omitempty"`
-	RunID            string      `json:"run_id,omitempty"`
-	Message          string      `json:"message,omitempty"`
-	Code             string      `json:"code,omitempty"`
-	Reason           string      `json:"reason,omitempty"`
-	ElapsedMS        int64       `json:"elapsed_ms,omitempty"`
-	DurationMS       int64       `json:"duration_ms,omitempty"`
-	PromptTokens     int         `json:"prompt_tokens,omitempty"`
-	CompletionTokens int         `json:"completion_tokens,omitempty"`
-	ReasoningTokens  int         `json:"reasoning_tokens,omitempty"`
-	ToolCalls        int         `json:"tool_calls,omitempty"`
-	IsError          bool        `json:"is_error,omitempty"`
-	Truncated        bool        `json:"truncated,omitempty"`
-	Argv             []string    `json:"argv,omitempty"`
-	Approve          *bool       `json:"approve,omitempty"`
-	AgentID          string      `json:"agent_id,omitempty"`
-	RouteKind        string      `json:"route_kind,omitempty"`
-	Status           string      `json:"status,omitempty"`
-	Steps            []EventStep `json:"steps,omitempty"`
-	Index            int         `json:"index,omitempty"`
-	Total            int         `json:"total,omitempty"`
-	HumanID          string      `json:"human_id,omitempty"`
-	HumanName        string      `json:"human_name,omitempty"`
-	TaskID           string      `json:"task_id,omitempty"`
+	Type             string `json:"type"`
+	Content          string `json:"content,omitempty"`
+	Name             string `json:"name,omitempty"`
+	Arguments        string `json:"arguments,omitempty"`
+	CallID           string `json:"call_id,omitempty"`
+	RunID            string `json:"run_id,omitempty"`
+	Message          string `json:"message,omitempty"`
+	Code             string `json:"code,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	ElapsedMS        int64  `json:"elapsed_ms,omitempty"`
+	DurationMS       int64  `json:"duration_ms,omitempty"`
+	PromptTokens     int    `json:"prompt_tokens,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	ReasoningTokens  int    `json:"reasoning_tokens,omitempty"`
+	ToolCalls        int    `json:"tool_calls,omitempty"`
+	IsError          bool   `json:"is_error,omitempty"`
+	Truncated        bool   `json:"truncated,omitempty"`
+	// Retryable / Resumable 只出现在 error 帧：决定 UI 给「重试」还是「继续」。
+	Retryable bool        `json:"retryable,omitempty"`
+	Resumable bool        `json:"resumable,omitempty"`
+	Argv      []string    `json:"argv,omitempty"`
+	Approve   *bool       `json:"approve,omitempty"`
+	AgentID   string      `json:"agent_id,omitempty"`
+	RouteKind string      `json:"route_kind,omitempty"`
+	Status    string      `json:"status,omitempty"`
+	Steps     []EventStep `json:"steps,omitempty"`
+	Index     int         `json:"index,omitempty"`
+	Total     int         `json:"total,omitempty"`
+	HumanID   string      `json:"human_id,omitempty"`
+	HumanName string      `json:"human_name,omitempty"`
+	TaskID    string      `json:"task_id,omitempty"`
 	// Decision 是 plan 工具记录的结构化计划（v3 `plan` 帧的 decision 字段）：宿主的规划工具
 	// 经 Emit 下发，Runtime 不解释其内容。群轮次由 group 的 broker 承载，不走这里。
 	Decision json.RawMessage `json:"decision,omitempty"`

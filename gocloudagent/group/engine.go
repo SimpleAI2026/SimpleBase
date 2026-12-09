@@ -187,8 +187,7 @@ func (e *Engine) launch(ctx context.Context, turn Turn, d plan.Decision) error {
 	}
 	b := e.brokerOf(turn.ID)
 	for i, t := range tasks {
-		if _, err := b.publish(ctx, turn.ID, Event{Type: EventTask, TaskID: t.ID, AgentID: t.TargetID,
-			Data: taskJSON(t, i+1, len(tasks))}); err != nil {
+		if err := publishTask(ctx, b, turn.ID, t, i+1, len(tasks)); err != nil {
 			e.failTurn(ctx, turn, "turn_store_failed", err)
 			return err
 		}

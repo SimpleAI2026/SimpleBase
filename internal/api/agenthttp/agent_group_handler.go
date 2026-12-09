@@ -56,80 +56,78 @@ func (h *CloudAgentHandler) AddGroupMembers(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	ctx := c.Request().Context()
-	tagID := strings.TrimSpace(c.Param("tagID"))
-	current, err := h.resolveAgentTag(ctx, pc.ID, tagID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body groupMembersBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	// 待加入的助手 ID（已有助手）。
-	addIDs := make([]string, 0, len(body.AgentIDs)+1)
-	for _, id := range body.AgentIDs {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		ctx := c.Request().Context()
+		tagID := strings.TrimSpace(c.Param("tagID"))
+		current, err := h.resolveAgentTag(ctx, pc.ID, tagID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
 		}
-		if _, err := h.store.GetCloudAgent(ctx, pc.ID, id); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "agent not found: "+id))
+		var body groupMembersBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		// 待加入的助手 ID（已有助手）。
+		addIDs := make([]string, 0, len(body.AgentIDs)+1)
+		for _, id := range body.AgentIDs {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
 			}
+			if _, err := h.store.GetCloudAgent(ctx, pc.ID, id); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "agent not found: "+id))
+				}
+				return httpkit.WriteError(c, err)
+			}
+			addIDs = append(addIDs, id)
+		}
+		// 新建助手并加入：与成员写入配对补偿。
+		var createdAgentID string
+		if body.NewAgent != nil {
+			principal, _ := httpkit.PrincipalFromContext(ctx)
+			created, err := h.validateAgentCapabilities(pc.ID, upsertAgentBody{
+				Name: body.NewAgent.Name, Module: body.NewAgent.Module,
+				Description: body.NewAgent.Description, SystemPrompt: body.NewAgent.SystemPrompt,
+				ToolIDs: body.NewAgent.ToolIDs, ModelOverride: body.NewAgent.ModelOverride,
+			}, systemdb.CloudAgent{}, principal)
+			if err != nil {
+				return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, err.Error()))
+			}
+			agent, err := h.store.CreateCloudAgent(ctx, created)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			createdAgentID = agent.ID
+			addIDs = append(addIDs, agent.ID)
+		}
+		if len(addIDs) == 0 {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "agent_ids or new_agent is required"))
+		}
+		// 合并成员（去重、保序），沿用标签 CAS 版本。
+		merged := make([]string, 0, len(current.Config.AgentIDs)+len(addIDs))
+		seen := map[string]bool{}
+		for _, id := range append(append([]string{}, current.Config.AgentIDs...), addIDs...) {
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			merged = append(merged, id)
+		}
+		if len(merged) > 20 {
+			h.compensateAgent(ctx, pc.ID, createdAgentID)
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "too many agents (max 20)"))
+		}
+		cfg := current.Config
+		cfg.AgentIDs = merged
+		saved, err := h.saveTagConfig(ctx, pc.ID, current, cfg, body.ExpectedVersion)
+		if err != nil {
+			// 补偿：成员写入失败时归档刚新建的助手，避免留下孤儿。
+			h.compensateAgent(ctx, pc.ID, createdAgentID)
 			return httpkit.WriteError(c, err)
 		}
-		addIDs = append(addIDs, id)
-	}
-	// 新建助手并加入：与成员写入配对补偿。
-	var createdAgentID string
-	if body.NewAgent != nil {
-		principal, _ := httpkit.PrincipalFromContext(ctx)
-		created, err := h.validateAgentCapabilities(pc.ID, upsertAgentBody{
-			Name: body.NewAgent.Name, Module: body.NewAgent.Module,
-			Description: body.NewAgent.Description, SystemPrompt: body.NewAgent.SystemPrompt,
-			ToolIDs: body.NewAgent.ToolIDs, ModelOverride: body.NewAgent.ModelOverride,
-		}, systemdb.CloudAgent{}, principal)
-		if err != nil {
-			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, err.Error()))
-		}
-		agent, err := h.store.CreateCloudAgent(ctx, created)
-		if err != nil {
-			return httpkit.WriteError(c, err)
-		}
-		createdAgentID = agent.ID
-		addIDs = append(addIDs, agent.ID)
-	}
-	if len(addIDs) == 0 {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "agent_ids or new_agent is required"))
-	}
-	// 合并成员（去重、保序），沿用标签 CAS 版本。
-	merged := make([]string, 0, len(current.Config.AgentIDs)+len(addIDs))
-	seen := map[string]bool{}
-	for _, id := range append(append([]string{}, current.Config.AgentIDs...), addIDs...) {
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		merged = append(merged, id)
-	}
-	if len(merged) > 20 {
-		h.compensateAgent(ctx, pc.ID, createdAgentID)
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "too many agents (max 20)"))
-	}
-	cfg := current.Config
-	cfg.AgentIDs = merged
-	saved, err := h.saveTagConfig(ctx, pc.ID, current, cfg, body.ExpectedVersion)
-	if err != nil {
-		// 补偿：成员写入失败时归档刚新建的助手，避免留下孤儿。
-		h.compensateAgent(ctx, pc.ID, createdAgentID)
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, h.tagDTOWithAvailability(ctx, pc.ID, saved))
+		return c.JSON(http.StatusOK, h.tagDTOWithAvailability(ctx, pc.ID, saved))
+	})
 }
 
 // compensateAgent 归档刚创建但成员关系写入失败的助手（尽力而为）。
@@ -146,41 +144,39 @@ func (h *CloudAgentHandler) RemoveGroupMember(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	ctx := c.Request().Context()
-	tagID := strings.TrimSpace(c.Param("tagID"))
-	agentID := strings.TrimSpace(c.Param("agentID"))
-	current, err := h.resolveAgentTag(ctx, pc.ID, tagID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	kept := make([]string, 0, len(current.Config.AgentIDs))
-	found := false
-	for _, id := range current.Config.AgentIDs {
-		if id == agentID {
-			found = true
-			continue
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		ctx := c.Request().Context()
+		tagID := strings.TrimSpace(c.Param("tagID"))
+		agentID := strings.TrimSpace(c.Param("agentID"))
+		current, err := h.resolveAgentTag(ctx, pc.ID, tagID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
 		}
-		kept = append(kept, id)
-	}
-	if !found {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent is not a member of this tag"))
-	}
-	cfg := current.Config
-	cfg.AgentIDs = kept
-	// 兜底助手被移出时同步清空，避免「兜底指向非成员」。
-	if cfg.FallbackAgentID == agentID {
-		cfg.FallbackAgentID = ""
-	}
-	expected, _ := parseInt64Query(c.QueryParam("expected_version"))
-	saved, err := h.saveTagConfig(ctx, pc.ID, current, cfg, expected)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, h.tagDTOWithAvailability(ctx, pc.ID, saved))
+		kept := make([]string, 0, len(current.Config.AgentIDs))
+		found := false
+		for _, id := range current.Config.AgentIDs {
+			if id == agentID {
+				found = true
+				continue
+			}
+			kept = append(kept, id)
+		}
+		if !found {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent is not a member of this tag"))
+		}
+		cfg := current.Config
+		cfg.AgentIDs = kept
+		// 兜底助手被移出时同步清空，避免「兜底指向非成员」。
+		if cfg.FallbackAgentID == agentID {
+			cfg.FallbackAgentID = ""
+		}
+		expected, _ := parseInt64Query(c.QueryParam("expected_version"))
+		saved, err := h.saveTagConfig(ctx, pc.ID, current, cfg, expected)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, h.tagDTOWithAvailability(ctx, pc.ID, saved))
+	})
 }
 
 // saveTagConfig 按标签类型走 CAS 写入（预置群用 Upsert，自定义用 Update）。
@@ -217,105 +213,103 @@ func (h *CloudAgentHandler) GroupEvent(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	ctx := c.Request().Context()
-	tagID := strings.TrimSpace(c.Param("tagID"))
-	tag, err := h.resolveAgentTag(ctx, pc.ID, tagID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body groupEventBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	prompt := strings.TrimSpace(body.Prompt)
-	if prompt == "" {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "prompt is required"))
-	}
-	if n := len([]rune(prompt)); n > 8000 {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "prompt is too long (max 8000 characters)"))
-	}
-	if err := h.store.CollabSchemaReady(ctx); err != nil {
-		return httpkit.WriteError(c, agentrun.ErrWorkspaceUpgradeRequired)
-	}
-	if !h.caps().LLMConfigured {
-		return httpkit.WriteError(c, &cloudagent.RunError{Code: "llm_not_configured", Message: "模型服务未配置"})
-	}
-	kind := strings.TrimSpace(body.ThreadKind)
-	if kind == "" {
-		kind = threadKindForTag(tag.ID)
-	}
-	switch kind {
-	case systemdb.ThreadKindChat, systemdb.ThreadKindAlert,
-		systemdb.ThreadKindStatistics, systemdb.ThreadKindScheduled:
-	default:
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "invalid thread_kind"))
-	}
-	title := strings.TrimSpace(body.Title)
-	if title == "" {
-		title = tag.Name
-	}
-	title = strutil.TruncateRunes(title, 80)
-	idempotency := strings.TrimSpace(body.ExternalID)
-	if idempotency != "" {
-		idempotency = "event:" + tag.ID + ":" + idempotency
-		existing, err := h.store.FindAgentTurnByIdempotencyKey(ctx, pc.ID, idempotency)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		ctx := c.Request().Context()
+		tagID := strings.TrimSpace(c.Param("tagID"))
+		tag, err := h.resolveAgentTag(ctx, pc.ID, tagID)
 		if err != nil {
 			return httpkit.WriteError(c, err)
 		}
-		if existing.ID != "" {
-			dto, err := h.buildTurnDTO(ctx, pc.ID, existing)
+		var body groupEventBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		prompt := strings.TrimSpace(body.Prompt)
+		if prompt == "" {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "prompt is required"))
+		}
+		if n := len([]rune(prompt)); n > 8000 {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "prompt is too long (max 8000 characters)"))
+		}
+		if err := h.store.CollabSchemaReady(ctx); err != nil {
+			return httpkit.WriteError(c, agentrun.ErrWorkspaceUpgradeRequired)
+		}
+		if !h.caps().LLMConfigured {
+			return httpkit.WriteError(c, &cloudagent.RunError{Code: "llm_not_configured", Message: "模型服务未配置"})
+		}
+		kind := strings.TrimSpace(body.ThreadKind)
+		if kind == "" {
+			kind = threadKindForTag(tag.ID)
+		}
+		switch kind {
+		case systemdb.ThreadKindChat, systemdb.ThreadKindAlert,
+			systemdb.ThreadKindStatistics, systemdb.ThreadKindScheduled:
+		default:
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "invalid thread_kind"))
+		}
+		title := strings.TrimSpace(body.Title)
+		if title == "" {
+			title = tag.Name
+		}
+		title = strutil.TruncateRunes(title, 80)
+		idempotency := strings.TrimSpace(body.ExternalID)
+		if idempotency != "" {
+			idempotency = "event:" + tag.ID + ":" + idempotency
+			existing, err := h.store.FindAgentTurnByIdempotencyKey(ctx, pc.ID, idempotency)
 			if err != nil {
 				return httpkit.WriteError(c, err)
 			}
-			return c.JSON(http.StatusAccepted, dto)
+			if existing.ID != "" {
+				dto, err := h.buildTurnDTO(ctx, pc.ID, existing)
+				if err != nil {
+					return httpkit.WriteError(c, err)
+				}
+				return c.JSON(http.StatusAccepted, dto)
+			}
 		}
-	}
-	// 每事件一条独立会话：告警/统计需要可追溯的独立上下文。
-	principal, _ := httpkit.PrincipalFromContext(ctx)
-	th, err := h.store.CreateAgentThreadWithWorkspace(ctx, systemdb.AgentThread{
-		ProjectID: pc.ID, Title: title, CreatedBy: principal.Actor(),
-	}, systemdb.AgentThreadWorkspace{
-		TagID: tag.ID, DispatchMode: systemdb.DispatchCollaborative, Source: systemdb.ThreadSourceWorkspace,
-	})
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if _, err := h.store.CreateAgentThreadCollab(ctx, systemdb.AgentThreadCollab{
-		ProjectID: pc.ID, ThreadID: th.ID, TagID: tag.ID, ThreadKind: kind,
-	}); err != nil {
-		_ = h.store.ArchiveAgentThread(ctx, pc.ID, th.ID)
-		return httpkit.WriteError(c, err)
-	}
-	thread, err := h.store.GetAgentThread(ctx, pc.ID, th.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	turnID, err := h.svc.RunHeadlessTurn(ctx, agentrun.HeadlessTurnInput{
-		ProjectID: pc.ID, Thread: thread, Principal: principal,
-		Workspace: systemdb.AgentThreadWorkspace{
+		// 每事件一条独立会话：告警/统计需要可追溯的独立上下文。
+		principal, _ := httpkit.PrincipalFromContext(ctx)
+		th, err := h.store.CreateAgentThreadWithWorkspace(ctx, systemdb.AgentThread{
+			ProjectID: pc.ID, Title: title, CreatedBy: principal.Actor(),
+		}, systemdb.AgentThreadWorkspace{
 			TagID: tag.ID, DispatchMode: systemdb.DispatchCollaborative, Source: systemdb.ThreadSourceWorkspace,
-		},
-		Collab: systemdb.AgentThreadCollab{
+		})
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if _, err := h.store.CreateAgentThreadCollab(ctx, systemdb.AgentThreadCollab{
 			ProjectID: pc.ID, ThreadID: th.ID, TagID: tag.ID, ThreadKind: kind,
-		},
-		Tag:            tag,
-		Content:        prompt,
-		IdempotencyKey: idempotency,
+		}); err != nil {
+			_ = h.store.ArchiveAgentThread(ctx, pc.ID, th.ID)
+			return httpkit.WriteError(c, err)
+		}
+		thread, err := h.store.GetAgentThread(ctx, pc.ID, th.ID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		turnID, err := h.svc.RunHeadlessTurn(ctx, agentrun.HeadlessTurnInput{
+			ProjectID: pc.ID, Thread: thread, Principal: principal,
+			Workspace: systemdb.AgentThreadWorkspace{
+				TagID: tag.ID, DispatchMode: systemdb.DispatchCollaborative, Source: systemdb.ThreadSourceWorkspace,
+			},
+			Collab: systemdb.AgentThreadCollab{
+				ProjectID: pc.ID, ThreadID: th.ID, TagID: tag.ID, ThreadKind: kind,
+			},
+			Tag:            tag,
+			Content:        prompt,
+			IdempotencyKey: idempotency,
+		})
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		turn, err := h.store.GetAgentTurn(ctx, pc.ID, turnID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		dto, err := h.buildTurnDTO(ctx, pc.ID, turn)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusAccepted, dto)
 	})
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	turn, err := h.store.GetAgentTurn(ctx, pc.ID, turnID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	dto, err := h.buildTurnDTO(ctx, pc.ID, turn)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusAccepted, dto)
 }

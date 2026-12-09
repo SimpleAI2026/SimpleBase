@@ -233,3 +233,102 @@ func TestAgentE2ESeededGeneralAgentFirst(t *testing.T) {
 		t.Fatalf("general tools=%v", out.Agents[0].ToolIDs)
 	}
 }
+
+// error 帧带 retryable / resumable：UI 用它们决定给「重试」还是「继续」。
+// 500 是瞬时上游错误，两个标记都应出现。
+func TestAgentE2EErrorFrameCarriesFlags(t *testing.T) {
+	fail := fakellm.Script{HTTPStatus: 500, Body: `{"error":{"message":"boom"}}`}
+	hs := newAgentHarness(t, nil, fail)
+	threadID := hs.createThread(t)
+	events := hs.createRun(t, threadID, "会失败", nil)
+	errs := eventsOf(events, "error")
+	if len(errs) != 1 {
+		t.Fatalf("error frames=%d", len(errs))
+	}
+	if errs[0].Code == "" || !errs[0].Retryable || !errs[0].Resumable {
+		t.Fatalf("error frame flags: %+v", errs[0])
+	}
+}
+
+// 预算耗尽的 run 落 completed + error_code=max_iterations，历史消息能还原「可继续」。
+func TestAgentE2EMaxIterationsPersistsResumable(t *testing.T) {
+	// 每轮都要求调工具：迭代预算 1 时必然耗尽。
+	toolLoop := fakellm.Script{
+		Steps: []fakellm.Step{
+			{Content: `TOOL_CALL {"name":"list_databases","arguments":{}}`, FinishReason: "tool_calls"},
+		},
+	}
+	hs := newAgentHarness(t, nil, toolLoop)
+	hs.runtime.ToolProtocol = "text"
+	hs.runtime.MaxIterations = 1
+	threadID := hs.createThread(t)
+	events := hs.createRun(t, threadID, "无限工具", nil)
+	end := eventsOf(events, "end")
+	if len(end) != 1 || end[0].Reason != "max_iterations" {
+		t.Fatalf("end=%+v", end)
+	}
+	rec := hs.req("GET", "/agent-threads/"+threadID+"/runs", nil)
+	if !strings.Contains(rec.Body.String(), `"max_iterations"`) {
+		t.Fatalf("max_iterations not persisted: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"status":"completed"`) {
+		t.Fatalf("budget exhaustion must stay completed: %s", rec.Body.String())
+	}
+}
+
+// 续跑：超时失败后以 continue_of_run_id 发起，历史带上一轮的工具摘要，user 消息分成两条。
+func TestAgentE2EContinueAfterTimeout(t *testing.T) {
+	fail := fakellm.Script{HTTPStatus: 500, Body: `{"error":{"message":"boom"}}`}
+	ok := fakellm.Script{
+		Seq: 5,
+		Steps: []fakellm.Step{
+			{Content: "继续完成"},
+			{FinishReason: "stop"},
+		},
+	}
+	hs := newAgentHarness(t, []fakellm.Script{fail, ok}, fail)
+	threadID := hs.createThread(t)
+	first := hs.createRun(t, threadID, "原始问题", nil)
+	if len(eventsOf(first, "error")) != 1 {
+		t.Fatalf("first run should fail: %+v", first)
+	}
+	runID := runIDOf(first)
+
+	cont := hs.createRun(t, threadID, "", map[string]any{"continue_of_run_id": runID})
+	if len(eventsOf(cont, "error")) != 0 {
+		t.Fatalf("continue failed: %+v", cont)
+	}
+	if got := eventsOf(cont, "end"); len(got) != 1 || got[0].Reason != "stop" {
+		t.Fatalf("continue end=%+v", got)
+	}
+	// 用户消息两条（原始 + 续跑的「继续」），不是复用。
+	rec := hs.req("GET", "/agent-threads/"+threadID+"/messages", nil)
+	var out struct {
+		Messages []messageDTO `json:"messages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	users := 0
+	for _, m := range out.Messages {
+		if m.Role == "user" {
+			users++
+		}
+	}
+	if users != 2 {
+		t.Fatalf("continue must add its own user message: users=%d", users)
+	}
+}
+
+// 续跑拒绝：鉴权失败属于一次性错误，continue_of_run_id 返回 invalid_continue。
+func TestAgentE2EContinueRejectsFatalError(t *testing.T) {
+	auth := fakellm.Script{HTTPStatus: 401, Body: `{"error":{"message":"bad key","type":"auth_error"}}`}
+	hs := newAgentHarness(t, nil, auth)
+	threadID := hs.createThread(t)
+	first := hs.createRun(t, threadID, "会鉴权失败", nil)
+	runID := runIDOf(first)
+	rec := hs.req(http.MethodPost, "/agent-threads/"+threadID+"/runs", map[string]any{"content": "", "continue_of_run_id": runID})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_continue") {
+		t.Fatalf("continue after fatal error: %d %s", rec.Code, rec.Body.String())
+	}
+}

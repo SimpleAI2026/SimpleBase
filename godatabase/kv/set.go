@@ -58,8 +58,8 @@ func (r *SetRepo) Add(ctx context.Context, key string, elems ...[]byte) (int, er
 		uniq[string(e)] = e
 	}
 	added := 0
-	if exists {
-		for _, e := range uniq {
+	for _, e := range uniq {
+		if exists {
 			var n int64
 			if err := r.t.tx.QueryRowContext(ctx,
 				`SELECT count(*) FROM __sb_kv_sets WHERE "key" = ? AND elem = ?`, key, e).Scan(&n); err != nil {
@@ -68,29 +68,17 @@ func (r *SetRepo) Add(ctx context.Context, key string, elems ...[]byte) (int, er
 			if n > 0 {
 				continue
 			}
-			if _, err := r.t.tx.ExecContext(ctx,
-				`INSERT INTO __sb_kv_sets ("key", elem) VALUES (?, ?)`, key, e); err != nil {
-				return 0, fmt.Errorf("kv: set add insert: %w", err)
-			}
-			added++
 		}
-		if added > 0 {
-			if err := kr.touchAfterWrite(ctx, key, int64(added)); err != nil {
-				return 0, err
-			}
-		}
-		return added, nil
-	}
-	for _, e := range uniq {
 		if _, err := r.t.tx.ExecContext(ctx,
 			`INSERT INTO __sb_kv_sets ("key", elem) VALUES (?, ?)`, key, e); err != nil {
 			return 0, fmt.Errorf("kv: set add insert: %w", err)
 		}
 		added++
 	}
-	l := int64(added)
-	if err := kr.insertKey(ctx, key, TypeSet, nil, &l); err != nil {
-		return 0, err
+	if !exists || added > 0 {
+		if err := kr.writeCollectionMeta(ctx, key, TypeSet, exists, int64(added)); err != nil {
+			return 0, err
+		}
 	}
 	return added, nil
 }
@@ -100,10 +88,7 @@ func (r *SetRepo) Delete(ctx context.Context, key string, elems ...[]byte) (int,
 	if len(elems) == 0 {
 		return 0, ErrArgument
 	}
-	members := make([]any, len(elems))
-	for i, e := range elems {
-		members[i] = e
-	}
+	members := anyValues(elems)
 	return r.t.Key().deleteCollectionMembers(ctx, key, TypeSet, "__sb_kv_sets", "elem", "set delete", members)
 }
 
@@ -134,21 +119,14 @@ func (r *SetRepo) Members(ctx context.Context, key string) ([][]byte, error) {
 }
 
 func (r *SetRepo) membersOf(ctx context.Context, key string) ([][]byte, error) {
-	rows, err := r.t.tx.QueryContext(ctx,
-		`SELECT elem FROM __sb_kv_sets WHERE "key" = ? ORDER BY elem`, key)
-	if err != nil {
-		return nil, fmt.Errorf("kv: set members: %w", err)
-	}
-	defer rows.Close()
-	out := make([][]byte, 0, 16)
-	for rows.Next() {
-		var e []byte
-		if err := rows.Scan(&e); err != nil {
-			return nil, fmt.Errorf("kv: set members row: %w", err)
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return queryRows(ctx, r.t.tx, `SELECT elem FROM __sb_kv_sets WHERE "key" = ? ORDER BY elem`,
+		"set members", 16, []any{key}, func(rows *sql.Rows) ([]byte, error) {
+			var elem []byte
+			if err := rows.Scan(&elem); err != nil {
+				return nil, fmt.Errorf("kv: set members row: %w", err)
+			}
+			return elem, nil
+		})
 }
 
 // Pop 随机弹出一个成员（SPOP）；空/不存在返回 ErrNotFound。
@@ -180,13 +158,8 @@ func (r *SetRepo) Pop(ctx context.Context, key string) ([]byte, error) {
 // 返回参与运算的有效 key 列表（去重）。不存在/已过期的 key 按空集处理。
 func (r *SetRepo) validSetKeys(ctx context.Context, keys []string) ([]string, error) {
 	kr := r.t.Key()
-	seen := make(map[string]bool, len(keys))
 	valid := make([]string, 0, len(keys))
-	for _, k := range keys {
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
+	for _, k := range dedupeStrings(keys) {
 		m, err := kr.getMeta(ctx, k)
 		if errors.Is(err, ErrNotFound) {
 			continue
@@ -218,18 +191,10 @@ func (r *SetRepo) Union(ctx context.Context, keys ...string) ([][]byte, error) {
 	if err != nil || len(valid) == 0 {
 		return nil, err
 	}
-	args := make([]any, len(valid))
-	for i, k := range valid {
-		args[i] = k
-	}
-	rows, err := r.t.tx.QueryContext(ctx,
-		fmt.Sprintf(`SELECT DISTINCT elem FROM __sb_kv_sets WHERE "key" IN (%s) ORDER BY elem`,
-			placeholders(len(valid))), args...)
-	if err != nil {
-		return nil, fmt.Errorf("kv: set union: %w", err)
-	}
-	defer rows.Close()
-	return scanElems(rows)
+	args := anyValues(valid)
+	query := fmt.Sprintf(`SELECT DISTINCT elem FROM __sb_kv_sets WHERE "key" IN (%s) ORDER BY elem`,
+		placeholders(len(valid)))
+	return queryRows(ctx, r.t.tx, query, "set union", 16, args, scanElem)
 }
 
 // Inter 交集（SINTER）。
@@ -246,20 +211,11 @@ func (r *SetRepo) Inter(ctx context.Context, keys ...string) ([][]byte, error) {
 	if len(valid) < len(uniq) {
 		return nil, nil
 	}
-	args := make([]any, 0, len(valid)+1)
-	for _, k := range valid {
-		args = append(args, k)
-	}
-	args = append(args, len(valid))
-	rows, err := r.t.tx.QueryContext(ctx,
-		fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" IN (%s)
+	args := append(anyValues(valid), len(valid))
+	query := fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" IN (%s)
 		 GROUP BY elem HAVING count(DISTINCT "key") = ? ORDER BY elem`,
-			placeholders(len(valid))), args...)
-	if err != nil {
-		return nil, fmt.Errorf("kv: set inter: %w", err)
-	}
-	defer rows.Close()
-	return scanElems(rows)
+		placeholders(len(valid)))
+	return queryRows(ctx, r.t.tx, query, "set inter", 16, args, scanElem)
 }
 
 // Diff 差集（SDIFF：第一个 key 减去其余并集）。
@@ -299,20 +255,11 @@ func (r *SetRepo) Diff(ctx context.Context, keys ...string) ([][]byte, error) {
 			rest = append(rest, k)
 		}
 	}
-	args := make([]any, 0, len(rest)+1)
-	args = append(args, first)
-	for _, k := range rest {
-		args = append(args, k)
-	}
-	rows, err := r.t.tx.QueryContext(ctx,
-		fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" = ?
+	args := append([]any{first}, anyValues(rest)...)
+	query := fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" = ?
 		 AND elem NOT IN (SELECT elem FROM __sb_kv_sets WHERE "key" IN (%s))
-		 ORDER BY elem`, placeholders(len(rest))), args...)
-	if err != nil {
-		return nil, fmt.Errorf("kv: set diff: %w", err)
-	}
-	defer rows.Close()
-	return scanElems(rows)
+		 ORDER BY elem`, placeholders(len(rest)))
+	return queryRows(ctx, r.t.tx, query, "set diff", 16, args, scanElem)
 }
 
 // UnionStore / InterStore / DiffStore：运算结果写入 dest（覆盖写），返回元素数。
@@ -358,16 +305,10 @@ func (r *SetRepo) storeResult(ctx context.Context, dest string, compute func() (
 	return len(elems), nil
 }
 
-func scanElems(rows *sql.Rows) ([][]byte, error) {
-	out := make([][]byte, 0, 16)
-	for rows.Next() {
-		var e []byte
-		if err := rows.Scan(&e); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+func scanElem(rows *sql.Rows) ([]byte, error) {
+	var elem []byte
+	err := rows.Scan(&elem)
+	return elem, err
 }
 
 func dedupeStrings(in []string) []string {

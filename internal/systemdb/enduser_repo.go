@@ -42,13 +42,44 @@ func (r *SQLEndUserRepository) GetByExternalID(ctx context.Context, projectID, e
 		`SELECT id, project_id, external_id, password_hash, display_name, email, status, created_at, updated_at
 		 FROM sys_end_users WHERE project_id = ? AND external_id = ?`, projectID, externalID)
 	var u auth.EndUser
-	if err := row.Scan(&u.ID, &u.ProjectID, &u.ExternalID, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Status, &u.CreatedAt, &u.UpdatedAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return auth.EndUser{}, auth.ErrEndUserNotFound
-		}
-		return auth.EndUser{}, err
+	err := row.Scan(&u.ID, &u.ProjectID, &u.ExternalID, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Status, &u.CreatedAt, &u.UpdatedAt)
+	return mapNoRows(u, err, auth.EndUser{}, auth.ErrEndUserNotFound)
+}
+
+func (r *SQLEndUserRepository) GetByID(ctx context.Context, id string) (auth.EndUser, error) {
+	row := r.db.QueryRowContext(ctx,
+		`SELECT id, project_id, external_id, password_hash, display_name, email, status, created_at, updated_at
+		 FROM sys_end_users WHERE id = ?`, id)
+	var u auth.EndUser
+	err := row.Scan(&u.ID, &u.ProjectID, &u.ExternalID, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Status, &u.CreatedAt, &u.UpdatedAt)
+	return mapNoRows(u, err, auth.EndUser{}, auth.ErrEndUserNotFound)
+}
+
+// List 分页列出项目终端用户（按创建时间倒序），返回列表与总数。
+func (r *SQLEndUserRepository) List(ctx context.Context, projectID string, page, size int) ([]auth.EndUser, int64, error) {
+	var total int64
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sys_end_users WHERE project_id = ?`, projectID).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	return u, nil
+	offset := (page - 1) * size
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id, project_id, external_id, password_hash, display_name, email, status, created_at, updated_at
+		 FROM sys_end_users WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+		projectID, size, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var users []auth.EndUser
+	for rows.Next() {
+		var u auth.EndUser
+		if err := rows.Scan(&u.ID, &u.ProjectID, &u.ExternalID, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Status, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			return nil, 0, err
+		}
+		users = append(users, u)
+	}
+	return users, total, rows.Err()
 }
 
 func (r *SQLEndUserRepository) UpdatePassword(ctx context.Context, id string, hash string, updatedAt time.Time) error {

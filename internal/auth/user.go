@@ -53,11 +53,8 @@ var (
 	ErrMustChangePasswd = errors.New("auth: must change password")
 )
 
-// MinPasswordLength 是口令最小长度（development）。production 档位为 ProdPasswordLength。
+// MinPasswordLength 是口令最小长度（development）。
 const MinPasswordLength = 8
-
-// ProdPasswordLength 是 production 档位的口令最小长度（§8.2.2）。
-const ProdPasswordLength = 12
 
 // weakPasswords 是常见弱口令表（§8.2.2，20 条；小写比较）。
 var weakPasswords = map[string]struct{}{

@@ -11,11 +11,13 @@ import (
 )
 
 func databaseFlag(args []string) (string, error) {
-	f, _, err := mustFlags(args, "database")
-	if err != nil {
+	var in struct {
+		Database string `flag:"database,required"`
+	}
+	if _, err := decodeFlags(args, &in); err != nil {
 		return "", err
 	}
-	return need(f, "database")
+	return in.Database, nil
 }
 
 func cmdKV(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {

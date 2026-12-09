@@ -106,23 +106,26 @@ func HasWaitingHuman(tasks []Task) bool {
 	return false
 }
 
-// Progress 归约当前进度（completed/total）。
+// Progress 归约当前进度（completed/total）。summary 只保留兼容字段，
+// 结构化计数由 ProgressCounts 提供，界面文案在前端按语言生成。
 func Progress(tasks []Task) (percent int, summary string) {
-	if len(tasks) == 0 {
+	done, total := ProgressCounts(tasks)
+	if total == 0 {
 		return 0, ""
 	}
-	done := 0
+	percent = done * 100 / total
+	return percent, strconv.Itoa(done) + "/" + strconv.Itoa(total)
+}
+
+// ProgressCounts 返回已完成数与任务总数（进度帧的 done / total 字段）。
+func ProgressCounts(tasks []Task) (done, total int) {
+	total = len(tasks)
 	for _, t := range tasks {
 		if t.Status == TaskCompleted {
 			done++
 		}
 	}
-	percent = done * 100 / len(tasks)
-	var sb strings.Builder
-	sb.WriteString(strconv.Itoa(done))
-	sb.WriteByte('/')
-	sb.WriteString(strconv.Itoa(len(tasks)))
-	return percent, sb.String() + " tasks"
+	return done, total
 }
 
 // contextPayload 拼接 context_from 引用的上游结果（[来自 @X 的结果] 段落）。

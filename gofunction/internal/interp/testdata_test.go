@@ -30,6 +30,11 @@
 package interp
 
 import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/linkxzhou/SimpleBase/gofunction/importer"
 	"go/ast"
 	"net/http"
@@ -38,8 +43,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strings"
-	"testing"
 
 	_ "github.com/linkxzhou/SimpleBase/gofunction/packages"
 	"github.com/linkxzhou/SimpleBase/gofunction/testdata"
@@ -99,15 +102,16 @@ func testCase(t *testing.T, funcName string) {
 					t.Logf("skip %s in short mode (network)", name)
 					continue
 				}
+				// 只对 __testSet 上的方法做双执行对照；testdata 里的辅助
+				// 导出函数（如 Map/Sum）不是用例，零参调用必然报错。
+				method := testSet.MethodByName(name)
+				if !method.IsValid() {
+					continue
+				}
 				t.Log("test", name)
 				result, err := program.Run("", name)
 				if err != nil {
 					t.Errorf("run func %s: %v", name, err)
-					continue
-				}
-				method := testSet.MethodByName(name)
-				if !method.IsValid() {
-					t.Errorf("native testdata method %s not found", name)
 					continue
 				}
 				expected := method.Call(nil)[0].Interface()
@@ -502,6 +506,102 @@ func TestTestdataScripts(t *testing.T) {
 				}
 				if got != "pong" {
 					t.Fatalf("fetch = %#v, want %q", got, "pong")
+				}
+			},
+		},
+		{
+			name: "sdk",
+			file: "sdk.go",
+			run: func(t *testing.T, src string) {
+				h := &testdataHost{}
+				call := func(fn, body string) []byte {
+					t.Helper()
+					out, err := RunJSONWithOptions(context.Background(), "testdata-sdk", "main", src, fn, []byte(body), RunOptions{Host: h})
+					if err != nil {
+						t.Fatalf("%s: %v", fn, err)
+					}
+					return out
+				}
+				if got := call("Query", `{"sql":"SELECT id"}`); !strings.Contains(string(got), "row-1") {
+					t.Fatalf("Query = %s", got)
+				}
+				if got := call("Exec", `{"sql":"UPDATE t SET a=1"}`); !strings.Contains(string(got), "1") {
+					t.Fatalf("Exec = %s", got)
+				}
+				if got := call("KV", `{}`); !strings.Contains(string(got), "v") {
+					t.Fatalf("KV = %s", got)
+				}
+				if got := call("Object", `{}`); !strings.Contains(string(got), "payload") {
+					t.Fatalf("Object = %s", got)
+				}
+				// 未注入绑定：必须是明确的不可用错误，不能返回空值成功
+				out, err := RunJSON(context.Background(), "testdata-sdk-nil", "main", src, "Unavailable", []byte(`{}`))
+				if err != nil {
+					t.Fatalf("Unavailable: %v", err)
+				}
+				if !strings.Contains(string(out), "unavailable") {
+					t.Fatalf("Unavailable = %s", out)
+				}
+				if len(h.queries) < 2 {
+					t.Fatalf("expected queries to reach host, got %v", h.queries)
+				}
+			},
+		},
+		{
+			name: "sqlguard",
+			file: "sqlguard.go",
+			run: func(t *testing.T, src string) {
+				h := &testdataHost{}
+				call := func(fn, body string) string {
+					t.Helper()
+					out, err := RunJSONWithOptions(context.Background(), "testdata-guard", "main", src, fn, []byte(body), RunOptions{Host: h})
+					if err != nil {
+						t.Fatalf("%s: %v", fn, err)
+					}
+					return string(out)
+				}
+				if got := call("RejectMultiStatement", `{}`); !strings.Contains(got, "rejected") {
+					t.Fatalf("RejectMultiStatement = %s", got)
+				}
+				if got := call("RejectNUL", `{}`); !strings.Contains(got, "rejected") {
+					t.Fatalf("RejectNUL = %s", got)
+				}
+				h.readOnly = true
+				if got := call("RejectWriteOnReadOnly", `{}`); !strings.Contains(got, "rejected") {
+					t.Fatalf("RejectWriteOnReadOnly = %s", got)
+				}
+			},
+		},
+		{
+			name: "limits",
+			file: "limits.go",
+			run: func(t *testing.T, src string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+				defer cancel()
+				if _, err := RunJSON(ctx, "testdata-limit", "main", src, "TimeoutLoop", []byte(`{}`)); err == nil {
+					t.Fatal("TimeoutLoop should not finish within the deadline")
+				}
+				out, err := RunJSON(context.Background(), "testdata-print", "main", src, "PrintFlood", []byte(`{}`))
+				if err != nil {
+					t.Fatalf("PrintFlood: %v", err)
+				}
+				if !strings.Contains(string(out), "done") {
+					t.Fatalf("PrintFlood = %s", out)
+				}
+				program, err := BuildProgram("testdata-output", "main", src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, callCtx, err := program.RunWithContext("testdata-output", "PrintFlood", map[string]any{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(callCtx.Output()) > defaultOutputLimit {
+					t.Fatalf("print output = %d bytes, cap = %d", len(callCtx.Output()), defaultOutputLimit)
+				}
+				out, err = RunJSON(context.Background(), "testdata-slot", "main", src, "ConcurrencySlot", []byte(`{}`))
+				if err != nil || !strings.Contains(string(out), "slot") {
+					t.Fatalf("ConcurrencySlot = %s, %v", out, err)
 				}
 			},
 		},

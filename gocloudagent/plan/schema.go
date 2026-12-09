@@ -22,11 +22,13 @@ const (
 	ToolReflect = "reflect"
 )
 
-const planDescription = "Record or update the structured plan BEFORE doing the work; it DOES NOT execute anything. " +
-	"For multi-step requests set a one-sentence goal and ordered steps, then keep step status and progress up to date " +
-	"as you work (planning-with-files style: the plan is persisted to plan.md/progress.md). In a group also decide " +
-	"which assistants to @, the exact self-contained message each one receives, dependencies between them, and whether " +
-	"a human must confirm the plan first; the host validates that against group membership and policy. " +
+const planDescription = "Record a structured plan only when the work is multi-step, has dependencies, or the user must " +
+	"confirm the approach before anything runs; a single lookup or one-shot question does not need a plan. " +
+	"It DOES NOT execute anything. For a real plan set a one-sentence goal, ordered steps and progress, and keep them " +
+	"accurate as you work (planning-with-files style: persisted to plan.md/progress.md). " +
+	"With complexity=simple do NOT include steps. In a group also decide which assistants to @, the exact " +
+	"self-contained message each one receives, dependencies between them, and whether a human must confirm the plan " +
+	"first; the host validates that against group membership and policy. " +
 	"Call again with action=update to record progress, action=replan after a failure or new information, " +
 	"action=complete when the goal is met."
 

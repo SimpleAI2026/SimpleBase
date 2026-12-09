@@ -14,6 +14,7 @@
         "/v1/projects/{projectID}/databases/{databaseID}/query",
         "/v1/projects/{projectID}/databases/{databaseID}/execute",
         "/v1/projects/{projectID}/databases/{databaseID}/batch",
+        "/v1/projects/{projectID}/data-sources/**",
         "/v1/projects/{projectID}/realtime",
         "/v1/projects/{projectID}/realtime/**"
       ]
@@ -147,18 +148,18 @@
     },
     "GET /v1/projects": {
       "summary": "列出项目",
-      "description": "列出当前身份可见的全部项目，含存储模式、创建时间等元数据。",
+      "description": "列出当前身份可见的全部项目，含存储模式、创建时间等元数据；personal=true 表示登录用户默认的个人 myspace，个人项目与普通项目可同名并以 ID 区分。",
       "en": {
         "summary": "List projects",
-        "description": "Lists all projects visible to the current identity with storage mode, creation time and other metadata."
+        "description": "Lists all projects visible to the current identity with storage mode, creation time and other metadata. personal=true marks the user's default myspace; personal and regular projects may share a name and are distinguished by ID."
       }
     },
     "POST /v1/projects": {
       "summary": "创建项目",
-      "description": "创建一个新项目；每个项目对应一个用户数据库，并自动初始化 KV 存储与默认集合元数据。",
+      "description": "创建普通项目并自动初始化 KV 与默认集合元数据。myspace 是系统保留名称；普通用户最多拥有 2 个非个人项目，超限返回 403 project_quota_exceeded。超管可用 owner_user_id 指定最终所有者并占用其配额；无用户身份的 API Key 保持无归属创建。",
       "en": {
         "summary": "Create project",
-        "description": "Creates a new project; each project owns one user database and gets its KV store and collection metadata initialized automatically."
+        "description": "Creates a regular project and initializes KV and collection metadata. myspace is reserved; regular users may own at most 2 non-personal projects and receive 403 project_quota_exceeded beyond the limit. Super admins may set owner_user_id, whose quota applies. API Keys without a user identity retain unowned creation."
       }
     },
     "GET /v1/projects/{projectID}/databases": {
@@ -491,18 +492,18 @@
     },
     "POST /v1/projects/{projectID}/agent-tags": {
       "summary": "创建助手分组",
-      "description": "创建一个助手分组，可指定协作模式。",
+      "description": "创建一个助手分组，可指定协作模式。可选 max_replans 设置该群的再规划预算（缺省 4，负数为关闭）。",
       "en": {
         "summary": "Create agent tag",
-        "description": "Creates an agent group with an optional collaboration mode."
+        "description": "Creates an agent group with an optional collaboration mode. Optional max_replans sets the group replan budget (default 4, negative disables)."
       }
     },
     "PATCH /v1/projects/{projectID}/agent-tags/{tagID}": {
       "summary": "更新助手分组",
-      "description": "更新分组名称、协作模式等可变字段。",
+      "description": "更新分组名称、协作模式等可变字段。可选 max_replans 设置该群的再规划预算（缺省 4，负数为关闭）。",
       "en": {
         "summary": "Update agent tag",
-        "description": "Updates mutable fields of an agent group such as name and collaboration mode."
+        "description": "Updates mutable fields of an agent group such as name and collaboration mode. Optional max_replans sets the group replan budget (default 4, negative disables)."
       }
     },
     "DELETE /v1/projects/{projectID}/agent-tags/{tagID}": {
@@ -603,10 +604,10 @@
     },
     "POST /v1/projects/{projectID}/agent-threads/{threadID}/runs": {
       "summary": "发起单助手 run",
-      "description": "在固定助手会话中发起一次 run（非协作群）。",
+      "description": "在固定助手会话中发起一次 run（非协作群）。带 retry_of_run_id 表示重试失败或取消的最近一次 run（从头执行）；带 continue_of_run_id 表示从该 run 的已有进度继续（保留历史与工具摘要，不重复已完成的调用）。错误帧带 retryable / resumable，客户端据此提供「重试」或「继续」。",
       "en": {
         "summary": "Start run",
-        "description": "Starts a run in a fixed-assistant thread (not a collaboration group)."
+        "description": "Starts a run in a fixed-assistant thread (not a collaboration group). retry_of_run_id retries the latest failed or canceled run from scratch; continue_of_run_id resumes from that run's progress, keeping history and tool summaries without repeating completed calls. Error frames carry retryable / resumable so clients can offer Retry or Continue."
       }
     },
     "GET /v1/projects/{projectID}/agent-threads/{threadID}/turns": {
@@ -1233,6 +1234,21 @@
         "description": "Returns the models available under the current configuration."
       }
     },
+    "POST /v1/projects/{projectID}/v1/embeddings": {
+      "summary": "生成文本向量",
+      "description": "OpenAI 兼容 embeddings 子集，支持字符串或字符串数组输入；供应商不支持时返回 400，不改写为 chat。追踪与审计只记录条数、维度、模型与用量元数据。",
+      "en": {
+        "summary": "Create embeddings",
+        "description": "OpenAI-compatible embeddings subset accepting a string or string array. Unsupported providers return 400 instead of a chat fallback; traces and audits contain only counts, dimensions, model and usage metadata."
+      },
+      "request_example": { "model": "text-embedding-3-small", "input": ["<TEXT_INPUT>"] },
+      "response_example": {
+        "object": "list",
+        "data": [{ "object": "embedding", "index": 0, "embedding": ["<NUMBER>"] }],
+        "model": "text-embedding-3-small",
+        "usage": { "prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1 }
+      }
+    },
     "POST /v1/projects/{projectID}/agent-tags/{tagID}/events": {
       "summary": "发布分组事件",
       "description": "向协作群发布一条事件，供群内助手消费。",
@@ -1248,6 +1264,184 @@
         "summary": "Run a KV command",
         "description": "Executes one Redis-style command (GET/SET/DEL/INCR/EXPIRE ...) against the project KV store and returns the result; read-only keys may only run read commands."
       }
+    },
+    "GET /v1/projects/{projectID}/data-sources": {
+      "summary": "列出外部 SQL 数据源",
+      "description": "项目管理员列出附加的 Postgres / MySQL 数据源；响应不含密码、凭据引用或完整 DSN。",
+      "en": { "summary": "List external SQL data sources", "description": "Project administrators list attached Postgres / MySQL data sources without passwords, credential references or full DSNs." },
+      "response_example": { "items": [{ "id": "<DATA_SOURCE_ID>", "kind": "postgres", "host": "db.example.com", "port": 5432, "database": "app", "username": "app", "read_only": true, "status": "ready" }] }
+    },
+    "POST /v1/projects/{projectID}/data-sources": {
+      "summary": "挂接外部 SQL 数据源",
+      "description": "项目管理员在本地单文件库之外挂接一个 Postgres / MySQL 数据源。默认只读并要求 TLS；密码只写且入独立凭据存储，也可传 credential_ref；探测失败不会落库。",
+      "en": { "summary": "Attach an external SQL data source", "description": "Project administrators attach one Postgres / MySQL data source alongside the local file. It is read-only and TLS-required by default; passwords are write-only and stored separately, or credential_ref may be used. Failed probes are not saved." },
+      "request_example": { "kind": "postgres", "host": "db.example.com", "port": 5432, "database": "app", "username": "app", "password": "<DATABASE_PASSWORD>", "read_only": true },
+      "password_fields": ["password"],
+      "response_example": { "id": "<DATA_SOURCE_ID>", "kind": "postgres", "host": "db.example.com", "port": 5432, "database": "app", "username": "app", "read_only": true, "status": "ready" }
+    },
+    "POST /v1/projects/{projectID}/data-sources/probe": {
+      "summary": "探测外部 SQL 数据源并列举数据库",
+      "description": "项目管理员在挂接前验证连接与凭据，并返回该账号可访问的数据库名列表；数据库名可留空。探测不保存数据源或凭据，响应不含密码或完整 DSN。",
+      "en": { "summary": "Probe an external SQL data source and list databases", "description": "Project administrators verify connectivity and credentials before attaching and list databases accessible to the account. The database name may be omitted. Probing saves neither the data source nor credentials and returns no password or full DSN." },
+      "request_example": { "kind": "postgres", "host": "db.example.com", "port": 5432, "username": "app", "password": "<DATABASE_PASSWORD>" },
+      "password_fields": ["password"],
+      "response_example": { "databases": ["app", "postgres"], "request_id": "<REQUEST_ID>" }
+    },
+    "DELETE /v1/projects/{projectID}/data-sources/{dataSourceID}": {
+      "summary": "移除外部 SQL 数据源",
+      "description": "项目管理员移除附加数据源及对应凭据；不影响本地集合、KV 或单文件快照。成功返回 204。",
+      "en": { "summary": "Detach an external SQL data source", "description": "Project administrators detach the data source and credential without affecting local collections, KV or file snapshots. Returns 204." }
+    },
+    "GET /v1/projects/{projectID}/data-sources/{dataSourceID}/schema": {
+      "summary": "浏览外部数据源表与列",
+      "description": "经 information_schema 返回当前 Postgres schema 或 MySQL database 的表/列，读取受超时与行数上限约束。",
+      "en": { "summary": "Browse external data source schema", "description": "Returns tables and columns from information_schema for the current Postgres schema or MySQL database, subject to timeout and row limits." },
+      "response_example": { "tables": [{ "name": "users", "columns": [{ "name": "id", "data_type": "uuid" }] }], "request_id": "<REQUEST_ID>" }
+    },
+    "POST /v1/projects/{projectID}/data-sources/{dataSourceID}/query": {
+      "summary": "查询外部 SQL 数据源",
+      "description": "经项目权限、方言 sqlguard 与连接层只读事务执行只读 SQL；返回行数与截断标记，不返回连接信息。",
+      "en": { "summary": "Query an external SQL data source", "description": "Runs read-only SQL under project permissions, dialect sqlguard and connection-level read-only transactions; returns row counts and truncation without connection details." },
+      "request_example": { "sql": "SELECT id, name FROM users WHERE id = ?", "params": ["<USER_ID>"] },
+      "response_example": { "rows": [{ "id": "<USER_ID>", "name": "Example" }], "row_count": 1, "truncated": false, "request_id": "<REQUEST_ID>" }
+    },
+    "POST /v1/projects/{projectID}/data-sources/{dataSourceID}/execute": {
+      "summary": "执行外部 SQL 写语句",
+      "description": "对 read_only=false 的外部数据源经项目写权限与方言 sqlguard 执行写 SQL；只读数据源返回 403。",
+      "en": { "summary": "Execute SQL on an external data source", "description": "Runs write SQL with project write permission and dialect sqlguard when read_only=false; read-only data sources return 403." },
+      "request_example": { "sql": "UPDATE users SET name = ? WHERE id = ?", "params": ["Example", "<USER_ID>"] },
+      "response_example": { "rows": [], "row_count": 0, "truncated": false, "request_id": "<REQUEST_ID>" }
+    },
+    "POST /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/vector-search": {
+      "summary": "集合向量相似度检索",
+      "description": "对 DuckDB 集合的 vector 字段执行 cosine 或 l2 检索，行级规则先于排序与 top_k 生效；默认不返回向量字段，SQLite 返回 engine_capability_unsupported。",
+      "en": {
+        "summary": "Search collection vectors",
+        "description": "Runs cosine or L2 vector search on a DuckDB collection with row rules applied before ranking and top_k; vectors are omitted by default and SQLite returns engine_capability_unsupported."
+      },
+      "request_example": { "field": "embedding", "vector": [0.1, 0.2, 0.3], "metric": "cosine", "top_k": 5, "include_vector": false },
+      "response_example": { "items": [{ "id": "<DOCUMENT_ID>", "score": 0.98, "data": { "title": "Example" } }] }
+    },
+    "GET /v1/projects/{projectID}/end-users/auth-methods": {
+      "summary": "列出终端用户登录方式",
+      "description": "免认证返回口令登录状态与已完整配置并启用的 OAuth2 provider；不返回 client id、secret、state 或 PKCE 参数。",
+      "en": {
+        "summary": "List end-user auth methods",
+        "description": "Publicly lists password login and fully configured OAuth2 providers without client IDs, secrets, state or PKCE parameters."
+      },
+      "response_example": {
+        "password": { "enabled": true },
+        "oauth2": { "enabled": true, "providers": [{ "name": "google", "display_name": "Google" }] }
+      }
+    },
+    "POST /v1/projects/{projectID}/end-users/oauth2/start": {
+      "summary": "发起终端用户 OAuth2 授权",
+      "description": "免认证创建 10 分钟有效的授权流程。return_url 的 origin 必须在项目白名单内；响应包含服务端生成的 state 与带 PKCE S256 的授权地址。",
+      "en": {
+        "summary": "Start end-user OAuth2",
+        "description": "Publicly starts a 10-minute authorization flow. The return_url origin must be allowed; the response contains server-generated state and a PKCE S256 authorization URL."
+      },
+      "request_example": { "provider": "google", "return_url": "https://app.example.com/login" },
+      "response_example": {
+        "provider": "google",
+        "auth_url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=<GOOGLE_CLIENT_ID>&state=<STATE>&code_challenge=<CODE_CHALLENGE>&code_challenge_method=S256",
+        "state": "<STATE>",
+        "expires_in": 600
+      }
+    },
+    "GET /v1/projects/{projectID}/end-users/oauth2/callback": {
+      "summary": "接收 OAuth2 提供方回调",
+      "description": "供 provider 以 ?state=<STATE>&code=<AUTHORIZATION_CODE> 回调，不支持页面试跑。回调页只经 postMessage 或 URL fragment 回传一次性 login_code，不回传会话 token。",
+      "en": {
+        "summary": "Receive OAuth2 provider callback",
+        "description": "Provider callback using ?state=<STATE>&code=<AUTHORIZATION_CODE>; not tryable in API Preview. The HTML page returns a one-time login_code by postMessage or URL fragment, never a session token."
+      },
+      "tryable": false,
+      "response_example": "<!doctype html><!-- postMessage(state=<STATE>, login_code=<LOGIN_CODE>) -->"
+    },
+    "POST /v1/projects/{projectID}/end-users/oauth2/exchange": {
+      "summary": "兑换终端用户 OAuth2 会话",
+      "description": "免认证使用一次性 login_code 与对应 state 换取 24 小时终端用户会话；服务端保存的授权 code、PKCE verifier 与 provider secret 不离开服务端。",
+      "en": {
+        "summary": "Exchange an end-user OAuth2 session",
+        "description": "Publicly exchanges a one-time login_code and matching state for a 24-hour end-user session. Authorization code, PKCE verifier and provider secret remain server-side."
+      },
+      "request_example": { "login_code": "<LOGIN_CODE>", "state": "<STATE>" },
+      "response_example": {
+        "token": "<END_USER_TOKEN>",
+        "expires_in": 86400,
+        "provider": "google",
+        "is_new": false,
+        "user": { "id": "<END_USER_ID>", "display_name": "Example User", "email": "user@example.com" }
+      }
+    },
+    "GET /v1/projects/{projectID}/end-users/oauth2/providers": {
+      "summary": "读取项目 OAuth2 provider 配置",
+      "description": "项目管理员读取内置 provider、回调地址、回跳白名单与自动注册设置；secret 仅以 secret_configured 布尔值表示。",
+      "en": {
+        "summary": "List project OAuth2 providers",
+        "description": "Project administrators read built-in providers, callback URL, return origins and auto-signup. Secrets are represented only by secret_configured."
+      },
+      "response_example": {
+        "providers": [{ "name": "google", "display_name": "Google", "enabled": true, "configured": true, "client_id": "<GOOGLE_CLIENT_ID>", "secret_configured": true }],
+        "callback_url": "https://api.example.com/v1/projects/<PROJECT_ID>/end-users/oauth2/callback",
+        "return_origins": ["https://app.example.com"],
+        "auto_signup": true
+      }
+    },
+    "PUT /v1/projects/{projectID}/end-users/oauth2/providers/{provider}": {
+      "summary": "更新项目 OAuth2 provider",
+      "description": "项目管理员启用或停用 provider、设置 client id 或写入新 secret。省略 client_secret 表示保留原值；响应不回显 secret。",
+      "en": {
+        "summary": "Update a project OAuth2 provider",
+        "description": "Project administrators enable a provider, set its client ID or replace its secret. Omitting client_secret preserves it; responses never reveal it."
+      },
+      "request_example": { "enabled": true, "client_id": "<GOOGLE_CLIENT_ID>", "client_secret": "<CLIENT_SECRET>" },
+      "password_fields": ["client_secret"],
+      "response_example": { "name": "google", "display_name": "Google", "enabled": true, "configured": true, "client_id": "<GOOGLE_CLIENT_ID>", "secret_configured": true }
+    },
+    "GET /v1/projects/{projectID}/end-users/oauth2/settings": {
+      "summary": "读取 OAuth2 登录设置",
+      "description": "项目管理员读取前端回跳 origin 白名单与 OAuth2 自动注册开关。",
+      "en": {
+        "summary": "Get OAuth2 login settings",
+        "description": "Project administrators read the frontend return-origin allowlist and OAuth2 auto-signup setting."
+      },
+      "response_example": { "return_origins": ["https://app.example.com"], "auto_signup": true }
+    },
+    "PUT /v1/projects/{projectID}/end-users/oauth2/settings": {
+      "summary": "更新 OAuth2 登录设置",
+      "description": "项目管理员更新前端回跳 origin 白名单与自动注册开关；省略字段表示保留原值。",
+      "en": {
+        "summary": "Update OAuth2 login settings",
+        "description": "Project administrators update the frontend return-origin allowlist and auto-signup setting; omitted fields retain their current values."
+      },
+      "request_example": { "return_origins": ["https://app.example.com"], "auto_signup": true },
+      "response_example": { "return_origins": ["https://app.example.com"], "auto_signup": true }
+    },
+    "GET /v1/projects/{projectID}/end-users": {
+      "summary": "列出项目终端用户",
+      "description": "项目管理员分页查看终端用户及其 OAuth 身份关联，支持 page 与 page_size 参数。",
+      "en": {
+        "summary": "List project end users",
+        "description": "Project administrators list end users and OAuth identities with page and page_size pagination."
+      },
+      "response_example": {
+        "items": [{ "id": "<END_USER_ID>", "external_id": "alice", "display_name": "Alice", "status": "active", "created_at": "<CREATED_AT>", "identities": [{ "provider": "google", "provider_user_id": "<PROVIDER_USER_ID>", "created_at": "<LINKED_AT>" }] }],
+        "page": 1,
+        "page_size": 50,
+        "total": 1,
+        "request_id": "<REQUEST_ID>"
+      }
+    },
+    "DELETE /v1/projects/{projectID}/end-users/{endUserID}/oauth2/identities/{provider}": {
+      "summary": "解除终端用户 OAuth 身份关联",
+      "description": "项目管理员解除指定终端用户与 provider 的身份关联并写审计；成功返回 204。",
+      "en": {
+        "summary": "Unlink an end-user OAuth identity",
+        "description": "Project administrators unlink the specified provider identity and write an audit event; success returns 204."
+      },
+      "response_example": null
     }
   }
 }

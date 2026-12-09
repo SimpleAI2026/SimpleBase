@@ -3,7 +3,7 @@
        工具卡支持 is_error 徽标与进度心跳；错误消息支持基于 retry_of_run_id 的重试。
        planv6.0 §3.5/§3.6：空态由本组件的 empty 插槽承载（宿主传 AgentWelcome），
        破坏性操作改用行内确认卡，不再打断对话。 -->
-  <MessageScroller :follow-key="followKey">
+  <MessageScroller :follow-key="followKey" :reset-key="resetKey">
     <slot v-if="!historyLoading && !messages.length && !sending" name="empty" />
     <div
       v-for="(m, i) in messages"
@@ -67,9 +67,19 @@
             <span class="sb-dot-pulse size-1.5 rounded-full bg-current [animation-delay:150ms]" aria-hidden="true" />
             <span class="sb-dot-pulse size-1.5 rounded-full bg-current [animation-delay:300ms]" aria-hidden="true" />
           </span>
-          <p v-if="m.error" class="mt-2 flex items-center gap-2 text-sm text-destructive">
+          <p v-if="m.error" class="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive">
             {{ m.error }}
-            <Button v-if="canRetry" size="xs" variant="outline" @click="$emit('retry')">{{ t('components.conversation.retry') }}</Button>
+            <Button v-if="canRetry" size="xs" variant="outline" :disabled="sending" @click="$emit('retry')">{{ t('components.conversation.retry') }}</Button>
+            <Button v-if="canContinue" size="xs" variant="outline" :disabled="sending" @click="$emit('continue')">{{ t('components.conversation.continue') }}</Button>
+          </p>
+          <!-- 预算耗尽不是失败：已完成一部分，给「继续」而不是红色错误。 -->
+          <p
+            v-else-if="m.iterationLimited"
+            class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+            data-msg-iteration-limited
+          >
+            {{ t('error.iterationLimitedResumable') }}
+            <Button v-if="canContinue" size="xs" variant="outline" :disabled="sending" @click="$emit('continue')">{{ t('components.conversation.continue') }}</Button>
           </p>
           <span v-if="m.canceled" class="mt-2 block text-xs text-muted-foreground">{{ t('components.conversation.canceled') }}</span>
         </div>
@@ -109,8 +119,11 @@ interface Props {
   sending?: boolean
   /** 最后一条消息是否失败且可重试（依赖后端 retry_of_run_id）。 */
   canRetry?: boolean
+  /** 最后一条消息是否可继续（失败可续跑或预算耗尽，依赖 continue_of_run_id）。 */
+  canContinue?: boolean
   /** 历史尚未返回时不要画出空会话文案。 */
   historyLoading?: boolean
+  resetKey?: string | number
   confirmation?: ConfirmationPrompt | null
   /** agentId → 显示名（已归档助手不在此表时显示中性占位）。 */
   agentNames?: Record<string, string>
@@ -121,6 +134,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   sending: false,
   canRetry: false,
+  canContinue: false,
   historyLoading: false,
   confirmation: null,
   agentNames: () => ({}),
@@ -128,6 +142,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 defineEmits<{
   (e: 'retry'): void
+  (e: 'continue'): void
   (e: 'confirm'): void
   (e: 'deny'): void
 }>()
@@ -137,6 +152,15 @@ const { t } = useI18n()
 const followKey = computed(() => {
   const list = props.messages
   const last = list[list.length - 1]
-  return `${list.length}:${last?.content.length || 0}:${last?.thinking?.length || 0}:${last?.toolCalls?.map((tool) => `${tool.status}:${tool.arguments?.length || 0}:${tool.content?.length || 0}`).join(',') || ''}:${props.confirmation?.message || ''}:${props.sending}`
+  const tools = last?.toolCalls?.map((tool) => [
+    tool.status,
+    tool.name,
+    tool.arguments?.length || 0,
+    tool.content?.length || 0,
+    tool.duration_ms,
+    tool.is_error,
+    tool.truncated
+  ].join(':')).join(',') || ''
+  return `${list.length}:${last?.content.length || 0}:${last?.thinking?.length || 0}:${tools}:${last?.error || ''}:${last?.iterationLimited}:${last?.canceled}:${props.confirmation?.message || ''}:${props.sending}`
 })
 </script>

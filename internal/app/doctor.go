@@ -2,7 +2,7 @@
 //
 // 用法
 //
-//	report := app.DoctorReport(cfg)
+//	report := app.RunDoctor(cfg)
 //	report.Text() / report.JSON() / report.OK()
 //
 // 纯配置层检查：不启动 HTTP、不触碰系统库；
@@ -84,9 +84,13 @@ func (r DoctorReport) JSON() string {
 
 // RunDoctor 生成部署后自检报告（§8.3.6）。
 func RunDoctor(cfg config.Config) DoctorReport {
-	r := DoctorReport{Profile: cfg.Instance.Profile, Time: time.Now().UTC()}
+	return DoctorReport{Profile: cfg.Instance.Profile, Time: time.Now().UTC(), Checks: doctorChecks(cfg)}
+}
+
+func doctorChecks(cfg config.Config) []DoctorCheck {
+	var checks []DoctorCheck
 	add := func(name, status, detail string) {
-		r.Checks = append(r.Checks, DoctorCheck{Name: name, Status: status, Detail: detail})
+		checks = append(checks, DoctorCheck{Name: name, Status: status, Detail: detail})
 	}
 
 	// 1. profile。
@@ -201,5 +205,5 @@ func RunDoctor(cfg config.Config) DoctorReport {
 	} else {
 		add("api-rate-limit", DoctorWarn, "按 API 限频未启用")
 	}
-	return r
+	return checks
 }

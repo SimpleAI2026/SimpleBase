@@ -26,15 +26,11 @@ func cmdBackupDelete(ctx context.Context, c *gosdk.Client, _ loadedConfig, args 
 }
 
 func backupIDCommand(ctx context.Context, args []string, action func(context.Context, string) error) (any, error) {
-	f, _, err := mustFlags(args, "id")
-	if err != nil {
+	var in requiredIDFlags
+	if _, err := decodeFlags(args, &in); err != nil {
 		return nil, err
 	}
-	id, err := need(f, "id")
-	if err != nil {
-		return nil, err
-	}
-	if err := action(ctx, id); err != nil {
+	if err := action(ctx, in.ID); err != nil {
 		return nil, err
 	}
 	return map[string]any{"ok": true}, nil

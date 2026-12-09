@@ -79,7 +79,7 @@ func TestFunctionTriggerHTTPAndRecordEndToEnd(t *testing.T) {
 	e := echo.New()
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			request := c.Request().WithContext(httpkit.WithProject(httpkit.WithPrincipal(c.Request().Context(), auth.Principal{UserID: "u1"}), httpkit.ProjectContext{ID: "p1"}))
+			request := c.Request().WithContext(httpkit.WithProjectContext(httpkit.WithPrincipal(c.Request().Context(), auth.Principal{UserID: "u1"}), httpkit.ProjectContext{ID: "p1"}))
 			c.SetRequest(request)
 			return next(c)
 		}

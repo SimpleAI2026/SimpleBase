@@ -2,7 +2,7 @@
 //
 // 用法
 //
-//	go test ./godatabase/filedb -run 'TestProjectFileRoundTrip|TestDatabasePathValidation|TestSQLiteDialectMetadata|TestOpenCorruptFileErrorHidesPhysicalPath'
+//	go test ./godatabase/filedb -run 'TestProjectFileRoundTrip|TestDatabasePathValidation|TestSQLiteDialectMetadata|TestOpenCorruptFileErrorHidesPhysicalPath|TestFactoryOpenFailurePathsReleaseFileMark'
 //
 // 调用架构
 //
@@ -24,11 +24,16 @@
 //	TestOpenCorruptFileErrorHidesPhysicalPath(t *testing.T)
 //	TestDuckDBUserDBRejectsExternalFileRead(t *testing.T)
 //	TestSQLiteReadOnlyConnectorForcesQueryOnly(t *testing.T)
+//	TestFactoryOpenFailurePathsReleaseFileMark(t *testing.T)
+//	TestTrackedConnectorCloseCounts(t *testing.T)
 
 package filedb
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,7 +158,7 @@ func TestOpenCorruptFileErrorHidesPhysicalPath(t *testing.T) {
 			}
 			meta := godatabase.Spec{ID: "db2", ProjectID: "prj00002", DatabasePath: databasePath, Status: godatabase.StatusReady}
 			factory := &Factory{DataRoot: dataRoot, CacheDir: cacheDir, Syncer: NewLocalSyncer()}
-			full, err := factory.filePath(meta)
+			full, err := factory.DatabaseFilePath(meta)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -275,5 +280,113 @@ func TestSQLiteReadOnlyConnectorForcesQueryOnly(t *testing.T) {
 	var n int
 	if err := ro.QueryRowContext(ctx, "SELECT count(*) FROM t").Scan(&n); err != nil || n != 3 {
 		t.Fatalf("read broken: n=%d err=%v", n, err)
+	}
+}
+
+type failingRestoreSyncer struct {
+	*LocalSyncer
+	calls int
+}
+
+func (s *failingRestoreSyncer) Restore(context.Context, godatabase.Spec, string) error {
+	s.calls++
+	return errors.New("restore failed")
+}
+
+func factoryOpenMeta(t *testing.T, engine string) godatabase.Spec {
+	t.Helper()
+	databasePath, err := godatabase.PathForProject("prj00009", engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return godatabase.Spec{ID: "db9", ProjectID: "prj00009", DatabasePath: databasePath, Status: godatabase.StatusReady}
+}
+
+func assertFactoryFailureReleases(t *testing.T, f *Factory, meta godatabase.Spec, ctx context.Context) {
+	t.Helper()
+	path, err := f.DatabaseFilePath(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Open(ctx, meta, godatabase.ReadWrite); err == nil {
+		t.Fatal("expected Open to fail")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openFiles.Lock()
+	marked := openFiles.paths[abs]
+	openFiles.Unlock()
+	if marked {
+		t.Fatalf("failed Open left %s marked open", meta.DatabasePath)
+	}
+}
+
+func TestFactoryOpenFailurePathsReleaseFileMark(t *testing.T) {
+	newFactory := func(syncer Syncer) *Factory {
+		return &Factory{DataRoot: t.TempDir(), CacheDir: t.TempDir(), Syncer: syncer}
+	}
+	ctx := context.Background()
+
+	t.Run("restore", func(t *testing.T) {
+		syncer := &failingRestoreSyncer{LocalSyncer: NewLocalSyncer()}
+		f := newFactory(syncer)
+		assertFactoryFailureReleases(t, f, factoryOpenMeta(t, godatabase.EngineSQLite), ctx)
+		if syncer.calls != 1 {
+			t.Fatalf("Restore calls=%d want 1", syncer.calls)
+		}
+	})
+
+	t.Run("canceled ping", func(t *testing.T) {
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		f := newFactory(NewLocalSyncer())
+		assertFactoryFailureReleases(t, f, factoryOpenMeta(t, godatabase.EngineSQLite), canceled)
+	})
+
+	t.Run("duckdb initialization", func(t *testing.T) {
+		f := newFactory(NewLocalSyncer())
+		f.Options.MemoryLimit = "not-a-memory-limit"
+		assertFactoryFailureReleases(t, f, factoryOpenMeta(t, godatabase.EngineDuckDB), ctx)
+	})
+
+	for _, engine := range []string{godatabase.EngineDuckDB, godatabase.EngineSQLite} {
+		t.Run(engine+" corrupt file", func(t *testing.T) {
+			f := newFactory(NewLocalSyncer())
+			meta := factoryOpenMeta(t, engine)
+			path, err := f.DatabaseFilePath(meta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("not a database"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			assertFactoryFailureReleases(t, f, meta, ctx)
+		})
+	}
+}
+
+type closeCountingConnector struct{ closes int }
+
+func (c *closeCountingConnector) Connect(context.Context) (driver.Conn, error) {
+	return nil, errors.New("not implemented")
+}
+func (c *closeCountingConnector) Driver() driver.Driver { return nil }
+func (c *closeCountingConnector) Close() error {
+	c.closes++
+	return nil
+}
+
+func TestTrackedConnectorCloseCounts(t *testing.T) {
+	base := &closeCountingConnector{}
+	releases := 0
+	tracked := &trackedConnector{base: base, release: func() { releases++ }}
+	db := sql.OpenDB(tracked)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if base.closes != 1 || releases != 1 {
+		t.Fatalf("close calls=%d release calls=%d, want 1/1", base.closes, releases)
 	}
 }

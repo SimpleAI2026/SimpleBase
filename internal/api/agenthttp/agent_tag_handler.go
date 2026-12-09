@@ -33,6 +33,8 @@ type agentTagDTO struct {
 	// HumanPolicy 为空表示允许把任务交给当前人；"disabled" 表示禁止人工任务。
 	HumanPolicy   string `json:"human_policy,omitempty"`
 	ConfirmPolicy string `json:"confirm_policy,omitempty"`
+	// MaxReplans 是该群的再规划预算；缺省表示默认 4，负数为关闭再规划。
+	MaxReplans *int `json:"max_replans,omitempty"`
 	// ThreadKinds 是该群允许的会话类型（v2 §5.3），前端据此渲染「新建会话」菜单。
 	ThreadKinds []string `json:"thread_kinds,omitempty"`
 	// UnavailableAgentIDs 是配置里已归档/不存在的助手，供编辑器标「助手已不可用」。
@@ -87,55 +89,51 @@ func agentTagDTOFrom(t systemdb.AgentTag, available map[string]bool) agentTagDTO
 		FallbackAgentID:     t.Config.FallbackAgentID,
 		HumanPolicy:         t.Config.HumanPolicy,
 		ConfirmPolicy:       t.Config.ConfirmPolicy,
+		MaxReplans:          t.Config.MaxReplans,
 		ThreadKinds:         threadKindsForTag(t.ID),
 		UnavailableAgentIDs: unavailable,
 		Version:             t.Version,
 	}
-	if !t.UpdatedAt.IsZero() {
-		u := t.UpdatedAt
-		dto.UpdatedAt = &u
-	}
+	dto.UpdatedAt = httpkit.TimePtr(t.UpdatedAt)
 	return dto
 }
 
 // ListAgentTags 返回预置与自定义标签：内置默认 + 覆盖行 + 自定义，
 // 按「预置（general、alerts、stats、scheduled）→ 自定义（created_at 升序）」排序。
 func (h *CloudAgentHandler) ListAgentTags(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	ctx := c.Request().Context()
-	agents, err := h.store.ListCloudAgents(ctx, pc.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	available := make(map[string]bool, len(agents))
-	for _, a := range agents {
-		available[a.ID] = true
-	}
-	rows, err := h.store.ListAgentTagRows(ctx, pc.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	custom := make([]systemdb.AgentTag, 0, len(rows))
-	for _, t := range rows {
-		if t.BuiltinKey == "" {
-			custom = append(custom, t)
-		}
-	}
-	out := make([]agentTagDTO, 0, len(rows)+len(builtinAgentTagKeys()))
-	for _, key := range builtinAgentTagKeys() {
-		tag, err := h.resolveAgentTag(ctx, pc.ID, key)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		ctx := c.Request().Context()
+		agents, err := h.store.ListCloudAgents(ctx, pc.ID)
 		if err != nil {
 			return httpkit.WriteError(c, err)
 		}
-		out = append(out, agentTagDTOFrom(tag, available))
-	}
-	for _, t := range custom {
-		out = append(out, agentTagDTOFrom(t, available))
-	}
-	return c.JSON(http.StatusOK, map[string]any{"tags": out})
+		available := make(map[string]bool, len(agents))
+		for _, a := range agents {
+			available[a.ID] = true
+		}
+		rows, err := h.store.ListAgentTagRows(ctx, pc.ID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		custom := make([]systemdb.AgentTag, 0, len(rows))
+		for _, t := range rows {
+			if t.BuiltinKey == "" {
+				custom = append(custom, t)
+			}
+		}
+		out := make([]agentTagDTO, 0, len(rows)+len(builtinAgentTagKeys()))
+		for _, key := range builtinAgentTagKeys() {
+			tag, err := h.resolveAgentTag(ctx, pc.ID, key)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			out = append(out, agentTagDTOFrom(tag, available))
+		}
+		for _, t := range custom {
+			out = append(out, agentTagDTOFrom(t, available))
+		}
+		return c.JSON(http.StatusOK, map[string]any{"tags": out})
+	})
 }
 
 // agentTagBody 是创建/更新的请求体。
@@ -149,6 +147,8 @@ type agentTagBody struct {
 	FallbackAgentID *string `json:"fallback_agent_id"`
 	HumanPolicy     *string `json:"human_policy"`
 	ConfirmPolicy   *string `json:"confirm_policy"`
+	// MaxReplans 是再规划预算：缺省用默认 4，负数关闭。
+	MaxReplans *int `json:"max_replans"`
 }
 
 // normalizeTagBody 校验长度/数量/去重/助手归属；提示词 ID 缺省生成 UUID。
@@ -238,6 +238,15 @@ func (h *CloudAgentHandler) normalizeTagBody(ctx context.Context, projectID stri
 			return "", systemdb.AgentTagConfig{}, echo.NewHTTPError(http.StatusBadRequest, "confirm_policy must be auto, always or never")
 		}
 	}
+	// 再规划预算：上限 20，负数表示关闭；缺省（nil）交给引擎取默认 4。
+	var maxReplans *int
+	if body.MaxReplans != nil {
+		v := *body.MaxReplans
+		if v > 20 {
+			return "", systemdb.AgentTagConfig{}, echo.NewHTTPError(http.StatusBadRequest, "max_replans must be -1 to 20")
+		}
+		maxReplans = &v
+	}
 	return name, systemdb.AgentTagConfig{
 		AgentIDs:        agentIDs,
 		Prompts:         prompts,
@@ -245,6 +254,7 @@ func (h *CloudAgentHandler) normalizeTagBody(ctx context.Context, projectID stri
 		FallbackAgentID: fallback,
 		HumanPolicy:     humanPolicy,
 		ConfirmPolicy:   confirmPolicy,
+		MaxReplans:      maxReplans,
 		SchemaVersion:   2,
 	}, nil
 }
@@ -253,37 +263,35 @@ func (h *CloudAgentHandler) CreateAgentTag(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body agentTagBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	name, cfg, err := h.normalizeTagBody(c.Request().Context(), pc.ID, body, true)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	createdBy := ""
-	if principal, ok := httpkit.PrincipalFromContext(c.Request().Context()); ok {
-		createdBy = principal.Actor()
-	}
-	tag, err := h.store.CreateAgentTag(c.Request().Context(), systemdb.AgentTag{
-		ProjectID: pc.ID, Name: name, CreatedBy: createdBy, Config: cfg,
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		var body agentTagBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		name, cfg, err := h.normalizeTagBody(c.Request().Context(), pc.ID, body, true)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		createdBy := ""
+		if principal, ok := httpkit.PrincipalFromContext(c.Request().Context()); ok {
+			createdBy = principal.Actor()
+		}
+		tag, err := h.store.CreateAgentTag(c.Request().Context(), systemdb.AgentTag{
+			ProjectID: pc.ID, Name: name, CreatedBy: createdBy, Config: cfg,
+		})
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		agents, err := h.store.ListCloudAgents(c.Request().Context(), pc.ID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		available := map[string]bool{}
+		for _, a := range agents {
+			available[a.ID] = true
+		}
+		return c.JSON(http.StatusCreated, agentTagDTOFrom(tag, available))
 	})
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	agents, err := h.store.ListCloudAgents(c.Request().Context(), pc.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	available := map[string]bool{}
-	for _, a := range agents {
-		available[a.ID] = true
-	}
-	return c.JSON(http.StatusCreated, agentTagDTOFrom(tag, available))
 }
 
 // ArchiveAgentTag 归档群（v2 §9.2）：保留历史会话的群归属，暂停该群的定时绑定。
@@ -291,64 +299,60 @@ func (h *CloudAgentHandler) DeleteAgentTag(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	tagID := strings.TrimSpace(c.Param("tagID"))
-	if err := h.store.ArchiveAgentTag(c.Request().Context(), pc.ID, tagID); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	// 群归档后停止调度：绑定整体归档（失败不回滚归档，只记日志）。
-	if err := h.store.ArchiveAgentGroupCronsByTag(c.Request().Context(), pc.ID, tagID); err != nil {
-		c.Logger().Warnf("archive group crons for tag %s failed: %v", tagID, err)
-	}
-	return c.NoContent(http.StatusNoContent)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		tagID := strings.TrimSpace(c.Param("tagID"))
+		if err := h.store.ArchiveAgentTag(c.Request().Context(), pc.ID, tagID); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		// 群归档后停止调度：绑定整体归档（失败不回滚归档，只记日志）。
+		if err := h.store.ArchiveAgentGroupCronsByTag(c.Request().Context(), pc.ID, tagID); err != nil {
+			c.Logger().Warnf("archive group crons for tag %s failed: %v", tagID, err)
+		}
+		return c.NoContent(http.StatusNoContent)
+	})
 }
 
 func (h *CloudAgentHandler) PatchAgentTag(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	tagID := strings.TrimSpace(c.Param("tagID"))
-	ctx := c.Request().Context()
-	current, err := h.resolveAgentTag(ctx, pc.ID, tagID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body agentTagBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	requireName := current.BuiltinKey == ""
-	name, cfg, err := h.normalizeTagBody(ctx, pc.ID, body, requireName)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if current.BuiltinKey != "" {
-		// 预置标签：名称固定（传了且不同则 400），忽略 body.name。
-		if name != "" && name != current.Name {
-			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "builtin tag name cannot be changed"))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		tagID := strings.TrimSpace(c.Param("tagID"))
+		ctx := c.Request().Context()
+		current, err := h.resolveAgentTag(ctx, pc.ID, tagID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
 		}
-		tag, err := h.store.UpsertBuiltinAgentTag(ctx, pc.ID, current.BuiltinKey, current.Name, cfg, body.ExpectedVersion)
+		var body agentTagBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		requireName := current.BuiltinKey == ""
+		name, cfg, err := h.normalizeTagBody(ctx, pc.ID, body, requireName)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		if current.BuiltinKey != "" {
+			// 预置标签：名称固定（传了且不同则 400），忽略 body.name。
+			if name != "" && name != current.Name {
+				return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, "builtin tag name cannot be changed"))
+			}
+			tag, err := h.store.UpsertBuiltinAgentTag(ctx, pc.ID, current.BuiltinKey, current.Name, cfg, body.ExpectedVersion)
+			if err != nil {
+				return httpkit.WriteError(c, err)
+			}
+			return c.JSON(http.StatusOK, h.tagDTOWithAvailability(ctx, pc.ID, tag))
+		}
+		// 自定义标签：未传 name 时保持原名。
+		if name == "" {
+			name = current.Name
+		}
+		tag, err := h.store.UpdateAgentTag(ctx, pc.ID, tagID, name, cfg, body.ExpectedVersion)
 		if err != nil {
 			return httpkit.WriteError(c, err)
 		}
 		return c.JSON(http.StatusOK, h.tagDTOWithAvailability(ctx, pc.ID, tag))
-	}
-	// 自定义标签：未传 name 时保持原名。
-	if name == "" {
-		name = current.Name
-	}
-	tag, err := h.store.UpdateAgentTag(ctx, pc.ID, tagID, name, cfg, body.ExpectedVersion)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, h.tagDTOWithAvailability(ctx, pc.ID, tag))
+	})
 }
 
 func (h *CloudAgentHandler) tagDTOWithAvailability(ctx context.Context, projectID string, tag systemdb.AgentTag) agentTagDTO {

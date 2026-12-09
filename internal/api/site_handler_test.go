@@ -270,7 +270,7 @@ func siteAdminRouter(t *testing.T, perms []auth.Permission, writable bool, pid s
 				pm[p] = struct{}{}
 			}
 			ctx := WithPrincipal(c.Request().Context(), auth.Principal{UserID: "u1", Permissions: pm})
-			ctx = WithProject(ctx, ProjectContext{ID: pid})
+			ctx = WithProjectContext(ctx, ProjectContext{ID: pid})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)
 		}

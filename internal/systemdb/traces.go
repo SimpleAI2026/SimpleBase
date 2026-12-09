@@ -27,7 +27,7 @@
 //	type LLMTraceQuery struct{…}
 //	type LLMTraceGroupQuery struct{…}
 //	type LLMTraceGroup struct{…}
-//	const traceErrorMessageMax / traceSpanInputMax / traceSpanOutputMax / traceToolOutputMax / traceToolCardMaxChars
+//	const traceErrorMessageMax / traceSpanInputMax / traceSpanOutputMax
 //	(s *Store) RecordLLMTrace(t LLMTrace)
 //	truncateTraceJSON(s string, max int) string
 //	(s *Store) FlushTraces(ctx context.Context) error
@@ -121,11 +121,9 @@ type LLMTraceGroup struct {
 
 // 内容截断常量（二期 §9.1）：单 span 硬上限，防止历史消息膨胀拖垮写入。
 const (
-	traceErrorMessageMax  = 512
-	traceSpanInputMax     = 64 * 1024 // llm span 输入消息快照总量
-	traceSpanOutputMax    = 32 * 1024 // llm span 输出总量
-	traceToolOutputMax    = 8 * 1024  // tool span 结果（与 runtime 工具卡片 4000 字符口径对齐取小）
-	traceToolCardMaxChars = 4000      // 对齐 gocloudagent maxToolCardChars
+	traceErrorMessageMax = 512
+	traceSpanInputMax    = 64 * 1024 // llm span 输入消息快照总量
+	traceSpanOutputMax   = 32 * 1024 // llm span 输出总量
 )
 
 // RecordLLMTrace 缓冲一条 trace（请求路径 O(1)；满批发信号由后台刷写）。
@@ -270,6 +268,24 @@ func scanLLMTrace(rows rowScanner) (LLMTrace, error) {
 	return t, nil
 }
 
+// appendTraceFilters 是列表与计数共用的过滤条件，保证 total 与当前页同口径。
+func appendTraceFilters(sqlStr string, args []any, q LLMTraceQuery) (string, []any) {
+	if q.Status != "" {
+		sqlStr += " AND status = ?"
+		args = append(args, q.Status)
+	}
+	if q.Model != "" {
+		sqlStr += " AND model LIKE ?"
+		args = append(args, "%"+q.Model+"%")
+	}
+	if q.RequestID != "" {
+		sqlStr += " AND request_id = ?"
+		args = append(args, q.RequestID)
+	}
+	sqlStr, args = addTimeRange(sqlStr, args, "created_at", q.From, q.To, traceTimeArg)
+	return sqlStr, args
+}
+
 // QueryLLMTraces 按条件查询模型调用 trace。
 // From 为空时默认取最近 24h（对齐 QueryLogs 的剪枝策略，避免全表扫描）。
 func (s *Store) QueryLLMTraces(ctx context.Context, q LLMTraceQuery) ([]LLMTrace, error) {
@@ -282,27 +298,7 @@ func (s *Store) QueryLLMTraces(ctx context.Context, q LLMTraceQuery) ([]LLMTrace
 	}
 	sqlStr := `SELECT ` + traceSelectColumns + `
 	           FROM sys_llm_traces WHERE project_id = ?`
-	args := []any{q.ProjectID}
-	if q.Status != "" {
-		sqlStr += " AND status = ?"
-		args = append(args, q.Status)
-	}
-	if q.Model != "" {
-		sqlStr += " AND model LIKE ?"
-		args = append(args, "%"+q.Model+"%")
-	}
-	if q.RequestID != "" {
-		sqlStr += " AND request_id = ?"
-		args = append(args, q.RequestID)
-	}
-	if !q.From.IsZero() {
-		sqlStr += " AND created_at >= ?"
-		args = append(args, traceTimeArg(q.From))
-	}
-	if !q.To.IsZero() {
-		sqlStr += " AND created_at <= ?"
-		args = append(args, traceTimeArg(q.To))
-	}
+	sqlStr, args := appendTraceFilters(sqlStr, []any{q.ProjectID}, q)
 	sqlStr += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
 	args = append(args, int64(q.Limit), int64(q.Offset))
 	return queryList(ctx, s, scanLLMTrace, sqlStr, args...)
@@ -310,39 +306,12 @@ func (s *Store) QueryLLMTraces(ctx context.Context, q LLMTraceQuery) ([]LLMTrace
 
 // CountLLMTraces 按 QueryLLMTraces 同条件计数（分页 total）。
 func (s *Store) CountLLMTraces(ctx context.Context, q LLMTraceQuery) (int64, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, connErr
-	}
-
 	if q.From.IsZero() {
 		q.From = time.Now().UTC().Add(-24 * time.Hour)
 	}
 	sqlStr := `SELECT COUNT(*) FROM sys_llm_traces WHERE project_id = ?`
-	args := []any{q.ProjectID}
-	if q.Status != "" {
-		sqlStr += " AND status = ?"
-		args = append(args, q.Status)
-	}
-	if q.Model != "" {
-		sqlStr += " AND model LIKE ?"
-		args = append(args, "%"+q.Model+"%")
-	}
-	if q.RequestID != "" {
-		sqlStr += " AND request_id = ?"
-		args = append(args, q.RequestID)
-	}
-	if !q.From.IsZero() {
-		sqlStr += " AND created_at >= ?"
-		args = append(args, traceTimeArg(q.From))
-	}
-	if !q.To.IsZero() {
-		sqlStr += " AND created_at <= ?"
-		args = append(args, traceTimeArg(q.To))
-	}
-	var n int64
-	err := sqlDB.QueryRowContext(ctx, sqlStr, args...).Scan(&n)
-	return n, err
+	sqlStr, args := appendTraceFilters(sqlStr, []any{q.ProjectID}, q)
+	return queryScalar[int64](ctx, s, sqlStr, args...)
 }
 
 // traceGroupWhere 组装分组查询的公共 WHERE（caller / status / model / 时间窗）。
@@ -362,25 +331,13 @@ func traceGroupWhere(q LLMTraceGroupQuery) (string, []any) {
 		sqlStr += " AND (model LIKE ? OR name LIKE ?)"
 		args = append(args, "%"+q.Model+"%", "%"+q.Model+"%")
 	}
-	if !q.From.IsZero() {
-		sqlStr += " AND created_at >= ?"
-		args = append(args, traceTimeArg(q.From))
-	}
-	if !q.To.IsZero() {
-		sqlStr += " AND created_at <= ?"
-		args = append(args, traceTimeArg(q.To))
-	}
+	sqlStr, args = addTimeRange(sqlStr, args, "created_at", q.From, q.To, traceTimeArg)
 	return sqlStr, args
 }
 
 // QueryLLMTraceGroups 按 trace_id 分组聚合顶层调用（二期 §9.3 列表）。
 // From 为空时默认 24h 窗口；status=error 表示该 trace 任一 span 出错。
 func (s *Store) QueryLLMTraceGroups(ctx context.Context, q LLMTraceGroupQuery) ([]LLMTraceGroup, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	q.Limit = limit.Normalize(q.Limit, 50, 200)
 	if q.Offset < 0 {
 		q.Offset = 0
@@ -402,39 +359,34 @@ func (s *Store) QueryLLMTraceGroups(ctx context.Context, q LLMTraceGroupQuery) (
 	           FROM sys_llm_traces` + where + ` GROUP BY trace_id
 	           ORDER BY MAX(created_at) DESC LIMIT ? OFFSET ?`
 	args = append(args, int64(q.Limit), int64(q.Offset))
-	rows, err := sqlDB.QueryContext(ctx, sqlStr, args...)
-	if err != nil {
-		return nil, err
+	return queryList(ctx, s, scanLLMTraceGroup, sqlStr, args...)
+}
+
+func scanLLMTraceGroup(rows rowScanner) (LLMTraceGroup, error) {
+	var g LLMTraceGroup
+	var hasErr, stream int64
+	var started, finished string
+	if err := rows.Scan(&g.TraceID, &started, &finished,
+		&g.Caller, &g.Model, &g.Provider, &g.RequestID,
+		&hasErr, &stream, &g.SpanCount, &g.ToolCount, &g.LLMCount,
+		&g.InputTokens, &g.OutputTokens, &g.ErrorCode); err != nil {
+		return g, err
 	}
-	defer rows.Close()
-	out := make([]LLMTraceGroup, 0)
-	for rows.Next() {
-		var g LLMTraceGroup
-		var hasErr, stream int64
-		var started, finished string
-		if err := rows.Scan(&g.TraceID, &started, &finished,
-			&g.Caller, &g.Model, &g.Provider, &g.RequestID,
-			&hasErr, &stream, &g.SpanCount, &g.ToolCount, &g.LLMCount,
-			&g.InputTokens, &g.OutputTokens, &g.ErrorCode); err != nil {
-			return nil, err
-		}
-		if hasErr == 1 {
-			g.Status = "error"
-		} else {
-			g.Status = "ok"
-		}
-		g.Stream = stream != 0
-		// MIN/MAX(created_at) 在 sqlite 驱动下回读为字符串；与写入侧同为
-		// RFC3339Nano 文本（traceTimeArg），这里统一解析，失败则置零。
-		g.StartedAt = parseTraceTime(started)
-		g.FinishedAt = parseTraceTime(finished)
-		g.DurationMs = g.FinishedAt.Sub(g.StartedAt).Milliseconds()
-		if g.DurationMs < 0 {
-			g.DurationMs = 0
-		}
-		out = append(out, g)
+	if hasErr == 1 {
+		g.Status = "error"
+	} else {
+		g.Status = "ok"
 	}
-	return out, rows.Err()
+	g.Stream = stream != 0
+	// MIN/MAX(created_at) 在 sqlite 驱动下回读为字符串；与写入侧同为
+	// RFC3339Nano 文本（traceTimeArg），这里统一解析，失败则置零。
+	g.StartedAt = parseTraceTime(started)
+	g.FinishedAt = parseTraceTime(finished)
+	g.DurationMs = g.FinishedAt.Sub(g.StartedAt).Milliseconds()
+	if g.DurationMs < 0 {
+		g.DurationMs = 0
+	}
+	return g, nil
 }
 
 // parseTraceTime 解析 traceTimeArg 写入的时间文本（RFC3339Nano）。
@@ -450,19 +402,12 @@ func parseTraceTime(s string) time.Time {
 
 // CountLLMTraceGroups 按 QueryLLMTraceGroups 同条件计数（分组 total）。
 func (s *Store) CountLLMTraceGroups(ctx context.Context, q LLMTraceGroupQuery) (int64, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, connErr
-	}
-
 	if q.From.IsZero() {
 		q.From = time.Now().UTC().Add(-24 * time.Hour)
 	}
 	where, args := traceGroupWhere(q)
 	sqlStr := `SELECT COUNT(DISTINCT trace_id) FROM sys_llm_traces` + where
-	var n int64
-	err := sqlDB.QueryRowContext(ctx, sqlStr, args...).Scan(&n)
-	return n, err
+	return queryScalar[int64](ctx, s, sqlStr, args...)
 }
 
 // QueryTraceSpans 取一个 trace 的全部 span（按时间升序；详情视图）。

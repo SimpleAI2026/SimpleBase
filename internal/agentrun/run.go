@@ -69,13 +69,16 @@ type Mention struct {
 
 // DirectRunInput 是创建一次固定助手会话 run 的输入；Thread 由 LookupThread 取得。
 type DirectRunInput struct {
-	ProjectID    string
-	Thread       systemdb.AgentThread
-	Principal    auth.Principal
-	Content      string
-	Mentions     []Mention
+	ProjectID string
+	Thread    systemdb.AgentThread
+	Principal auth.Principal
+	Content   string
+	Mentions  []Mention
+	Stream    bool
+	// RetryOfRunID 表示重试：复用原 user 消息、丢弃目标 run 的全部产出、从头执行。
 	RetryOfRunID string
-	Stream       bool
+	// ContinueOfRunID 表示续跑：保留目标 run 的正文与工具摘要，追加「从中断处继续」指令。
+	ContinueOfRunID string
 }
 
 // DirectRun 是已落库、待执行的 run。
@@ -115,8 +118,11 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 		return DirectRun{}, ErrStopping
 	}
 	threadID := in.Thread.ID
-	if strings.TrimSpace(in.Content) == "" && in.RetryOfRunID == "" {
+	if strings.TrimSpace(in.Content) == "" && in.RetryOfRunID == "" && in.ContinueOfRunID == "" {
 		return DirectRun{}, ErrRunContentRequired
+	}
+	if in.RetryOfRunID != "" && in.ContinueOfRunID != "" {
+		return DirectRun{}, &InvalidError{Message: "retry_of_run_id and continue_of_run_id are mutually exclusive"}
 	}
 	if err := s.ports.Agents.SeedDefaultCloudAgentsWithCapabilities(ctx, in.ProjectID, s.cfg.Sandbox, s.cfg.SkillsCLI); err != nil {
 		return DirectRun{}, err
@@ -142,6 +148,15 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 	}
 	if retryUser != nil {
 		in.Content = retryUser.Content
+	}
+	// 续跑校验：目标 run 属于本 thread、终态可续（failed/canceled/completed）且错误可续跑。
+	cont, err := s.loadContinue(ctx, in.ProjectID, threadID, in.ContinueOfRunID)
+	if err != nil {
+		return DirectRun{}, err
+	}
+	// 续跑允许只带 continue_of_run_id：落库的 user 消息用一句「继续」，避免空消息。
+	if cont != nil && strings.TrimSpace(in.Content) == "" {
+		in.Content = "继续"
 	}
 	if !s.llmConfigured() {
 		return DirectRun{Agent: agent, LLMNotConfigured: true}, nil
@@ -175,7 +190,7 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 	if err != nil {
 		return DirectRun{}, err
 	}
-	// 重试复用原 user 消息，不再 Append（BUG-03）。
+	// 重试复用原 user 消息，不再 Append（BUG-03）。续跑每次都是新的一轮用户指令，照常落库。
 	var userMsg systemdb.AgentMessage
 	if retryUser != nil {
 		userMsg = *retryUser
@@ -188,15 +203,30 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 			return DirectRun{}, err
 		}
 	}
-	hist, err := s.historyWithoutUserTurn(ctx, in.ProjectID, threadID, userMsg, in.RetryOfRunID)
+	histMode := historyModeNormal
+	if in.RetryOfRunID != "" {
+		histMode = historyModeRetry
+	} else if cont != nil {
+		histMode = historyModeContinue
+	}
+	hist, err := s.historyForRun(ctx, in.ProjectID, threadID, userMsg, in.RetryOfRunID, histMode)
 	if err != nil {
 		return DirectRun{}, err
+	}
+	userText := in.Content
+	if cont != nil {
+		// 续跑可以只带 continue_of_run_id（客户端不需要重复输入）：补一条默认指令。
+		if strings.TrimSpace(userText) == "" {
+			userText = "继续"
+		}
+		// 把目标 run 的进度摘要前置到本轮用户输入，要求从中断处继续。
+		userText = continueInstruction(cont) + "\n\n" + userText
 	}
 
 	// 身份与历史消息在边界转换成模块 DTO：gocloudagent 是独立模块，
 	// 只认识自己的无密钥类型（见 internal/agentbridge）。
 	req := cloudagent.RunRequest{
-		Agent: agentbridge.Agent(agent), ThreadID: threadID, RunID: run.ID, UserText: in.Content,
+		Agent: agentbridge.Agent(agent), ThreadID: threadID, RunID: run.ID, UserText: userText,
 		History: agentbridge.Messages(hist), Stream: in.Stream, Subject: in.Principal.Actor(),
 		Context: agentbridge.RunContext{
 			ProjectID: in.ProjectID, Principal: in.Principal, Skills: skills,
@@ -254,9 +284,22 @@ func (s *Service) resolveMentionedAgent(ctx context.Context, projectID string, m
 	return systemdb.CloudAgent{}, &cloudagent.RunError{Code: "agent_required", Message: "请先选择一个 Agent"}
 }
 
-// historyWithoutUserTurn 取最近 40 条消息作为模型历史，去掉刚落库的这条 user 消息
-// （它单独放进 RunRequest.UserText）；重试时被重试 run 的消息也不重复出现。
-func (s *Service) historyWithoutUserTurn(ctx context.Context, projectID, threadID string, userMsg systemdb.AgentMessage, retryOfRunID string) ([]systemdb.AgentMessage, error) {
+// historyMode 决定历史装配如何处理「被引用 run」的消息。
+type historyMode int
+
+const (
+	// historyModeNormal：普通 run，只去掉刚落库的这条 user 消息。
+	historyModeNormal historyMode = iota
+	// historyModeRetry：重试，剔除被重试 run 的全部消息，从头执行。
+	historyModeRetry
+	// historyModeContinue：续跑，保留被续跑 run 的正文与工具卡片，作为「已完成的进度」。
+	historyModeContinue
+)
+
+// historyForRun 取最近 40 条消息作为模型历史，并去掉刚落库的这条 user 消息
+// （它单独放进 RunRequest.UserText）。retry 模式同时剔除被重试 run 的消息；
+// continue 模式保留它们（进度摘要另行前置到 UserText，见 continueInstruction）。
+func (s *Service) historyForRun(ctx context.Context, projectID, threadID string, userMsg systemdb.AgentMessage, refRunID string, mode historyMode) ([]systemdb.AgentMessage, error) {
 	hist, err := s.ports.Runs.ListAgentMessages(ctx, projectID, threadID, 40)
 	if err != nil {
 		return nil, err
@@ -266,7 +309,7 @@ func (s *Service) historyWithoutUserTurn(ctx context.Context, projectID, threadI
 		if m.ID == userMsg.ID {
 			continue
 		}
-		if retryOfRunID != "" && m.RunID == retryOfRunID {
+		if mode == historyModeRetry && refRunID != "" && m.RunID == refRunID {
 			continue
 		}
 		filtered = append(filtered, m)
@@ -308,6 +351,152 @@ func (s *Service) loadRetry(ctx context.Context, projectID, threadID, retryOfRun
 		}
 	}
 	return nil, ErrInvalidRetry
+}
+
+// nonContinuableErrorCodes 是一次性错误：这些码下续跑只会再失败，入口直接拒绝。
+var nonContinuableErrorCodes = map[string]bool{
+	"llm_auth_failed":            true,
+	"llm_model_not_allowed":      true,
+	"llm_not_configured":         true,
+	"command_policy_unavailable": true,
+}
+
+// continueSource 是一次续跑所依据的旧 run 及其产出消息。
+type continueSource struct {
+	Run  systemdb.AgentRun
+	Msgs []systemdb.AgentMessage
+}
+
+// loadContinue 校验续跑目标：必须属于本 thread、处于可续跑的终态（failed / canceled / completed）、
+// 且失败原因不是一次性错误。与 loadRetry 不同，这里不要求目标是「最近一次 run」——
+// 用户可能在失败后又重试过，仍希望对更早那次 run 的进度继续。
+// continueOfRunID 为空返回 (nil, nil)。
+func (s *Service) loadContinue(ctx context.Context, projectID, threadID, continueOfRunID string) (*continueSource, error) {
+	if continueOfRunID == "" {
+		return nil, nil
+	}
+	prev, err := s.ports.Runs.GetAgentRun(ctx, projectID, continueOfRunID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrInvalidContinue
+	}
+	if err != nil {
+		return nil, err
+	}
+	if prev.ThreadID != threadID {
+		return nil, ErrInvalidContinue
+	}
+	switch prev.Status {
+	case systemdb.AgentRunFailed, systemdb.AgentRunCanceled, systemdb.AgentRunCompleted:
+	default:
+		return nil, ErrInvalidContinue
+	}
+	if nonContinuableErrorCodes[prev.ErrorCode] {
+		return nil, ErrInvalidContinue
+	}
+	msgs, err := s.ports.Runs.ListAgentMessages(ctx, projectID, threadID, 200)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]systemdb.AgentMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if m.RunID == prev.ID {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		return nil, ErrInvalidContinue
+	}
+	return &continueSource{Run: prev, Msgs: out}, nil
+}
+
+// 续跑提示的规模上限：单条工具摘要与总量（字符）。
+const (
+	continueCardChars  = 300
+	continueTotalChars = 4000
+)
+
+// continueInstruction 生成续跑的进度前缀：已完成什么、不要重复什么、接下来做什么。
+// 只放文本摘要（不重放 tool 消息）：跨 run 的 tool_call_id 无法配对，摘要更稳且可截断。
+func continueInstruction(src *continueSource) string {
+	var b strings.Builder
+	b.WriteString("以下是上一轮中断前的进度。请从中断处继续，不要重复已经成功的工具调用。\n")
+	if len(src.Msgs) == 0 {
+		b.WriteString("（上一轮没有产生可用的产出。）")
+		return b.String()
+	}
+	remaining := continueTotalChars
+	for _, m := range src.Msgs {
+		if m.Role != "assistant" {
+			continue
+		}
+		cards := toolCardSummaries(m.ToolCallsJSON, &remaining)
+		if len(cards) == 0 && strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		if text := strutil.TruncateRunes(strings.TrimSpace(m.Content), continueCardChars); text != "" {
+			line := "已完成：" + text + "\n"
+			if n := len([]rune(line)); n > remaining {
+				b.WriteString("…（其余进度已省略）\n")
+				break
+			} else {
+				remaining -= n
+			}
+			b.WriteString(line)
+		}
+		for _, card := range cards {
+			line := "已执行：" + card + "\n"
+			n := len([]rune(line))
+			if n > remaining {
+				b.WriteString("…（其余工具调用已省略）\n")
+				remaining = 0
+				break
+			}
+			remaining -= n
+			b.WriteString(line)
+		}
+		if remaining <= 0 {
+			break
+		}
+	}
+	b.WriteString("请继续完成尚未完成的部分，不要重复上面已经成功执行的写操作。")
+	return b.String()
+}
+
+// toolCardSummaries 把工具卡片压成「name(arguments 摘要) → 结果摘要」的行；
+// remaining 是本轮还可用的字符预算，用尽后返回空。
+func toolCardSummaries(toolCallsJSON string, remaining *int) []string {
+	if strings.TrimSpace(toolCallsJSON) == "" || *remaining <= 0 {
+		return nil
+	}
+	var cards []struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+		Content   string `json:"content"`
+		IsError   bool   `json:"is_error"`
+	}
+	if json.Unmarshal([]byte(toolCallsJSON), &cards) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(cards))
+	for _, card := range cards {
+		name := strings.TrimSpace(card.Name)
+		if name == "" {
+			continue
+		}
+		line := name + "(" + strutil.TruncateRunes(strings.TrimSpace(card.Arguments), 80) + ")"
+		if card.IsError {
+			line += " → 失败：" + strutil.TruncateRunes(strings.TrimSpace(card.Content), continueCardChars)
+		} else {
+			line += " → 成功"
+		}
+		n := len([]rune(line))
+		if n > *remaining {
+			break
+		}
+		*remaining -= n
+		out = append(out, line)
+	}
+	return out
 }
 
 // ExecuteRun 执行 run 并统一收尾，在调用方 goroutine 上运行（登记进 WaitGroup，供 Wait 等待）。
@@ -507,7 +696,8 @@ func (s *Service) transitionRun(ctx context.Context, run systemdb.AgentRun, to, 
 // 固定助手会话、群任务与取消路径共用；仓储的单向迁移语义（终态不可覆盖）保证并发收尾幂等。
 func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent systemdb.CloudAgent, res cloudagent.RunResult, runErr error) error {
 	status, code, detail := systemdb.AgentRunCompleted, "", ""
-	if runErr != nil {
+	switch {
+	case runErr != nil:
 		status = systemdb.AgentRunFailed
 		if errors.Is(runErr, context.Canceled) {
 			status = systemdb.AgentRunCanceled
@@ -521,6 +711,11 @@ func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent sy
 				detail = strutil.TruncateRunes(runErr.Error(), runErrorDetailLimit)
 			}
 		}
+	case res.Reason == cloudagent.RunErrorCodeMaxIterations:
+		// 预算耗尽不是失败：run 已完成一部分，用 error_code 标记「可继续」，
+		// 让历史消息与列表在刷新后仍能给出续跑入口。
+		code = cloudagent.RunErrorCodeMaxIterations
+		detail = "本轮预算已用尽，可继续"
 	}
 	// 二期 trace（§10.3）：run 收尾时把工具卡片补写为 tool span（trace_id=run.ID）。
 	// 解析失败静默丢弃：工具卡片格式由 gocloudagent 保证，坏数据不应影响 run 收尾。

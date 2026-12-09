@@ -81,14 +81,15 @@ func (s *Store) CreateAgentThread(ctx context.Context, t AgentThread) (AgentThre
 	return s.CreateAgentThreadWithWorkspace(ctx, t, AgentThreadWorkspace{})
 }
 
+func scanAgentThread(row rowScanner) (AgentThread, error) {
+	var thread AgentThread
+	err := row.Scan(&thread.ID, &thread.ProjectID, &thread.Title, &thread.AgentID, &thread.CreatedBy, &thread.CreatedAt, &thread.UpdatedAt)
+	return thread, err
+}
+
 // ListAgentThreads 列出未归档线程。agentID 非空时只返回该助手的会话；
 // 空串表示不过滤（保留给内部调用与既有测试）。
 func (s *Store) ListAgentThreads(ctx context.Context, projectID, agentID string, limit int) ([]AgentThread, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	limit = pagelimit.Normalize(limit, 50, 200)
 	query := `SELECT id, project_id, title, COALESCE(agent_id, ''), created_by, created_at, updated_at
 		 FROM sys_agent_threads WHERE project_id = ? AND archived_at IS NULL`
@@ -99,38 +100,14 @@ func (s *Store) ListAgentThreads(ctx context.Context, projectID, agentID string,
 	}
 	query += ` ORDER BY updated_at DESC LIMIT ?`
 	args = append(args, int64(limit))
-	rows, err := sqlDB.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]AgentThread, 0)
-	for rows.Next() {
-		var t AgentThread
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.AgentID, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return queryList(ctx, s, scanAgentThread, query, args...)
 }
 
 // GetAgentThread 按 ID 取未归档线程。
 func (s *Store) GetAgentThread(ctx context.Context, projectID, id string) (AgentThread, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentThread{}, connErr
-	}
-
-	var t AgentThread
-	err := sqlDB.QueryRowContext(ctx,
+	return queryOne(ctx, s, scanAgentThread,
 		`SELECT id, project_id, title, COALESCE(agent_id, ''), created_by, created_at, updated_at
-		 FROM sys_agent_threads WHERE id = ? AND project_id = ? AND archived_at IS NULL`,
-		id, projectID).Scan(&t.ID, &t.ProjectID, &t.Title, &t.AgentID, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AgentThread{}, sql.ErrNoRows
-	}
-	return t, err
+		 FROM sys_agent_threads WHERE id = ? AND project_id = ? AND archived_at IS NULL`, id, projectID)
 }
 
 // RenameAgentThread 仅修改项目内未归档会话标题。
@@ -218,20 +195,8 @@ func (s *Store) PageAgentThreadsFiltered(ctx context.Context, projectID string, 
 	}
 	query += ` ORDER BY t.updated_at DESC, t.id DESC LIMIT ?`
 	args = append(args, limit+1)
-	rows, err := sqlDB.QueryContext(ctx, query, args...)
+	out, err := queryList(ctx, s, scanAgentThread, query, args...)
 	if err != nil {
-		return nil, "", err
-	}
-	defer rows.Close()
-	out := make([]AgentThread, 0)
-	for rows.Next() {
-		var t AgentThread
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.AgentID, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			return nil, "", err
-		}
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
 	next := ""
@@ -244,16 +209,9 @@ func (s *Store) PageAgentThreadsFiltered(ctx context.Context, projectID string, 
 
 // AgentThreadPreview 只返回当前会话最新消息的前 80 个字符。
 func (s *Store) AgentThreadPreview(ctx context.Context, projectID, threadID string) (string, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return "", connErr
-	}
-
-	var text string
-	err := sqlDB.QueryRowContext(ctx, `SELECT content FROM sys_agent_messages WHERE project_id=? AND thread_id=? ORDER BY created_at DESC, id DESC LIMIT 1`, projectID, threadID).Scan(&text)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
+	text, err := queryScalar[string](ctx, s,
+		`SELECT content FROM sys_agent_messages WHERE project_id=? AND thread_id=? ORDER BY created_at DESC, id DESC LIMIT 1`, projectID, threadID)
+	text, err = mapNoRows(text, err, "", nil)
 	if err != nil {
 		return "", err
 	}

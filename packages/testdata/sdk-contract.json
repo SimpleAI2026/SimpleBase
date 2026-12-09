@@ -1,0 +1,502 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "databases.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/databases",
+      "query": { "limit": "25", "cursor": "next cursor" },
+      "call": { "go": "ListDatabases(25, \"next cursor\")", "js": "databases.list({ limit: 25, cursor: 'next cursor' })" },
+      "response": { "status": 200, "body": { "databases": [], "next_cursor": "" } }
+    },
+    {
+      "id": "databases.get",
+      "method": "GET",
+      "path": "/v1/projects/{project}/databases/{database}",
+      "query": {},
+      "call": { "go": "GetDatabase(\"db/one\")", "js": "databases.get('db/one')" },
+      "response": { "status": 200, "body": { "id": "db/one", "name": "one", "status": "ready" } }
+    },
+    {
+      "id": "sql.query",
+      "method": "POST",
+      "path": "/v1/projects/{project}/databases/{database}/query",
+      "query": {},
+      "body": { "sql": "SELECT ?", "args": [1], "max_rows": 10 },
+      "call": { "go": "Query(\"SELECT ?\", []any{1}, 10)", "js": "database('db/one').sql.query('SELECT ?', [1], { maxRows: 10 })" },
+      "response": { "status": 200, "body": { "columns": ["id"], "rows": [[1]], "row_count": 1 } }
+    },
+    {
+      "id": "sql.execute",
+      "method": "POST",
+      "path": "/v1/projects/{project}/databases/{database}/execute",
+      "query": {},
+      "body": { "sql": "UPDATE t SET a = ?", "args": [1] },
+      "call": { "go": "Execute(\"UPDATE t SET a = ?\", []any{1})", "js": "database('db/one').sql.execute('UPDATE t SET a = ?', [1])" },
+      "response": { "status": 200, "body": { "rows_affected": 1 } }
+    },
+    {
+      "id": "sql.batch",
+      "method": "POST",
+      "path": "/v1/projects/{project}/databases/{database}/batch",
+      "query": {},
+      "body": { "statements": [{ "sql": "SELECT 1", "args": [] }], "transactional": false },
+      "call": { "go": "Batch(..., false)", "js": "database('db/one').sql.batch(..., { transactional: false })" },
+      "response": { "status": 200, "body": { "results": [{ "index": 0, "rows_affected": 0 }] } }
+    },
+    {
+      "id": "documents.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/databases/{database}/data/collections/tasks",
+      "query": { "limit": "20", "count": "1" },
+      "call": { "go": "ListDocumentsWithOptions(\"tasks\", ...)", "js": "database('db/one').collection('tasks').list({ limit: 20, count: true })" },
+      "response": { "status": 200, "body": { "items": [], "rows": [] } }
+    },
+    {
+      "id": "documents.get",
+      "method": "GET",
+      "path": "/v1/projects/{project}/databases/{database}/data/collections/tasks/documents/doc%2Fone",
+      "query": {},
+      "call": { "go": "GetDocument(\"tasks\", \"doc/one\")", "js": "database('db/one').collection('tasks').get('doc/one')" },
+      "response": { "status": 200, "body": { "id": "doc/one", "data": {} } }
+    },
+    {
+      "id": "documents.insert",
+      "method": "POST",
+      "path": "/v1/projects/{project}/databases/{database}/data/collections/tasks/documents",
+      "query": {},
+      "body": { "title": "hello" },
+      "call": { "go": "InsertDocument(\"tasks\", ...)", "js": "database('db/one').collection('tasks').create({ title: 'hello' })" },
+      "response": { "status": 200, "body": { "id": "doc-1", "title": "hello" } }
+    },
+    {
+      "id": "documents.delete",
+      "method": "DELETE",
+      "path": "/v1/projects/{project}/databases/{database}/data/collections/tasks/documents/doc%2Fone",
+      "query": {},
+      "call": { "go": "DeleteDocument(\"tasks\", \"doc/one\")", "js": "database('db/one').collection('tasks').remove('doc/one')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "storage.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/s3/objects",
+      "query": { "prefix": "docs/", "refresh": "1" },
+      "call": { "go": "ListObjects(\"docs/\", true)", "js": "storage.list({ prefix: 'docs/', refresh: true })" },
+      "response": { "status": 200, "body": [] }
+    },
+    {
+      "id": "storage.presign",
+      "method": "GET",
+      "path": "/v1/projects/{project}/s3/presign",
+      "query": { "key": "docs/a.txt" },
+      "call": { "go": "PresignObject(\"docs/a.txt\")", "js": "storage.presign('docs/a.txt')" },
+      "response": { "status": 200, "body": { "url": "https://example.invalid/object" } }
+    },
+    {
+      "id": "migrations.status",
+      "method": "GET",
+      "path": "/v1/projects/{project}/migrations/status",
+      "query": {},
+      "call": { "go": "MigrationStatus()", "js": "migrations.status()" },
+      "response": { "status": 200, "body": { "format_version": 1, "ready": true, "expected": 1, "present": 1, "missing": [], "tables": [] } }
+    },
+    {
+      "id": "kv.exec",
+      "method": "POST",
+      "path": "/v1/projects/{project}/kv",
+      "query": {},
+      "body": { "type": "cmd", "argvs": ["GET", "k"] },
+      "call": { "go": "KVExec([]string{\"GET\", \"k\"})", "js": "kv.exec(['GET', 'k'])" },
+      "response": { "status": 200, "body": { "value": "v" } }
+    },
+    {
+      "id": "functions.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/gofunctions",
+      "query": {},
+      "call": { "go": "ListFunctions()", "js": "functions.list()" },
+      "response": { "status": 200, "body": { "functions": [] } }
+    },
+    {
+      "id": "functions.get",
+      "method": "GET",
+      "path": "/v1/projects/{project}/gofunctions/hello",
+      "query": {},
+      "call": { "go": "GetFunction(\"hello\")", "js": "functions.get('hello')" },
+      "response": { "status": 200, "body": { "id": "fn-1", "name": "hello", "file": "hello.go" } }
+    },
+    {
+      "id": "functions.create",
+      "method": "POST",
+      "path": "/v1/projects/{project}/gofunctions",
+      "query": {},
+      "body": { "name": "hello", "source": "package main", "description": "demo", "activate": false },
+      "call": { "go": "CreateFunctionWith(..., false)", "js": "functions.create(..., { activate: false })" },
+      "response": { "status": 201, "body": { "id": "fn-1", "name": "hello", "file": "hello.go" } }
+    },
+    {
+      "id": "functions.update",
+      "method": "PATCH",
+      "path": "/v1/projects/{project}/gofunctions/hello",
+      "query": {},
+      "body": { "description": "updated" },
+      "call": { "go": "UpdateFunction(\"hello\", \"updated\")", "js": "functions.update('hello', 'updated')" },
+      "response": { "status": 200, "body": { "id": "fn-1", "name": "hello", "description": "updated" } }
+    },
+    {
+      "id": "functions.remove",
+      "method": "DELETE",
+      "path": "/v1/projects/{project}/gofunctions/hello",
+      "query": {},
+      "call": { "go": "DeleteFunction(\"hello\")", "js": "functions.remove('hello')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "functions.versions.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/gofunctions/hello/versions",
+      "query": {},
+      "call": { "go": "ListFunctionVersions(\"hello\")", "js": "functions.versions.list('hello')" },
+      "response": { "status": 200, "body": { "versions": [] } }
+    },
+    {
+      "id": "functions.versions.get",
+      "method": "GET",
+      "path": "/v1/projects/{project}/gofunctions/hello/versions/2",
+      "query": {},
+      "call": { "go": "GetFunctionVersion(\"hello\", \"2\")", "js": "functions.versions.get('hello', 2)" },
+      "response": { "status": 200, "body": { "version": 2, "exports": ["Handler"] } }
+    },
+    {
+      "id": "functions.versions.create",
+      "method": "POST",
+      "path": "/v1/projects/{project}/gofunctions/hello/versions",
+      "query": {},
+      "body": { "source": "package main", "note": "next", "activate": false },
+      "call": { "go": "CreateFunctionVersion(..., false)", "js": "functions.versions.create(..., { activate: false })" },
+      "response": { "status": 201, "body": { "version": 2, "exports": ["Handler"] } }
+    },
+    {
+      "id": "functions.versions.activate",
+      "method": "POST",
+      "path": "/v1/projects/{project}/gofunctions/hello/versions/2/activate",
+      "query": {},
+      "body": {},
+      "call": { "go": "ActivateFunctionVersion(\"hello\", \"2\")", "js": "functions.versions.activate('hello', 2)" },
+      "response": { "status": 200, "body": { "active_version": 2 } }
+    },
+    {
+      "id": "functions.test",
+      "method": "POST",
+      "path": "/v1/projects/{project}/gofunctions/hello/versions/2/test",
+      "query": {},
+      "body": { "function_name": "Handler", "body": { "x": 1 } },
+      "call": { "go": "TestFunction(...)", "js": "functions.test('hello', 2, 'Handler', { x: 1 })" },
+      "response": { "status": 200, "body": { "ok": true, "status_code": 200, "duration_ms": 3, "version": 2, "function_name": "Handler", "data": { "answer": 42 } } }
+    },
+    {
+      "id": "functions.invoke",
+      "method": "POST",
+      "path": "/go/{project}/hello/Handler",
+      "query": {},
+      "body": { "x": 1 },
+      "call": { "go": "InvokeFunction(...)", "js": "functions.invoke('hello', 'Handler', { x: 1 })" },
+      "response": { "status": 200, "body": { "answer": 42 } }
+    },
+    {
+      "id": "cronJobs.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/cron-jobs",
+      "query": {},
+      "call": { "go": "ListCronJobs()", "js": "cronJobs.list()" },
+      "response": { "status": 200, "body": { "jobs": [] } }
+    },
+    {
+      "id": "cronJobs.get",
+      "method": "GET",
+      "path": "/v1/projects/{project}/cron-jobs/job-1",
+      "query": {},
+      "call": { "go": "GetCronJob(\"job-1\")", "js": "cronJobs.get('job-1')" },
+      "response": { "status": 200, "body": { "id": "job-1", "name": "nightly" } }
+    },
+    {
+      "id": "cronJobs.create",
+      "method": "POST",
+      "path": "/v1/projects/{project}/cron-jobs",
+      "query": {},
+      "body": { "name": "nightly", "schedule_kind": "interval", "interval_seconds": 60 },
+      "call": { "go": "CreateCronJob(...)", "js": "cronJobs.create(...)" },
+      "response": { "status": 201, "body": { "id": "job-1", "name": "nightly" } }
+    },
+    {
+      "id": "cronJobs.update",
+      "method": "PATCH",
+      "path": "/v1/projects/{project}/cron-jobs/job-1",
+      "query": {},
+      "body": { "description": "updated" },
+      "call": { "go": "UpdateCronJob(...)", "js": "cronJobs.update('job-1', { description: 'updated' })" },
+      "response": { "status": 200, "body": { "id": "job-1", "description": "updated" } }
+    },
+    {
+      "id": "cronJobs.remove",
+      "method": "DELETE",
+      "path": "/v1/projects/{project}/cron-jobs/job-1",
+      "query": {},
+      "call": { "go": "DeleteCronJob(\"job-1\")", "js": "cronJobs.remove('job-1')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "cronJobs.runs",
+      "method": "GET",
+      "path": "/v1/projects/{project}/cron-jobs/job-1/runs",
+      "query": {},
+      "call": { "go": "ListCronRuns(\"job-1\")", "js": "cronJobs.runs('job-1')" },
+      "response": { "status": 200, "body": { "runs": [] } }
+    },
+    {
+      "id": "cronJobs.trigger",
+      "method": "POST",
+      "path": "/v1/projects/{project}/cron-jobs/job-1/trigger",
+      "query": {},
+      "body": {},
+      "call": { "go": "TriggerCronJob(\"job-1\")", "js": "cronJobs.trigger('job-1')" },
+      "response": { "status": 202, "body": { "triggered": true } }
+    },
+    {
+      "id": "triggers.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/function-triggers",
+      "query": {},
+      "call": { "go": "ListFunctionTriggers()", "js": "triggers.list()" },
+      "response": { "status": 200, "body": { "items": [] } }
+    },
+    {
+      "id": "triggers.create",
+      "method": "POST",
+      "path": "/v1/projects/{project}/function-triggers",
+      "query": {},
+      "body": { "id": "", "project_id": "", "kind": "http", "target": "hook", "events": ["invoke"], "func_file": "hello", "func_export": "Handler", "enabled": true, "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z" },
+      "call": { "go": "CreateFunctionTrigger(...)", "js": "triggers.create(...)" },
+      "response": { "status": 201, "body": { "id": "tr-1", "kind": "http" } }
+    },
+    {
+      "id": "triggers.update",
+      "method": "PATCH",
+      "path": "/v1/projects/{project}/function-triggers/tr-1",
+      "query": {},
+      "body": { "enabled": false },
+      "call": { "go": "UpdateFunctionTrigger(...)", "js": "triggers.update('tr-1', { enabled: false })" },
+      "response": { "status": 200, "body": { "id": "tr-1", "enabled": false } }
+    },
+    {
+      "id": "triggers.remove",
+      "method": "DELETE",
+      "path": "/v1/projects/{project}/function-triggers/tr-1",
+      "query": {},
+      "call": { "go": "DeleteFunctionTrigger(\"tr-1\")", "js": "triggers.remove('tr-1')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "triggers.invoke",
+      "method": "POST",
+      "path": "/v1/projects/{project}/function-triggers/tr-1/invoke",
+      "query": {},
+      "body": { "source": "test" },
+      "call": { "go": "InvokeFunctionTrigger(...)", "js": "triggers.invoke('tr-1', { source: 'test' })" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "logs.search",
+      "method": "GET",
+      "path": "/v1/projects/{project}/logs",
+      "query": { "level": "error", "q": "timeout", "limit": "50", "from": "2026-12-04T01:02:03.000Z", "to": "2026-12-04T02:02:03.000Z" },
+      "call": { "go": "SearchLogsWindow(...)", "js": "logs.search(...)" },
+      "response": { "status": 200, "body": { "events": [] } }
+    },
+    {
+      "id": "logs.stats",
+      "method": "GET",
+      "path": "/v1/projects/{project}/logs/stats",
+      "query": { "group_by": "level", "from": "2026-12-04T01:02:03.000Z", "to": "2026-12-04T02:02:03.000Z" },
+      "call": { "go": "LogStats(...)", "js": "logs.stats(...)" },
+      "response": { "status": 200, "body": { "items": [] } }
+    },
+    {
+      "id": "logs.retention.get",
+      "method": "GET",
+      "path": "/v1/projects/{project}/logs/retention",
+      "query": {},
+      "call": { "go": "GetLogRetention()", "js": "logs.getRetention()" },
+      "response": { "status": 200, "body": { "scope": "project", "keep_days": 7 } }
+    },
+    {
+      "id": "logs.retention.set",
+      "method": "PUT",
+      "path": "/v1/projects/{project}/logs/retention",
+      "query": {},
+      "body": { "keep_days": 30 },
+      "call": { "go": "SetLogRetention(30)", "js": "logs.setRetention(30)" },
+      "response": { "status": 200, "body": { "scope": "project", "keep_days": 30 } }
+    },
+    {
+      "id": "backups.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/backups",
+      "query": {},
+      "call": { "go": "ListBackups()", "js": "backups.list()" },
+      "response": { "status": 200, "body": { "items": [] } }
+    },
+    {
+      "id": "backups.create",
+      "method": "POST",
+      "path": "/v1/projects/{project}/backups",
+      "query": {},
+      "body": {},
+      "call": { "go": "CreateBackup()", "js": "backups.create()" },
+      "response": { "status": 201, "body": { "id": "backup-1", "status": "ready" } }
+    },
+    {
+      "id": "backups.remove",
+      "method": "DELETE",
+      "path": "/v1/projects/{project}/backups/backup-1",
+      "query": {},
+      "call": { "go": "DeleteBackup(\"backup-1\")", "js": "backups.remove('backup-1')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "backups.restore",
+      "method": "POST",
+      "path": "/v1/projects/{project}/backups/backup-1/restore",
+      "query": {},
+      "body": {},
+      "call": { "go": "RestoreBackup(\"backup-1\")", "js": "backups.restore('backup-1')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "migrations.plan",
+      "method": "GET",
+      "path": "/v1/projects/{project}/migrations/plan",
+      "query": {},
+      "call": { "go": "MigrationPlan()", "js": "migrations.plan()" },
+      "response": { "status": 200, "body": { "format_version": 1, "pending": [], "statements": [] } }
+    },
+    {
+      "id": "projects.list",
+      "method": "GET",
+      "path": "/v1/projects",
+      "query": {},
+      "call": { "go": "ListProjects()", "js": "projects.list()" },
+      "response": { "status": 200, "body": { "projects": [] } }
+    },
+    {
+      "id": "projects.create",
+      "method": "POST",
+      "path": "/v1/projects",
+      "query": {},
+      "body": { "name": "demo", "engine": "sqlite", "id": "prj00001" },
+      "call": { "go": "CreateProjectWithID(\"prj00001\", \"demo\", \"sqlite\")", "js": "projects.create({ name: 'demo', engine: 'sqlite', id: 'prj00001' })" },
+      "response": { "status": 201, "body": { "id": "prj00001", "name": "demo", "engine": "sqlite" } }
+    },
+    {
+      "id": "apiKeys.list",
+      "method": "GET",
+      "path": "/v1/projects/{project}/api-keys",
+      "query": {},
+      "call": { "go": "ListAPIKeys()", "js": "apiKeys.list()" },
+      "response": { "status": 200, "body": { "keys": [] } }
+    },
+    {
+      "id": "apiKeys.create",
+      "method": "POST",
+      "path": "/v1/projects/{project}/api-keys",
+      "query": {},
+      "body": { "permissions": ["database:read"] },
+      "call": { "go": "CreateAPIKey(...)", "js": "apiKeys.create(['database:read'])" },
+      "response": { "status": 201, "body": { "id": "key-1", "permissions": ["database:read"], "secret": "secret" } }
+    },
+    {
+      "id": "apiKeys.revoke",
+      "method": "DELETE",
+      "path": "/v1/projects/{project}/api-keys/key-1",
+      "query": {},
+      "call": { "go": "RevokeAPIKey(\"key-1\")", "js": "apiKeys.revoke('key-1')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "users.list",
+      "method": "GET",
+      "path": "/v1/users",
+      "query": { "limit": "20", "cursor": "next" },
+      "call": { "go": "ListUsers(20, \"next\")", "js": "users.list({ limit: 20, cursor: 'next' })" },
+      "response": { "status": 200, "body": { "users": [], "next_cursor": "" } }
+    },
+    {
+      "id": "users.get",
+      "method": "GET",
+      "path": "/v1/users/user-1",
+      "query": {},
+      "call": { "go": "GetUser(\"user-1\")", "js": "users.get('user-1')" },
+      "response": { "status": 200, "body": { "id": "user-1", "username": "ada" } }
+    },
+    {
+      "id": "users.create",
+      "method": "POST",
+      "path": "/v1/users",
+      "query": {},
+      "body": { "username": "ada", "password": "secret", "role": "user" },
+      "call": { "go": "CreateUser(...)", "js": "users.create(...)" },
+      "response": { "status": 201, "body": { "id": "user-1", "username": "ada", "password": "***" } }
+    },
+    {
+      "id": "users.update",
+      "method": "PATCH",
+      "path": "/v1/users/user-1",
+      "query": {},
+      "body": { "display_name": "Ada" },
+      "call": { "go": "UpdateUser(...)", "js": "users.update('user-1', { display_name: 'Ada' })" },
+      "response": { "status": 200, "body": { "id": "user-1", "username": "ada", "display_name": "Ada" } }
+    },
+    {
+      "id": "users.remove",
+      "method": "DELETE",
+      "path": "/v1/users/user-1",
+      "query": {},
+      "call": { "go": "DeleteUser(\"user-1\")", "js": "users.remove('user-1')" },
+      "response": { "status": 204, "body": null }
+    },
+    {
+      "id": "settings.get",
+      "method": "GET",
+      "path": "/v1/projects/{project}/settings",
+      "query": {},
+      "call": { "go": "GetSettings()", "js": "settings.getSettings()" },
+      "response": { "status": 200, "body": { "theme": "dark" } }
+    },
+    {
+      "id": "settings.put",
+      "method": "PUT",
+      "path": "/v1/projects/{project}/settings",
+      "query": {},
+      "body": { "theme": "dark" },
+      "call": { "go": "PutSettings(...)", "js": "settings.putSettings({ theme: 'dark' })" },
+      "response": { "status": 200, "body": { "theme": "dark" } }
+    },
+    {
+      "id": "settings.quota",
+      "method": "GET",
+      "path": "/v1/projects/{project}/quota",
+      "query": {},
+      "call": { "go": "GetQuota()", "js": "settings.getQuota()" },
+      "response": { "status": 200, "body": { "llm_allowed": true, "database_allowed": true } }
+    },
+    {
+      "id": "settings.audit",
+      "method": "GET",
+      "path": "/v1/projects/{project}/audit",
+      "query": { "limit": "20" },
+      "call": { "go": "ListAudit(20)", "js": "settings.listAudit({ limit: 20 })" },
+      "response": { "status": 200, "body": { "operations": [], "limit": 20 } }
+    }
+  ]
+}

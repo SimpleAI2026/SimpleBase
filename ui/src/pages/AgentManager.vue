@@ -89,10 +89,13 @@
                 :sending="sending"
                 :confirmation="confirmation"
                 :can-retry="canRetry"
+                :can-continue="canContinue"
                 :history-loading="threadPending && !threadHasData"
+                :reset-key="`${threadId}:${threadPending && !threadHasData}`"
                 :agent-names="agentNamesById"
                 :plan-instructions="planInstructions"
                 @retry="retryLast"
+                @continue="continueLast"
                 @confirm="conv.resolveConfirm(true)"
                 @deny="conv.resolveConfirm(false)"
               >
@@ -130,6 +133,17 @@
               class="text-xs text-muted-foreground"
               data-iteration-limited
             >{{ t('agentPhase.iterationLimited') }}</p>
+            <!-- 轮次失败 / 中断：给「继续本轮」——重置未完成任务并重新推进（已完成任务不动）。 -->
+            <div
+              v-if="turnResumable && !sending"
+              class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+              data-turn-resumable
+            >
+              <span>{{ t('components.agentWorkspace.turnResumable') }}</span>
+              <Button size="xs" variant="outline" data-resume-turn @click="resumeTurn">
+                {{ t('components.agentWorkspace.continueTurn') }}
+              </Button>
+            </div>
             <!-- v3：Plan 卡（目标 / 步骤 / 分工 / 进度）与人工待办卡。 -->
             <div v-if="activeTurnTasks.length" class="flex flex-col gap-2">
               <AgentPlanCard
@@ -243,6 +257,7 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import PageContainer from '@/components/PageContainer.vue'
@@ -354,6 +369,19 @@ async function resolveCollabConfirmation(approve: boolean): Promise<void> {
   }
 }
 
+/** 轮次失败或中断：可以「继续本轮」（重置未完成任务并重新推进）。 */
+const turnResumable = computed(() => {
+  const status = collab.turn.value?.status
+  return isCollaborativeThread.value && (status === 'failed' || status === 'interrupted')
+})
+
+/** 继续本轮：重置失败 / 中断的未完成任务，已完成任务保留结果。 */
+async function resumeTurn(): Promise<void> {
+  const turn = collab.turn.value
+  if (!turn) return
+  await collab.resume(turn.id)
+}
+
 /** 固定助手会话的 Plan 快照：决策来自 plan 帧叠加或历史重放，没有整轮确认状态。 */
 const directPlan = computed(() => (conv.plan.value
   ? { version: 0, decision: conv.plan.value, confirmState: '', replans: 0 }
@@ -428,7 +456,7 @@ function refreshThreadsForAgent() {
 }
 
 /** 发送 / 重试 / 停止 / 人工待办回复。 */
-const { canRetry, onSend, retryLast, onStop, replyHumanTask } = useAgentSender({
+const { canRetry, canContinue, onSend, retryLast, continueLast, onStop, replyHumanTask } = useAgentSender({
   threadId,
   draft,
   chatMessages,

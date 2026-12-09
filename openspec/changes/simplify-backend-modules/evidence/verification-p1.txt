@@ -1,0 +1,30 @@
+P1 验证记录（2026-12-05）
+
+通过：
+- CGO_ENABLED=1 go build ./internal/... ./cmd/...
+- CGO_ENABLED=1 go vet ./internal/... ./cmd/...
+- go test ./internal/app -run TestArchitectureGate
+- go test ./internal/api -run TestKernelResidueFiles
+- go test ./internal/dbbridge ./internal/catalog ./internal/systemdb ./internal/objectstore ./internal/observability ./internal/api/datahttp
+- go test ./internal/api ./internal/agentrun
+- godatabase/filedb: go test ./filedb -count=1
+- gosandbox: go build ./... && go vet ./... && go test ./...
+- gosandbox: GOOS=linux go vet ./...
+- gocloudagent: go build ./... && go vet ./... && go test ./...
+- gofunction: go build ./... && go vet ./... && go test ./... -short
+- gofmt -l（所有工作区 Go 改动）无输出
+- git diff --check
+- COMMENT_GUARD_BASELINE=openspec/changes/simplify-backend-modules/evidence/comment-guard-baseline.txt ./scripts/comment_guard.sh
+- openspec validate simplify-backend-modules --strict
+
+已定位的非本变更失败：
+- go test ./internal/api/agenthttp -run 'TestAgentSkillsE2E/13c_log_stats_and_search_since' -count=1 -v
+- agent_skills_e2e_test.go:751 期望 from=2026-11-27T00:00:00Z，实际为 2026-11-27T00:00:00.000Z。
+- 两者是同一时间的格式化差异；本批没有修改日志命令或时间格式化路径。
+
+根模块全量结果：
+- go test ./internal/...：除上述 agenthttp 子用例外，其余列出的 internal 包均通过；该子用例失败使命令整体退出 1。
+
+godatabase 全量结果：
+- go build ./... && go vet ./... && go test ./... -timeout 900s：全部通过。
+- 最慢包为 godatabase/ducklake，耗时 879.212s；godatabase/filedb 为 2.323s。

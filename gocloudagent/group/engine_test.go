@@ -35,6 +35,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -73,12 +74,15 @@ type testStore struct {
 	events   map[string][]Event
 	claimed  map[string]string
 	releases int
+	// lastErrorCode 记录每轮最近一次状态迁移的错误码（Turn 本身不携带该字段）。
+	lastErrorCode map[string]string
 }
 
 func newTestStore() *testStore {
 	return &testStore{
 		turns: map[string]Turn{}, tasks: map[string][]Task{},
 		events: map[string][]Event{}, claimed: map[string]string{},
+		lastErrorCode: map[string]string{},
 	}
 }
 
@@ -116,6 +120,9 @@ func (s *testStore) TransitionTurn(ctx context.Context, id, from, to, code strin
 	}
 	turn.Status = to
 	turn.Version++
+	if code != "" {
+		s.lastErrorCode[id] = code
+	}
 	s.turns[id] = turn
 	return nil
 }
@@ -640,5 +647,155 @@ func TestEngineRunHeadlessReturnsAtHumanTask(t *testing.T) {
 	}
 	if result.Status != TurnWaitingHuman {
 		t.Fatalf("headless status = %q, want waiting_human", result.Status)
+	}
+}
+
+// 未配置 MaxReplans 时预算取默认 4：一次失败不应立刻耗尽再规划。
+func TestEngineDefaultReplanBudget(t *testing.T) {
+	if got := maxReplans(Group{}); got != 4 {
+		t.Fatalf("default maxReplans = %d, want 4", got)
+	}
+	if got := maxReplans(Group{Policy: Policy{MaxReplans: -1}}); got != -1 {
+		t.Fatalf("negative MaxReplans must disable: %d", got)
+	}
+	if got := maxReplans(Group{Policy: Policy{MaxReplans: 2}}); got != 2 {
+		t.Fatalf("explicit MaxReplans = %d, want 2", got)
+	}
+}
+
+// 预算用尽且无人可接管：轮次以可读错误码 replan_budget_exhausted 失败，而不是内部文本。
+func TestEngineReplanBudgetExhaustedCode(t *testing.T) {
+	store := newTestStore()
+	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnRunning, Decision: agentDecision("")}
+	store.tasks["turn-1"] = []Task{{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskPending}}
+	runner := runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
+		return TaskResult{Content: "failed", Failed: true, ErrorCode: "boom"}, nil
+	})
+	// MaxReplans=-1 关闭再规划：失败即预算耗尽。
+	engine, err := NewEngine(newScriptedPlanner(agentDecision("")), runner, store, testMembers{group: Group{ID: "g", MemberIDs: []string{"a", "b"}, Policy: Policy{MaxReplans: -1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = engine.Cancel(context.Background(), "turn-1") })
+	engine.ensureExecuting(context.Background(), store.snapshotTurn("turn-1"))
+	waitTurnStatus(t, store, "turn-1", TurnFailed)
+	if got := store.lastErrorCode["turn-1"]; got != "replan_budget_exhausted" {
+		t.Fatalf("error_code = %q, want replan_budget_exhausted", got)
+	}
+}
+
+// 预算用尽但有人可接管：转人工待办，轮次停在 waiting_human。
+func TestEngineReplanBudgetExhaustedHandoverHuman(t *testing.T) {
+	store := newTestStore()
+	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnRunning, Decision: agentDecision("")}
+	store.tasks["turn-1"] = []Task{{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskPending}}
+	runner := runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
+		return TaskResult{Content: "failed", Failed: true, ErrorCode: "boom"}, nil
+	})
+	engine, err := NewEngine(newScriptedPlanner(agentDecision("")), runner, store, testMembers{group: Group{
+		ID: "g", MemberIDs: []string{"a"}, HumanID: "user:u1", HumanName: "U", Policy: Policy{MaxReplans: -1},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = engine.Cancel(context.Background(), "turn-1") })
+	engine.ensureExecuting(context.Background(), store.snapshotTurn("turn-1"))
+	waitTurnStatus(t, store, "turn-1", TurnWaitingHuman)
+}
+
+// 轮次终局后 broker 被释放：长跑进程的内存不随历史轮次增长。
+func TestEngineReleasesBrokerOnTerminal(t *testing.T) {
+	store := newTestStore()
+	engine := newTestEngine(t, store, Group{ID: "g", MemberIDs: []string{"a"}}, runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
+		return TaskResult{Content: "done"}, nil
+	}))
+	turn, err := engine.Submit(context.Background(), TurnInput{ThreadID: "thread", GroupID: "g", UserText: "你好"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTurnStatus(t, store, turn.ID, TurnCompleted)
+	if got := engine.brokerCount(); got != 0 {
+		t.Fatalf("broker leaked after terminal turn: %d", got)
+	}
+}
+
+// 进度帧带结构化计数：summary 不再像英文自然语言。
+func TestProgressCountsStructured(t *testing.T) {
+	tasks := []Task{
+		{Ref: "d1", Status: TaskCompleted},
+		{Ref: "d2", Status: TaskCompleted},
+		{Ref: "d3", Status: TaskRunning},
+	}
+	done, total := ProgressCounts(tasks)
+	if done != 2 || total != 3 {
+		t.Fatalf("counts=%d/%d", done, total)
+	}
+	percent, summary := Progress(tasks)
+	if percent != 66 || strings.Contains(summary, "tasks") {
+		t.Fatalf("percent=%d summary=%q", percent, summary)
+	}
+}
+
+// failed 轮次可以显式恢复：失败任务回到待执行，已完成任务保持结果。
+func TestEngineResumeFailedTurnKeepsCompleted(t *testing.T) {
+	store := newTestStore()
+	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnFailed, Decision: agentDecision("")}
+	store.tasks["turn-1"] = []Task{
+		{ID: "turn-1-d0", TurnID: "turn-1", Ref: "d0", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskCompleted, Result: "already done"},
+		{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskFailed},
+	}
+	engine := newTestEngine(t, store, Group{ID: "g", MemberIDs: []string{"a"}}, runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
+		return TaskResult{Content: "done"}, nil
+	}))
+	t.Cleanup(func() { _, _ = engine.Cancel(context.Background(), "turn-1") })
+	if _, err := engine.Resume(context.Background(), "turn-1"); err != nil {
+		t.Fatal(err)
+	}
+	waitTurnStatus(t, store, "turn-1", TurnCompleted)
+	tasks := store.snapshotTasks("turn-1")
+	if len(tasks) != 2 {
+		t.Fatalf("tasks=%d", len(tasks))
+	}
+	if tasks[0].Status != TaskCompleted || tasks[0].Result != "already done" {
+		t.Fatalf("completed task must be untouched: %+v", tasks[0])
+	}
+	if tasks[1].Status != TaskCompleted {
+		t.Fatalf("failed task must resume: %+v", tasks[1])
+	}
+}
+
+// running 轮次 resume 幂等：不新增执行循环、不改任务状态。
+func TestEngineResumeRunningIsIdempotent(t *testing.T) {
+	store := newTestStore()
+	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnRunning, Decision: agentDecision("")}
+	store.tasks["turn-1"] = []Task{{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskRunning}}
+	engine := newTestEngine(t, store, Group{ID: "g", MemberIDs: []string{"a"}}, runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
+		return TaskResult{}, nil
+	}))
+	t.Cleanup(func() { _, _ = engine.Cancel(context.Background(), "turn-1") })
+	turn, err := engine.Resume(context.Background(), "turn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn.Status != TurnRunning {
+		t.Fatalf("status=%q", turn.Status)
+	}
+	if got := store.snapshotTasks("turn-1")[0].Status; got != TaskRunning {
+		t.Fatalf("running task must not be reset: %q", got)
+	}
+}
+
+// completed 轮次 resume 是无操作。
+func TestEngineResumeCompletedIsNoop(t *testing.T) {
+	store := newTestStore()
+	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnCompleted, Decision: agentDecision("")}
+	store.tasks["turn-1"] = []Task{{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskCompleted}}
+	engine := newTestEngine(t, store, Group{ID: "g", MemberIDs: []string{"a"}}, runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
+		t.Fatal("completed turn must not re-execute")
+		return TaskResult{}, nil
+	}))
+	turn, err := engine.Resume(context.Background(), "turn-1")
+	if err != nil || turn.Status != TurnCompleted {
+		t.Fatalf("turn=%+v err=%v", turn, err)
 	}
 }

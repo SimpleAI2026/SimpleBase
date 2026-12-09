@@ -31,6 +31,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"go.uber.org/zap"
+
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
 
@@ -117,11 +119,11 @@ func accessLogMiddleware(deps Dependencies) echo.MiddlewareFunc {
 			}
 			if logger != nil {
 				logger.Info("http",
-					httpkit.FieldString("request_id", rid),
-					httpkit.FieldString("method", c.Request().Method),
-					httpkit.FieldString("route", c.Path()),
-					httpkit.FieldString("status", strconv.Itoa(status)),
-					httpkit.FieldDuration("duration", latency),
+					zap.String("request_id", rid),
+					zap.String("method", c.Request().Method),
+					zap.String("route", c.Path()),
+					zap.String("status", strconv.Itoa(status)),
+					zap.Duration("duration", latency),
 				)
 			}
 			if deps.Metrics != nil {

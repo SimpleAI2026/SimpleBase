@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api/perfbench
+//	[上游] cmd/simplebase, bench/perfbench
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/app/arch_gate_test.go
@@ -221,14 +221,13 @@ func archCheckRules(pkgs map[string]*archPackage) []string {
 	appPkg := archRootModule + "/internal/app"
 	agentrun := archRootModule + "/internal/agentrun"
 	for rel, p := range pkgs {
-		// perfbench 是压测入口的既有例外（分层计划 §3.1 规则 4），不按业务域子包约束。
-		isAPISub := strings.HasPrefix(rel, "internal/api/") && rel != "internal/api/httpkit" && rel != "internal/api/perfbench"
+		isAPISub := strings.HasPrefix(rel, "internal/api/") && rel != "internal/api/httpkit"
 		for ip := range p.Imports {
 			inRepo := strings.HasPrefix(ip, archRootModule+"/")
 			switch {
-			// R1：只有 app 与既有例外 perfbench 可以 import api。
-			case ip == api && rel != "internal/app" && rel != "internal/api/perfbench" && !strings.HasPrefix(rel, "internal/api/"):
-				viol("R1 %s → %s：只有 internal/app / internal/api/perfbench 可以 import internal/api", rel, archShort(ip))
+			// R1：只有 app 可以 import api。
+			case ip == api && rel != "internal/app" && !strings.HasPrefix(rel, "internal/api/"):
+				viol("R1 %s → %s：只有 internal/app 可以 import internal/api", rel, archShort(ip))
 			// R2：httpkit 是叶子包。
 			case rel == "internal/api/httpkit" && (strings.HasPrefix(ip, api) || strings.HasPrefix(ip, appPkg)):
 				viol("R2 internal/api/httpkit → %s：协议内核叶子包不得 import api / 子包 / app", archShort(ip))
@@ -413,7 +412,7 @@ func TestArchitectureGateRules(t *testing.T) {
 		wantSub string // 期望包含的违例片段；空表示必须零违例
 	}{
 		{name: "app 可 import api", pkgs: pkgs("internal/app", "github.com/linkxzhou/SimpleBase/internal/api", "github.com/linkxzhou/SimpleBase/internal/agentrun")},
-		{name: "perfbench 既有例外", pkgs: pkgs("internal/api/perfbench", "github.com/linkxzhou/SimpleBase/internal/api", "github.com/linkxzhou/SimpleBase/internal/app")},
+		{name: "perfbench 外移后不得 import api", pkgs: pkgs("bench/perfbench", "github.com/linkxzhou/SimpleBase/internal/api", "github.com/linkxzhou/SimpleBase/internal/app"), wantSub: "R1 bench/perfbench → internal/api"},
 		{name: "业务域子包依赖 httpkit / agentrun / 领域包", pkgs: pkgs("internal/api/agenthttp", "github.com/linkxzhou/SimpleBase/internal/api/httpkit", "github.com/linkxzhou/SimpleBase/internal/agentrun", "github.com/linkxzhou/SimpleBase/internal/auth", "github.com/labstack/echo/v4")},
 		{name: "模拟违例：agentrun import Echo", pkgs: pkgs("internal/agentrun", "github.com/labstack/echo/v4"), wantSub: "R5 internal/agentrun → github.com/labstack/echo/v4"},
 		{name: "模拟违例：子包 import api", pkgs: pkgs("internal/api/agenthttp", "github.com/linkxzhou/SimpleBase/internal/api"), wantSub: "R3 internal/api/agenthttp → internal/api"},

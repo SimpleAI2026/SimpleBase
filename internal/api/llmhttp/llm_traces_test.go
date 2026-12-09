@@ -51,7 +51,7 @@ func setupTracesRouter(t *testing.T, store *systemdb.Store, withProject bool) *e
 		return func(c echo.Context) error {
 			ctx := c.Request().Context()
 			if withProject {
-				ctx = httpkit.WithProject(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
+				ctx = httpkit.WithProjectContext(ctx, httpkit.ProjectContext{ID: "proj-1", TenantID: "t"})
 			}
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

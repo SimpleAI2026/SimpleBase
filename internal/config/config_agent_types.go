@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api, internal/api/perfbench 等
+//	[上游] cmd/simplebase, internal/api, bench/perfbench 等
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/config/config_agent_types.go
@@ -39,9 +39,10 @@ type LLMConfig struct {
 	Enabled   bool                      `yaml:"enabled"`
 	Providers map[string]ProviderConfig `yaml:"providers"`
 	// 云 Agent 运行参数（planv4.0 cloud-agent-optimization-plan §6）。零值表示默认。
-	AgentToolProtocol  string        `yaml:"agent_tool_protocol"`  // auto | native | text
-	AgentMaxIterations int           `yaml:"agent_max_iterations"` // 1–20，模型调用轮数
-	AgentRunTimeout    time.Duration `yaml:"agent_run_timeout"`    // 10s–15m
+	AgentToolProtocol  string        `yaml:"agent_tool_protocol"`   // auto | native | text
+	AgentMaxIterations int           `yaml:"agent_max_iterations"`  // 1–96，模型调用轮数
+	AgentRunTimeout    time.Duration `yaml:"agent_run_timeout"`     // 10s–15m，空闲超时（无进展）
+	AgentRunTimeoutMax time.Duration `yaml:"agent_run_timeout_max"` // 1m–2h，run 硬上限
 }
 
 // EffectiveAgentToolProtocol 返回归一后的工具协议，空值视为 auto。
@@ -54,7 +55,7 @@ func (l LLMConfig) EffectiveAgentToolProtocol() string {
 	}
 }
 
-// EffectiveAgentMaxIterations 返回模型调用轮数上限，零值为 12（与 CLI 默认一致）。
+// EffectiveAgentMaxIterations 返回模型调用轮数上限，零值为 36（与 CLI 默认一致）。
 func (l LLMConfig) EffectiveAgentMaxIterations() int {
 	if l.AgentMaxIterations <= 0 {
 		return defaultAgentMaxIterations
@@ -62,12 +63,25 @@ func (l LLMConfig) EffectiveAgentMaxIterations() int {
 	return l.AgentMaxIterations
 }
 
-// EffectiveAgentRunTimeout 返回单次 run 总时限，零值为 300s。
+// EffectiveAgentRunTimeout 返回 run 的空闲超时（多久没有进展就中断），零值为 300s。
 func (l LLMConfig) EffectiveAgentRunTimeout() time.Duration {
 	if l.AgentRunTimeout <= 0 {
 		return defaultAgentRunTimeout
 	}
 	return l.AgentRunTimeout
+}
+
+// EffectiveAgentRunTimeoutMax 返回 run 的硬上限（总时长），零值为 30m。
+// 配置的硬上限小于空闲超时时按空闲超时算：宁可让空闲计时生效，也不产生「上限比空闲还短」的谜之行为。
+func (l LLMConfig) EffectiveAgentRunTimeoutMax() time.Duration {
+	idle := l.EffectiveAgentRunTimeout()
+	if l.AgentRunTimeoutMax <= 0 {
+		return defaultAgentRunTimeoutMax
+	}
+	if l.AgentRunTimeoutMax < idle {
+		return idle
+	}
+	return l.AgentRunTimeoutMax
 }
 
 // AgentConfig 控制云助手 CLI skill（planv5.0 cloud-assistant-skills-cli）。

@@ -8,7 +8,7 @@ import { useProjectStore } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { clickText, installJsdomPolyfills, mountWithApp, openPopover, popoverEl, realPopoverStubs, sampleAgent } from '@/test/helpers'
 import AgentManager from '@/pages/AgentManager.vue'
-import type { AgentPlanDecision, AgentStreamHandlers } from '@/services/types'
+import type { AgentPlanDecision, AgentStreamHandlers, AgentTurn, ChatMsg } from '@/services/types'
 
 const generalTag = {
   id: 'general', builtinKey: 'general', name: '通用', agentIds: ['ag-1', 'general', 'database', 'kv', 's3'], prompts: [],
@@ -251,14 +251,16 @@ describe('AgentManager (云助手)', () => {
     await flushPromises()
     const vm = wrapper.vm as unknown as { chatMessages: Array<Record<string, unknown>> }
     expect(vm.chatMessages).toEqual([
-      { id: 'm1', role: 'user', content: 'u', module: undefined, agentId: undefined, toolCalls: undefined, error: undefined, canceled: false },
-      {
+      expect.objectContaining({ id: 'm1', role: 'user', content: 'u', error: undefined, canceled: false }),
+      expect.objectContaining({
         id: 'm2', role: 'assistant', content: 'a', module: 's3', agentId: 'ag-x',
         toolCalls: [{ name: 't', status: 'success' }],
         // 现状：传入的是普通对象而非 Error，errorMessage 走 fallback 文案（按现状锁定）。
-        error: '运行失败', canceled: true
-      },
-      { id: 'm3', role: 'user', content: 's', module: undefined, agentId: undefined, toolCalls: undefined, error: undefined, canceled: false }
+        error: '运行失败', canceled: true,
+        // 未知错误码不给再执行入口。
+        retryable: false, resumable: false, iterationLimited: false
+      }),
+      expect.objectContaining({ id: 'm3', role: 'user', content: 's', error: undefined, canceled: false })
     ])
     wrapper.unmount()
   })
@@ -1241,6 +1243,40 @@ describe('AgentManager conversation cleanup', () => {
     wrapper.unmount()
   })
 
+  it('复杂计划默认展开，风险显示本地化文案', async () => {
+    api.agents.list.mockResolvedValue([{ ...sampleAgent, id: 'database', name: 'Database', module: 'database', builtin_key: 'database' }])
+    api.agentThreads.pageBy.mockResolvedValue({
+      threads: [{ id: 'group-thread', title: '协作会话', tag_id: 'g1', dispatch_mode: 'collaborative', created_at: 't', updated_at: 't' }],
+      next_cursor: ''
+    })
+    const { wrapper } = await mountWithApp(AgentManager, { stubs: { AgentComposer: agentStubs.AgentComposer } })
+    const vm = wrapper.vm as unknown as { collab: { turn: { value: unknown }; syncTasks: (tasks: unknown[]) => void } }
+    const decision = planOneAgent('database')
+    decision.complexity = 'complex'
+    decision.steps = [{ id: 's1', title: '核对', status: 'in_progress', note: '' }]
+    decision.dispatches[0].risk = 'destructive'
+    decision.dispatches[0].stepId = 's1'
+    vm.collab.turn.value = {
+      id: 'turn-1', threadId: 'group-thread', status: 'running', version: 1, createdAt: 't', updatedAt: 't',
+      tasks: [], lastEventSeq: 0,
+      plan: { version: 1, confirmState: '', replans: 0, decision }
+    }
+    vm.collab.syncTasks([{
+      id: 'turn-1-d1', turnId: 'turn-1', seq: 1, targetKind: 'agent', targetId: 'database',
+      instruction: '核对订单', status: 'running', attempt: 0, dependsOn: [], stepId: 's1', risk: 'destructive',
+      version: 1, createdAt: 't'
+    }])
+    await flushPromises()
+    // complex 计划不折叠：任务明细直接可见。
+    expect(wrapper.get('[data-agent-plan-card]').attributes('data-plan-collapsed')).toBe('false')
+    expect(wrapper.find('[data-plan-toggle]').exists()).toBe(false)
+    const risk = wrapper.get('[data-dispatch-risk="destructive"]')
+    expect(risk.text()).toBe('破坏性操作')
+    // 计划卡文字不小于 12px（text-xs），不再有 10px 硬编码。
+    expect(wrapper.get('[data-agent-plan-card]').html()).not.toContain('text-[10px]')
+    wrapper.unmount()
+  })
+
   it('shows the plan card for a collaborative turn', async () => {
     api.agents.list.mockResolvedValue([
       { ...sampleAgent, id: 'general', name: '通用助手', module: 'general', builtin_key: 'general' },
@@ -1286,6 +1322,11 @@ describe('AgentManager conversation cleanup', () => {
     await flushPromises()
     expect(wrapper.find('[data-agent-plan-card]').exists()).toBe(true)
     expect(wrapper.get('[data-plan-goal]').text()).toBe('核对订单与异常')
+    // 简单计划默认折叠：先看单行摘要，展开后才显示任务明细。
+    expect(wrapper.get('[data-agent-plan-card]').attributes('data-plan-collapsed')).toBe('true')
+    expect(wrapper.findAll('[data-dispatch-step]')).toHaveLength(0)
+    await wrapper.get('[data-plan-toggle]').trigger('click')
+    expect(wrapper.get('[data-agent-plan-card]').attributes('data-plan-collapsed')).toBe('false')
     expect(wrapper.findAll('[data-dispatch-step]')).toHaveLength(2)
     expect(wrapper.find('[data-agent-human-task]').exists()).toBe(true)
     // 卡片头：群成员叠放头像 + 「N 位成员」+ 进度摘要。
@@ -1297,6 +1338,98 @@ describe('AgentManager conversation cleanup', () => {
     // 气泡上方的「来自 Plan」引用（hover 看该助手收到的指令）。
     vm.collab.syncTasks([{ ...tasks[0], status: 'completed' }])
     await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('failed turn shows 继续本轮 and calls action=resume', async () => {
+    const failedTurn = {
+      id: 'turn-1', threadId: 'th-1', status: 'failed' as const, errorCode: 'replan_budget_exhausted',
+      version: 1, createdAt: 't', updatedAt: 't', tasks: [], lastEventSeq: 0
+    }
+    api.agentTurns.get.mockResolvedValue(failedTurn)
+    api.agentTurns.act.mockResolvedValue({ ...failedTurn, status: 'running' as const })
+    api.agentThreads.turns.mockResolvedValue([failedTurn])
+    const { wrapper } = await mountWithApp(AgentManager, { stubs: agentStubs })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      collab: { refresh: (id: string) => Promise<unknown> }
+    }
+    await vm.collab.refresh('turn-1')
+    await flushPromises()
+    const btn = wrapper.find('[data-resume-turn]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(api.agentTurns.act).toHaveBeenCalledWith('testprj1', 'turn-1', { action: 'resume' })
+    wrapper.unmount()
+  })
+
+  it('协作超时气泡按轮次状态恢复，不使用空的单助手 runId', async () => {
+    const failedTurn: AgentTurn = {
+      id: 'turn-1', threadId: 'th-1', status: 'failed', version: 1,
+      createdAt: 't', updatedAt: 't', tasks: [], lastEventSeq: 0
+    }
+    api.agentTurns.act.mockResolvedValue({ ...failedTurn, status: 'running' })
+    const { wrapper } = await mountWithApp(AgentManager, { stubs: agentStubs })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      chatMessages: ChatMsg[]
+      collab: { turn: { value: AgentTurn | null }; running: { value: boolean }; syncTasks: (tasks: AgentTurn['tasks']) => void }
+      canRetry: boolean
+      canContinue: boolean
+      retryLast: () => void
+      continueLast: () => void
+    }
+    vm.chatMessages = [{ role: 'assistant', content: '', error: '运行失败: 模型响应超时', errorCode: 'llm_timeout', retryable: true, resumable: true }]
+    vm.collab.turn.value = failedTurn
+    await flushPromises()
+    expect(vm.canRetry).toBe(true)
+    expect(vm.canContinue).toBe(true)
+    vm.continueLast()
+    await flushPromises()
+    expect(api.agentTurns.act).toHaveBeenCalledWith('testprj1', 'turn-1', { action: 'resume' })
+    expect(api.agentThreads.streamRun).not.toHaveBeenCalled()
+
+    const waiting: AgentTurn = {
+      ...failedTurn,
+      status: 'waiting_human',
+      tasks: [{
+        id: 'human-1', turnId: 'turn-1', seq: 1, targetKind: 'human', targetId: 'user:u1',
+        instruction: '接管', status: 'waiting_human', attempt: 0, dependsOn: [], version: 1, createdAt: 't'
+      }]
+    }
+    vm.collab.turn.value = waiting
+    vm.collab.running.value = false
+    vm.collab.syncTasks(waiting.tasks)
+    vm.retryLast()
+    await flushPromises()
+    expect(api.agentTurns.reply).toHaveBeenCalledWith('testprj1', 'human-1', {
+      outcome: 'continue', text: undefined, expectedVersion: 1
+    })
+    wrapper.unmount()
+  })
+
+  it('预算耗尽的协作轮次不显示红色错误，只提示继续', async () => {
+    const limited = {
+      id: 'turn-1', threadId: 'th-1', status: 'completed' as const,
+      version: 1, createdAt: 't', updatedAt: 't', tasks: [], lastEventSeq: 0
+    }
+    api.agentThreads.turns.mockResolvedValue([limited])
+    api.agentThreads.messages.mockResolvedValue([
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: '已完成一部分',
+        error_code: 'max_iterations',
+        run_status: 'completed',
+        created_at: 't'
+      }
+    ])
+    const { wrapper } = await mountWithApp(AgentManager, { stubs: agentStubs })
+    await flushPromises()
+    const msgs = wrapper.vm as unknown as { chatMessages: { error?: string; iterationLimited?: boolean }[] }
+    expect(msgs.chatMessages[0]?.error).toBeUndefined()
+    expect(msgs.chatMessages[0]?.iterationLimited).toBe(true)
     wrapper.unmount()
   })
 })

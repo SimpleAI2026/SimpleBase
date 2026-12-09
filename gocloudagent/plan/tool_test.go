@@ -94,8 +94,9 @@ func TestPlanToolMergeUpdate(t *testing.T) {
 	if out := runTool(t, pt, `{"action":"update","progress":{"percent":50}}`); !strings.Contains(out, "no_plan") {
 		t.Fatalf("update without create: %s", out)
 	}
-	runTool(t, pt, `{"action":"create","goal":"g",
-		"dispatches":[{"ref":"d1","target_kind":"agent","target_id":"a1","message":"m"}],
+	// steps 只在 complex 计划里保留（simple 会被 Normalize 清空）。
+	runTool(t, pt, `{"action":"create","goal":"g","complexity":"complex",
+		"dispatches":[{"ref":"d1","target_kind":"agent","target_id":"a1","message":"m","step_id":"s1"}],
 		"steps":[{"id":"s1","title":"step","status":"pending"}]}`)
 	out := runTool(t, pt, `{"action":"update",
 		"steps":[{"id":"s1","status":"done","evidence":"done it"}],
@@ -351,7 +352,7 @@ func TestPlanToolSingleAgentToleratesCommonPhrasing(t *testing.T) {
 	}
 	// 自动编号不与模型已给的 id 冲突。
 	pt3 := &planTool{&Tools{Store: &MemoryStore{}}}
-	runTool(t, pt3, `{"action":"create","goal":"g","steps":[{"id":"s1","title":"a"},{"id":"s3","title":"b"},{"title":"c"}]}`)
+	runTool(t, pt3, `{"action":"create","goal":"g","complexity":"complex","steps":[{"id":"s1","title":"a"},{"id":"s3","title":"b"},{"title":"c"}]}`)
 	d, _, _ = pt3.t.store().LoadDecision(context.Background())
 	if d.Steps[2].ID != "s2" {
 		t.Fatalf("auto id must skip taken ids: %+v", d.Steps)
@@ -383,11 +384,11 @@ func TestPlanToolStrictRejectsTargetlessDispatchAndDuplicateCreate(t *testing.T)
 // B2：失败消息列出允许取值。
 func TestPlanToolErrorsListAllowedValues(t *testing.T) {
 	pt := &planTool{&Tools{Store: &MemoryStore{}}}
-	out := runTool(t, pt, `{"action":"create","goal":"g","steps":[{"id":"s1","title":"a","status":"someday"}]}`)
+	out := runTool(t, pt, `{"action":"create","goal":"g","complexity":"complex","steps":[{"id":"s1","title":"a","status":"someday"}]}`)
 	if !strings.Contains(out, "pending, in_progress, done, blocked, skipped") {
 		t.Fatalf("status error must list allowed values: %s", out)
 	}
-	out = runTool(t, pt, `{"action":"create","goal":"g","steps":[{"id":"s1","title":""}]}`)
+	out = runTool(t, pt, `{"action":"create","goal":"g","complexity":"complex","steps":[{"id":"s1","title":""}]}`)
 	if !strings.Contains(out, "name or description") {
 		t.Fatalf("title error must mention aliases: %s", out)
 	}

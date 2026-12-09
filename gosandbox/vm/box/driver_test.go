@@ -44,6 +44,7 @@ import (
 	"testing"
 
 	"github.com/linkxzhou/SimpleBase/gosandbox/vm"
+	"github.com/linkxzhou/SimpleBase/gosandbox/vm/internal/boxvm"
 )
 
 // fakeImages 是一个可控的 ImageSource。
@@ -121,7 +122,7 @@ func TestResolveLowerError(t *testing.T) {
 	}
 }
 
-// resolveCwd 只接受工作目录之内的路径。
+// vm.ResolveCwd 只接受工作目录之内的路径（实现已收敛到 gosandbox/vm）。
 func TestResolveCwd(t *testing.T) {
 	ok := []struct{ in, want string }{
 		{"", "/workspace"},
@@ -130,15 +131,15 @@ func TestResolveCwd(t *testing.T) {
 		{"/workspace/a/../b", "/workspace/b"},
 	}
 	for _, tc := range ok {
-		got, err := resolveCwd("/workspace", tc.in)
+		got, err := vm.ResolveCwd("/workspace", tc.in)
 		if err != nil || got != tc.want {
-			t.Errorf("resolveCwd(%q) = %q, %v", tc.in, got, err)
+			t.Errorf("vm.ResolveCwd(%q) = %q, %v", tc.in, got, err)
 		}
 	}
 	bad := []string{"/etc", "/", "/workspacex", "../etc"}
 	for _, in := range bad {
-		if _, err := resolveCwd("/workspace", in); err == nil {
-			t.Errorf("resolveCwd(%q) must fail", in)
+		if _, err := vm.ResolveCwd("/workspace", in); err == nil {
+			t.Errorf("vm.ResolveCwd(%q) must fail", in)
 		}
 	}
 }
@@ -149,7 +150,7 @@ func TestTargetWorkdirOverridesDefault(t *testing.T) {
 	if got := d.workdir(target); got != "/custom" {
 		t.Fatalf("workdir = %q", got)
 	}
-	env := d.commandEnv(d.workdir(target), nil)
+	env := boxvm.CommandEnv(d.workdir(target), nil)
 	found := false
 	for _, entry := range env {
 		if entry == "HOME=/custom" {

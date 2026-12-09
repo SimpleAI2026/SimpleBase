@@ -4,6 +4,8 @@ import { http, baseURL, setTokens, clearTokens } from '@/services/http'
 import type {
   APIPreviewResult,
   OpenAPIDocument,
+  OAuthProviderUpdateInput,
+  OAuthSettingsUpdateInput,
   ApiKeyItem,
   CreateUserRequest,
   CronJobRunWire,
@@ -48,6 +50,9 @@ import {
   toLogEvent,
   toLogRetention,
   toMetricsSummary,
+  toOAuthProviderConfig,
+  toOAuthProviderItem,
+  toEndUserList,
   toProjectItem,
   toSandboxFileEntry,
   toSandboxItem,
@@ -164,6 +169,26 @@ export const platformApi = {
           must_change_password: req.mustChangePassword
         })
         .then((r) => toUserItem(r.data))
+  },
+
+  oauth2: {
+    list: (projectId) => http.get(projectPath(projectId, 'end-users', 'oauth2', 'providers'))
+      .then((r) => toOAuthProviderConfig(r.data)),
+    updateProvider: (projectId, provider, input: OAuthProviderUpdateInput) => http.put(projectPath(projectId, 'end-users', 'oauth2', 'providers', provider), {
+      enabled: input.enabled,
+      client_id: input.clientId,
+      client_secret: input.clientSecret || undefined
+    }).then((r) => toOAuthProviderItem(r.data)),
+    updateSettings: (projectId, input: OAuthSettingsUpdateInput) => http.put(projectPath(projectId, 'end-users', 'oauth2', 'settings'), {
+      return_origins: input.returnOrigins,
+      auto_signup: input.autoSignup
+    }).then((r) => ({ returnOrigins: listOf(r.data?.return_origins, String), autoSignup: Boolean(r.data?.auto_signup) }))
+  },
+  endUsers: {
+    list: (projectId, page, pageSize) => http.get(projectPath(projectId, 'end-users'), { params: { page, page_size: pageSize } })
+      .then((r) => toEndUserList(r.data)),
+    unlinkIdentity: (projectId, endUserId, provider) => http.delete(projectPath(projectId, 'end-users', endUserId, 'oauth2', 'identities', provider))
+      .then(() => undefined)
   },
 
   triggers: {

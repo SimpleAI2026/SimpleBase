@@ -4,10 +4,11 @@
       <SbListCard
         :title="t('pages.sandboxes.cardTitle')"
         :description="t('pages.sandboxes.cardDesc', { n: records.length })"
+        :card-attrs="{ 'data-tour': 'sandboxes-card' }"
       >
         <template #actions>
           <SbRefreshButton :pending="pending" @click="load" />
-          <Button v-if="capabilities?.available && canWrite" size="sm" @click="createOpen = true">
+          <Button v-if="capabilities?.available && canWrite" size="sm" data-tour="sandboxes-create" @click="createOpen = true">
             <PlusIcon data-icon="inline-start" />
             {{ t('pages.sandboxes.create') }}
           </Button>
@@ -22,7 +23,7 @@
         </div>
         <div v-else>
           <!-- 筛选栏：标签在上、sm 下拉，与 Logs / Users 一致（S7） -->
-          <div class="flex flex-wrap items-end gap-2.5 border-b px-4 py-3">
+          <div class="flex flex-wrap items-end gap-2.5 border-b px-4 py-3" data-tour="sandboxes-filters">
             <div class="flex flex-col gap-1">
               <span class="text-xs text-muted-foreground">{{ t('pages.sandboxes.filterStatus') }}</span>
               <Select :model-value="statusFilter" @update:model-value="(v) => (statusFilter = String(v))">
@@ -81,7 +82,7 @@
                 <TableCell>{{ sourceText(item.source) }}</TableCell>
                 <TableCell>{{ item.lastActiveAt ? formatTime(item.lastActiveAt) : t('common.notStarted') }}</TableCell>
                 <TableCell>{{ item.endAt ? formatTime(item.endAt) : '—' }}</TableCell>
-                <TableCell>
+                <TableCell :data-tour="item === filtered[0] ? 'sandboxes-row-actions' : undefined">
                   <div class="flex flex-wrap items-center justify-center gap-1">
                     <Button variant="ghost" size="sm" @click="selected = item">{{ t('pages.sandboxes.open') }}</Button>
                     <Button

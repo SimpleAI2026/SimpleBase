@@ -88,6 +88,8 @@ type FileStore interface {
 	Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) (FileObject, error)
 	Delete(ctx context.Context, key string) error
 	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
+	// Get 读取整个对象；maxBytes 是读取上限，超过则返回错误而不是静默截断。
+	Get(ctx context.Context, key string, maxBytes int64) (FileObject, []byte, error)
 }
 
 /* ---------- S3 实现 ---------- */
@@ -238,6 +240,38 @@ func (s *s3FileStore) PresignGet(ctx context.Context, key string, ttl time.Durat
 	return out.URL, nil
 }
 
+func (s *s3FileStore) Get(ctx context.Context, key string, maxBytes int64) (FileObject, []byte, error) {
+	if err := ValidateFileKey(key); err != nil {
+		return FileObject{}, nil, err
+	}
+	if maxBytes <= 0 {
+		maxBytes = 32 << 20
+	}
+	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(s.physical(key)),
+	})
+	if err != nil {
+		return FileObject{}, nil, s.sanitize(err)
+	}
+	defer out.Body.Close()
+	if out.ContentLength != nil && *out.ContentLength > maxBytes {
+		return FileObject{}, nil, fmt.Errorf("objectstore: object exceeds %d bytes", maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(out.Body, maxBytes+1))
+	if err != nil {
+		return FileObject{}, nil, s.sanitize(err)
+	}
+	if int64(len(data)) > maxBytes {
+		return FileObject{}, nil, fmt.Errorf("objectstore: object exceeds %d bytes", maxBytes)
+	}
+	info := FileObject{Key: key, Size: int64(len(data))}
+	if out.LastModified != nil {
+		info.LastModified = *out.LastModified
+	}
+	return info, data, nil
+}
+
 func (s *s3FileStore) sanitize(err error) error {
 	if err == nil {
 		return nil
@@ -293,6 +327,25 @@ func (m *memoryFileStore) Put(_ context.Context, key string, body io.Reader, _ i
 	defer m.mu.Unlock()
 	m.objects[key] = &memoryFile{data: data, contentType: contentType, lastMod: time.Now().UTC()}
 	return FileObject{Key: key, Size: int64(len(data)), LastModified: m.objects[key].lastMod}, nil
+}
+
+func (m *memoryFileStore) Get(_ context.Context, key string, maxBytes int64) (FileObject, []byte, error) {
+	if err := ValidateFileKey(key); err != nil {
+		return FileObject{}, nil, err
+	}
+	if maxBytes <= 0 {
+		maxBytes = 32 << 20
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	f, ok := m.objects[key]
+	if !ok {
+		return FileObject{}, nil, ErrNotFound
+	}
+	if int64(len(f.data)) > maxBytes {
+		return FileObject{}, nil, fmt.Errorf("objectstore: object exceeds %d bytes", maxBytes)
+	}
+	return FileObject{Key: key, Size: int64(len(f.data)), LastModified: f.lastMod}, f.data, nil
 }
 
 func (m *memoryFileStore) Delete(_ context.Context, key string) error {

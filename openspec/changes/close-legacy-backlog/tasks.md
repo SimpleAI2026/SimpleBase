@@ -78,7 +78,7 @@
 
 - [ ] 10.1 K1：删除 `sys_databases.storage_prefix` 与 `catalog.Database.StoragePrefix`，删库退路改用 `sys_projects.database_path`
 - [ ] 10.2 K2：删除或实现 `Executor.Compile` / `Runtime.Cleanup`，README 标注
-- [ ] 10.3 K3：`internal/api/perfbench` 移出到独立包
+- [x] 10.3 K3：`internal/api/perfbench` 移出到独立包（已迁至 `bench/perfbench`）
 - [x] 10.4 K4：`TestQuotaHandler` / `TestAuditHandler` 的 missing_project 断言改为 400
 - [ ] 10.5 K5：gofunction handler 4 处 `system_project_protected` 构造收敛
 - [x] 10.6 K6：复核前端 typecheck 残留测试类型错误并修复

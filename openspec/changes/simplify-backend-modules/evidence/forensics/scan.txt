@@ -1,0 +1,78 @@
+=== 函数长度 top 40 (>=80 行) ===
+ 513  internal/api/agenthttp/agent_skills_e2e_test.go:343  TestAgentSkillsE2E  switch/case=4
+ 291  internal/api/perfbench/cases.go:128  dbCases  switch/case=0
+ 272  internal/api/agenthttp/builtin_tag_scenarios_e2e_test.go:202  TestBuiltinTagScenarioReplies  switch/case=0
+ 185  internal/systemdb/agent_history_test.go:292  TestCloudAgentsThreadsAndRuns  switch/case=0
+ 184  internal/api/datahttp/handler_validation_test.go:329  TestDataHandler_Branches  switch/case=0
+ 166  internal/api/datahttp/handler_validation_test.go:163  TestSQLHandler_MissingContextAndSystem  switch/case=0
+ 166  internal/sbcli/commands_snapshot_test.go:32  TestCommandSnapshotBeforeMerge  switch/case=0
+ 161  internal/api/perfbench/cases.go:421  kvCases  switch/case=0
+ 155  godatabase/ducklake/factory.go:149  *Factory.Open  switch/case=0
+ 155  internal/sbcli/cli_test.go:314  TestCLIResources  switch/case=0
+ 151  internal/observability/metrics.go:94  NewMetrics  switch/case=0
+ 149  internal/api/agenthttp/agent_tag_handler_test.go:431  TestAgentThreadsTagFilter  switch/case=0
+ 146  godatabase/coverage_test.go:77  TestSerializeValueRemainingTypes  switch/case=0
+ 144  internal/catalog/sql_repository_test.go:95  TestSQLRepository_DatabasesPaginationAndStates  switch/case=0
+ 141  internal/api/datahttp/handler_validation_test.go:22  TestDatabaseHandler_MissingContextAndValidation  switch/case=0
+ 141  internal/config/load_test.go:253  TestLoadFromEnvAndYAMLOverride  switch/case=0
+ 135  godatabase/cache/evict.go:134  *Manager.evict  switch/case=2
+ 131  internal/api/agenthttp/agent_threads_test.go:215  TestAgentCreateRunAndCancel  switch/case=0
+ 129  internal/api/datahttp/collection_aggregate_test.go:137  TestAggregateRealEngines  switch/case=0
+ 127  godatabase/cmd/godb-cli.go:218  cmdKV  switch/case=4
+ 125  internal/api/agenthttp/agent_threads_test.go:89  TestAgentThreadsAndGet  switch/case=0
+ 123  internal/agentrun/group_runner.go:53  *collabGroupRunner.RunTask  switch/case=0
+ 122  internal/agentrun/run.go:116  *Service.StartDirectRun  switch/case=0
+ 121  godatabase/filedb/remote.go:357  *FileSyncer.Flush  switch/case=0
+ 120  internal/app/doctor.go:86  RunDoctor  switch/case=5
+ 118  internal/api/perfbench/loadgen.go:101  runCase  switch/case=0
+ 117  internal/config/validate.go:117  Config.Validate  switch/case=6
+ 117  internal/api/agenthttp/agent_saved_provider_test.go:59  TestAgentRunUsesProviderSavedViaSettingsAPI  switch/case=0
+ 117  internal/systemdb/systemdb_test.go:622  TestLogsMetricsAndRetention  switch/case=0
+ 115  internal/sandbox/sshd/session.go:46  *Server.handleSession  switch/case=5
+ 115  internal/systemdb/agent_history_test.go:540  TestCronAndGoFunctionRemainingBranches  switch/case=0
+ 115  internal/api/datahttp/collection_transfer.go:177  *DataHandler.Import  switch/case=0
+ 114  internal/app/personal_project_login_test.go:35  TestAppLoginProvisionsPersonalProject  switch/case=0
+ 113  gocloudagent/group/engine_exec.go:60  *Engine.step  switch/case=0
+ 112  internal/catalog/service_paths_test.go:275  TestService_EnsureProjectAccessAndDeletePaths  switch/case=0
+ 112  internal/app/app.go:208  NewWithRegistry  switch/case=0
+ 111  internal/api/datahttp/schema_rows.go:34  *SchemaHandler.ListTableRows  switch/case=0
+ 110  gosandbox/agent/proc.go:104  *Server.startWith  switch/case=0
+ 110  internal/collection/fieldtypes.go:158  ValidateField  switch/case=6
+ 108  godatabase/filedb/factory.go:149  *Factory.open  switch/case=2
+
+=== 未引用的私有顶层函数 (同包内无引用，需人工复核) ===
+
+=== 跨包同名私有函数 (>=4 包) ===
+doRequest: 8 包 -> internal/api(internal/api/agent_kernel_helpers_test.go:585) internal/api/agenthttp(internal/api/agenthttp/helpers_test.go:19) internal/api/datahttp(internal/api/datahttp/database_handler_test.go:173) internal/api/filehttp(internal/api/filehttp/helpers_test.go:19) internal/api/functionhttp(internal/api/functionhttp/helpers_test.go:19) internal/api/iamhttp(internal/api/iamhttp/helpers_test.go:13) internal/api/llmhttp(internal/api/llmhttp/helpers_test.go:19) internal/api/opshttp(internal/api/opshttp/helpers_test.go:18)
+fail: 7 包 -> gocloudagent/cli(gocloudagent/cli/repl.go:586) gosandbox/host/inner(gosandbox/host/inner/inner_linux.go:281) gosandbox/vm/local(gosandbox/vm/local/local.go:147) internal/api/llmhttp(internal/api/llmhttp/oai_responses.go:711) internal/api/perfbench(internal/api/perfbench/cases.go:48) internal/sandbox/sshd(internal/sandbox/sshd/server.go:346) internal/sbcli(internal/sbcli/dev_replay.go:72)
+openSystemAPI: 7 包 -> internal/api(internal/api/system_test_helpers_test.go:15) internal/api/agenthttp(internal/api/agenthttp/helpers_test.go:64) internal/api/datahttp(internal/api/datahttp/helpers_test.go:50) internal/api/filehttp(internal/api/filehttp/helpers_test.go:64) internal/api/functionhttp(internal/api/functionhttp/helpers_test.go:64) internal/api/llmhttp(internal/api/llmhttp/helpers_test.go:64) internal/api/opshttp(internal/api/opshttp/helpers_test.go:46)
+snapshot: 6 包 -> godatabase/filedb(godatabase/filedb/remote.go:507) gosandbox/agent(gosandbox/agent/proc.go:369) internal/api/llmhttp(internal/api/llmhttp/oai_responses.go:671) internal/api/opshttp(internal/api/opshttp/storage_settings_handler.go:75) internal/app(internal/app/event_fanout_test.go:58) internal/llmgateway(internal/llmgateway/trace_test.go:61)
+record: 6 包 -> gocloudagent/cli(gocloudagent/cli/repeat_detector.go:61,gocloudagent/cli/mcp_adapter.go:122) internal/api(internal/api/agent_kernel_helpers_test.go:333,internal/api/agent_skills_router_e2e_test.go:87) internal/api/agenthttp(internal/api/agenthttp/agent_skills_e2e_test.go:120) internal/api/backuphttp(internal/api/backuphttp/backup.go:141) internal/api/sandboxhttp(internal/api/sandboxhttp/sandbox_handler.go:149) internal/app(internal/app/event_fanout_test.go:52)
+run: 6 包 -> gocloudagent/agentcore(gocloudagent/agentcore/model_stream.go:109) godatabase/singleflight(godatabase/singleflight/singleflight.go:124) gosandbox/vm/fake(gosandbox/vm/fake/fake.go:126,gosandbox/vm/fake/interactive.go:132) internal/api(internal/api/agent_skills_router_e2e_test.go:299) internal/sbcli(internal/sbcli/dev_replay.go:84) internal/systemdb(internal/systemdb/maintenance_test.go:51)
+finish: 6 包 -> gocloudagent/cloudagent(gocloudagent/cloudagent/trace.go:98) gocloudagent/group(gocloudagent/group/broker.go:159) gosandbox/box(gosandbox/box/relay.go:218) gosandbox/vm/fake(gosandbox/vm/fake/interactive.go:121) internal/api/datahttp(internal/api/datahttp/db_stats_cache.go:161) internal/api/llmhttp(internal/api/llmhttp/oai_dto.go:575,internal/api/llmhttp/oai_responses.go:680)
+contains: 6 包 -> gocloudagent/cli(gocloudagent/cli/group_test.go:286) gocloudagent/group(gocloudagent/group/state.go:106) gosandbox/agent(gosandbox/agent/user_test.go:210,gosandbox/agent/user.go:68) internal/api/datahttp(internal/api/datahttp/sql_handler_test.go:645) internal/api/opshttp(internal/api/opshttp/helpers_test.go:59) internal/api/perfbench(internal/api/perfbench/stage_report.go:251)
+get: 5 包 -> gocloudagent/group(gocloudagent/group/registry.go:84) godatabase/lease(godatabase/lease/lease.go:115) internal/api/sandboxhttp(internal/api/sandboxhttp/e2b_envd_watch.go:61) internal/auth(internal/auth/cache.go:72) internal/catalog(internal/catalog/cache.go:59)
+add: 5 包 -> godatabase/internal/testutil(godatabase/internal/testutil/recording.go:59) gosandbox/agent(gosandbox/agent/proc.go:362) internal/api(internal/api/e2b_routes_test.go:260) internal/api/sandboxhttp(internal/api/sandboxhttp/e2b_envd_watch.go:45) internal/sandbox(internal/sandbox/proc.go:106)
+stop: 5 包 -> gocloudagent/group(gocloudagent/group/broker.go:216) gosandbox/agent(gosandbox/agent/watch_linux.go:240) gosandbox/box(gosandbox/box/supervise_linux.go:279) gosandbox/host(gosandbox/host/limits_darwin.go:183) internal/api/sandboxhttp(internal/api/sandboxhttp/e2b_process_handler.go:47)
+write: 5 包 -> gosandbox/box(gosandbox/box/log.go:92) gosandbox/vm/fake(gosandbox/vm/fake/interactive.go:182) internal/api/httpkit(internal/api/httpkit/sse.go:90) internal/api/llmhttp(internal/api/llmhttp/oai_dto.go:618) internal/sandbox/sshd(internal/sandbox/sshd/membuf.go:62)
+close: 5 包 -> gocloudagent/group(gocloudagent/group/registry.go:117,gocloudagent/group/broker.go:223) gosandbox/agent(gosandbox/agent/stats.go:350) gosandbox/box(gosandbox/box/log.go:116) internal/api/sandboxhttp(internal/api/sandboxhttp/e2b_envd_watch.go:111) internal/sandbox/sshd(internal/sandbox/sshd/membuf.go:101)
+workdir: 5 包 -> gosandbox/vm/applevm(gosandbox/vm/applevm/driver_darwin.go:87) gosandbox/vm/box(gosandbox/vm/box/driver_linux.go:232) gosandbox/vm/local(gosandbox/vm/local/local.go:189) internal/api/sandboxhttp(internal/api/sandboxhttp/e2b_envd_handler.go:151) internal/sandbox(internal/sandbox/manager.go:555)
+validate: 5 包 -> gocloudagent/mcp(gocloudagent/mcp/server.go:72) godatabase/ducklake(godatabase/ducklake/remote.go:54) internal/api/functionhttp(internal/api/functionhttp/function_trigger_handler.go:157) internal/api/llmhttp(internal/api/llmhttp/oai_dto.go:127) internal/api/opshttp(internal/api/opshttp/system_handlers.go:499)
+ensure: 5 包 -> godatabase/ducklake(godatabase/ducklake/factory.go:479) gosandbox/vm/applevm(gosandbox/vm/applevm/driver_darwin.go:115) gosandbox/vm/box(gosandbox/vm/box/driver_linux.go:137) gosandbox/vm/local(gosandbox/vm/local/local.go:164) internal/api/datahttp(internal/api/datahttp/kv_init.go:51)
+reset: 4 包 -> internal/api(internal/api/llm_test_helpers_test.go:190,internal/api/agent_kernel_helpers_test.go:278,internal/api/agent_skills_router_e2e_test.go:111) internal/api/agenthttp(internal/api/agenthttp/agent_skills_e2e_test.go:197,internal/api/agenthttp/agent_skills_e2e_test.go:62) internal/sandbox/sshd(internal/sandbox/sshd/server.go:355) internal/sbcli(internal/sbcli/cli_test.go:62)
+callCount: 4 包 -> gocloudagent/cli(gocloudagent/cli/agent_loop_test.go:113) internal/agentbridge(internal/agentbridge/cron_agent_test.go:256) internal/auth(internal/auth/principal_singleflight_test.go:67) internal/cronjob(internal/cronjob/agent_target_test.go:63,internal/cronjob/scheduler_test.go:73)
+do: 4 包 -> gocloudagent/cli(gocloudagent/cli/client.go:151) gosandbox/image(gosandbox/image/registry.go:246) internal/api(internal/api/oai_e2e_test.go:131) internal/app(internal/app/sandbox_e2e_test.go:101)
+acquire: 4 包 -> godatabase/ducklake(godatabase/ducklake/gated_conn.go:164) godatabase/registry(godatabase/registry/registry.go:124) internal/api/datahttp(internal/api/datahttp/data_handler.go:717) internal/app(internal/app/gofunction_host.go:241)
+pump: 4 包 -> gosandbox/agent(gosandbox/agent/proc.go:225) gosandbox/box(gosandbox/box/supervise_linux.go:268) gosandbox/stream(gosandbox/stream/hub.go:68) internal/sandbox/sshd(internal/sandbox/sshd/session.go:175)
+push: 4 包 -> gocloudagent/group(gocloudagent/group/broker.go:202) godatabase/kv(godatabase/kv/list.go:82) internal/api(internal/api/e2b_routes_test.go:267) internal/api/sandboxhttp(internal/api/sandboxhttp/e2b_envd_watch.go:81)
+loop: 4 包 -> godatabase/kv(godatabase/kv/sweeper.go:114) gosandbox/agent(gosandbox/agent/agent.go:230) gosandbox/host(gosandbox/host/limits_darwin.go:198) internal/systemdb(internal/systemdb/maintenance.go:151)
+start: 4 包 -> godatabase/singleflight(godatabase/singleflight/singleflight.go:117) gosandbox/agent(gosandbox/agent/proc.go:72) internal/api/llmhttp(internal/api/llmhttp/oai_dto.go:523,internal/api/llmhttp/oai_responses.go:544) internal/systemdb(internal/systemdb/async_flush.go:61)
+
+=== 函数体近似重复 (归一化后 >=25 行, 跨文件) ===
+- internal/api/agent_routes_test.go:228 TestB3AgentWriteRoutesForbiddenWithReadOnlyPermission(31行) == internal/api/gofunction_cron_routes_test.go:144 TestB3GofnCronWriteRoutesForbiddenWithReadOnlyPermission(29行)
+- gosandbox/host/run_darwin_test.go:230 TestDarwinDenyReadGlobRecursive(28行) == gosandbox/host/run_linux_test.go:242 TestLinuxDenyReadGlobEnv(28行)
+- internal/objectstore/keys_golden_test.go:105 TestKeysGolden(26行) == internal/catalog/project_storage_golden_test.go:77 TestProjectStorageGolden(26行)
+- gosandbox/host/start_linux_test.go:96 TestLinuxStartPTY(28行) == gosandbox/host/start_darwin_test.go:107 TestDarwinStartPTY(28行)
+- internal/api/agenthttp/sse_helpers_test.go:70 parseSSE(27行) == internal/api/sse_test_helpers_test.go:67 parseSSE(27行)
+- godatabase/blob/blob_test.go:224 TestMemoryListAndDeleteMany(29行) == internal/objectstore/keys_ducklake_test.go:78 TestMemoryBlobStoreListAndDeleteMany(29行)
+- internal/api/agenthttp/agent_skills_e2e_test.go:912 callAndRun(25行) == internal/api/agent_kernel_helpers_test.go:227 callAndRun(25行)

@@ -86,15 +86,8 @@ func (r *ZSetRepo) Add(ctx context.Context, key string, items ...ZSetItem) (int,
 			}
 		}
 	}
-	if exists {
-		if err := kr.touchAfterWrite(ctx, key, int64(added)); err != nil {
-			return 0, err
-		}
-	} else {
-		l := int64(added)
-		if err := kr.insertKey(ctx, key, TypeZSet, nil, &l); err != nil {
-			return 0, err
-		}
+	if err := kr.writeCollectionMeta(ctx, key, TypeZSet, exists, int64(added)); err != nil {
+		return 0, err
 	}
 	return added, nil
 }
@@ -104,10 +97,7 @@ func (r *ZSetRepo) Delete(ctx context.Context, key string, elems ...[]byte) (int
 	if len(elems) == 0 {
 		return 0, ErrArgument
 	}
-	members := make([]any, len(elems))
-	for i, e := range elems {
-		members[i] = e
-	}
+	members := anyValues(elems)
 	return r.t.Key().deleteCollectionMembers(ctx, key, TypeZSet, "__sb_kv_zsets", "elem", "zset delete", members)
 }
 
@@ -170,15 +160,9 @@ func (r *ZSetRepo) RangeByRank(ctx context.Context, key string, start, stop int6
 	if desc {
 		dir = "DESC"
 	}
-	rows, err := r.t.tx.QueryContext(ctx,
-		fmt.Sprintf(`SELECT elem, score FROM __sb_kv_zsets WHERE "key" = ?
-		 ORDER BY score %s, elem %s LIMIT ? OFFSET ?`, dir, dir),
-		key, hi-lo+1, lo)
-	if err != nil {
-		return nil, fmt.Errorf("kv: zset range rank: %w", err)
-	}
-	defer rows.Close()
-	return scanZItems(rows)
+	query := fmt.Sprintf(`SELECT elem, score FROM __sb_kv_zsets WHERE "key" = ?
+		 ORDER BY score %s, elem %s LIMIT ? OFFSET ?`, dir, dir)
+	return queryRows(ctx, r.t.tx, query, "zset range rank", 16, []any{key, hi - lo + 1, lo}, scanZItem)
 }
 
 // RangeByScore 按分数闭区间返回（ZRANGEBYSCORE min max LIMIT offset count）。
@@ -199,12 +183,7 @@ func (r *ZSetRepo) RangeByScore(ctx context.Context, key string, min, max float6
 		query += ` OFFSET ?`
 		args = append(args, offset)
 	}
-	rows, err := r.t.tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("kv: zset range score: %w", err)
-	}
-	defer rows.Close()
-	return scanZItems(rows)
+	return queryRows(ctx, r.t.tx, query, "zset range score", 16, args, scanZItem)
 }
 
 // Incr 成员分数自增（ZINCRBY），返回新分数。成员不存在按 0 起始。
@@ -246,15 +225,8 @@ func (r *ZSetRepo) Incr(ctx context.Context, key string, elem []byte, delta floa
 		`INSERT INTO __sb_kv_zsets ("key", elem, score) VALUES (?, ?, ?)`, key, elem, next); err != nil {
 		return 0, fmt.Errorf("kv: zset incr insert: %w", err)
 	}
-	if exists {
-		if err := kr.touchAfterWrite(ctx, key, 1); err != nil {
-			return 0, err
-		}
-	} else {
-		l := int64(1)
-		if err := kr.insertKey(ctx, key, TypeZSet, nil, &l); err != nil {
-			return 0, err
-		}
+	if err := kr.writeCollectionMeta(ctx, key, TypeZSet, exists, 1); err != nil {
+		return 0, err
 	}
 	return next, nil
 }
@@ -276,14 +248,8 @@ func (r *ZSetRepo) CountByScore(ctx context.Context, key string, min, max float6
 	return n, nil
 }
 
-func scanZItems(rows *sql.Rows) ([]ZSetItem, error) {
-	out := make([]ZSetItem, 0, 16)
-	for rows.Next() {
-		var it ZSetItem
-		if err := rows.Scan(&it.Elem, &it.Score); err != nil {
-			return nil, err
-		}
-		out = append(out, it)
-	}
-	return out, rows.Err()
+func scanZItem(rows *sql.Rows) (ZSetItem, error) {
+	var item ZSetItem
+	err := rows.Scan(&item.Elem, &item.Score)
+	return item, err
 }

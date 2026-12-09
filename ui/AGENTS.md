@@ -1,12 +1,12 @@
 # SimpleBase 前端约束（ui/）
 
-Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tailwind CSS v4、reka-ui（shadcn-vue 风格）、vue-sonner、axios、ECharts（图表）、Monaco Editor（SQL/Go 编辑器）、marked + DOMPurify（文档渲染）。面向使用者的说明见 [README.md](./README.md)。
+Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tailwind CSS v4、reka-ui（shadcn-vue 风格）、vue-sonner、axios、ECharts（图表）、Monaco Editor（SQL/Go 编辑器）、marked + DOMPurify（文档渲染）、driver.js 1.5.x（使用引导）。面向使用者的说明见 [README.md](./README.md)。
 
 ## 目录职责
 
 | 目录 | 职责 | 约束 |
 | --- | --- | --- |
-| `src/pages/` | 路由页面（Home / Dashboard / Databases / DataBrowser / ApiPreview / KeyValue / S3Manager / GoFunctions / FunctionTriggers / CronJobs / AgentManager / Logs / Users / DocsWiki） | 页面只做数据编排与布局；新页面必须在 `router/index.ts` 注册并配 `meta.titleKey`，需角色控制的配 `meta.requiresRole`（如 Users 的 `superadminl1`）。全局设置不是全页，见 `SettingsModal` |
+| `src/pages/` | 路由页面（Home / Dashboard / Databases / DataBrowser / ApiPreview / KeyValue / S3Manager / GoFunctions / FunctionTriggers / CronJobs / AgentManager / Logs / Users / DocsWiki） | 页面只做数据编排与布局；新页面必须在 `router/index.ts` 注册并配 `meta.titleKey`，需角色控制的配 `meta.requiresRole`；Users 页为页签级权限（平台账号仅 `superadminl1`，终端用户/OAuth2 为当前项目管理员），不再设置整页角色门禁。全局设置不是全页，见 `SettingsModal` |
 | `src/components/ui/` | 基础组件库（button / table / dialog / select 等，shadcn 风格） | **视为本地 fork 的库代码**：只增删组件不改风格约定；删除组件前必须全局确认零引用 |
 | `src/components/` | 业务组件：`databases/` `agent/` `cronjob/` `gofunction/` `settings/` `platform/` `s3/` `sandbox/` `editor/` `docs/` `bi/` 分域；`modal/` 只放通用 `SbModal`，业务弹窗一律归所属域（如 `gofunction/GoFunctionModal`、`platform/LoginModal`、`agent/ThreadRenameModal`），不在 `modal/` 下新增业务文件，加顶层通用件（ConfirmAction / NavMenu / PageContainer / TablePager / SettingsModal / GlobalProjectSwitcher / TrendChart / SbAsyncRegion / SbEmptyState / SbErrorState / SbTabsPanel / SbCodeBlock / UserMenu 等） | 命名 `PascalCase.vue`；业务组件不得反向被 `ui/` 依赖。`bi/` 是数据看板（planv6.7）：**只有 `BiChart.vue` 直接使用 echarts**，其余组件只传 option 或渲染描述；图表构造、类型兼容、自动推断、筛选合成全在 `utils/bi-*.ts` 纯函数里 |
 | `src/services/` | API 层：`api.ts`（固定导出 `httpApi`）→ `http-api.ts`（按域组装 `http-api/{platform,data,agent}.ts`）→ `http.ts`（axios 实例、token 存取、401 处理）→ `types.ts`（契约） | 所有请求只经 `api.*`；页面禁止直接 import axios 或 `http-api` |
@@ -36,7 +36,7 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 - 角色 `superadminl1` > `admin`（只读管理员）> `user`；判定一律用 getter（`isSuper` / `isAdminRole` / `isUser` / `canWrite` / `canManageUsers` / `canViewUsers`），不得散落比较 role 字符串。
 - `canWrite`：未登录（API Key 通道）沿旧行为可写；登录态下仅 superadminl1 与 user 可写，admin 只读。
 - 401 统一由 auth store 记录 `lastUnauthorizedAt` 并打开 `LoginModal`（含 `must_change_password` 强制改密流程）。
-- 路由级角色控制用 `meta.requiresRole`（Users 页 `superadminl1`）。
+- 路由级角色控制用 `meta.requiresRole`；Users 页使用组件内页签级权限，平台账号仍只经 `auth.isSuper` 展示。
 
 ## 多语言（i18n）
 
@@ -95,6 +95,30 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 - **子 run 二级续接**：群轮次的 `task` 帧带 `run_id` 时，`useAgentCollaboration` 为该 run 单独 `attachRun`（`/agent-runs/:id/events`），token / 工具帧写进对应任务气泡，run 结束、轮次结束或离开会话时关闭，轮次结束后以落库消息刷新；不要把内容帧塞进轮次事件流。固定助手会话的 `plan` 帧由 `useAgentConversation.plan` 叠加（合并规则在 `utils/plan-replay.ts`，与 Go 侧 `ReplayCall` / `mergeUpdate` 同口径），重新打开会话时从历史 plan 调用重放；任务内助手的 `plan` 帧（带 `task_id`）只更新进度，不改任务列表。
 - 全局设置：右上角齿轮打开 `SettingsModal`（`SbModal` + `:max-width="720"` + `hide-footer`），不是全页、不是 Sheet。页签为 `connection` / `storage` / `backups`（「模型」已迁至 `/console/models` 独立页，planv6.5），由 `SbTabsPanel`（`variant="line"`）承载；`SettingsTab` 类型在 `stores/auth.ts`，`DefaultLayout.vue` 的 `SETTINGS_TABS` 白名单必须同步。模型连接（API Key / Base URL）与默认参数在 `pages/ModelSettings.vue` 复用 `ModelDefaultsPanel`，写同一个 `sys_llm_settings` 行；调用观测与模型合并为同一页的双页签（二期 planv6.5 §11.1）：`?tab=traces` 深链直达 Trace 页签（`components/models/ModelTraceList.vue` 分组列表 + `TraceDetailModal.vue` 详情弹窗（`SbModal` 居中弹窗，非 Sheet），读 `sys_llm_traces` 分组 API），`/console/traces` 仅作 redirect。`?settings=models` deep-link 由路由层落到 `/console/models`。界面语言切换在顶栏（设置按钮旁的 `Select`），窄屏（<sm）顶栏整组隐藏时回落到侧栏底部那组入口，与文档/主题/设置一致。侧栏常规菜单不放「设置」。`/settings` 仅作 deep-link redirect。
 
+## 使用引导（driver.js）
+
+- **唯一引导库**：driver.js 1.5.x（MIT，零依赖），`package.json` 锁 `~1.5.0`，升级小版本前先核对 `dist/driver.css` 类名与 `Config` 字段。不引入 intro.js / shepherd.js（AGPL-3.0 或商业授权）、vue3-tour、v-onboarding 等其他引导库，也不手写第二套遮罩 / 气泡。
+- **调用入口唯一**：页面与业务组件不得 `import 'driver.js'`；只经 `composables/useTour.ts`（`start` / `replay` / `stop`），由它 `await import('driver.js')` 动态加载 JS，保证引导代码不进首屏主包；`driver.css`（约 4KB）只在 `style.css` 里以 `@import "driver.js/dist/driver.css" layer(components.driver)` 引入，不要在别处再 import。步骤定义只在 `constants/consoleTour.ts`（锚点 + i18n key + `side` / `align`），已读状态只在 `stores/tour.ts`（localStorage `sb_tour_v1`，带 `version`）。
+- **锚点**：一律 `data-tour="<id>"`，步骤 `element` 传函数（解析失败返回 `undefined`），不用 class / DOM 结构选择器；`src/components/ui/**` 不加锚点，在业务侧外包一层。启动前由 `useTour` 过滤掉缺失或零尺寸的锚点，**不得**依赖 driver.js 对缺失元素的「居中 over」回退（会出现指向空白的气泡）。
+- **就绪判定**：锚点必须「连续两次采样位置一致（1px 内）+ 无 `sb-fade` 路由过渡 + 字体已加载」才算可用；页面引导的可选锚点仍然并行等待接口数据（最多 1.8s）。不要退回「元素存在即启动」——路由淡出只移除 `transform`、不触发 `resize`，`ResizeObserver` 收不到通知，会整条引导都按启动瞬间的旧坐标定位。
+- **启动调度**：自动触发条件满足后立即预取 driver.js 动态 chunk；`requestIdleCallback`（200ms 上限）与 150ms 定时兜底竞速，任一路只启动一次并取消另一路。不要恢复 1500ms 空闲上限或把资源下载串到锚点等待之后；锚点稳定判定仍独立执行。
+- **定位跟随**：引导期间由 `useTour` 监听捕获阶段滚动、用 `ResizeObserver` 观察根节点 **与当前锚点的全部祖先**、并监听 `main-view` 的 `transitionend`，统一 `driver.refresh()`；每步 `drive()` 后还会按 `__activeStagePosition` 与实际锚点矩形比对（容差 1px、最多补两次）再刷新一次，抵消 driver.js 自己施加的 `overflow:hidden` 与 `scrollIntoView` 造成的位移。停止时释放全部监听与观察者。
+- **文案**：标题、正文、按钮（`nextBtnText` / `prevBtnText` / `doneBtnText`）、进度（`progressText`，`{{current}}` / `{{total}}` 由 driver.js 替换）全部来自 `components.tour.*`，切换语言后重新 `setConfig`；不在步骤常量里写中英文字面量。
+- **样式（第三方 CSS 唯一例外）**：driver.js 的 `driver-*` 类无法写 Tailwind class，允许且只允许在 `style.css` 的 `@layer components` 里集中维护一组 `.sb-tour` 前缀覆盖（库样式在更低的 `components.driver` 子层，覆盖与按钮 Tailwind class 都不需要 `!important`）（`popoverClass: 'sb-tour'`），颜色 / 圆角 / 阴影 / 字体只引用语义 token（`var(--card)`、`var(--border)`、`var(--primary)`、`var(--radius)`…），同时适配 `:root` 与 `.dark`；遮罩色经 `overlayColor` 传入 `getComputedStyle` 解析出的 `--tour-scrim`（`:root` 与 `.dark` 各定义一份，切换主题 / 语言时 `useTour` 会重建配置）。不得在组件 `<style>` 或其他文件里写 `driver-*` 覆盖，也不得出现十六进制 / 固定色。
+- **按钮视觉**：通过 `onPopoverRender` 给 driver.js 生成的按钮追加与 `Button` 一致的 `buttonVariants({ size: 'sm' })` class（「下一步 / 完成」用 `default`，「上一步」用 `outline`），不新写按钮样式。
+- **交互约定**：`allowClose: true`、`allowKeyboardControl: true`（`Esc` 关闭视为跳过、`←` / `→` 切换，焦点由 driver.js 在气泡内循环）；`overlayClickBehavior` 必须是空钩子，**不得**用默认的 `'close'`，也不得改成 `allowClose: false`（那会连「关闭」与 `Esc` 一起废掉）——引导期间的页面锁定由它保证：点遮罩不关闭、不推进，`disableActiveInteraction: true` 让被高亮区域不响应点击，`lockPage()` 给 `<html>` 加 `sb-tour-lock` 并拦截 `wheel` / `touchmove` / 翻页键（气泡内与输入框放行）。只有「下一步 / 上一步 / 完成 / 关闭」与 `Esc` 能改变引导状态。登录弹窗、强制改密、`SettingsModal` 打开或收到 401 时立即 `destroy()`。
+- **测试**：单测对 `driver.js` 做 `vi.mock`，断言传入的 steps / config（锚点过滤、文案 key、`onDestroyed` 写入已读）；不在 jsdom 里断言 SVG 遮罩几何。真实渲染只在 `tests/e2e/` 验证，既有 E2E 夹具预置 `sb_tour_v1` 已读，避免遮罩挡住其他用例。
+
+### 页面级引导
+
+- **注册表唯一**：页面引导只在 `constants/pageTours.ts` 的 `pageTours` 里声明（`id` / `route` / `version` / `steps`），渲染与触发复用 `useTour`，不为单个页面另写引导逻辑。`id` 同时是 `sb_tour_v1.pages` 的 key 与锚点前缀；`route` 必须是 `router/index.ts` 的路由 name。
+- **步数与内容**：每页 3–4 步，只讲「这页是干什么的、第一下点哪、最容易踩的坑」；文案放 `components.tour.pages.<id>.<step>.{title,body}`，中英两棵树同步。
+- **列表类首步锚整卡**：列表页的首步用 `data-tour="<pageId>-card"`（经 `SbListCard` 的 `card-attrs` 透传到 `Card` 根节点），不要只挂卡片头 `CardHeader`——气泡贴着一条细带会显得「没指对地方」。
+- **锚点**：`data-tour="<pageId>-<region>"`，全局唯一。行操作类锚点只挂第一条数据行（`:data-tour="row === paged[0] ? '…' : undefined"`），空列表时缺失 → 该步自动跳过；页面引导的可选锚点启动时会等待接口数据渲染（最多 1.8s），全局引导的可选锚点不等。`SbListCard` 用 `:header-attrs` 透传标题区锚点；`components/ui/**` 不加锚点。
+- **触发**：全局引导看过（完成或跳过）→ 本会话没关过全局引导 → 开关「显示页面引导」开 → 该页该版本未看过 → 当前没有引导在放，才自动播放；一次只放一条，离开该页面即停止（不写已读）。开关从关闭重新打开时清空全部页面已读记录、保留全局记录并收起账号菜单，让当前页可重新自动展示；重复写入开启状态不清记录。顶栏「本页引导」（`TourTrigger`）随时可重放，不受已读与开关限制；没有页面引导的路由不渲染入口。账号菜单的「重新查看引导」走 `useTour().replayCurrent()`：**按用户当前所在路由**选内容——本页有页面引导就重放页面引导，否则重放全局引导。
+- **不要加常驻 `tabindex`**：`main-view` 不能带常驻 `tabindex="-1"`（会改变无障碍树里 combobox 的顺序，E2E 的 `find role combobox` 会选错元素）；焦点兜底由 `useTour` 临时加、失焦即移除。
+- **测试**：新增 / 改页面引导必须过 `tests/page-tours.test.ts` 的锚点守卫（静态扫描 + 真实挂载）与 `tests/page-tour-autostart.test.ts`；E2E 夹具 `tour_mark_seen` 预置全部已读并关闭 `autoPage`，页面引导专用用例见 `tests/e2e/cases/00-global/10-page-tours.sh`。
+
 ## 拆分后的目录约定
 
 - `components/cronjob/`：`useCronJobForm.ts`（表单状态、校验、保存；内部按调度 / 初始化 / 校验 / 提交分段）+ `CronJobScheduleFields.vue`（调度字段）+ `CronJobModal.vue` / `CronJobRunsModal.vue`；`CronJobModal.vue` 只做布局编排并原样暴露 composable 字段，以兼容既有测试的 `vm.form` 访问。
@@ -106,7 +130,7 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 
 - 构建：`yarn build` 必须通过（改完跑一遍）；本地开发 `yarn dev`（推荐仓库根 `./build.sh dev` 一键起前后端）；测试 `yarn test`（coverage 90% 阈值，以 `vite.config.ts` 为准）。
 - `yarn typecheck`（`tsc --noEmit`，含 `tests/`）必须通过，当前基线 0 错误；与 `yarn build`、`yarn test` 一起作为提交门禁。
-- 不新增依赖、不升级依赖版本、不改 `package.json` / `tsconfig.json` / `vite.config.ts`，除非用户明确要求。
+- 不新增依赖、不升级依赖版本、不改 `package.json` / `tsconfig.json` / `vite.config.ts`，除非用户明确要求。已批准的例外：`driver.js ~1.5.0`（使用引导，`add-console-onboarding-tour`）。
 - 类型：不使用 `any` 落盘新代码；跨层契约必须走 `types.ts`；对象形状一律用 `interface` 定义（不用 `type`）。
 - 已删除的零引用组件（checkbox / drawer / dropdown-menu / pagination / radio-group）不得重新引入——对应能力分别由 switch、sheet、原生方案、TablePager、toggle/radio 内联实现。
 - 路由 redirect：`/console` 与控制台入口（首页「进入控制台」、文档站「返回控制台」）落到 `agents`（`/console/agents`）；监控大盘是 `/console/dashboard`。旧路径仍是 `/databases` 等八个 → `/console/*`，`/sql` → `/console/databases`，`/data` → `/console/data`（真实数据浏览器），`/llm` → `/console/agents`，`/settings` → `/console/agents?settings=1`。

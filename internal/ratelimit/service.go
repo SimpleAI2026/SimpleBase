@@ -45,14 +45,7 @@ import (
 )
 
 // 规则值的上下限：per_minute 必须不小于 per_second。与 config.RateLimitAPIMaxPer* 保持一致；
-// 本包不引用 internal 其他包，所以单独声明（handler 校验以 config 常量为准）。
-const (
-	// MaxPerSecond 是每秒上限的最大值。
-	MaxPerSecond = 100000
-	// MaxPerMinute 是每分钟上限的最大值。
-	MaxPerMinute = 6000000
-)
-
+// 本包不引用 internal 其他包，handler 校验直接使用 config 常量，不再重复声明。
 // 规则来源。
 const (
 	// SourceDefault 表示使用全局默认值。

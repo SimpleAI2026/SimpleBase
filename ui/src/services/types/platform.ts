@@ -268,6 +268,8 @@ export interface ProjectItem {
   createdAt: string
   /** admin 管理数据库（系统项目）标记，super/admin 可见 */
   managed?: boolean
+  /** 登录用户默认的个人 myspace；不得用名称推断 */
+  personal?: boolean
 }
 
 /** API Key 条目（列表返回；不含明文） */
@@ -319,6 +321,7 @@ export interface AuthUser {
   createdBy?: string
   createdAt?: string
   lastLoginAt?: string
+  projects?: { id: string; name?: string; owner: boolean }[]
 }
 
 export interface LoginRequest {
@@ -348,6 +351,56 @@ export interface UserItem extends AuthUser {
 export interface UserListResult {
   users: UserItem[]
   nextCursor: string
+}
+
+export interface OAuthProviderItem {
+  name: string
+  displayName: string
+  enabled: boolean
+  configured: boolean
+  clientId: string
+  secretConfigured: boolean
+}
+
+export interface OAuthProviderConfig {
+  providers: OAuthProviderItem[]
+  callbackUrl: string
+  returnOrigins: string[]
+  autoSignup: boolean
+}
+
+export interface OAuthProviderUpdateInput {
+  enabled: boolean
+  clientId: string
+  clientSecret?: string
+}
+
+export interface OAuthSettingsUpdateInput {
+  returnOrigins: string[]
+  autoSignup: boolean
+}
+
+export interface EndUserOAuthIdentity {
+  provider: string
+  providerUserId: string
+  createdAt: string
+}
+
+export interface EndUserItem {
+  id: string
+  externalId: string
+  displayName: string
+  email: string
+  status: string
+  createdAt: string
+  identities: EndUserOAuthIdentity[]
+}
+
+export interface EndUserListResult {
+  items: EndUserItem[]
+  page: number
+  pageSize: number
+  total: number
 }
 
 export interface CreateUserRequest {
@@ -649,6 +702,9 @@ export interface OpenAPIOperation {
   description?: string
   /** 其他语言的摘要与描述，当前只有 en-US。 */
   'x-sb-i18n'?: Record<string, OpenAPIOperationI18n>
+  'x-sb-request-example'?: unknown
+  'x-sb-response-example'?: unknown
+  'x-sb-password-fields'?: string[]
   parameters?: OpenAPIParameter[]
   requestBody?: { required: boolean; content: Record<string, unknown> }
 }

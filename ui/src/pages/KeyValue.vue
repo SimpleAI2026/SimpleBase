@@ -1,11 +1,11 @@
 <template>
   <ProjectScope>
     <PageContainer :subtitle="t('pages.keyValue.subtitle')">
-      <SbListCard :title="t('nav.keyValue')">
+      <SbListCard :title="t('nav.keyValue')" :card-attrs="{ 'data-tour': 'key-value-card' }">
         <template #actions>
           <template v-if="!isAdmin">
             <SbRefreshButton :pending="kvLoading" @click="panel?.reload()" />
-            <Button v-if="auth.canWrite" size="sm" @click="panel?.openCreate()">
+            <Button v-if="auth.canWrite" size="sm" data-tour="key-value-create" @click="panel?.openCreate()">
               <PlusIcon data-icon="inline-start" />
               {{ t('pages.keyValue.createKey') }}
             </Button>
@@ -22,6 +22,7 @@
           <KvPanel
             v-else
             ref="panel"
+            data-tour="key-value-tabs"
             :project-id="projectStore.id"
             :readonly="!auth.canWrite"
             @loading="kvLoading = $event"

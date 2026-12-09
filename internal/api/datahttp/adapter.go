@@ -241,6 +241,7 @@ func (s *systemLeaseAdapter) Raw() *sql.DB { return s.conn }
 func (s *systemLeaseAdapter) NotifyWrite(ctx context.Context) {}
 
 // sqlLeaseAdapter 包装 registry.Lease，暴露 Handle 的 Query/Execute/Batch。
+// SQL 与 KV 两条路径共用这一个适配器：KV 只用 Raw 自管事务与 NotifyWrite，
 type sqlLeaseAdapter struct {
 	lease *registry.Lease
 }

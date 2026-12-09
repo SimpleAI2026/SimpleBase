@@ -44,24 +44,22 @@ func (h *CloudAgentHandler) ListModules(c echo.Context) error {
 }
 
 func (h *CloudAgentHandler) ListAgents(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if h.writable {
-		if err := h.ensureAgents(c.Request().Context(), pc.ID); err != nil {
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if h.writable {
+			if err := h.ensureAgents(c.Request().Context(), pc.ID); err != nil {
+				return httpkit.WriteError(c, err)
+			}
+		}
+		list, err := h.store.ListCloudAgents(c.Request().Context(), pc.ID)
+		if err != nil {
 			return httpkit.WriteError(c, err)
 		}
-	}
-	list, err := h.store.ListCloudAgents(c.Request().Context(), pc.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	out := make([]agentDTO, 0, len(list))
-	for _, a := range list {
-		out = append(out, toAgentDTO(a))
-	}
-	return c.JSON(http.StatusOK, map[string]any{"agents": out})
+		out := make([]agentDTO, 0, len(list))
+		for _, a := range list {
+			out = append(out, toAgentDTO(a))
+		}
+		return c.JSON(http.StatusOK, map[string]any{"agents": out})
+	})
 }
 
 type upsertAgentBody struct {
@@ -85,90 +83,82 @@ func (h *CloudAgentHandler) CreateAgent(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body upsertAgentBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	principal := httpkit.PrincipalOf(c)
-	a, err := h.validateAgentCapabilities(pc.ID, body, systemdb.CloudAgent{}, principal)
-	if err != nil {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, err.Error()))
-	}
-	created, err := h.store.CreateCloudAgent(c.Request().Context(), a)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusCreated, toAgentDTO(created))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		var body upsertAgentBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		principal := httpkit.PrincipalOf(c)
+		a, err := h.validateAgentCapabilities(pc.ID, body, systemdb.CloudAgent{}, principal)
+		if err != nil {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, err.Error()))
+		}
+		created, err := h.store.CreateCloudAgent(c.Request().Context(), a)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusCreated, toAgentDTO(created))
+	})
 }
 
 func (h *CloudAgentHandler) GetAgent(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	a, err := h.store.GetCloudAgent(c.Request().Context(), pc.ID, c.Param("agentID"))
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
-	}
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, toAgentDTO(a))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		a, err := h.store.GetCloudAgent(c.Request().Context(), pc.ID, c.Param("agentID"))
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
+		}
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, toAgentDTO(a))
+	})
 }
 
 func (h *CloudAgentHandler) PatchAgent(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	cur, err := h.store.GetCloudAgent(c.Request().Context(), pc.ID, c.Param("agentID"))
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
-	}
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var body upsertAgentBody
-	if err := c.Bind(&body); err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	principal := httpkit.PrincipalOf(c)
-	next, err := h.validateAgentCapabilities(pc.ID, body, cur, principal)
-	if err != nil {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, err.Error()))
-	}
-	next.ID = cur.ID
-	updated, err := h.store.UpdateCloudAgent(c.Request().Context(), next)
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
-	}
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, toAgentDTO(updated))
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		cur, err := h.store.GetCloudAgent(c.Request().Context(), pc.ID, c.Param("agentID"))
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
+		}
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		var body upsertAgentBody
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		principal := httpkit.PrincipalOf(c)
+		next, err := h.validateAgentCapabilities(pc.ID, body, cur, principal)
+		if err != nil {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusBadRequest, err.Error()))
+		}
+		next.ID = cur.ID
+		updated, err := h.store.UpdateCloudAgent(c.Request().Context(), next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
+		}
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, toAgentDTO(updated))
+	})
 }
 
 func (h *CloudAgentHandler) DeleteAgent(c echo.Context) error {
 	if err := h.denyReadonly(c); err != nil {
 		return err
 	}
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if err := h.store.ArchiveCloudAgent(c.Request().Context(), pc.ID, c.Param("agentID")); errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
-	} else if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.NoContent(http.StatusNoContent)
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		if err := h.store.ArchiveCloudAgent(c.Request().Context(), pc.ID, c.Param("agentID")); errors.Is(err, sql.ErrNoRows) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusNotFound, "agent not found"))
+		} else if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.NoContent(http.StatusNoContent)
+	})
 }
 
 // validateAgentCapabilities 在 normalizeAgent 之上叠加宿主能力校验：云沙盒未启用时拒绝 sandbox 模块
@@ -257,34 +247,32 @@ func normalizeAgent(projectID string, body upsertAgentBody, cur systemdb.CloudAg
 // 来源为 provider allowed_models；只返回名字，不暴露 base_url / api_key。
 // LLM 未启用时返回空列表（200）。
 func (h *CloudAgentHandler) ListAgentModels(c echo.Context) error {
-	pc, err := httpkit.RequireProject(c)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	out := struct {
-		DefaultModel string          `json:"default_model"`
-		Models       []agentModelDTO `json:"models"`
-	}{Models: []agentModelDTO{}}
-	if h.llm == nil {
-		return c.JSON(http.StatusOK, out)
-	}
-	models, err := h.llm.ProviderModels(c.Request().Context(), pc.ID)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	defaultModel := ""
-	if model := h.svc.DefaultModel(c.Request().Context(), pc.ID); model != "" {
-		defaultModel = model
-	}
-	providers, _ := h.llm.ListProviders(c.Request().Context(), pc.ID)
-	for _, p := range providers {
-		for _, m := range models[p] {
-			if defaultModel == "" {
-				defaultModel = m
-			}
-			out.Models = append(out.Models, agentModelDTO{Provider: p, Name: m})
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		out := struct {
+			DefaultModel string          `json:"default_model"`
+			Models       []agentModelDTO `json:"models"`
+		}{Models: []agentModelDTO{}}
+		if h.llm == nil {
+			return c.JSON(http.StatusOK, out)
 		}
-	}
-	out.DefaultModel = defaultModel
-	return c.JSON(http.StatusOK, out)
+		models, err := h.llm.ProviderModels(c.Request().Context(), pc.ID)
+		if err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		defaultModel := ""
+		if model := h.svc.DefaultModel(c.Request().Context(), pc.ID); model != "" {
+			defaultModel = model
+		}
+		providers, _ := h.llm.ListProviders(c.Request().Context(), pc.ID)
+		for _, p := range providers {
+			for _, m := range models[p] {
+				if defaultModel == "" {
+					defaultModel = m
+				}
+				out.Models = append(out.Models, agentModelDTO{Provider: p, Name: m})
+			}
+		}
+		out.DefaultModel = defaultModel
+		return c.JSON(http.StatusOK, out)
+	})
 }

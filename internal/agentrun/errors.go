@@ -31,18 +31,17 @@
 
 package agentrun
 
-import (
-	"errors"
-	"fmt"
-)
+import "errors"
 
 // ErrStopping：服务已进入停机（BeginShutdown 之后），不再接受新的 run / 轮次 / 群定时。
 var ErrStopping = errors.New("agent runs are shutting down")
 
 // 固定助手会话 run 的请求类错误。
 var (
-	ErrRunContentRequired      = errors.New("content is required")
-	ErrInvalidRetry            = errors.New("invalid_retry")
+	ErrRunContentRequired = errors.New("content is required")
+	ErrInvalidRetry       = errors.New("invalid_retry")
+	// ErrInvalidContinue：续跑目标不可用（不属于本会话、错误不可续跑、或目标 run 不存在）。
+	ErrInvalidContinue         = errors.New("invalid_continue")
 	ErrMultipleAgents          = errors.New("mention only one agent per run")
 	ErrAgentSwitchRequired     = errors.New("switch to the mentioned agent before sending")
 	ErrCLISkillsUnavailable    = errors.New("this agent requires CLI skills")
@@ -88,7 +87,3 @@ var (
 type InvalidError struct{ Message string }
 
 func (e *InvalidError) Error() string { return e.Message }
-
-func invalidf(format string, args ...any) error {
-	return &InvalidError{Message: fmt.Sprintf(format, args...)}
-}

@@ -40,7 +40,7 @@ func (h *SandboxHandler) envdAuth(authMW echo.MiddlewareFunc) echo.MiddlewareFun
 				if err != nil {
 					return WriteE2BErr(c, auth.ErrInvalidCredentials)
 				}
-				ctx := httpkit.WithProject(c.Request().Context(), httpkit.ProjectContext{ID: claims.Project})
+				ctx := httpkit.WithProjectContext(c.Request().Context(), httpkit.ProjectContext{ID: claims.Project})
 				c.SetRequest(c.Request().WithContext(ctx))
 				c.Set(ctxTokenAuth, true)
 				return h.bindSandbox(c, next, claims.Sandbox)
@@ -460,9 +460,4 @@ func (h *SandboxHandler) FsRemove(c echo.Context) error {
 	}
 	h.record(c, p, id, "file.delete", "")
 	return c.JSON(http.StatusOK, e2bproto.RemoveResponse{})
-}
-
-// FsUnimplemented 对应 WatchDir / CreateWatcher / GetWatcherEvents / RemoveWatcher。
-func (h *SandboxHandler) FsUnimplemented(c echo.Context) error {
-	return writeConnectErr(c, &connectErr{e2bproto.CodeUnimplemented, "directory watching is not supported"})
 }

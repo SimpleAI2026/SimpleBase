@@ -464,6 +464,10 @@ func (f *fakeGateway) ProviderModels(context.Context, string) (map[string][]stri
 	return nil, nil
 }
 
+func (f *fakeGateway) Embeddings(context.Context, string, llmgateway.EmbeddingsRequest) (llmgateway.EmbeddingsResponse, error) {
+	return llmgateway.EmbeddingsResponse{}, nil
+}
+
 type seqStream struct {
 	chunks []*providers.StreamChunk
 	i      int

@@ -334,3 +334,15 @@ func TestRunResultIncludesUsageAndModel(t *testing.T) {
 }
 
 var _ = schema.AssistantMessage
+
+// 未配置轮数时用 36，与宿主 llm.agent_max_iterations 默认值同口径。
+func TestResolveIterationsDefaults(t *testing.T) {
+	for _, n := range []int{0, -1} {
+		if got := resolveIterations(n); got != 36 {
+			t.Fatalf("resolveIterations(%d)=%d, want 36", n, got)
+		}
+	}
+	if got := resolveIterations(7); got != 7 {
+		t.Fatalf("resolveIterations(7)=%d, want 7", got)
+	}
+}

@@ -143,59 +143,51 @@ func (s *Store) AppendLLMMessage(ctx context.Context, msg LLMMessage) (LLMMessag
 	return msg, nil
 }
 
-// GetLLMSettings 返回项目默认；无记录时返回零值。
-func (s *Store) GetLLMSettings(ctx context.Context, projectID string) (LLMSettings, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return LLMSettings{}, connErr
-	}
-
+func scanLLMSettings(row rowScanner) (LLMSettings, error) {
 	var st LLMSettings
 	var maxTok int64
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT project_id, default_provider, default_model, COALESCE(api_key, ''), COALESCE(base_url, ''),
-		        temperature, max_tokens, updated_at
-		 FROM sys_llm_settings WHERE project_id = ?`, projectID).Scan(
-		&st.ProjectID, &st.DefaultProvider, &st.DefaultModel, &st.APIKey, &st.BaseURL,
-		&st.Temperature, &maxTok, &st.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return LLMSettings{ProjectID: projectID, Temperature: 0.7, MaxTokens: 1024}, nil
-	}
-	if err != nil {
+	if err := row.Scan(&st.ProjectID, &st.DefaultProvider, &st.DefaultModel, &st.APIKey, &st.BaseURL,
+		&st.Temperature, &maxTok, &st.UpdatedAt); err != nil {
 		return LLMSettings{}, err
 	}
 	st.MaxTokens = int(maxTok)
 	return st, nil
 }
 
+// GetLLMSettings 返回项目默认；无记录时返回零值。
+func (s *Store) GetLLMSettings(ctx context.Context, projectID string) (LLMSettings, error) {
+	st, err := queryOne(ctx, s, scanLLMSettings,
+		`SELECT project_id, default_provider, default_model, COALESCE(api_key, ''), COALESCE(base_url, ''),
+		        temperature, max_tokens, updated_at FROM sys_llm_settings WHERE project_id = ?`, projectID)
+	return mapNoRows(st, err, LLMSettings{ProjectID: projectID, Temperature: 0.7, MaxTokens: 1024}, nil)
+}
+
 // PutLLMSettings 全量更新项目模型配置。
 // APIKey 为空表示沿用库中既有值（前端只拿到脱敏串，不回传原文）。
 func (s *Store) PutLLMSettings(ctx context.Context, st LLMSettings) error {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
-	}
+	return s.onConn(func(sqlDB *sql.DB) error {
 
-	now := time.Now().UTC()
-	st.UpdatedAt = now
-	var existingKey string
-	err := sqlDB.QueryRowContext(ctx, `SELECT COALESCE(api_key, '') FROM sys_llm_settings WHERE project_id = ?`, st.ProjectID).Scan(&existingKey)
-	if err == nil {
-		if st.APIKey == "" {
-			st.APIKey = existingKey
-		}
-		_, err = sqlDB.ExecContext(ctx,
-			`UPDATE sys_llm_settings SET default_provider=?, default_model=?, api_key=?, base_url=?, temperature=?, max_tokens=?, updated_at=? WHERE project_id=?`,
-			st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now, st.ProjectID)
-	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = sqlDB.ExecContext(ctx,
-			`INSERT INTO sys_llm_settings(project_id, default_provider, default_model, api_key, base_url, temperature, max_tokens, updated_at)
+		now := time.Now().UTC()
+		st.UpdatedAt = now
+		var existingKey string
+		err := sqlDB.QueryRowContext(ctx, `SELECT COALESCE(api_key, '') FROM sys_llm_settings WHERE project_id = ?`, st.ProjectID).Scan(&existingKey)
+		if err == nil {
+			if st.APIKey == "" {
+				st.APIKey = existingKey
+			}
+			_, err = sqlDB.ExecContext(ctx,
+				`UPDATE sys_llm_settings SET default_provider=?, default_model=?, api_key=?, base_url=?, temperature=?, max_tokens=?, updated_at=? WHERE project_id=?`,
+				st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now, st.ProjectID)
+		} else if errors.Is(err, sql.ErrNoRows) {
+			_, err = sqlDB.ExecContext(ctx,
+				`INSERT INTO sys_llm_settings(project_id, default_provider, default_model, api_key, base_url, temperature, max_tokens, updated_at)
 			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-			st.ProjectID, st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now)
-	}
-	if err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+				st.ProjectID, st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now)
+		}
+		if err != nil {
+			return err
+		}
+		s.notifyWrite(ctx)
+		return nil
+	})
 }

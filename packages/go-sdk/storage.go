@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -67,7 +68,10 @@ func (c *Client) UploadObject(ctx context.Context, key string, body io.Reader, f
 		header := make(textproto.MIMEHeader)
 		header.Set("Content-Disposition", `form-data; name="file"; filename="`+escapeMultipartFilename(filename)+`"`)
 		if contentType == "" {
-			contentType = "application/octet-stream"
+			contentType = mime.TypeByExtension(path.Ext(filename))
+			if contentType == "" {
+				contentType = "application/octet-stream"
+			}
 		}
 		header.Set("Content-Type", contentType)
 		var part io.Writer

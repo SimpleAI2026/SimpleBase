@@ -59,6 +59,10 @@ var (
 	ErrSystemProtected = errors.New("catalog: system database is protected")
 	// ErrInvalidDataModel 表示 data_model 不是 collection 或 sql（400）。
 	ErrInvalidDataModel = errors.New("catalog: invalid data model")
+	// ErrProjectQuotaExceeded 普通用户最多拥有两个非个人项目（403）。
+	ErrProjectQuotaExceeded = errors.New("catalog: project quota exceeded")
+	// ErrMyspaceProtected 禁止删除个人 myspace 项目（403）。
+	ErrMyspaceProtected = errors.New("catalog: myspace project is protected")
 )
 
 // IsNotFound 判断错误是否为 ErrNotFound（含 wrapped）。

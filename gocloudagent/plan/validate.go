@@ -91,6 +91,12 @@ func Normalize(d Decision, c Constraints) Decision {
 			used[d.Steps[i].ID] = true
 		}
 	}
+	// simple 的 create / replan 不保留步骤：步骤只用于复杂计划的里程碑展示，模型多写了
+	// 也不该让界面把它当成多步任务（validateComplexSteps 仍管 complex 的必备步骤）。
+	// update / complete 的步骤是进度信息，必须保留。
+	if (d.Action == ActionCreate || d.Action == ActionReplan) && d.Complexity != ComplexityComplex {
+		d.Steps = nil
+	}
 	if d.Progress.Percent < 0 {
 		d.Progress.Percent = 0
 	}
@@ -250,30 +256,46 @@ func validateMembers(d Decision, c Constraints, limits Limits) (map[string]int, 
 }
 
 func validateDependencyGraph(d Decision, refIdx map[string]int, maxDepth int) error {
+	_, err := dependencyDepth(d, refIdx, true, maxDepth)
+	return err
+}
+
+// dependencyDepth 共用校验与展示的递推；strict 保留首错与深度上限语义。
+func dependencyDepth(d Decision, refIdx map[string]int, strict bool, maxDepth int) (int, error) {
 	// 依赖与上下文只能引用更早的 ref（天然无环），按序递推深度。
+	if refIdx == nil {
+		refIdx = make(map[string]int, len(d.Dispatches))
+	}
 	depths := make([]int, len(d.Dispatches))
+	max := 0
 	for i, t := range d.Dispatches {
+		if !strict {
+			refIdx[t.Ref] = i
+		}
 		depth := 1
 		for _, list := range [][]string{t.DependsOn, t.ContextFrom} {
 			for _, dep := range list {
 				j, ok := refIdx[dep]
-				if !ok {
-					return fmt.Errorf("%w: %q depends on unknown %q", ErrInvalid, t.Ref, dep)
+				if strict && !ok {
+					return 0, fmt.Errorf("%w: %q depends on unknown %q", ErrInvalid, t.Ref, dep)
 				}
-				if j >= i {
-					return fmt.Errorf("%w: %q depends on later %q", ErrInvalid, t.Ref, dep)
+				if strict && j >= i {
+					return 0, fmt.Errorf("%w: %q depends on later %q", ErrInvalid, t.Ref, dep)
 				}
-				if depths[j]+1 > depth {
+				if ok && j < i && depths[j]+1 > depth {
 					depth = depths[j] + 1
 				}
 			}
 		}
 		depths[i] = depth
-		if depth > maxDepth {
-			return fmt.Errorf("%w: depth %d exceeds %d", ErrTooDeep, depth, maxDepth)
+		if strict && depth > maxDepth {
+			return 0, fmt.Errorf("%w: depth %d exceeds %d", ErrTooDeep, depth, maxDepth)
+		}
+		if depth > max {
+			max = depth
 		}
 	}
-	return nil
+	return max, nil
 }
 
 func validateComplexSteps(d Decision) error {
@@ -321,24 +343,7 @@ func validateSteps(d Decision) error {
 
 // Depth 返回依赖图深度（1 表示无依赖）；未知引用忽略。
 func Depth(d Decision) int {
-	idx := make(map[string]int, len(d.Dispatches))
-	depths := make([]int, len(d.Dispatches))
-	max := 0
-	for i, t := range d.Dispatches {
-		idx[t.Ref] = i
-		depth := 1
-		for _, list := range [][]string{t.DependsOn, t.ContextFrom} {
-			for _, dep := range list {
-				if j, ok := idx[dep]; ok && j < i && depths[j]+1 > depth {
-					depth = depths[j] + 1
-				}
-			}
-		}
-		depths[i] = depth
-		if depth > max {
-			max = depth
-		}
-	}
+	max, _ := dependencyDepth(d, nil, false, 0)
 	return max
 }
 

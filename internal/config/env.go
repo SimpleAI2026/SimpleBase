@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] cmd/simplebase, internal/api, internal/api/perfbench 等
+//	[上游] cmd/simplebase, internal/api, bench/perfbench 等
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/config/env.go
@@ -22,6 +22,8 @@
 //	applyEnvAgent(cfg *Config)
 //	applyEnvSandbox(cfg *Config)
 //	applyEnvLLM(cfg *Config)
+//	setEnvStr(dst *string, key string)
+//	setEnvList(dst *[]string, key string)
 //	setEnvBool(dst *bool, key string)
 //	setEnvInt(dst *int, key string)
 //	... 另有 12 个顶层符号
@@ -57,9 +59,7 @@ func applyEnv(cfg *Config) {
 }
 
 func applyEnvHTTP(dst *HTTPConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_HTTP_ADDRESS"); ok {
-		dst.Address = v
-	}
+	setEnvStr(&dst.Address, "SIMPLEBASE_HTTP_ADDRESS")
 	setEnvDuration(&dst.ReadTimeout, "SIMPLEBASE_HTTP_READ_TIMEOUT")
 	setEnvDuration(&dst.WriteTimeout, "SIMPLEBASE_HTTP_WRITE_TIMEOUT")
 	setEnvDuration(&dst.IdleTimeout, "SIMPLEBASE_HTTP_IDLE_TIMEOUT")
@@ -68,29 +68,17 @@ func applyEnvHTTP(dst *HTTPConfig) {
 	setEnvBool(&dst.CORS.Enabled, "SIMPLEBASE_HTTP_CORS_ENABLED")
 	setEnvBool(&dst.CORS.AllowCredentials, "SIMPLEBASE_HTTP_CORS_ALLOW_CREDENTIALS")
 	setEnvInt(&dst.CORS.MaxAge, "SIMPLEBASE_HTTP_CORS_MAX_AGE")
-	if v, ok := os.LookupEnv("SIMPLEBASE_HTTP_CORS_ALLOWED_ORIGINS"); ok {
-		dst.CORS.AllowedOrigins = strutil.SplitCSV(v)
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_HTTP_TRUSTED_PROXIES"); ok {
-		dst.TrustedProxies = strutil.SplitCSV(v)
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_HTTP_PUBLIC_URL"); ok {
-		dst.PublicURL = v
-	}
+	setEnvList(&dst.CORS.AllowedOrigins, "SIMPLEBASE_HTTP_CORS_ALLOWED_ORIGINS")
+	setEnvList(&dst.TrustedProxies, "SIMPLEBASE_HTTP_TRUSTED_PROXIES")
+	setEnvStr(&dst.PublicURL, "SIMPLEBASE_HTTP_PUBLIC_URL")
 	setEnvInt(&dst.SecurityHeaders.HSTSMaxAge, "SIMPLEBASE_HTTP_HSTS_MAX_AGE")
 	setEnvBool(&dst.SecurityHeaders.HSTSIncludeSubdomains, "SIMPLEBASE_HTTP_HSTS_INCLUDE_SUBDOMAINS")
-	if v, ok := os.LookupEnv("SIMPLEBASE_HTTP_SECURITY_HEADERS_CSP"); ok {
-		dst.SecurityHeaders.CSP = v
-	}
+	setEnvStr(&dst.SecurityHeaders.CSP, "SIMPLEBASE_HTTP_SECURITY_HEADERS_CSP")
 }
 
 func applyEnvFiles(dst *FilesConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_FILES_TOKEN_SECRET"); ok {
-		dst.TokenSecret = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_FILES_ALLOWED_MIME"); ok {
-		dst.AllowedMIME = strutil.SplitCSV(v)
-	}
+	setEnvStr(&dst.TokenSecret, "SIMPLEBASE_FILES_TOKEN_SECRET")
+	setEnvList(&dst.AllowedMIME, "SIMPLEBASE_FILES_ALLOWED_MIME")
 }
 
 func applyEnvBackup(dst *BackupConfig) {
@@ -100,82 +88,46 @@ func applyEnvBackup(dst *BackupConfig) {
 	setEnvInt(&dst.KeepDays, "SIMPLEBASE_BACKUP_KEEP_DAYS")
 	setEnvInt(&dst.MaxPerProject, "SIMPLEBASE_BACKUP_MAX_PER_PROJECT")
 	setEnvDuration(&dst.SnapshotTimeout, "SIMPLEBASE_BACKUP_SNAPSHOT_TIMEOUT")
-	if v, ok := os.LookupEnv("SIMPLEBASE_BACKUP_DIR"); ok {
-		dst.Dir = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_BACKUP_SCHEDULE"); ok {
-		dst.Schedule = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_BACKUP_MISSED_POLICY"); ok {
-		dst.MissedPolicy = v
-	}
+	setEnvStr(&dst.Dir, "SIMPLEBASE_BACKUP_DIR")
+	setEnvStr(&dst.Schedule, "SIMPLEBASE_BACKUP_SCHEDULE")
+	setEnvStr(&dst.MissedPolicy, "SIMPLEBASE_BACKUP_MISSED_POLICY")
 }
 
 func applyEnvSites(dst *SitesConfig) {
 	// planv6.5：对象存储发布网站；planv6.7：子域名 / 路径两种方式。
 	setEnvBool(&dst.Subdomain, "SIMPLEBASE_SITES_SUBDOMAIN")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SITES_PATH_PREFIX"); ok {
-		dst.PathPrefix = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_SITES_PUBLIC_BASE_URL"); ok {
-		dst.PublicBaseURL = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_SITES_BASE_DOMAIN"); ok {
-		dst.BaseDomain = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_SITES_URL_SCHEME"); ok {
-		dst.URLScheme = v
-	}
+	setEnvStr(&dst.PathPrefix, "SIMPLEBASE_SITES_PATH_PREFIX")
+	setEnvStr(&dst.PublicBaseURL, "SIMPLEBASE_SITES_PUBLIC_BASE_URL")
+	setEnvStr(&dst.BaseDomain, "SIMPLEBASE_SITES_BASE_DOMAIN")
+	setEnvStr(&dst.URLScheme, "SIMPLEBASE_SITES_URL_SCHEME")
 	setEnvInt(&dst.URLPort, "SIMPLEBASE_SITES_URL_PORT")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SITES_INDEX_DOCUMENT"); ok {
-		dst.IndexDocument = v
-	}
+	setEnvStr(&dst.IndexDocument, "SIMPLEBASE_SITES_INDEX_DOCUMENT")
 	setEnvBool(&dst.SpaFallback, "SIMPLEBASE_SITES_SPA_FALLBACK")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SITES_NOT_FOUND_DOCUMENT"); ok {
-		dst.NotFoundDocument = v
-	}
+	setEnvStr(&dst.NotFoundDocument, "SIMPLEBASE_SITES_NOT_FOUND_DOCUMENT")
 	setEnvDuration(&dst.CacheTTL, "SIMPLEBASE_SITES_CACHE_TTL")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SITES_CSP"); ok {
-		dst.CSP = v
-	}
+	setEnvStr(&dst.CSP, "SIMPLEBASE_SITES_CSP")
 }
 
 func applyEnvInstance(dst *InstanceConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_INSTANCE_ID"); ok {
-		dst.ID = v
-	}
+	setEnvStr(&dst.ID, "SIMPLEBASE_INSTANCE_ID")
 	setEnvBool(&dst.Writable, "SIMPLEBASE_INSTANCE_WRITABLE")
 	setEnvBool(&dst.Lease.Enabled, "SIMPLEBASE_INSTANCE_LEASE_ENABLED")
 	setEnvDuration(&dst.Lease.TTL, "SIMPLEBASE_INSTANCE_LEASE_TTL")
 	setEnvDuration(&dst.Lease.RenewInterval, "SIMPLEBASE_INSTANCE_LEASE_RENEW_INTERVAL")
 	setEnvDuration(&dst.Lease.Grace, "SIMPLEBASE_INSTANCE_LEASE_GRACE")
-	if v, ok := os.LookupEnv("SIMPLEBASE_INSTANCE_LEASE_ON_LOST"); ok {
-		dst.Lease.OnLost = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_INSTANCE_PROFILE"); ok {
-		dst.Profile = v
-	}
+	setEnvStr(&dst.Lease.OnLost, "SIMPLEBASE_INSTANCE_LEASE_ON_LOST")
+	setEnvStr(&dst.Profile, "SIMPLEBASE_INSTANCE_PROFILE")
 }
 
 func applyEnvStorage(dst *StorageConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_STORAGE_DATABASE"); ok {
-		dst.Database = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_STORAGE_FILES"); ok {
-		dst.Files = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_DATA_DIR"); ok {
-		dst.DataDir = v
-	}
+	setEnvStr(&dst.Database, "SIMPLEBASE_STORAGE_DATABASE")
+	setEnvStr(&dst.Files, "SIMPLEBASE_STORAGE_FILES")
+	setEnvStr(&dst.DataDir, "SIMPLEBASE_DATA_DIR")
 }
 
 func applyEnvDatabase(dst *DatabaseConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_DB_ENGINE"); ok {
-		dst.Engine = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_DB_CACHE_DIR"); ok {
-		dst.CacheDir = v
-	}
+	setEnvStr(&dst.Engine, "SIMPLEBASE_DB_ENGINE")
+	setEnvStr(&dst.CacheDir, "SIMPLEBASE_DB_CACHE_DIR")
 	setEnvInt64(&dst.CacheMaxBytes, "SIMPLEBASE_DB_CACHE_MAX_BYTES")
 	setEnvInt(&dst.CacheMaxDatabases, "SIMPLEBASE_DB_CACHE_MAX_DATABASES")
 	setEnvDuration(&dst.IdleTimeout, "SIMPLEBASE_DB_IDLE_TIMEOUT")
@@ -184,18 +136,10 @@ func applyEnvDatabase(dst *DatabaseConfig) {
 }
 
 func applyEnvAuth(dst *AuthConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_AUTH_APIKEY_SECRET"); ok {
-		dst.APIKeyHashSecret = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_AUTH_SESSION_SECRET"); ok {
-		dst.SessionSecret = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_AUTH_APIKEY_SECRETS"); ok {
-		dst.APIKeyHashSecrets = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_BOOTSTRAP_PASSWORD"); ok {
-		dst.BootstrapPassword = v
-	}
+	setEnvStr(&dst.APIKeyHashSecret, "SIMPLEBASE_AUTH_APIKEY_SECRET")
+	setEnvStr(&dst.SessionSecret, "SIMPLEBASE_AUTH_SESSION_SECRET")
+	setEnvStr(&dst.APIKeyHashSecrets, "SIMPLEBASE_AUTH_APIKEY_SECRETS")
+	setEnvStr(&dst.BootstrapPassword, "SIMPLEBASE_BOOTSTRAP_PASSWORD")
 }
 
 func applyEnvLimits(dst *LimitsConfig) {
@@ -219,32 +163,18 @@ func applyEnvLimits(dst *LimitsConfig) {
 }
 
 func applyEnvObservability(dst *ObservabilityConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_LOG_LEVEL"); ok {
-		dst.LogLevel = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_LOG_FORMAT"); ok {
-		dst.LogFormat = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_LOG_OUTPUT"); ok {
-		dst.LogOutput = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_METRICS_PATH"); ok {
-		dst.MetricsPath = v
-	}
+	setEnvStr(&dst.LogLevel, "SIMPLEBASE_LOG_LEVEL")
+	setEnvStr(&dst.LogFormat, "SIMPLEBASE_LOG_FORMAT")
+	setEnvStr(&dst.LogOutput, "SIMPLEBASE_LOG_OUTPUT")
+	setEnvStr(&dst.MetricsPath, "SIMPLEBASE_METRICS_PATH")
 	setEnvBool(&dst.PerfStageTiming, "SIMPLEBASE_PERF_STAGE_TIMING")
-	if v, ok := os.LookupEnv("SIMPLEBASE_METRICS_ADDRESS"); ok {
-		dst.MetricsAddress = v
-	}
+	setEnvStr(&dst.MetricsAddress, "SIMPLEBASE_METRICS_ADDRESS")
 	setEnvBool(&dst.PProf, "SIMPLEBASE_PPROF")
-	if v, ok := os.LookupEnv("SIMPLEBASE_METRICS_TOKEN"); ok {
-		dst.MetricsToken = v
-	}
+	setEnvStr(&dst.MetricsToken, "SIMPLEBASE_METRICS_TOKEN")
 }
 
 func applyEnvSystemDatabase(dst *SystemDatabaseConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_SYSTEM_DB_NAME"); ok {
-		dst.Name = v
-	}
+	setEnvStr(&dst.Name, "SIMPLEBASE_SYSTEM_DB_NAME")
 	setEnvDuration(&dst.MetricsFlushInterval, "SIMPLEBASE_METRICS_FLUSH_INTERVAL")
 	setEnvDuration(&dst.LogFlushInterval, "SIMPLEBASE_LOG_FLUSH_INTERVAL")
 	setEnvInt(&dst.LogKeepDays, "SIMPLEBASE_LOG_KEEP_DAYS")
@@ -252,27 +182,15 @@ func applyEnvSystemDatabase(dst *SystemDatabaseConfig) {
 
 // applyEnvDuckLake 应用 SIMPLEBASE_DUCKLAKE_* 环境变量（LookupEnv 语义：设置即覆盖，含空串）。
 func applyEnvDuckLake(dst *DuckLakeConfig) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_DUCKLAKE_CATALOG_ENGINE"); ok {
-		dst.CatalogEngine = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_DUCKLAKE_MEMORY_LIMIT"); ok {
-		dst.MemoryLimit = v
-	}
+	setEnvStr(&dst.CatalogEngine, "SIMPLEBASE_DUCKLAKE_CATALOG_ENGINE")
+	setEnvStr(&dst.MemoryLimit, "SIMPLEBASE_DUCKLAKE_MEMORY_LIMIT")
 	setEnvInt(&dst.Threads, "SIMPLEBASE_DUCKLAKE_THREADS")
-	if v, ok := os.LookupEnv("SIMPLEBASE_DUCKLAKE_EXTENSION_DIR"); ok {
-		dst.ExtensionDir = v
-	}
+	setEnvStr(&dst.ExtensionDir, "SIMPLEBASE_DUCKLAKE_EXTENSION_DIR")
 	setEnvInt(&dst.DataInliningRowLimit, "SIMPLEBASE_DUCKLAKE_DATA_INLINING_ROW_LIMIT")
-	if v, ok := os.LookupEnv("SIMPLEBASE_DUCKLAKE_PARQUET_COMPRESSION"); ok {
-		dst.ParquetCompression = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_DUCKLAKE_TARGET_FILE_SIZE"); ok {
-		dst.TargetFileSize = v
-	}
+	setEnvStr(&dst.ParquetCompression, "SIMPLEBASE_DUCKLAKE_PARQUET_COMPRESSION")
+	setEnvStr(&dst.TargetFileSize, "SIMPLEBASE_DUCKLAKE_TARGET_FILE_SIZE")
 	setEnvBool(&dst.RequireCommitMessage, "SIMPLEBASE_DUCKLAKE_REQUIRE_COMMIT_MESSAGE")
-	if v, ok := os.LookupEnv("SIMPLEBASE_DUCKLAKE_SYNC_MODE"); ok {
-		dst.CatalogSync.Mode = v
-	}
+	setEnvStr(&dst.CatalogSync.Mode, "SIMPLEBASE_DUCKLAKE_SYNC_MODE")
 	if v, ok := os.LookupEnv("SIMPLEBASE_DUCKLAKE_SYNC_DEBOUNCE_MS"); ok {
 		if n, err := strconv.Atoi(v); err == nil {
 			dst.CatalogSync.Debounce = time.Duration(n) * time.Millisecond
@@ -289,35 +207,19 @@ func applyEnvDuckLake(dst *DuckLakeConfig) {
 
 // applyEnvS3 应用 SIMPLEBASE_S3_* 环境变量（含密钥；LookupEnv 语义）。
 func applyEnvS3(dst *S3Config) {
-	if v, ok := os.LookupEnv("SIMPLEBASE_S3_ENDPOINT"); ok {
-		dst.Endpoint = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_S3_REGION"); ok {
-		dst.Region = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_S3_BUCKET"); ok {
-		dst.Bucket = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_S3_PREFIX"); ok {
-		dst.Prefix = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_S3_ACCESS_KEY"); ok {
-		dst.AccessKey = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_S3_SECRET_KEY"); ok {
-		dst.SecretKey = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_S3_KMS_KEY_ID"); ok {
-		dst.KMSKeyID = v
-	}
+	setEnvStr(&dst.Endpoint, "SIMPLEBASE_S3_ENDPOINT")
+	setEnvStr(&dst.Region, "SIMPLEBASE_S3_REGION")
+	setEnvStr(&dst.Bucket, "SIMPLEBASE_S3_BUCKET")
+	setEnvStr(&dst.Prefix, "SIMPLEBASE_S3_PREFIX")
+	setEnvStr(&dst.AccessKey, "SIMPLEBASE_S3_ACCESS_KEY")
+	setEnvStr(&dst.SecretKey, "SIMPLEBASE_S3_SECRET_KEY")
+	setEnvStr(&dst.KMSKeyID, "SIMPLEBASE_S3_KMS_KEY_ID")
 	setEnvBool(&dst.ForcePathStyle, "SIMPLEBASE_S3_FORCE_PATH_STYLE")
 }
 
 func applyEnvAgent(cfg *Config) {
 	setEnvBool(&cfg.Agent.SkillsCLI, "SIMPLEBASE_AGENT_SKILLS_CLI")
-	if v, ok := os.LookupEnv("SIMPLEBASE_AGENT_CLI_PATH"); ok {
-		cfg.Agent.CLIPath = v
-	}
+	setEnvStr(&cfg.Agent.CLIPath, "SIMPLEBASE_AGENT_CLI_PATH")
 	setEnvDuration(&cfg.Agent.DelegationTTL, "SIMPLEBASE_AGENT_DELEGATION_TTL")
 	setEnvDuration(&cfg.Agent.ConfirmTimeout, "SIMPLEBASE_AGENT_CONFIRM_TIMEOUT")
 	setEnvBool(&cfg.Agent.TraceLog, "SIMPLEBASE_AGENT_TRACE_LOG")
@@ -331,49 +233,31 @@ func applyEnvAgent(cfg *Config) {
 	}
 	// 列表型字段只放 YAML，不做含糊的分隔符环境变量。
 	setEnvBool(&cfg.Agent.ShellIsolation.Enabled, "SIMPLEBASE_AGENT_SHELL_ISOLATION_ENABLED")
-	if v, ok := os.LookupEnv("SIMPLEBASE_AGENT_SHELL_ISOLATION_MODE"); ok {
-		cfg.Agent.ShellIsolation.Mode = v
-	}
+	setEnvStr(&cfg.Agent.ShellIsolation.Mode, "SIMPLEBASE_AGENT_SHELL_ISOLATION_MODE")
 	setEnvDuration(&cfg.Agent.ShellIsolation.Timeout, "SIMPLEBASE_AGENT_SHELL_ISOLATION_TIMEOUT")
 }
 
 // applyEnvSandbox 映射 SIMPLEBASE_SANDBOX_* 环境变量。
 func applyEnvSandbox(cfg *Config) {
 	setEnvBool(&cfg.Sandbox.Enabled, "SIMPLEBASE_SANDBOX_ENABLED")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SANDBOX_IMAGE"); ok {
-		cfg.Sandbox.Image = v
-	}
-	if v, ok := os.LookupEnv("SIMPLEBASE_SANDBOX_NETWORK"); ok {
-		cfg.Sandbox.Network = v
-	}
+	setEnvStr(&cfg.Sandbox.Image, "SIMPLEBASE_SANDBOX_IMAGE")
+	setEnvStr(&cfg.Sandbox.Network, "SIMPLEBASE_SANDBOX_NETWORK")
 	setEnvDuration(&cfg.Sandbox.ExecTimeout, "SIMPLEBASE_SANDBOX_EXEC_TIMEOUT")
 	setEnvDuration(&cfg.Sandbox.IdleTimeout, "SIMPLEBASE_SANDBOX_IDLE_TIMEOUT")
 	setEnvDuration(&cfg.Sandbox.MaxDuration, "SIMPLEBASE_SANDBOX_MAX_DURATION")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SANDBOX_BACKEND"); ok {
-		cfg.Sandbox.Backend = v
-	}
+	setEnvStr(&cfg.Sandbox.Backend, "SIMPLEBASE_SANDBOX_BACKEND")
 	if v, ok := os.LookupEnv("SIMPLEBASE_SANDBOX_IMAGES"); ok {
 		cfg.Sandbox.Images = nil
 		cfg.Sandbox.Images = append(cfg.Sandbox.Images, strutil.SplitCSV(v)...)
 	}
 	setEnvInt(&cfg.Sandbox.MaxPerProject, "SIMPLEBASE_SANDBOX_MAX_PER_PROJECT")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SANDBOX_ROOT"); ok {
-		cfg.Sandbox.Root = v
-	}
+	setEnvStr(&cfg.Sandbox.Root, "SIMPLEBASE_SANDBOX_ROOT")
 	setEnvBool(&cfg.Sandbox.Terminal.Enabled, "SIMPLEBASE_SANDBOX_TERMINAL_ENABLED")
-	if v, ok := os.LookupEnv("SIMPLEBASE_SANDBOX_SSH_LISTEN"); ok {
-		cfg.Sandbox.SSH.Listen = v
-	}
+	setEnvStr(&cfg.Sandbox.SSH.Listen, "SIMPLEBASE_SANDBOX_SSH_LISTEN")
 	// applevm 引导产物：E2E 宿主实例用环境变量注入，避免改 config.yaml。
-	for env, dst := range map[string]*string{
-		"SIMPLEBASE_SANDBOX_APPLEVM_KERNEL": &cfg.Sandbox.AppleVM.Kernel,
-		"SIMPLEBASE_SANDBOX_APPLEVM_INITRD": &cfg.Sandbox.AppleVM.Initrd,
-		"SIMPLEBASE_SANDBOX_APPLEVM_ROOTFS": &cfg.Sandbox.AppleVM.Rootfs,
-	} {
-		if v, ok := os.LookupEnv(env); ok {
-			*dst = v
-		}
-	}
+	setEnvStr(&cfg.Sandbox.AppleVM.Kernel, "SIMPLEBASE_SANDBOX_APPLEVM_KERNEL")
+	setEnvStr(&cfg.Sandbox.AppleVM.Initrd, "SIMPLEBASE_SANDBOX_APPLEVM_INITRD")
+	setEnvStr(&cfg.Sandbox.AppleVM.Rootfs, "SIMPLEBASE_SANDBOX_APPLEVM_ROOTFS")
 	setEnvInt(&cfg.Sandbox.AppleVM.CPUs, "SIMPLEBASE_SANDBOX_APPLEVM_CPUS")
 	setEnvInt(&cfg.Sandbox.AppleVM.MemoryMiB, "SIMPLEBASE_SANDBOX_APPLEVM_MEMORY_MIB")
 	setEnvInt(&cfg.Sandbox.AppleVM.DiskMiB, "SIMPLEBASE_SANDBOX_APPLEVM_DISK_MIB")
@@ -381,11 +265,10 @@ func applyEnvSandbox(cfg *Config) {
 
 func applyEnvLLM(cfg *Config) {
 	setEnvBool(&cfg.LLM.Enabled, "SIMPLEBASE_LLM_ENABLED")
-	if v, ok := os.LookupEnv("SIMPLEBASE_LLM_AGENT_TOOL_PROTOCOL"); ok {
-		cfg.LLM.AgentToolProtocol = v
-	}
+	setEnvStr(&cfg.LLM.AgentToolProtocol, "SIMPLEBASE_LLM_AGENT_TOOL_PROTOCOL")
 	setEnvInt(&cfg.LLM.AgentMaxIterations, "SIMPLEBASE_LLM_AGENT_MAX_ITERATIONS")
 	setEnvDuration(&cfg.LLM.AgentRunTimeout, "SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT")
+	setEnvDuration(&cfg.LLM.AgentRunTimeoutMax, "SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT_MAX")
 	names := map[string]struct{}{}
 	for n := range cfg.LLM.Providers {
 		names[n] = struct{}{}
@@ -421,27 +304,30 @@ func applyEnvLLM(cfg *Config) {
 	for name := range names {
 		upper := strings.ToUpper(name)
 		p := cfg.LLM.Providers[name]
-		if v, ok := os.LookupEnv("SIMPLEBASE_LLM_PROVIDER_" + upper + "_API_KEY"); ok {
-			p.APIKey = v
-		}
-		if v, ok := os.LookupEnv("SIMPLEBASE_LLM_PROVIDER_" + upper + "_BASE_URL"); ok {
-			p.BaseURL = v
-		}
-		if v, ok := os.LookupEnv("SIMPLEBASE_LLM_PROVIDER_" + upper + "_DEFAULT_MODEL"); ok {
-			p.DefaultModel = v
-		}
+		setEnvStr(&p.APIKey, "SIMPLEBASE_LLM_PROVIDER_"+upper+"_API_KEY")
+		setEnvStr(&p.BaseURL, "SIMPLEBASE_LLM_PROVIDER_"+upper+"_BASE_URL")
+		setEnvStr(&p.DefaultModel, "SIMPLEBASE_LLM_PROVIDER_"+upper+"_DEFAULT_MODEL")
 		if _, ok := os.LookupEnv("SIMPLEBASE_LLM_PROVIDER_" + upper + "_ALLOWED_MODELS"); ok {
 			p.AllowedModels = envList("SIMPLEBASE_LLM_PROVIDER_" + upper + "_ALLOWED_MODELS")
 		}
-		if v, ok := os.LookupEnv("SIMPLEBASE_LLM_PROVIDER_" + upper + "_TIMEOUT"); ok {
-			if d, err := parseDuration(v); err == nil {
-				p.Timeout = d
-			}
-		}
+		setEnvDuration(&p.Timeout, "SIMPLEBASE_LLM_PROVIDER_"+upper+"_TIMEOUT")
 		if p.Timeout == 0 {
 			p.Timeout = 60 * time.Second
 		}
 		cfg.LLM.Providers[name] = p
+	}
+}
+
+// setEnvStr 保留 LookupEnv 的“已设置空串也覆盖”语义。
+func setEnvStr(dst *string, key string) {
+	if v, ok := os.LookupEnv(key); ok {
+		*dst = v
+	}
+}
+
+func setEnvList(dst *[]string, key string) {
+	if v, ok := os.LookupEnv(key); ok {
+		*dst = strutil.SplitCSV(v)
 	}
 }
 

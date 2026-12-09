@@ -77,6 +77,10 @@
               <FieldLabel>{{ t('components.collectionPanel.fieldValues') }}</FieldLabel>
               <Input v-model="field.values" :placeholder="t('components.collectionPanel.valuesHint')" />
             </Field>
+            <Field v-if="field.type === 'vector'">
+              <FieldLabel>{{ t('components.collectionPanel.vectorDimensions') }}</FieldLabel>
+              <Input v-model="field.dimensions" type="number" min="1" max="4096" :placeholder="t('components.collectionPanel.vectorDimensionsHint')" />
+            </Field>
           </div>
           <div class="mt-3 flex flex-wrap items-center gap-4">
             <label class="flex items-center gap-2 text-sm"><Switch v-model="field.required" />{{ t('components.collectionPanel.required') }}</label>
@@ -113,6 +117,40 @@
               <Input v-model="accessOwnerField" data-testid="collection-access-owner" :disabled="accessMode === 'off'" placeholder="owner_id" />
             </Field>
           </div>
+          <div class="mt-4 grid gap-3 md:grid-cols-2">
+            <Field v-for="op in accessOperations" :key="op.value">
+              <FieldLabel>{{ op.label }}</FieldLabel>
+              <Textarea
+                v-model="accessRules[op.value]"
+                class="min-h-20 font-mono text-xs"
+                :data-testid="`collection-access-rule-${op.value}`"
+                :placeholder="t('components.collectionPanel.expressionPlaceholder')"
+              />
+            </Field>
+          </div>
+          <p class="mt-3 text-xs text-muted-foreground">{{ t('components.collectionPanel.accessChannels') }}</p>
+          <div class="mt-4 rounded-lg border bg-muted/30 p-3">
+            <p class="mb-2 text-xs font-medium">{{ t('components.collectionPanel.effectiveRules') }}</p>
+            <div v-for="item in effectiveRules" :key="item.op" class="flex flex-col gap-1 py-1 text-xs sm:flex-row sm:items-start">
+              <span class="w-16 shrink-0 font-mono">{{ item.op }}</span>
+              <code class="min-w-0 break-all text-muted-foreground">{{ item.rule }}</code>
+            </div>
+            <p v-if="hasRuleMismatch" class="mt-2 text-xs text-warning">{{ t('components.collectionPanel.ruleMismatch') }}</p>
+          </div>
+          <div class="mt-3">
+            <Button data-testid="preview-owner-rules" size="sm" variant="ghost" @click="showOwnerPreview = !showOwnerPreview">
+              {{ t('components.collectionPanel.previewOwner') }}
+            </Button>
+            <div v-if="showOwnerPreview" class="mt-2 rounded-lg border p-3" data-testid="owner-rule-preview">
+              <p class="mb-2 text-xs text-muted-foreground">{{ t('components.collectionPanel.previewReadonly') }}</p>
+              <div v-for="item in ownerPreview" :key="item.op" class="grid gap-1 py-1 text-xs sm:grid-cols-[4rem_1fr]">
+                <span class="font-mono">{{ item.op }}</span>
+                <code v-if="item.restricted" class="break-all">{{ item.expression }}</code>
+                <span v-else class="text-muted-foreground">{{ t('components.collectionPanel.noOwnerRestriction') }}</span>
+              </div>
+            </div>
+          </div>
+          <p v-if="accessError" class="mt-3 text-sm text-destructive">{{ accessError }}</p>
         </div>
       </div>
     </SbAsyncRegion>
@@ -133,11 +171,12 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { PlusIcon } from '@lucide/vue'
 import { api } from '@/services/api'
-import type { ApiError, CollectionAccessMode, CollectionField, CollectionFieldOptions, CollectionSchemaInput } from '@/services/types'
+import type { ApiError, CollectionAccessMode, CollectionAccessOperation, CollectionAccessRule, CollectionField, CollectionFieldOptions, CollectionSchemaInput } from '@/services/types'
 import { errorMessage } from '@/utils/format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import SbModal from '@/components/modal/SbModal.vue'
@@ -157,6 +196,7 @@ interface EditableField {
   max: string
   pattern: string
   values: string
+  dimensions: string
 }
 
 const props = defineProps<{
@@ -170,7 +210,7 @@ const emit = defineEmits<{
   saved: []
 }>()
 const { t } = useI18n()
-const fieldTypes: CollectionField['type'][] = ['text', 'number', 'bool', 'date', 'email', 'url', 'select', 'json']
+const fieldTypes: CollectionField['type'][] = ['text', 'number', 'bool', 'date', 'email', 'url', 'select', 'json', 'vector']
 const fields = ref<EditableField[]>([])
 const registered = ref(false)
 const loading = ref(false)
@@ -182,6 +222,34 @@ const confirmSave = ref(false)
 const accessMode = ref<CollectionAccessMode>('off')
 const accessOwnerField = ref('owner_id')
 const accessSaving = ref(false)
+const accessRules = ref<Record<CollectionAccessOperation, string>>({ list: '', view: '', create: '', update: '', delete: '' })
+const accessError = ref('')
+const showOwnerPreview = ref(false)
+const accessOperations = computed(() => ['list', 'view', 'create', 'update', 'delete'].map((value) => ({
+  value: value as CollectionAccessOperation,
+  label: t(`components.collectionPanel.ruleOps.${value}`)
+})))
+
+function ownerExpression(op: CollectionAccessOperation): string {
+  const field = accessOwnerField.value.trim() || 'owner_id'
+  if (accessMode.value === 'owner_write') return `${field} = @request.auth.id`
+  if (accessMode.value === 'owner_read' && (op === 'list' || op === 'view')) return `${field} = @request.auth.id`
+  return ''
+}
+
+const effectiveRules = computed(() => accessOperations.value.map(({ value }) => ({
+  op: value,
+  rule: accessRules.value[value].trim() || ownerExpression(value) || t('components.collectionPanel.noOwnerRestriction')
+})))
+const hasRuleMismatch = computed(() => accessOperations.value.some(({ value }) => {
+  const expression = accessRules.value[value].trim()
+  return Boolean(expression && ownerExpression(value) && expression !== ownerExpression(value))
+}))
+const ownerPreview = computed(() => accessOperations.value.map(({ value }) => ({
+  op: value,
+  expression: ownerExpression(value),
+  restricted: Boolean(ownerExpression(value))
+})))
 
 function fieldSnapshot(field: EditableField): string {
   return JSON.stringify(field)
@@ -201,7 +269,7 @@ const schemaDiff = computed(() => {
 })
 
 function blankField(): EditableField {
-  return { name: '', type: 'text', required: false, unique: false, hidden: false, readonly: false, defaultText: '', min: '', max: '', pattern: '', values: '' }
+  return { name: '', type: 'text', required: false, unique: false, hidden: false, readonly: false, defaultText: '', min: '', max: '', pattern: '', values: '', dimensions: '' }
 }
 function addField() {
   fields.value.push(blankField())
@@ -218,7 +286,8 @@ function toEditableField(field: CollectionField): EditableField {
     min: field.options.min === undefined ? '' : String(field.options.min),
     max: field.options.max === undefined ? '' : String(field.options.max),
     pattern: field.options.pattern ?? '',
-    values: field.options.values?.join(',') ?? ''
+    values: field.options.values?.join(',') ?? '',
+    dimensions: field.options.dimensions === undefined ? '' : String(field.options.dimensions)
   }
 }
 async function loadAccess() {
@@ -227,6 +296,13 @@ async function loadAccess() {
     const rule = await api.db.getCollectionAccess(props.projectId, props.databaseId, props.collection)
     accessMode.value = rule.mode
     accessOwnerField.value = rule.ownerField || 'owner_id'
+    accessRules.value = {
+      list: rule.rules?.list || '',
+      view: rule.rules?.view || '',
+      create: rule.rules?.create || '',
+      update: rule.rules?.update || '',
+      delete: rule.rules?.delete || ''
+    }
   } catch {
     // 规则读取失败不阻塞 Schema 编辑；保存时会再次给出错误。
   }
@@ -234,16 +310,22 @@ async function loadAccess() {
 
 async function saveAccess() {
   accessSaving.value = true
+  accessError.value = ''
   try {
+    const rules = Object.fromEntries(accessOperations.value
+      .map(({ value }) => [value, accessRules.value[value].trim()])
+      .filter(([, expression]) => Boolean(expression))) as CollectionAccessRule['rules']
     const rule = await api.db.putCollectionAccess(props.projectId, props.databaseId, props.collection, {
       mode: accessMode.value,
-      ownerField: accessOwnerField.value.trim() || 'owner_id'
+      ownerField: accessOwnerField.value.trim() || 'owner_id',
+      rules: Object.keys(rules || {}).length ? rules : undefined
     })
     accessMode.value = rule.mode
     accessOwnerField.value = rule.ownerField
     toast.success(t('components.collectionPanel.accessSaved'))
   } catch (error) {
-    toast.error(errorMessage(error, t('components.collectionPanel.accessFailed')))
+    accessError.value = errorMessage(error, t('components.collectionPanel.accessFailed'))
+    toast.error(accessError.value)
   } finally {
     accessSaving.value = false
   }
@@ -281,7 +363,8 @@ function toSchemaField(field: EditableField): CollectionField {
     min: bound(field.min, field.type === 'date'),
     max: bound(field.max, field.type === 'date'),
     pattern: field.pattern || undefined,
-    values: field.type === 'select' ? field.values.split(',').map((item) => item.trim()).filter(Boolean) : undefined
+    values: field.type === 'select' ? field.values.split(',').map((item) => item.trim()).filter(Boolean) : undefined,
+    dimensions: field.type === 'vector' && field.dimensions.trim() ? Number(field.dimensions) : undefined
   }
   let defaultValue: unknown
   if (field.defaultText.trim()) defaultValue = JSON.parse(field.defaultText)

@@ -165,7 +165,7 @@ func TestLLMStreamSurvivesWriteTimeout(t *testing.T) {
 	e.HideBanner = true
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			ctx := WithProject(c.Request().Context(), ProjectContext{ID: "proj-1", TenantID: "t"})
+			ctx := WithProjectContext(c.Request().Context(), ProjectContext{ID: "proj-1", TenantID: "t"})
 			ctx = WithPrincipal(ctx, auth.Principal{APIKeyID: "key-llm"})
 			c.SetRequest(c.Request().WithContext(ctx))
 			return next(c)

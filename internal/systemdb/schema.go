@@ -82,6 +82,11 @@ var systemTables = []systemTable{
 			database_path VARCHAR NOT NULL,
 			created_at TIMESTAMP NOT NULL
 		)`},
+	{name: "sys_personal_projects", ddl: `CREATE TABLE IF NOT EXISTS sys_personal_projects (
+			user_id VARCHAR NOT NULL,
+			project_id VARCHAR NOT NULL,
+			created_at TIMESTAMP NOT NULL
+		)`},
 	{name: "sys_databases", ddl: `CREATE TABLE IF NOT EXISTS sys_databases (
 			id VARCHAR NOT NULL,
 			tenant_id VARCHAR NOT NULL,
@@ -743,6 +748,66 @@ var systemTables = []systemTable{
 			thread_id VARCHAR NOT NULL DEFAULT '',
 			created_at TIMESTAMP NOT NULL
 		)`},
+	// add-project-oauth2-provider：项目级 OAuth2 provider 配置。client_secret 只服务端使用，
+	// 对外只回 secret_configured，禁止记日志 / 审计。
+	{name: "sys_project_oauth_providers", ddl: `CREATE TABLE IF NOT EXISTS sys_project_oauth_providers (
+		project_id VARCHAR NOT NULL,
+		provider VARCHAR NOT NULL,
+		enabled BIGINT NOT NULL DEFAULT 0,
+		client_id VARCHAR NOT NULL DEFAULT '',
+		client_secret VARCHAR NOT NULL DEFAULT '',
+		updated_at TIMESTAMP NOT NULL
+	)`},
+	{name: "sys_project_oauth_settings", ddl: `CREATE TABLE IF NOT EXISTS sys_project_oauth_settings (
+		project_id VARCHAR NOT NULL,
+		return_origins_json VARCHAR NOT NULL DEFAULT '[]',
+		auto_signup BIGINT NOT NULL DEFAULT 1,
+		updated_at TIMESTAMP NOT NULL
+	)`},
+	{name: "sys_end_user_oauth_identities", ddl: `CREATE TABLE IF NOT EXISTS sys_end_user_oauth_identities (
+		id VARCHAR NOT NULL,
+		project_id VARCHAR NOT NULL,
+		end_user_id VARCHAR NOT NULL,
+		provider VARCHAR NOT NULL,
+		provider_user_id VARCHAR NOT NULL DEFAULT '',
+		email VARCHAR NOT NULL DEFAULT '',
+		created_at TIMESTAMP NOT NULL
+	)`},
+	{name: "sys_end_user_oauth_flows", ddl: `CREATE TABLE IF NOT EXISTS sys_end_user_oauth_flows (
+		state VARCHAR NOT NULL,
+		project_id VARCHAR NOT NULL,
+		provider VARCHAR NOT NULL,
+		code_verifier VARCHAR NOT NULL,
+		return_url VARCHAR NOT NULL DEFAULT '',
+		redirect_uri VARCHAR NOT NULL DEFAULT '',
+		auth_code VARCHAR NOT NULL DEFAULT '',
+		login_code_hash VARCHAR NOT NULL DEFAULT '',
+		status VARCHAR NOT NULL,
+		expires_at TIMESTAMP NOT NULL,
+		created_at TIMESTAMP NOT NULL
+	)`},
+	// add-row-rules-remote-databases-and-vectors：外部 SQL 数据源（远端 Postgres / MySQL）。
+	// password 只服务端使用，对外只回主机 / 端口 / 库名 / 用户名。
+	{name: "sys_project_data_sources", ddl: `CREATE TABLE IF NOT EXISTS sys_project_data_sources (
+		id VARCHAR NOT NULL,
+		project_id VARCHAR NOT NULL,
+		kind VARCHAR NOT NULL,
+		host VARCHAR NOT NULL,
+		port BIGINT NOT NULL,
+		database_name VARCHAR NOT NULL,
+		username VARCHAR NOT NULL,
+		credential_ref VARCHAR NOT NULL,
+		read_only BIGINT NOT NULL DEFAULT 1,
+		status VARCHAR NOT NULL DEFAULT 'ready',
+		created_at TIMESTAMP NOT NULL,
+		updated_at TIMESTAMP NOT NULL
+	)`},
+	{name: "sys_project_data_source_credentials", ddl: `CREATE TABLE IF NOT EXISTS sys_project_data_source_credentials (
+		project_id VARCHAR NOT NULL,
+		credential_ref VARCHAR NOT NULL,
+		secret VARCHAR NOT NULL,
+		updated_at TIMESTAMP NOT NULL
+	)`},
 }
 
 // systemTable 是一张系统表的建表语句。

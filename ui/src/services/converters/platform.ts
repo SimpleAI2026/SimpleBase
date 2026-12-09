@@ -37,7 +37,11 @@ import type {
   ApiKeyItem,
   AuthUser,
   FunctionTrigger,
-  FunctionTriggerInput
+  FunctionTriggerInput,
+  OAuthProviderConfig,
+  OAuthProviderItem,
+  EndUserItem,
+  EndUserListResult
 } from '@/services/types'
 import { http } from '@/services/http'
 import { listOf, objectOf, orDefault, orElse, orUndefined, pick, type WireRecord } from '@/services/wire'
@@ -573,6 +577,7 @@ export function toProjectItem(raw: WireRecord): ProjectItem {
     id: String(raw?.id ?? ''),
     name: String(raw?.name ?? ''),
     engine: raw?.engine === 'sqlite' ? 'sqlite' : raw?.engine === 'duckdb' ? 'duckdb' : undefined,
+    personal: raw?.personal === true,
     createdAt: String(raw?.created_at ?? raw?.createdAt ?? '')
   }
 }
@@ -616,4 +621,49 @@ export function toTokenPair(d: WireRecord): TokenPair {
 
 export function toUserItem(d: WireRecord): UserItem {
   return { ...toAuthUser(d), projectCount: orDefault(d, 'project_count', 0) }
+}
+
+export function toOAuthProviderItem(raw: WireRecord): OAuthProviderItem {
+  return {
+    name: String(raw.name ?? ''),
+    displayName: String(raw.display_name ?? raw.name ?? ''),
+    enabled: Boolean(raw.enabled),
+    configured: Boolean(raw.configured),
+    clientId: String(raw.client_id ?? ''),
+    secretConfigured: Boolean(raw.secret_configured)
+  }
+}
+
+export function toOAuthProviderConfig(raw: WireRecord): OAuthProviderConfig {
+  return {
+    providers: listOf(raw.providers, toOAuthProviderItem),
+    callbackUrl: String(raw.callback_url ?? ''),
+    returnOrigins: listOf(raw.return_origins, String),
+    autoSignup: Boolean(raw.auto_signup)
+  }
+}
+
+export function toEndUserItem(raw: WireRecord): EndUserItem {
+  return {
+    id: String(raw.id ?? ''),
+    externalId: String(raw.external_id ?? ''),
+    displayName: String(raw.display_name ?? ''),
+    email: String(raw.email ?? ''),
+    status: String(raw.status ?? ''),
+    createdAt: String(raw.created_at ?? ''),
+    identities: listOf(raw.identities, (identity: WireRecord) => ({
+      provider: String(identity.provider ?? ''),
+      providerUserId: String(identity.provider_user_id ?? ''),
+      createdAt: String(identity.created_at ?? '')
+    }))
+  }
+}
+
+export function toEndUserList(raw: WireRecord): EndUserListResult {
+  return {
+    items: listOf(raw.items, toEndUserItem),
+    page: Number(raw.page ?? 1),
+    pageSize: Number(raw.page_size ?? 50),
+    total: Number(raw.total ?? 0)
+  }
 }

@@ -80,11 +80,29 @@ export interface UseAgentSenderOptions {
 export function useAgentSender(opts: UseAgentSenderOptions) {
   const { conv, collab } = opts
 
-  /** 最后一条消息失败时可重试：复用最近一次失败的 run。 */
+  /** 最后一条消息失败时可重试：复用最近一次失败的 run（从头执行）。 */
   const canRetry = computed(() => {
-    if (opts.sending.value || !conv.failedRunId.value) return false
+    if (opts.sending.value) return false
     const last = opts.chatMessages.value[opts.chatMessages.value.length - 1]
-    return last?.role === 'assistant' && !!last.error
+    if (last?.role !== 'assistant') return false
+    // 预算耗尽不是失败，只给「继续」；可续跑错误两个入口都给。
+    if (last.iterationLimited) return false
+    if (!last.error || last.retryable === false) return false
+    return opts.isCollaborativeThread.value ? collabRecoveryReady() : !!conv.failedRunId.value
+  })
+
+  function collabRecoveryReady(): boolean {
+    const turn = opts.collab.turn.value
+    if (!turn) return false
+    return ['failed', 'interrupted', 'waiting_human'].includes(turn.status) || opts.collab.tasks.value.some((task) => task.status === 'failed')
+  }
+
+  /** 最后一条消息「可继续」：保留历史与工具摘要，从中断处接着做。 */
+  const canContinue = computed(() => {
+    if (opts.sending.value) return false
+    const last = opts.chatMessages.value[opts.chatMessages.value.length - 1]
+    if (last?.role !== 'assistant' || !last.resumable) return false
+    return opts.isCollaborativeThread.value ? collabRecoveryReady() : true
   })
 
   /** 发送前校验：返回要提示的文案（空串 = 通过）。 */
@@ -156,6 +174,27 @@ export function useAgentSender(opts: UseAgentSenderOptions) {
     )
   }
 
+  function recoverCollab(preferTask: boolean): void {
+    const last = opts.chatMessages.value[opts.chatMessages.value.length - 1]
+    const turn = opts.collab.turn.value
+    if (!turn) return
+    const task = last?.taskId ? opts.collab.tasks.value.find((item) => item.id === last.taskId && item.status === 'failed') : undefined
+    if (preferTask && task) {
+      void opts.collab.retryTask(task.id)
+      return
+    }
+    const human = opts.collab.tasks.value.find((item) => item.targetKind === 'human' && item.status === 'waiting_human')
+    if (human) {
+      void replyHumanTask(human.id, 'continue')
+      return
+    }
+    if (turn.status === 'failed' || turn.status === 'interrupted') {
+      void opts.collab.resume(turn.id)
+      return
+    }
+    if (task) void opts.collab.retryTask(task.id)
+  }
+
   /**
    * 重试最近一次失败：普通 run 复用原消息。
    * 原助手已被删除/移出标签时服务端拒绝，提示重新发送。
@@ -163,6 +202,10 @@ export function useAgentSender(opts: UseAgentSenderOptions) {
   function retryLast() {
     if (opts.sending.value) return
     if (opts.activeCapabilityError.value) { toast.warning(opts.activeCapabilityError.value); return }
+    if (opts.isCollaborativeThread.value) {
+      recoverCollab(true)
+      return
+    }
     if (!conv.failedRunId.value) return
     const retryId = conv.failedRunId.value
     // 移除末尾失败气泡（user 消息保留展示）。
@@ -170,6 +213,27 @@ export function useAgentSender(opts: UseAgentSenderOptions) {
     if (last?.role === 'assistant' && (last.error || last.canceled)) opts.chatMessages.value.pop()
     conv.start(
       { content: '', mentions: [], retry_of_run_id: retryId },
+      runHandlers('agent_unavailable', 'components.agentWorkspace.retryAgentUnavailable')
+    )
+  }
+
+  /**
+   * 继续：基于最后一条气泡所属的 run 续跑。预算耗尽的 run 也算可续，
+   * 失败气泡保留在原位（续跑不是重做，用户需要看到之前做到哪）。
+   */
+  function continueLast() {
+    if (opts.sending.value) return
+    if (opts.activeCapabilityError.value) { toast.warning(opts.activeCapabilityError.value); return }
+    const last = opts.chatMessages.value[opts.chatMessages.value.length - 1]
+    if (last?.role !== 'assistant' || !last.resumable) return
+    if (opts.isCollaborativeThread.value) {
+      recoverCollab(false)
+      return
+    }
+    const runId = conv.failedRunId.value || conv.runId.value
+    if (!runId) return
+    conv.start(
+      { content: '', mentions: [], continue_of_run_id: runId },
       runHandlers('agent_unavailable', 'components.agentWorkspace.retryAgentUnavailable')
     )
   }
@@ -193,5 +257,5 @@ export function useAgentSender(opts: UseAgentSenderOptions) {
     await opts.loadHumanTasks()
   }
 
-  return { canRetry, validateMentions, onSend, retryLast, onStop, replyHumanTask }
+  return { canRetry, canContinue, validateMentions, onSend, retryLast, continueLast, onStop, replyHumanTask }
 }
