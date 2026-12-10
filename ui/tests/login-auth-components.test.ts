@@ -1,9 +1,8 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { closeDialog, installJsdomPolyfills, mountWithApp, openPopover, realDialogStubs, realPopoverStubs, uiStubs, inDialog, waitDialog } from '@/test/helpers'
+import { closeDialog, installJsdomPolyfills, mountWithApp, openPopover, realDialogStubs, realPopoverStubs, inDialog } from '@/test/helpers'
 import { resetApiMocks, api } from '@/test/api-mock'
 import { clearTokens, setTokens } from '@/services/http'
-import UserFormModal from '@/components/platform/UserFormModal.vue'
 import LoginModal from '@/components/platform/LoginModal.vue'
 
 vi.mock('@/services/api', async () => {
@@ -47,7 +46,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
         mustChangePassword: false
       }
     }))
-    const { wrapper } = await mountWithApp(LoginModal, { stubs: realDialogStubs, path: '/', props: { open: true, mode: 'login' } })
+    await mountWithApp(LoginModal, { stubs: realDialogStubs, path: '/', props: { open: true, mode: 'login' } })
     const inputs = inDialog().findAll('input')
     expect(inputs.length).toBeGreaterThanOrEqual(2)
     await inputs[0].setValue('simplebase2026')
@@ -64,7 +63,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
     mockApi.api.auth.login = vi.fn(async () => {
       throw new Error('用户名或密码错误')
     })
-    const { wrapper } = await mountWithApp(LoginModal, { stubs: realDialogStubs, path: '/', props: { open: true, mode: 'login' } })
+    await mountWithApp(LoginModal, { stubs: realDialogStubs, path: '/', props: { open: true, mode: 'login' } })
     const inputs = inDialog().findAll('input')
     await inputs[0].setValue('bad')
     await inputs[1].setValue('bad')
@@ -126,7 +125,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
 
   it('LoginModal password mode shows mismatch hint', async () => {
     const { default: LoginModal } = await import('@/components/platform/LoginModal.vue')
-    const { wrapper } = await mountWithApp(LoginModal, { stubs: realDialogStubs,
+    await mountWithApp(LoginModal, { stubs: realDialogStubs,
       path: '/',
       props: { open: true, mode: 'password' }
     })
@@ -276,7 +275,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
       mustChangePassword: false,
       projectCount: 0
     }))
-    const { wrapper, pinia } = await mountWithApp(UserFormModal, {
+    const { pinia } = await mountWithApp(UserFormModal, {
       path: '/',
       props: { open: true, user: null },
       stubs: realDialogStubs
@@ -312,7 +311,7 @@ describe('LoginModal / UserMenu / UserFormModal', () => {
   it('UserFormModal readonly hides footer for non-manager', async () => {
     const { default: UserFormModal } = await import('@/components/platform/UserFormModal.vue')
     const { useAuthStore } = await import('@/stores/auth')
-    const { wrapper, pinia } = await mountWithApp(UserFormModal, {
+    const { pinia } = await mountWithApp(UserFormModal, {
       path: '/',
       props: {
         open: true,
@@ -391,7 +390,7 @@ describe('LoginModal 分支', () => {
 
   it('LoginModal password change success path', async () => {
     api.auth.changePassword.mockResolvedValue(undefined)
-    const { wrapper } = await mountWithApp(LoginModal, { stubs: realDialogStubs,
+    await mountWithApp(LoginModal, { stubs: realDialogStubs,
       props: { open: true, mode: 'password' }
     })
     const inputs = inDialog().findAll('input')
@@ -407,7 +406,7 @@ describe('LoginModal 分支', () => {
   it('LoginModal password change failure and sign out', async () => {
     api.auth.changePassword.mockRejectedValue(new Error('nope'))
     api.auth.logout = vi.fn(async () => undefined)
-    const { wrapper } = await mountWithApp(LoginModal, { stubs: realDialogStubs,
+    await mountWithApp(LoginModal, { stubs: realDialogStubs,
       props: { open: true, mode: 'password' }
     })
     const inputs = inDialog().findAll('input')

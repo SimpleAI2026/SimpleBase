@@ -216,7 +216,7 @@ const running = computed(() => !manualPaused.value && visible.value && !pageHidd
 const state = computed(() => (manualPaused.value ? 'paused' : running.value ? 'playing' : 'idle'))
 
 function clear() {
-  if (timer) clearTimeout(timer)
+  if (timer !== undefined) clearTimeout(timer)
   timer = undefined
 }
 

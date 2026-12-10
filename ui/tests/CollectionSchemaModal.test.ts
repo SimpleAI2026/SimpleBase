@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
@@ -49,7 +49,7 @@ describe('CollectionSchemaModal', () => {
 
   it('blocks incompatible dry runs and reports JSON errors', async () => {
     api.db.putCollectionSchema.mockResolvedValue({ invalid: [{ id: 'r1', field: 'age', reason: 'field_type_mismatch' }], scanned: 1, truncated: false })
-    const w = await mountSchema()
+    await mountSchema()
     await flushPromises()
     await inDialog().findAll('button').find((b) => b.text().includes('添加字段'))!.trigger('click')
     await okModal()
@@ -95,7 +95,7 @@ describe('CollectionSchemaModal', () => {
       ]
     })
     api.db.putCollectionSchema.mockResolvedValue({ invalid: [], scanned: 0, truncated: false })
-    const w = await mountSchema()
+    await mountSchema()
     await flushPromises()
     const inputs = inDialog().findAll('input')
     await inputs[1].setValue('"2026-01-01T00:00:00Z"')

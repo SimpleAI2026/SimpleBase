@@ -2,7 +2,7 @@
 # SimpleBase 一体化构建 / 本地开发脚本。
 #
 # 构建流程：
-#   1. 安装并构建前端（ui/）→ 输出到 ui/dist
+#   1. 对前端执行 lint 自动修复并构建（ui/）→ 输出到 ui/dist
 #   2. 将 ui/dist 同步到 internal/web/dist（供 go:embed 嵌入后端二进制）
 #   3. 编译服务和 CLI ./cmd/simplebase → 输出到 ./simplebase
 #
@@ -41,6 +41,8 @@ usage() {
   -h, --help     显示本帮助并退出
   --skip-ui      跳过前端构建与同步，仅编译后端
   --ui-only      仅构建前端并同步到 embed 目录，不编译后端
+
+  前端构建前会执行 yarn lint:fix；无法自动修复的问题会中止构建。
 
 构建产物:
   simplebase        服务端二进制（cmd/simplebase）
@@ -271,12 +273,13 @@ cmd_build() {
       exit 1
     fi
 
-    echo "==> [1/3] 构建前端 (vite build)"
+    echo "==> [1/3] 前端 lint 自动修复并构建 (vite build)"
     cd "$UI_DIR"
     if [[ ! -d node_modules ]]; then
       echo "    node_modules 缺失，执行 yarn install..."
       yarn install
     fi
+    yarn lint:fix
     yarn build
 
     if [[ ! -f "$UI_DIR/dist/index.html" ]]; then

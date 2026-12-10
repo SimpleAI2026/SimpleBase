@@ -197,6 +197,15 @@ describe('HomeDemo', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('clears a numeric zero timer handle on unmount', async () => {
+    vi.spyOn(globalThis, 'setTimeout').mockReturnValue(0 as unknown as ReturnType<typeof setTimeout>)
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
+    const wrapper = mount(HomeDemo)
+    await flushPromises()
+    wrapper.unmount()
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(0)
+  })
+
   it('stops while the page is hidden', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const wrapper = mount(HomeDemo)

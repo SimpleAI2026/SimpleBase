@@ -34,7 +34,7 @@ export function useStarterLaunch() {
   const router = useRouter()
   const auth = useAuthStore()
   const project = useProjectStore()
-  const { used, quotaExceeded, canCreateProject, refresh } = useProjectQuota()
+  const { used, canCreateProject, refresh } = useProjectQuota()
   const launching = ref(false)
 
   function loggedIn(): boolean {

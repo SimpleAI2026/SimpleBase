@@ -1,7 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, resetApiMocks } from '@/test/api-mock'
-import { mountWithApp, inDialog, installJsdomPolyfills, waitDialog, realDialogStubs } from '@/test/helpers'
+import { mountWithApp, inDialog, installJsdomPolyfills, realDialogStubs } from '@/test/helpers'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')
@@ -49,7 +49,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
       data: { message: 'hi' },
       error: ''
     })
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -71,7 +71,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
   })
 
   it('test modal rejects invalid JSON and validates body', async () => {
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -89,7 +89,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
   it('test modal copies invoke URL', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -108,7 +108,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
       ]
     })
     api.gofunctions.activate.mockResolvedValue({ activeVersion: 2 })
-    const { wrapper } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -131,7 +131,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
         { version: 1, exports: ['Hello'], note: '', createdAt: 't', active: true }
       ]
     })
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -157,7 +157,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
       functionName: 'Hello',
       error: 'boom'
     })
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -170,7 +170,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
 
   it('test modal falls back to record versions and draft persistence', async () => {
     api.gofunctions.listVersions.mockRejectedValueOnce(new Error('x'))
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: {
         open: true,
         record: {
@@ -198,7 +198,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
       functionName: 'Hello',
       error: 'bind fail'
     })
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -222,7 +222,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
 
   it('versions modal handles load/activate/copy errors', async () => {
     api.gofunctions.listVersions.mockRejectedValueOnce(new Error('load fail'))
-    const { wrapper: w1 } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
+    const { wrapper: _w1 } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -235,7 +235,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
       versions: [{ version: 1, exports: ['Hello'], note: '', createdAt: 't', active: true }]
     })
     api.gofunctions.activate.mockRejectedValueOnce(new Error('act fail'))
-    const { wrapper } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -250,7 +250,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
       activeVersion: 1,
       versions: [{ version: 2, exports: ['X'], note: '', createdAt: 't', active: false }]
     })
-    const { wrapper: w3 } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
+    const { wrapper: _w3 } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -261,7 +261,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
 
   it('test modal send network error', async () => {
     api.gofunctions.test.mockRejectedValueOnce(new Error('net'))
-    const { wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncTestModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()
@@ -282,7 +282,7 @@ describe('GoFuncTestModal / GoFuncVersionsModal', () => {
       source: 'package main',
       versions: [{ version: 1, exports: ['Hello'], note: '', createdAt: 't', active: true, source: 'package main' }]
     })
-    const { wrapper } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
+    const { wrapper: _wrapper } = await mountWithApp(GoFuncVersionsModal, { stubs: realDialogStubs,
       props: { open: true, record }
     })
     await flushPromises()

@@ -23,7 +23,7 @@ const existing = {
   updated_at: 't'
 }
 
-type Vm = {
+interface Vm {
   name: string
   url: string
   credential: string
@@ -153,7 +153,7 @@ describe('McpServerModal', () => {
   })
 
   it('uses a different credential placeholder when one is already saved', async () => {
-    const { wrapper } = await mountModal(existing)
+    await mountModal(existing)
     const inputs = inDialog().findAll('input')
     // 有已保存凭据时提示语不同（占位符来自 computed）。
     expect(inputs[2].attributes('placeholder')).not.toBe('粘贴访问令牌')

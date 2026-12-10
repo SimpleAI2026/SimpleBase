@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ViewCollectionModal from '@/components/databases/ViewCollectionModal.vue'
 import CollectionImportModal from '@/components/databases/CollectionImportModal.vue'
@@ -69,7 +69,7 @@ describe('collection management modals', () => {
     view.unmount()
 
     api.db.importCollection.mockRejectedValueOnce(new Error('bad import'))
-    const importer = await mountDialog(CollectionImportModal, { props: { open: true, projectId: 'p', databaseId: 'd', collection: 'tasks' }, global: { stubs: { ...uiStubs, ...realDialogStubs } } })
+    await mountDialog(CollectionImportModal, { props: { open: true, projectId: 'p', databaseId: 'd', collection: 'tasks' }, global: { stubs: { ...uiStubs, ...realDialogStubs } } })
     const input = inDialog().get('input[type="file"]')
     Object.defineProperty(input.element, 'files', { value: [new File(['{}\n'], 'tasks.ndjson')] })
     await input.trigger('change')

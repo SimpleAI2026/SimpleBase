@@ -100,7 +100,7 @@ describe('BiWidgetEditor editing', () => {
 
 describe('BiWidgetEditor metrics', () => {
   it('adds and removes metrics, keeps at least one, caps at six', async () => {
-    const wrapper = await mountEditor({ widget: widget({ type: 'table' }) })
+    await mountEditor({ widget: widget({ type: 'table' }) })
     expect(inDialog().findAll('[data-testid="metric-row"]')).toHaveLength(1)
     expect(inDialog().get('[data-remove-metric="0"]').attributes('disabled')).toBeDefined()
     for (let i = 0; i < 8; i++) await inDialog().get('[data-action="add-metric"]').trigger('click')
@@ -139,7 +139,7 @@ describe('BiWidgetEditor type compatibility', () => {
   })
 
   it('shows what auto resolves to', async () => {
-    const wrapper = await mountEditor({ widget: widget({ type: 'auto', groupBy: 'placed:day' }) })
+    await mountEditor({ widget: widget({ type: 'auto', groupBy: 'placed:day' }) })
     await flushPromises()
     expect(inDialog().get('[data-testid="inferred"]').text()).toBe('已推断为：折线图')
   })
@@ -165,20 +165,20 @@ describe('BiWidgetEditor style switches', () => {
     expect(saved(pie)).toMatchObject({ donut: true })
 
     pie.unmount()
-    const bar = await mountEditor({ widget: widget({ type: 'bar' }) })
+    await mountEditor({ widget: widget({ type: 'bar' }) })
     expect(inDialog().find('[data-switch="donut"]').exists()).toBe(false)
     expect(inDialog().find('[data-switch="area"]').exists()).toBe(false)
   })
 
   it('an auto widget that resolves to a pie also gets the donut switch', async () => {
-    const wrapper = await mountEditor({ widget: widget({ type: 'auto', groupBy: 'status' }) })
+    await mountEditor({ widget: widget({ type: 'auto', groupBy: 'status' }) })
     expect(inDialog().find('[data-switch="donut"]').exists()).toBe(true)
   })
 })
 
 describe('BiWidgetEditor scatter', () => {
   it('shows X / Y / size / series instead of metrics and grouping', async () => {
-    const wrapper = await mountEditor({ widget: widget({ type: 'scatter', metrics: [], groupBy: undefined, x: 'amount', y: 'qty' }) })
+    await mountEditor({ widget: widget({ type: 'scatter', metrics: [], groupBy: undefined, x: 'amount', y: 'qty' }) })
     for (const key of ['x', 'y', 'size', 'series']) expect(inDialog().find(`[data-field="${key}"]`).exists(), key).toBe(true)
     expect(inDialog().find('[data-action="add-metric"]').exists()).toBe(false)
     expect(inDialog().find('[data-field="group"]').exists()).toBe(false)
@@ -225,7 +225,7 @@ describe('BiWidgetEditor grouping', () => {
     expect((inDialog().get('[data-field="bin"]').element as HTMLInputElement).value).toBe('25')
     expect(inDialog().find('[data-field="unit"]').exists()).toBe(false)
     num.unmount()
-    const cat = await mountEditor({ widget: widget({ type: 'bar', groupBy: 'title' }) })
+    await mountEditor({ widget: widget({ type: 'bar', groupBy: 'title' }) })
     expect(inDialog().find('[data-field="unit"]').exists()).toBe(false)
     expect(inDialog().find('[data-field="bin"]').exists()).toBe(false)
   })
@@ -247,12 +247,12 @@ describe('BiWidgetEditor grouping', () => {
   })
 
   it('has no series choice until a group-by field is picked', async () => {
-    const wrapper = await mountEditor({ widget: widget({ type: 'table', groupBy: undefined }) })
+    await mountEditor({ widget: widget({ type: 'table', groupBy: undefined }) })
     expect(inDialog().get('[data-field="series"]').attributes('disabled')).toBeDefined()
   })
 
   it('offers no json fields for grouping', async () => {
-    const wrapper = await mountEditor({ widget: widget() })
+    await mountEditor({ widget: widget() })
     expect(inDialog().html()).not.toContain('payload')
   })
 })
@@ -289,7 +289,7 @@ describe('BiWidgetEditor sort', () => {
 
     // 散点不聚合，没有排序概念。
     sorted.unmount()
-    const scatter = await mountEditor({ widget: { id: 'w3', title: 'S', type: 'scatter', metrics: [], x: 'amount', y: 'qty', span: 6 } })
+    await mountEditor({ widget: { id: 'w3', title: 'S', type: 'scatter', metrics: [], x: 'amount', y: 'qty', span: 6 } })
     expect(inDialog().find('[data-field="sort"]').exists()).toBe(false)
   })
 

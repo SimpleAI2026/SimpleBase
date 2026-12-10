@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import FunctionTriggerModal from '@/components/gofunction/FunctionTriggerModal.vue'
 import { api, resetApiMocks } from '@/test/api-mock'

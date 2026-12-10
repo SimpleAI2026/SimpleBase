@@ -7,7 +7,6 @@ import { uiStubs, mountWithApp, installJsdomPolyfills, pickSelectOption, realSel
 import { useAuthStore } from '@/stores/auth'
 import UserFormModal from '@/components/platform/UserFormModal.vue'
 import type { AuthUser } from '@/services/types'
-import LoginModal from '@/components/platform/LoginModal.vue'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')
@@ -164,7 +163,7 @@ describe('UserFormModal 分支', () => {
       mustChangePassword: false,
       projectCount: 1
     }
-    const { wrapper, pinia } = await mountWithApp(UserFormModal, {
+    const { pinia } = await mountWithApp(UserFormModal, {
       props: { open: true, user },
       stubs: realDialogStubs
     })

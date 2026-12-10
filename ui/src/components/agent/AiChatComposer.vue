@@ -218,10 +218,6 @@ function namesForAgent(agent: MentionAgent): string[] {
   return names
 }
 
-function agentNames() {
-  return props.mentionAgents.flatMap(namesForAgent)
-}
-
 function requiresMentionSelection(text: string): boolean {
   for (const match of text.matchAll(/@([^\s@]+)/g)) {
     const agents = props.mentionAgents.filter((item) => namesForAgent(item).includes(match[1]))

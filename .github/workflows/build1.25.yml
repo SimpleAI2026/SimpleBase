@@ -20,6 +20,11 @@ jobs:
       - name: Set up UI toolchain
         uses: ./.github/actions/setup-ui
 
+      - name: Lint with autofix
+        run: |
+          yarn --cwd ui lint:fix
+          git diff --exit-code -- ui
+
       - name: Typecheck
         working-directory: ui
         run: yarn typecheck

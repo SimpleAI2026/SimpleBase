@@ -1,6 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
 import { toast } from 'vue-sonner'
 import BiWidgetRunner from '@/components/bi/BiWidgetRunner.vue'
 import { api, resetApiMocks } from '@/test/api-mock'

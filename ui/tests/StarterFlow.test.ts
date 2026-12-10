@@ -92,7 +92,7 @@ describe('Home：一句话建应用', () => {
   })
 
   it('登录成功后续跑同一张卡片，并预填之前的项目名与引擎', async () => {
-    const { wrapper } = await mountHome({ apiKey: false })
+    await mountHome({ apiKey: false })
     savePendingStarter({ templateId: 'portfolio', name: '我的作品集', engine: 'sqlite' })
     // 模拟登录成功：登录态变化触发续跑。
     const auth = useAuthStore()
@@ -107,7 +107,7 @@ describe('Home：一句话建应用', () => {
 
   it('进入页面时已有 pending 且已登录：自动续跑', async () => {
     savePendingStarter({ templateId: 'notice', name: '公告', engine: 'duckdb' })
-    const { wrapper } = await mountHome({ apiKey: true })
+    await mountHome({ apiKey: true })
     expect(dialogEl()).not.toBeNull()
   })
 
@@ -123,7 +123,7 @@ describe('Home：一句话建应用', () => {
   })
 
   it('原有首屏与文档入口不受影响', async () => {
-    const { wrapper } = await mountHome()
+    await mountHome()
     expect(inDialog().find('h1').text()).toContain('为 SaaS 构建的 AI 工作台')
     expect(inDialog().find('main a[href="/console/agents"]').text()).toContain('进入工作台')
     expect(inDialog().findAll('[data-capability]').map((n) => n.attributes('data-capability'))).toEqual(['agent', 'ship', 'cost'])

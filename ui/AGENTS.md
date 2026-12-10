@@ -129,7 +129,8 @@ Vue 3 + TypeScript + Vite 控制台。技术栈固定：Pinia、vue-router、Tai
 ## 工程规则
 
 - 构建：`yarn build` 必须通过（改完跑一遍）；本地开发 `yarn dev`（推荐仓库根 `./build.sh dev` 一键起前后端）；测试 `yarn test`（coverage 90% 阈值，以 `vite.config.ts` 为准）。
-- `yarn typecheck`（`tsc --noEmit`，含 `tests/`）必须通过，当前基线 0 错误；与 `yarn build`、`yarn test` 一起作为提交门禁。
+- `yarn lint` 执行 Vue / TypeScript 静态检查，`yarn lint:fix` 自动应用安全修复；两者覆盖 `src/` 与 `tests/`，配置统一在 `eslint.config.js`。提交前必须先运行自动修复并确保 `yarn lint` 零错误。
+- `yarn typecheck`（`tsc --noEmit`，含 `tests/`）必须通过，当前基线 0 错误；与 `yarn lint`、`yarn build`、`yarn test` 一起作为提交门禁。
 - 不新增依赖、不升级依赖版本、不改 `package.json` / `tsconfig.json` / `vite.config.ts`，除非用户明确要求。已批准的例外：`driver.js ~1.5.0`（使用引导，`add-console-onboarding-tour`）。
 - 类型：不使用 `any` 落盘新代码；跨层契约必须走 `types.ts`；对象形状一律用 `interface` 定义（不用 `type`）。
 - 已删除的零引用组件（checkbox / drawer / dropdown-menu / pagination / radio-group）不得重新引入——对应能力分别由 switch、sheet、原生方案、TablePager、toggle/radio 内联实现。

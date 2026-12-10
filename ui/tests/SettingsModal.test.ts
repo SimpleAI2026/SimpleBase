@@ -82,7 +82,7 @@ describe('SettingsModal', () => {
   })
 
   it('401 no longer forces the connection tab (planv5.0 §2.2)', async () => {
-    const { wrapper, pinia } = await mountWithApp(SettingsModal, { stubs: realDialogStubs })
+    const { pinia } = await mountWithApp(SettingsModal, { stubs: realDialogStubs })
     const auth = useAuthStore(pinia)
     // 未打开设置时 401：只弹登录框，不强制打开设置弹窗
     auth.markUnauthorized()

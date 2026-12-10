@@ -1,10 +1,10 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { useProjectStore } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
-import { installJsdomPolyfills, pickSelectOption, sampleCron, sampleGoFn, uiStubs, realSelectStubs, selectTriggers, selectOptions, inDialog, mountDialog, realDialogStubs, dialogEl } from '@/test/helpers'
+import { installJsdomPolyfills, pickSelectOption, sampleCron, sampleGoFn, uiStubs, realSelectStubs, selectTriggers, inDialog, mountDialog, realDialogStubs, dialogEl } from '@/test/helpers'
 import CronJobModal from '@/components/cronjob/CronJobModal.vue'
 
 vi.mock('@/services/api', async () => {

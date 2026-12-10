@@ -1,9 +1,9 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
-import { realToggleStubs, uiStubs, dialogEl, installJsdomPolyfills, mountDialog, realDialogStubs, inDialog, waitDialog } from '@/test/helpers'
+import { realToggleStubs, uiStubs, dialogEl, installJsdomPolyfills, mountDialog, realDialogStubs, inDialog } from '@/test/helpers'
 import S3PreviewModal from '@/components/s3/S3PreviewModal.vue'
 
 vi.mock('@/services/api', async () => {
@@ -47,7 +47,7 @@ describe('S3PreviewModal', () => {
   })
 
   it('renders images through <img> without fetching content', async () => {
-    const w = await mountModal({ key: 'images/a.png', size: 10 })
+    await mountModal({ key: 'images/a.png', size: 10 })
     await flushPromises()
     const img = inDialog().get('img')
     expect(img.attributes('src')).toBe('https://example.test/obj')
@@ -60,7 +60,7 @@ describe('S3PreviewModal', () => {
 
   it('loads plain text and supports copy', async () => {
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
-    const w = await mountModal({ key: 'app.log', size: 11 })
+    await mountModal({ key: 'app.log', size: 11 })
     await flushPromises()
     expect(fetch).toHaveBeenCalledWith('https://example.test/obj', expect.objectContaining({ signal: expect.anything() }))
     expect(inDialog().get('pre').text()).toBe('hello world')
@@ -73,7 +73,7 @@ describe('S3PreviewModal', () => {
 
   it('reports copy failure', async () => {
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('nope')) } })
-    const w = await mountModal({ key: 'a.txt', size: 3 })
+    await mountModal({ key: 'a.txt', size: 3 })
     await flushPromises()
     await inDialog().findAll('button').find((b) => b.text().includes('复制内容'))!.trigger('click')
     await flushPromises()
@@ -82,7 +82,7 @@ describe('S3PreviewModal', () => {
 
   it('renders markdown and toggles to source', async () => {
     vi.stubGlobal('fetch', okText('# Title\n\n<script>alert(1)</script>'))
-    const w = await mountModal({ key: 'notes/README.md', size: 30 })
+    await mountModal({ key: 'notes/README.md', size: 30 })
     await flushPromises()
     const rendered = inDialog().get('[data-testid="s3-preview-markdown"]')
     expect(rendered.html()).toContain('<h1')
@@ -99,14 +99,14 @@ describe('S3PreviewModal', () => {
   })
 
   it('skips fetching oversized text files', async () => {
-    const w = await mountModal({ key: 'big.log', size: 2 * 1024 * 1024 })
+    await mountModal({ key: 'big.log', size: 2 * 1024 * 1024 })
     await flushPromises()
     expect(fetch).not.toHaveBeenCalled()
     expect(inDialog().text()).toContain('预览上限')
   })
 
   it('shows an empty state for unsupported types and still allows download', async () => {
-    const w = await mountModal({ key: 'pack.zip', size: 5 })
+    await mountModal({ key: 'pack.zip', size: 5 })
     await flushPromises()
     expect(inDialog().text()).toContain('暂不支持预览该类型')
     expect(fetch).not.toHaveBeenCalled()
@@ -115,7 +115,7 @@ describe('S3PreviewModal', () => {
 
   it('shows an error state when presign or fetch fails and retries', async () => {
     api.s3.presign.mockRejectedValueOnce(new Error('presign boom'))
-    const w = await mountModal({ key: 'a.txt', size: 1 })
+    await mountModal({ key: 'a.txt', size: 1 })
     await flushPromises()
     expect(toast.error).toHaveBeenCalledWith('presign boom')
     api.s3.presign.mockResolvedValue({ url: 'https://example.test/obj' })
@@ -127,7 +127,7 @@ describe('S3PreviewModal', () => {
 
   it('downloads through a blob link', async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const w = await mountModal({ key: 'dir/a.txt', size: 3 })
+    await mountModal({ key: 'dir/a.txt', size: 3 })
     await flushPromises()
     await inDialog().findAll('button').find((b) => b.text().trim() === '下载')!.trigger('click')
     await flushPromises()
@@ -138,7 +138,7 @@ describe('S3PreviewModal', () => {
   })
 
   it('falls back to window.open when the download fetch fails', async () => {
-    const w = await mountModal({ key: 'p.png', size: 3 })
+    await mountModal({ key: 'p.png', size: 3 })
     await flushPromises()
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('cors')))
     await inDialog().findAll('button').find((b) => b.text().trim() === '下载')!.trigger('click')

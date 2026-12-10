@@ -6,7 +6,7 @@ import { toast } from 'vue-sonner'
 import { useAuthStore } from '@/stores/auth'
 import { ADMIN_PROJECT_ID, useProjectStore } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
-import { clickText, installJsdomPolyfills, mountWithApp, realPopoverStubs, uiStubs } from '@/test/helpers'
+import { installJsdomPolyfills, mountWithApp, realPopoverStubs, uiStubs } from '@/test/helpers'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')

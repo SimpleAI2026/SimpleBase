@@ -273,4 +273,6 @@ const {
     emit('update:open', false)
   }
 })
+
+defineExpose({ intervalSeconds })
 </script>

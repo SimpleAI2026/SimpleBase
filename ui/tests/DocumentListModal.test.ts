@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
@@ -54,7 +54,7 @@ describe('DocumentListModal (数据管理 / 文档)', () => {
 
   it('hides write actions in readonly and shows empty copy', async () => {
     api.db.documents.mockResolvedValue(page([]))
-    const w = await mountModal(true)
+    await mountModal(true)
     await flushPromises()
     expect(inDialog().text()).toContain('暂时未查询到数据')
     expect(inDialog().text()).not.toContain('新增文档')
@@ -81,7 +81,7 @@ describe('DocumentListModal (数据管理 / 文档)', () => {
 
   it('passes filter, sort, fields and offset to the documents API', async () => {
     api.db.documents.mockResolvedValue(page([{ id: 'r1', title: 'A' }]))
-    const w = await mountModal()
+    await mountModal()
     await flushPromises()
     const inputs = inDialog().findAll('input')
     await inputs[0].setValue('priority>=2')
@@ -96,7 +96,7 @@ describe('DocumentListModal (数据管理 / 文档)', () => {
 
   it('patches, batches and truncates through JSON editors and confirmations', async () => {
     api.db.documents.mockResolvedValue(page([{ id: 'r1', name: 'Ada' }]))
-    const w = await mountModal()
+    await mountModal()
     await flushPromises()
     await inDialog().findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
     await flushPromises()

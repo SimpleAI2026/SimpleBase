@@ -49,7 +49,7 @@ describe('StarterLaunchModal', () => {
   }
   
   it('打开时项目名默认取模板名，并提示每次都会新建项目', async () => {
-    const w = await mountModal({ open: true, templateId: 'dashboard' })
+    await mountModal({ open: true, templateId: 'dashboard' })
     await flushPromises()
     expect((inDialog().get('#starter-project-name').element as HTMLInputElement).value).toBe('销售数据看板')
     expect(inDialog().get('[data-starter-notice]').text()).toContain('每次开始都会新建一个项目')
@@ -75,7 +75,7 @@ describe('StarterLaunchModal', () => {
   })
 
   it('提示词预览可展开，且不暴露任何密钥', async () => {
-    const w = await mountModal({ open: true, templateId: 'dashboard' })
+    await mountModal({ open: true, templateId: 'dashboard' })
     await flushPromises()
     const pre = inDialog().get('[data-starter-preview] pre').text()
     expect(pre).toContain('销售数据看板')

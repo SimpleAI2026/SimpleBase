@@ -122,5 +122,7 @@ const menuGroups = computed<MenuGroup[]>(() =>
 
 const emit = defineEmits<{ (e: 'navigate'): void }>()
 const currentRoute = useRoute()
+
+defineExpose({ menuItems })
 const selectedKey = computed(() => (currentRoute.name as string) || 'agents')
 </script>

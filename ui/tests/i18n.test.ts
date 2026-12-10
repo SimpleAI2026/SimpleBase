@@ -9,7 +9,7 @@ import { cronStatusText, logLevelText, statusText } from '@/utils/status'
 import { currentBcp47, formatCount } from '@/utils/format'
 import { relativeTime } from '@/utils/relative-time'
 
-type Tree = { [key: string]: string | Tree }
+interface Tree { [key: string]: string | Tree }
 
 /** 展平成 `a.b.c` → 文案，便于比对两棵树的 key 集合。 */
 function flatten(tree: Tree, prefix = ''): Record<string, string> {

@@ -635,5 +635,7 @@ function mentionAgentFromTag(a: MentionAgentLike) {
 // 离开页面（路由切换）：只关闭 SSE，不取消后端 run（轮询由 useActiveRunsPoll 自行回收）。
 onBeforeUnmount(detachRun)
 
+defineExpose({ agents, modelOptions, loadModules, failedRunId, loadThreadMessages, loadMoreSectionThreads })
+
 void bootstrap()
 </script>

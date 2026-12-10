@@ -20,7 +20,6 @@ const labels: BiLabels = { other: '其他', empty: '（空）', metricName: (ali
 const w = (over: Partial<BiWidget>): BiWidget => ({ id: 'w', title: 't', type: 'auto', metrics: ['count'], span: 6, ...over })
 const res = (columns: string[], rows: unknown[][]): AggregateResult => ({ columns, rows, truncated: false, scanned: rows.length, durationMs: 1, requestId: '' })
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Opt = Record<string, any>
 function chart(render: ReturnType<typeof buildRender>): Opt {
   if (render.kind !== 'chart') throw new Error(`expected chart, got ${render.kind}`)

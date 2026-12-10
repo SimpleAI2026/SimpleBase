@@ -24,7 +24,7 @@ function heldResponse(frames: Record<string, unknown>[]): {
 } {
   const encoder = new TextEncoder()
   const encode = (list: Record<string, unknown>[]) =>
-    list.map((frame, index) => `data: ${JSON.stringify(frame)}\n\n`).join('')
+    list.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')
   let source!: ReadableStreamDefaultController<Uint8Array>
   let cancelled = false
   const body = new ReadableStream<Uint8Array>({
@@ -106,9 +106,8 @@ describe('agent turn v3 stream', () => {
         { status: 500, headers: { 'content-type': 'application/json' } }
       ))
     }))
-    let connection!: LlmStreamConnection
     const onError = vi.fn((_e: unknown) => connection.close())
-    connection = streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, { onError })
+    const connection = streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, { onError })
     connections.push(connection)
     await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
     expect(onError.mock.calls[0][0]).toMatchObject({ message: 'boom', code: 'internal_error' })
@@ -126,10 +125,9 @@ describe('agent turn v3 stream', () => {
       signal = init.signal as AbortSignal
       return Promise.resolve(held.response)
     }))
-    let connection!: LlmStreamConnection
     const onError = vi.fn((_e: unknown) => connection.close())
     const onToken = vi.fn()
-    connection = streamAgentRun('p1', 'thread-1', { content: 'go', mentions: [] }, { onError, onToken })
+    const connection = streamAgentRun('p1', 'thread-1', { content: 'go', mentions: [] }, { onError, onToken })
     connections.push(connection)
     await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
     expect(onError.mock.calls[0][0]).toMatchObject({ message: '模型响应超时', code: 'llm_timeout' })

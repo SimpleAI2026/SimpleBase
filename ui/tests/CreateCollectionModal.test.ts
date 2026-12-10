@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
@@ -44,7 +44,7 @@ describe('CreateCollectionModal', () => {
 
     // 同一页面同时只有一个真实对话框：先卸载上一个再挂新的
     w.unmount()
-    const noDb = await mountDialog(CreateCollectionModal, {
+    await mountDialog(CreateCollectionModal, {
       props: { open: true, projectId: 'p1', database: null },
       global: { stubs: { ...uiStubs, ...realDialogStubs } }
     })

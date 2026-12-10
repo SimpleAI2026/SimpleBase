@@ -28,7 +28,6 @@ import type {
   McpToolPolicy
 } from '@/services/types'
 import { AGENT_TASK_STATUSES } from '@/services/types'
-import { http } from '@/services/http'
 import { listOf, orUndefined, type WireRecord } from '@/services/wire'
 
 export function toCloudAgent(raw: WireRecord): CloudAgent {

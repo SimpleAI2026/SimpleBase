@@ -1,4 +1,4 @@
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import BiWidgetEditor from '@/components/bi/BiWidgetEditor.vue'
 import { Select } from '@/components/ui/select'
@@ -96,7 +96,7 @@ describe('metric draft state', () => {
   })
 
   it('an unknown aggregation in a loaded widget falls back to count', async () => {
-    const wrapper = await mountEditor(widget({ metrics: ['median:amount'] }))
+    await mountEditor(widget({ metrics: ['median:amount'] }))
     expect(inDialog().find('[data-metric-field="0"]').exists()).toBe(false)
   })
 })

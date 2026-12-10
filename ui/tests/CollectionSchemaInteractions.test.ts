@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { uiStubs, installJsdomPolyfills, pickSelectOption, realSelectStubs, selectTriggers, closeDialog, dialogEl, inDialog, mountDialog, realDialogStubs } from '@/test/helpers'
@@ -17,7 +17,7 @@ describe('collection schema template interactions', () => {
   beforeEach(() => resetApiMocks())
 
   it('opens and closes the schema editor from a collection row', async () => {
-    const w = await mountDialog(CollectionPanel, { props: { projectId: 'p', database: readyDb }, global: { stubs: { ...uiStubs, ...realDialogStubs } } })
+    await mountDialog(CollectionPanel, { props: { projectId: 'p', database: readyDb }, global: { stubs: { ...uiStubs, ...realDialogStubs } } })
     await flushPromises()
     await inDialog().findAll('button').find((b) => b.text() === '编辑 Schema')!.trigger('click')
     await flushPromises()

@@ -230,4 +230,6 @@ function copyInvokePath(record: GoFunctionItem, fn?: string) {
 }
 
 useProjectReload(projectId, load, { onSwitch: () => { page.value = 1 } })
+
+defineExpose({ openView })
 </script>

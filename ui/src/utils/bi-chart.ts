@@ -6,7 +6,7 @@
 // 颜色、字体等主题值由调用方（BiChart.vue）读 CSS 变量后以 BiTheme 传入。
 
 import type { EChartsOption, SeriesOption } from 'echarts'
-import type { AggregateResult, BiChartType, BiWidget } from '@/services/types'
+import type { AggregateResult, BiWidget } from '@/services/types'
 import type { ResolvedType } from '@/utils/bi-auto'
 import { isAdditiveMetrics, metricAlias, parseGroupBy, parseMetric } from '@/utils/bi-compat'
 import { compact, withAlpha } from './chart-theme'

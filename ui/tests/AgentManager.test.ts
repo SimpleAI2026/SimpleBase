@@ -387,7 +387,6 @@ describe('AgentManager (云助手)', () => {
       await flushPromises()
       const vm = wrapper.vm as unknown as { draft: string; pickPrompt: (t: string) => void }
       const composer = () => wrapper.findComponent('.ai') as VueWrapper
-  const composerProps = () => composer().props() as unknown as { planHint?: string }
       const setDraft = async (text: string) => {
         // draft 是 script setup 的 const 绑定，只能经 v-model 写入。
         composer().vm.$emit('update:modelValue', text)

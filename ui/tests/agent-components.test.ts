@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import AgentCard from '@/components/agent/AgentCard.vue'
 import AgentToolCard from '@/components/agent/AgentToolCard.vue'
 import ConversationView from '@/components/agent/ConversationView.vue'
 
