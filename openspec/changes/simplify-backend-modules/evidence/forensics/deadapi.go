@@ -1,3 +1,5 @@
+//go:build ignore
+
 // 文件说明：只读分析工具，按 import 关系统计 internal 中被引用的导出符号与零引用包。
 // 用法：go run deadapi.go <repo-root>
 package main

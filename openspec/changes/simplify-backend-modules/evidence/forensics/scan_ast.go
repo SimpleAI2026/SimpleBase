@@ -1,3 +1,5 @@
+//go:build ignore
+
 // 文件说明：只读代码度量工具（v2），排除测试文件，统计函数长度、未引用私有符号、跨包同名与近似重复。
 // 用法：go run scan_ast.go <dir> [dir...]
 package main
