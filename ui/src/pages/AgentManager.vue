@@ -2,8 +2,23 @@
   <ProjectScope>
     <PageContainer>
       <div class="grid grid-cols-1 items-stretch gap-4 md:grid-cols-[184px_minmax(0,1fr)] xl:grid-cols-[200px_minmax(0,1fr)]">
+        <!-- 窄屏：选中会话/分区后导航收起为摘要条，对话区与输入框直达；宽屏始终展开（isDesktop 兜底）。 -->
+        <button
+          v-if="navCollapsed && !isDesktop"
+          type="button"
+          class="flex min-h-11 items-center gap-2 rounded-xl border bg-card px-3 text-left text-sm"
+          data-nav-expand
+          :aria-label="t('layout.openNavigation')"
+          @click="navCollapsed = false"
+        >
+          <PanelLeftIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span class="min-w-0 flex-1 truncate">{{ headerTitle }}</span>
+          <ChevronDownIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </button>
         <!-- 左列：工作台导航（群列表 + 每群会话 + 群行 +）。 -->
         <AgentWorkspaceSidebar
+          v-show="!navCollapsed || isDesktop"
+          data-workspace-nav
           :tags="tags"
           :group-pages="ws.pages"
           :section="section"
@@ -13,8 +28,8 @@
           :group-members="groupMembers"
           :pending="agentsPending"
           :error="agentsError"
-          @select-section="selectSection"
-          @select-thread="selectThreadInGroup"
+          @select-section="onSelectSection"
+          @select-thread="onSelectThread"
           @create-tag="tagEditor.openTag()"
           @create-thread="createThreadInGroup"
           @load-more="(id: string) => ws.loadMore(id)"
@@ -29,8 +44,13 @@
 
         <!-- 右列：对话区（分区制）。
              高度 = 视口 - 顶栏 - 上下页面内边距（--page-pad 由 DefaultLayout 施加，
-             这里必须引用同一个变量，不能写死数值）。 -->
-        <Card class="flex h-[calc(100svh-var(--header-height)-var(--page-pad)-var(--page-pad))] min-h-[420px] min-w-0 flex-col sm:min-h-[520px]">
+             这里必须引用同一个变量，不能写死数值）。
+             窄屏导航收起为摘要条时，再扣除摘要条与网格间距（min-h-11 + gap-4 = 3.75rem），
+             否则输入框会被推出视口。 -->
+        <Card
+          class="flex h-[calc(100svh-var(--header-height)-var(--page-pad)-var(--page-pad))] min-h-[420px] min-w-0 flex-col sm:min-h-[520px]"
+          :class="navCollapsed && !isDesktop ? 'max-md:h-[calc(100svh-var(--header-height)-var(--page-pad)-var(--page-pad)-3.75rem)]' : ''"
+        >
           <CardHeader class="border-b">
             <CardTitle class="flex w-full flex-wrap items-center gap-2 sm:gap-3">
               <span class="max-w-40 min-w-0 shrink truncate sm:max-w-56" data-section-title>{{ headerTitle }}</span>
@@ -253,6 +273,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
+import { ChevronDownIcon, PanelLeftIcon } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
@@ -318,6 +340,12 @@ const draft = ref('')
 const section = ref('general')
 /** 当前会话（分区制后由选中线程直接持有）。 */
 const threadId = ref('')
+/** 窄屏导航折叠：宽屏由 isDesktop 兜底始终展开；深链带会话时窄屏默认收起。 */
+const isDesktop = useMediaQuery('(min-width: 768px)')
+const navCollapsed = ref(false)
+watch(threadId, (id) => {
+  if (id && !isDesktop.value) navCollapsed.value = true
+}, { immediate: true })
 const protocolVersion = ref(0)
 
 /** 每个群（含当前群）的会话分页：会话列表的唯一数据源；`tags` 是全部标签（预置 + 自定义）。 */
@@ -453,6 +481,18 @@ const {
 } = nav
 function refreshThreadsForAgent() {
   nav.refreshThreads()
+}
+
+/** 窄屏选择分区后同样收起导航，分区总览直达；宽屏保持展开。 */
+function onSelectSection(id: string) {
+  selectSection(id)
+  if (!isDesktop.value) navCollapsed.value = true
+}
+
+/** 点当前已选中会话时 threadId 不变、watch 不触发，所以收起必须挂在事件上。 */
+function onSelectThread(id: string, groupId: string) {
+  void selectThreadInGroup(id, groupId)
+  if (!isDesktop.value) navCollapsed.value = true
 }
 
 /** 发送 / 重试 / 停止 / 人工待办回复。 */

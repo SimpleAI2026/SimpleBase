@@ -45,7 +45,7 @@ describe('SbModal', () => {
     expect(Array.from(el.classList)).toEqual(expect.arrayContaining([
       'max-w-[calc(100%-2rem)]',
       'sm:max-w-[var(--sb-modal-max-w)]',
-      'max-h-[calc(100vh-2rem)]'
+      'max-h-[calc(100dvh-2rem)]'
     ]))
     expect(Array.from(el.classList).some((name) => /^h-/.test(name))).toBe(false)
     expect(slot('sb-modal-body')!.querySelector('.short-content')).not.toBeNull()
@@ -149,7 +149,7 @@ describe('SbModal', () => {
     )
     await flushPromises()
     const cls = dialog()!.getAttribute('class') || ''
-    expect(cls).toContain('max-h-[calc(100vh-2rem)]')
+    expect(cls).toContain('max-h-[calc(100dvh-2rem)]')
     expect(cls).toContain('flex')
     expect(cls).toContain('flex-col')
 

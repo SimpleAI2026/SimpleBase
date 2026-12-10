@@ -4,6 +4,27 @@ import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { createMemoryHistory, createRouter, type RouteRecordRaw, type Router } from 'vue-router'
 import type { Component, Plugin } from 'vue'
 import { useProjectStore } from '@/stores/project'
+import { provideSidebarContext } from '@/components/ui/sidebar/utils'
+import { computed, ref } from 'vue'
+
+// SidebarProvider 桩：保留真实上下文 provide（DefaultLayout 的 SidebarNav 等后代会 inject），
+// 只把视觉外壳换成轻量 div；openMobile 是可观察的 ref，用例可直接断言抽屉开关。
+const sidebarProviderStub = {
+  template: '<div class="sidebar-provider"><slot /></div>',
+  setup() {
+    const open = ref(true)
+    const openMobile = ref(false)
+    provideSidebarContext({
+      state: computed(() => (open.value ? 'expanded' as const : 'collapsed' as const)),
+      open,
+      setOpen: (v: boolean) => { open.value = v },
+      isMobile: ref(false),
+      openMobile,
+      setOpenMobile: (v: boolean) => { openMobile.value = v },
+      toggleSidebar: () => { openMobile.value = !openMobile.value }
+    })
+  }
+}
 
 export const uiStubs = {
   Button: { inheritAttrs: true, template: '<button v-bind="$attrs"><slot /></button>' },
@@ -69,7 +90,7 @@ export const uiStubs = {
   BreadcrumbPage: { template: '<span><slot /></span>' },
   BreadcrumbLink: { template: '<span><slot /></span>' },
   BreadcrumbSeparator: { template: '<span>/</span>' },
-  SidebarProvider: { template: '<div class="sidebar-provider"><slot /></div>' },
+  SidebarProvider: sidebarProviderStub,
   Sidebar: { template: '<aside><slot /></aside>' },
   SidebarHeader: { template: '<div><slot /></div>' },
   SidebarContent: { template: '<div><slot /></div>' },

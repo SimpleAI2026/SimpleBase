@@ -1579,7 +1579,8 @@ const enUS: MessageTree = {
       stopAria: 'Stop generating',
       send: 'Send',
       sendAria: 'Send',
-      placeholder: "Type a message — Enter to send, Shift+Enter for a new line; type {'@'} to mention an agent"
+      placeholder: "Type a message — Enter to send, Shift+Enter for a new line; type {'@'} to mention an agent",
+      placeholderTouch: "Type a message — Enter for a new line, tap the send button to send; type {'@'} to mention an agent"
     },
 
     messageScroller: {

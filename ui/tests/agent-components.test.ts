@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import AgentToolCard from '@/components/agent/AgentToolCard.vue'
 import ConversationView from '@/components/agent/ConversationView.vue'
+import AgentWorkspaceSidebar from '@/components/agent/AgentWorkspaceSidebar.vue'
+import { uiStubs } from '@/test/helpers'
 
 describe('AgentToolCard', () => {
   it('folds failed results by default and marks them red (BUG-02)', async () => {
@@ -111,5 +113,41 @@ describe('ConversationView', () => {
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
     expect(wrapper.emitted('retry')).toHaveLength(1)
+  })
+})
+
+describe('AgentWorkspaceSidebar touch targets', () => {
+  it('expands row action hit areas and keeps thread actions visible on touch screens', () => {
+    const wrapper = mount(AgentWorkspaceSidebar, {
+      props: {
+        tags: [{
+          id: 'general', builtinKey: 'general', name: '通用', agentIds: [], prompts: [],
+          unavailableAgentIds: [], routingPrompt: '', threadKinds: ['chat'], version: 0
+        }],
+        groupPages: {
+          general: {
+            threads: [{ id: 'th-1', title: '会话一', agent_id: 'a1', created_at: 't', updated_at: 't' }],
+            hasMore: false,
+            loading: false
+          }
+        },
+        section: 'general',
+        threadId: ''
+      },
+      global: { stubs: uiStubs }
+    })
+    // 群行 + / ⋯：视觉尺寸不变，窄屏 padding + 负 margin 扩展命中区（高 44px；水平仅 2px 防相邻重叠）。
+    // 不能用 ::after 伪元素：E2E 的点击可见性检查会把它判为遮挡物（03-edit-tag-members 回归）。
+    for (const selector of ['[data-sidebar-group-add="general"]', '[data-sidebar-group-more="general"]']) {
+      expect(wrapper.get(selector).classes()).toContain('max-md:py-2.5')
+      expect(wrapper.get(selector).classes()).toContain('max-md:-my-2.5')
+      expect(wrapper.get(selector).classes()).toContain('max-md:px-0.5')
+    }
+    // 会话行 ⋯：触屏没有 hover，窄屏必须常显，命中区同样扩展
+    const more = wrapper.get('[data-sidebar-thread-more="th-1"]')
+    expect(more.classes()).toContain('max-md:visible')
+    expect(more.classes()).toContain('max-md:py-3')
+    expect(more.classes()).toContain('max-md:-my-3')
+    wrapper.unmount()
   })
 })

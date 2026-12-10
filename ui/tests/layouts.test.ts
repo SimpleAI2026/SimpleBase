@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it, vi } from 'vitest'
+import RealSidebarProvider from '@/components/ui/sidebar/SidebarProvider.vue'
 import DefaultLayout from '@/layouts/DefaultLayout.vue'
 import DocsLayout from '@/layouts/DocsLayout.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -46,7 +47,7 @@ describe('layouts', () => {
       global: {
         plugins: [router, pinia],
         stubs: {
-          SidebarProvider: { template: '<div><slot /></div>' },
+          SidebarProvider: RealSidebarProvider,
           Sidebar: { template: '<div><slot /></div>' },
           SidebarHeader: { template: '<div><slot /></div>' },
           SidebarContent: { template: '<div><slot /></div>' },
@@ -142,7 +143,7 @@ describe('layouts', () => {
       global: {
         plugins: [router, pinia],
         stubs: {
-          SidebarProvider: { template: '<div><slot /></div>' },
+          SidebarProvider: RealSidebarProvider,
           Sidebar: { template: '<div><slot /></div>' },
           SidebarHeader: { template: '<div><slot /></div>' },
           SidebarContent: { template: '<div><slot /></div>' },

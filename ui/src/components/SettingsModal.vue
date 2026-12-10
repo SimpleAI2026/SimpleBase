@@ -11,7 +11,7 @@
       :items="tabItems"
       :model-value="auth.settingsTab"
       variant="line"
-      content-class="max-h-[min(calc(100vh-14rem),720px)] overflow-y-auto px-1 -mx-1 pt-4"
+      content-class="max-h-[min(calc(100dvh-14rem),720px)] overflow-y-auto px-1 -mx-1 pt-4"
       @update:model-value="onTab"
     >
       <template #connection><ConnectionPanel /></template>

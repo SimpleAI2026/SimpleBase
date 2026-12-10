@@ -240,4 +240,53 @@ describe('AiChatComposer', () => {
     expect(vm.filteredMentions.length).toBeGreaterThan(0)
     w.unmount()
   })
+
+  it('does not send on Enter while IME composing (incl. keyCode 229 fallback)', async () => {
+    const w = mount(AiChatComposer, {
+      props: { modelValue: 'nihao', mentionAgents: [] }, global: { stubs: uiStubs }
+    })
+    const vm = w.vm as any
+    const prevent = vi.fn()
+    vm.onKeydown({ key: 'Enter', shiftKey: false, isComposing: true, preventDefault: prevent })
+    vm.onKeydown({ key: 'Enter', shiftKey: false, keyCode: 229, preventDefault: prevent })
+    await flushPromises()
+    expect(w.emitted('send')).toBeUndefined()
+    expect(prevent).not.toHaveBeenCalled()
+    // 组合结束后的 Enter 仍是发送
+    vm.onKeydown({ key: 'Enter', shiftKey: false, isComposing: false, preventDefault: prevent })
+    expect(w.emitted('send')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('uses Enter for newline on coarse pointers and sends via the button', async () => {
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false
+    })) as unknown as typeof window.matchMedia
+    try {
+      const w = mount(AiChatComposer, {
+        props: { modelValue: '第一行', mentionAgents: [] }, global: { stubs: uiStubs }
+      })
+      expect(w.get('textarea').attributes('placeholder')).toContain('Enter 换行')
+      const prevent = vi.fn()
+      ;(w.vm as any).onKeydown({ key: 'Enter', shiftKey: false, preventDefault: prevent })
+      expect(w.emitted('send')).toBeUndefined()
+      expect(prevent).not.toHaveBeenCalled()
+      // Shift+Enter 同样不发送；发送按钮始终可用
+      ;(w.vm as any).onKeydown({ key: 'Enter', shiftKey: true, preventDefault: prevent })
+      expect(w.emitted('send')).toBeUndefined()
+      await w.get('button[aria-label="发送"]').trigger('click')
+      expect(w.emitted('send')).toHaveLength(1)
+      w.unmount()
+    } finally {
+      window.matchMedia = original
+    }
+  })
 })

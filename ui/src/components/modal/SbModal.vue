@@ -98,7 +98,7 @@ const contentStyle = computed(() => {
 
 const contentClass = computed(() => {
   // flex 列 + 视口高度上限：覆盖 DialogContent 默认的 grid，短弹窗仍按内容高度居中
-  const classes: string[] = ['flex max-h-[calc(100vh-2rem)] min-h-0 min-w-0 flex-col']
+  const classes: string[] = ['flex max-h-[calc(100dvh-2rem)] min-h-0 min-w-0 flex-col']
   if (props.maxWidth != null) {
     classes.push('sm:max-w-[var(--sb-modal-max-w)]')
   }

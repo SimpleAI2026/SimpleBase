@@ -86,7 +86,7 @@
             <PopoverTrigger as-child>
               <button
                 type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground max-md:-mx-0.5 max-md:-my-2.5 max-md:px-0.5 max-md:py-2.5"
                 :aria-label="t('components.agentWorkspace.groupActions')"
                 :data-sidebar-group-add="group.id"
                 @click.stop
@@ -111,7 +111,7 @@
             <PopoverTrigger as-child>
               <button
                 type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                class="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground max-md:-mx-0.5 max-md:-my-2.5 max-md:px-0.5 max-md:py-2.5"
                 :aria-label="t('pages.agents.moreActions')"
                 :data-sidebar-group-more="group.id"
                 @click.stop
@@ -164,7 +164,7 @@
               <PopoverTrigger as-child>
                 <button
                   type="button"
-                  class="invisible flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover:visible group-focus-within:visible"
+                  class="invisible flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground max-md:visible max-md:-mx-0.5 max-md:-my-3 max-md:px-0.5 max-md:py-3 group-hover:visible group-focus-within:visible"
                   :aria-label="t('pages.agents.moreActions')"
                   :data-sidebar-thread-more="th.id"
                   @click.stop

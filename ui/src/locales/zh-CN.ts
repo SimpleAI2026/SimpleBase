@@ -1592,7 +1592,8 @@ const zhCN: MessageTree = {
       stopAria: '停止生成',
       send: '发送',
       sendAria: '发送',
-      placeholder: "输入消息，Enter 发送，Shift+Enter 换行；输入 {'@'} 点名 Agent"
+      placeholder: "输入消息，Enter 发送，Shift+Enter 换行；输入 {'@'} 点名 Agent",
+      placeholderTouch: "输入消息，Enter 换行，点发送按钮发出；输入 {'@'} 点名 Agent"
     },
 
     messageScroller: {

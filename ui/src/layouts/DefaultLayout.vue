@@ -14,7 +14,8 @@
       </SidebarHeader>
       <SidebarContent class="gap-0 pt-2">
         <div data-tour="sidebar-nav">
-          <NavMenu />
+          <!-- 窄屏抽屉里点击菜单（含当前已选中项）后立即关闭抽屉；宽屏下是无害空操作 -->
+          <SidebarNav />
         </div>
         <div class="mx-3 mt-3 flex flex-col gap-1 border-t border-sidebar-border pt-3 sm:hidden">
           <router-link to="/docs" target="_blank" rel="noopener noreferrer" :class="SIDE_ENTRY">
@@ -129,7 +130,7 @@
   </SidebarProvider>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, defineComponent, h, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { BookOpenIcon, MoonIcon, SettingsIcon, SunIcon } from '@lucide/vue'
@@ -144,6 +145,7 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from '@/components/ui/sidebar'
+import { useSidebar } from '@/components/ui/sidebar/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useAuthStore, type SettingsTab } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
@@ -172,6 +174,15 @@ const vueRouter = useRouter()
 const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
 const { t } = useI18n()
+
+// useSidebar 的上下文由 SidebarProvider 提供，只有它的后代组件才能注入，
+// 因此「导航点击 → 关闭移动抽屉」收敛在这个内部包装组件里，NavMenu 保持无环境耦合。
+const SidebarNav = defineComponent({
+  setup() {
+    const { setOpenMobile } = useSidebar()
+    return () => h(NavMenu, { onNavigate: () => setOpenMobile(false) })
+  }
+})
 
 // 首次进入控制台时自动启动使用引导（弹窗打开 / 会话失效时自动停止）
 useTourAutoStart()

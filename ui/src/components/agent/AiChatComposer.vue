@@ -12,7 +12,7 @@
       ref="ta"
       class="max-h-55 min-h-6 min-w-0 flex-1 resize-none border-0 bg-transparent py-0 font-sans text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground"
       :value="modelValue"
-      :placeholder="placeholder || t('components.aiComposer.placeholder')"
+      :placeholder="inputPlaceholder"
       :disabled="disabled || sending"
       rows="1"
       @input="onInput"
@@ -75,6 +75,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpIcon, SquareIcon } from '@lucide/vue'
+import { useMediaQuery } from '@vueuse/core'
 import { Button } from '@/components/ui/button'
 import { iconForAgentModule } from '@/components/nav-icons'
 import { builtinAliases } from '@/utils/agent-names'
@@ -130,6 +131,12 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+// 触屏设备（手机/平板）没有 Shift 键：Enter 用于换行，发送只走发送按钮
+const coarsePointer = useMediaQuery('(pointer: coarse)')
+const inputPlaceholder = computed(() =>
+  props.placeholder || t(coarsePointer.value ? 'components.aiComposer.placeholderTouch' : 'components.aiComposer.placeholder')
+)
 
 interface SelectedMention {
   start: number
@@ -281,7 +288,9 @@ function onKeydown(e: KeyboardEvent) {
     mentionOpen.value = false
     return
   }
-  if (e.key === 'Enter' && !e.shiftKey) {
+  // IME 组合输入期间 Enter 是确认候选词，不是发送；keyCode 229 兜底不上报 isComposing 的输入法
+  if (e.isComposing || e.keyCode === 229) return
+  if (e.key === 'Enter' && !e.shiftKey && !coarsePointer.value) {
     e.preventDefault()
     if (!props.sending && props.modelValue.trim()) sendMessage()
   }

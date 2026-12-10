@@ -1431,4 +1431,56 @@ describe('AgentManager conversation cleanup', () => {
     expect(msgs.chatMessages[0]?.iterationLimited).toBe(true)
     wrapper.unmount()
   })
+
+  it('expands the workspace nav by default when no thread is selected on narrow screens', async () => {
+    api.agentThreads.pageBy.mockResolvedValue({ threads: [], next_cursor: '' })
+    const { wrapper } = await mountWithApp(AgentManager, {
+      stubs: { ConversationView: agentStubs.ConversationView, AgentWorkspaceSidebar: agentStubs.AgentWorkspaceSidebar }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-nav-expand]').exists()).toBe(false)
+    expect((wrapper.get('[data-workspace-nav]').element as HTMLElement).style.display).not.toBe('none')
+    wrapper.unmount()
+  })
+
+  it('collapses the workspace nav after picking a thread on narrow screens and expands on demand', async () => {
+    api.agentThreads.pageBy.mockResolvedValue({
+      threads: [{ id: 'general-thread', title: '通用会话', agent_id: 'general', created_at: 't', updated_at: 't' }],
+      next_cursor: ''
+    })
+    const { wrapper } = await mountWithApp(AgentManager, {
+      stubs: { ConversationView: agentStubs.ConversationView, AgentWorkspaceSidebar: agentStubs.AgentWorkspaceSidebar }
+    })
+    await flushPromises()
+    // jsdom 的 matchMedia 恒 false → isDesktop=false，即窄屏语义；初始化自动选中首会话后收起（异步取数，轮询等待）
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-nav-expand]').exists()).toBe(true)
+    })
+    expect((wrapper.get('[data-workspace-nav]').element as HTMLElement).style.display).toBe('none')
+    // 展开导航可再次选择会话，选择后重新收起，对话区不被长列表顶到下方
+    await wrapper.get('[data-nav-expand]').trigger('click')
+    expect((wrapper.get('[data-workspace-nav]').element as HTMLElement).style.display).not.toBe('none')
+    expect(wrapper.find('[data-nav-expand]').exists()).toBe(false)
+    await wrapper.get('.ws-select-thread').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-nav-expand]').exists()).toBe(true)
+    })
+    expect((wrapper.get('[data-workspace-nav]').element as HTMLElement).style.display).toBe('none')
+    wrapper.unmount()
+  })
+
+  it('starts with the nav collapsed when deep-linked into a thread on narrow screens', async () => {
+    api.agentThreads.pageBy.mockResolvedValue({
+      threads: [{ id: 'th-1', title: '会话一', agent_id: 'general', created_at: 't', updated_at: 't' }],
+      next_cursor: ''
+    })
+    const { wrapper } = await mountWithApp(AgentManager, {
+      stubs: { ConversationView: agentStubs.ConversationView, AgentWorkspaceSidebar: agentStubs.AgentWorkspaceSidebar },
+      path: '/?thread=th-1'
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-nav-expand]').exists()).toBe(true)
+    expect((wrapper.get('[data-workspace-nav]').element as HTMLElement).style.display).toBe('none')
+    wrapper.unmount()
+  })
 })

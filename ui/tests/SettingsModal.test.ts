@@ -31,8 +31,8 @@ describe('SettingsModal', () => {
     expect(inDialog().text()).toContain('连接、存储与备份')
     expect(inDialog().text()).toContain('连接')
     expect(inDialog().text()).not.toContain('外观')
-    const scroller = inDialog().get('[class*="max-h-[min(calc(100vh-14rem),720px)]"]')
-    expect(scroller.classes().join(' ')).toContain('max-h-[min(calc(100vh-14rem),720px)]')
+    const scroller = inDialog().get('[class*="max-h-[min(calc(100dvh-14rem),720px)]"]')
+    expect(scroller.classes().join(' ')).toContain('max-h-[min(calc(100dvh-14rem),720px)]')
     expect(scroller.classes()).toContain('px-1')
     // 「模型」页已迁至 /console/models（planv6.5），弹窗只留三页签
     const tabs = inDialog().findAll('[role="tab"]').map((t) => t.attributes('id')!.split('-trigger-')[1])
@@ -68,7 +68,9 @@ describe('SettingsModal', () => {
     // 真实 Dialog：断言打在真实 DOM 的 class / 内联样式 / data-slot 上
     const content = dialogEl()!
     const cls = content.getAttribute('class') || ''
-    expect(cls).toContain('max-h-[calc(100vh-2rem)]')
+    expect(cls).toContain('max-h-[calc(100dvh-2rem)]')
+    // 移动浏览器地址栏伸缩会裁切 100vh 弹窗：高度上限统一 dvh
+    expect(cls).not.toContain('100vh')
     expect(cls).toContain('flex')
     expect(cls).toContain('sm:max-w-[var(--sb-modal-max-w)]')
     expect(cls).not.toContain('sm:max-w-5xl')
