@@ -232,7 +232,7 @@ function load() {
       api.logs.stats(projectStore.id, queryParams(), 'hour').catch(() => [])
     ])
     events.value = list
-    trendPoints.value = stats.map((item) => ({ date: item.key, requests: item.count, errors: 0 }))
+    trendPoints.value = stats.map((item) => ({ date: item.key, requests: item.count, errors: item.errors }))
     if (retention) {
       keepDays.value = retention.keepDays
       retentionUpdatedAt.value = retention.updatedAt ? formatTime(retention.updatedAt) : ''

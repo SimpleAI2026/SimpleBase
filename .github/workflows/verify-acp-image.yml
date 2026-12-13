@@ -1,0 +1,85 @@
+name: VerifyACPImage
+
+# 8.2 验收：按固定 URL + sha256 构建镜像，并在镜像内验证 codex / codex-acp 可执行。
+# 只构建不推送：不触碰发布镜像，也不使用 registry 凭据。
+on:
+  workflow_dispatch:
+  # workflow_dispatch 只认默认分支上的 workflow；分支上验证时靠推送触发。
+  push:
+    branches:
+      - 'verify/**'
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      # openai/codex rust-v0.177.4（2026-12-12 发布），x86_64 musl 静态包。
+      CODEX_URL: https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.tar.gz
+      CODEX_SHA256: ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c
+      # zed-industries/codex-acp v0.16.0（仓库已归档；新适配器 agentclientprotocol/codex-acp 只发 npm）。
+      CODEX_ACP_URL: https://github.com/zed-industries/codex-acp/releases/download/v0.16.0/codex-acp-0.16.0-x86_64-unknown-linux-musl.tar.gz
+      CODEX_ACP_SHA256: 2e123b97871846fa2e01e835a921f0d7a373a6fc91e76a556dc7cf7eb3910587
+    steps:
+      - uses: actions/checkout@v4
+
+      # 不构建前端：8.2 只验收 ACP 运行时（固定 URL + sha256 + 镜像内可执行），
+      # 镜像用仓库已跟踪的 internal/web/dist/.keep 即可通过 //go:embed all:dist 编译。
+      # 顺带记录：当前 main 的前端构建本身是坏的（ui/src/router/index.ts 仍引用已删除的
+      # ../pages/AgentManager.vue），与本验收无关，但会阻塞 build-image.yml 的发版构建。
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image with pinned ACP runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          platforms: linux/amd64
+          tags: simplebase:acp-verify
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            CODEX_URL=${{ env.CODEX_URL }}
+            CODEX_SHA256=${{ env.CODEX_SHA256 }}
+            CODEX_ACP_URL=${{ env.CODEX_ACP_URL }}
+            CODEX_ACP_SHA256=${{ env.CODEX_ACP_SHA256 }}
+
+      - name: Verify pinned binaries inside the image
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /bin/sh simplebase:acp-verify -c '
+            set -eu
+            echo "== which =="
+            command -v codex
+            command -v codex-acp
+            command -v bwrap
+            echo "== codex --version =="
+            codex --version
+            echo "== codex-acp ACP initialize =="
+            printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false},\"clientInfo\":{\"name\":\"simplebase\",\"version\":\"1\"}}}" > /tmp/init.json
+            timeout 90 codex-acp < /tmp/init.json > /tmp/init.out 2> /tmp/init.err || true
+            echo "--- stdout ---"
+            cat /tmp/init.out
+            echo "--- stderr (tail) ---"
+            tail -n 20 /tmp/init.err || true
+            grep -q protocolVersion /tmp/init.out
+            echo "ACP initialize OK"
+          '
+
+      - name: Verify a wrong sha256 is rejected
+        run: |
+          set -euo pipefail
+          if docker buildx build \
+              --cache-from type=gha \
+              --build-arg CODEX_ACP_URL="$CODEX_ACP_URL" \
+              --build-arg CODEX_ACP_SHA256=0000000000000000000000000000000000000000000000000000000000000000 \
+              -f Dockerfile -t simplebase:acp-bad . ; then
+            echo "sha256 校验未生效：错误的校验值也通过了构建" >&2
+            exit 1
+          fi
+          echo "sha256 校验生效：错误校验值被拒绝"

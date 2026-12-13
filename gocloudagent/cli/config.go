@@ -1,32 +1,37 @@
-// 文件说明：config.go — gocloudagent 的本地命令行外壳（planv6.0
+// 文件说明：config.go — 本地 CLI 配置（~/.gocloudagent/config.json）与环境变量覆盖
 //
 // 用法
 //
-//	HomeDir(env []string) string  // HomeDir 返回 ~/.gocloudagent（尊重 GOCLOUDAGENT_HOME 覆盖，便于测试隔离）
-//	LoadConfig(env []string) (Config, error)  // LoadConfig 读取 CLI 配置
-//	同包调用：Config → command.go, repl.go 等；Validate() → command.go, repl.go 等；LoadConfig() → command.go, repl.go
+//	cfg, err := LoadConfig(env)          // 读取配置；文件不存在返回零值
+//	path, err := SaveConfig(env, cfg)    // 以 0600 写回
+//	cfg = MergeEnv(cfg, env)             // 叠加 GOCLOUDAGENT_* 覆盖
 //
 // 调用架构
 //
-//	[上游] gocloudagent
+//	[上游] gocloudagent（RunCLI 门面）
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/cli/config.go
-//	         │
+//	         │ 依赖
 //	         ▼
-//	[下游] 仅标准库 / 第三方
-//	[同包] client.go, command.go, compaction.go, prompt.go, repeat_detector.go 等 9 个
-//	[关键引用] Config ← command.go, repl.go, session.go
+//	[下游] gocloudagent/acp（护栏阈值）
+//	[同包] command.go, acp.go, group_config.go, mcpservers.go
 //
 // 主要符号
 //
-//	var ErrInsecureConfig
-//	type Config struct {…}
-//	HomeDir(env []string) string
-//	LoadConfig(env []string) (Config, error)
-//	SaveConfig(env []string, cfg Config) (string, error)
-//	MergeEnv(cfg Config, env []string) Config
-//	... 另有 4 个顶层符号
+//	type Config struct{…}
+//	type MCPServerConfig struct{…}
+//	func HomeDir(env []string) string
+//	func LoadConfig(env []string) (Config, error)
+//	func SaveConfig(env []string, cfg Config) (string, error)
+//	func MergeEnv(cfg Config, env []string) Config
+//	func (c Config) EnvKey() string
+//	func (c Config) Secret(env []string) string
+//	func (c Config) GuardLimits() acp.GuardLimits
+//
+// 密钥口径：凭据只进子进程环境（acp 的 env / profile 约定），不写 argv、
+// 不进 config.toml、不落会话文件、不进日志与错误文案。优先用 api_key_env
+// 指环境变量名，api_key 只是兼容入口。
 
 package cli
 
@@ -36,97 +41,149 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
-	"github.com/linkxzhou/SimpleBase/gocloudagent/mcp"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
 )
 
 // ErrInsecureConfig 表示配置文件权限过宽（含 group/other 位）。
 var ErrInsecureConfig = errors.New("config_insecure")
 
+// 默认值：与 acp 包的 Profile 默认一致，配置文件里不写也能跑。
+const (
+	defaultAPIKeyEnv    = "OPENAI_API_KEY"
+	defaultACPCommand   = "codex-acp"
+	defaultCodexPath    = "codex"
+	defaultSandboxMode  = "workspace-write"
+	defaultApprovalMode = "on-request"
+)
+
 // Config 是 ~/.gocloudagent/config.json 的内容。
 type Config struct {
-	// Endpoint 是 OpenAI 兼容 API 的基础地址，例如 https://api.openai.com/v1。
-	Endpoint string `json:"endpoint"`
-	// Token 是对应模型服务的 Bearer Token。
-	Token string `json:"token"`
-	// Model 是默认模型名；空表示用服务端 llm/settings 的默认模型。
-	Model string `json:"model"`
-	// Output 是默认输出格式："text" 或 "json"。
-	Output string `json:"output"`
-	// MaxIterations 是单次 run 的工具调用轮数上限；0 用默认值。
-	MaxIterations int `json:"max_iterations"`
-	// MaxRunSeconds 是单次 run 的墙钟上限（秒）；0 表示不限。
-	// 防止卡在上游响应或反复试错时无限占用进程（planv6.1 O3-6）。
-	MaxRunSeconds int `json:"max_run_seconds,omitempty"`
-	// SearchProvider 是 web 搜索后端：duckduckgo（免 key）或 brave（需 key）。
-	SearchProvider string `json:"search_provider"`
-	// SearchAPIKey 是 brave 等需 key 后端的凭据。
-	SearchAPIKey string `json:"search_api_key"`
-	// Yolo 为真时跳过破坏性 shell 命令的确认（显式承担风险，§5.3）。
-	Yolo bool `json:"yolo"`
-	// HTTPAllowPrivate 放行 http / web_fetch 访问回环与私网地址（默认拒绝，planv6.8 §13.6）。
+	// BaseURL 是模型服务的 OpenAI 兼容基础地址（如 https://api.openai.com/v1）。
+	BaseURL string `json:"base_url,omitempty"`
+	// APIKey 是模型凭据；优先用 APIKeyEnv 从环境变量取，避免明文落盘。
+	APIKey string `json:"api_key,omitempty"`
+	// APIKeyEnv 是持有凭据的环境变量名（默认 OPENAI_API_KEY）。
+	APIKeyEnv string `json:"api_key_env,omitempty"`
+	// Model 是模型名（写入 codex 的 config.toml）。
+	Model string `json:"model,omitempty"`
+	// Command 是 ACP adapter 可执行文件（默认 codex-acp）。
+	Command string `json:"command,omitempty"`
+	// CodexPath 是注入子进程的 CODEX_PATH（默认 codex）。
+	CodexPath string `json:"codex_path,omitempty"`
+	// Workspace 是会话工作目录（默认进程当前目录）。
+	Workspace string `json:"workspace,omitempty"`
+	// SandboxMode 是 Codex 沙盒档位：read-only | workspace-write | danger-full-access。
+	SandboxMode string `json:"sandbox_mode,omitempty"`
+	// ApprovalPolicy 是 Codex 审批策略：on-request | never。
+	ApprovalPolicy string `json:"approval_policy,omitempty"`
+	// Instructions 是附加给 Agent 的开发者指令。
+	Instructions string `json:"instructions,omitempty"`
+	// PlanTools 为真时把 plan / explore / reflect 经本地 MCP 注入会话（默认开）。
+	PlanTools *bool `json:"plan_tools,omitempty"`
+	// GuardWarn / GuardPause 是重复调用护栏阈值（0 取 acp 默认 4 / 8）。
+	GuardWarn  int `json:"guard_warn,omitempty"`
+	GuardPause int `json:"guard_pause,omitempty"`
+	// HTTPAllowPrivate 放行外部 MCP 访问回环与私网地址（默认拒绝）。
 	HTTPAllowPrivate bool `json:"http_allow_private,omitempty"`
-	// CompactTriggerTokens 是触发上下文压缩的估算 token 阈值；0 用默认值（§13.5）。
-	CompactTriggerTokens int `json:"compact_trigger_tokens"`
-	// CompactKeepTokens 是压缩后保留的近期 token 预算；0 用默认值（§13.5）。
-	CompactKeepTokens int `json:"compact_keep_tokens"`
-	// ShellIsolation 是本机 shell 的隔离策略（planv6.2）。缺省 enabled=false，行为与旧版一致。
-	// Yolo 只跳过确认，不会关闭隔离。
-	ShellIsolation ShellIsolation `json:"shell_isolation,omitempty"`
-	// MCPServers 是外部 MCP Server 配置（planv6.2 §5.1），key 即 Server 名称。
-	// stdio（command/args）与 Streamable HTTP（url/headers）二选一。
+	// MCPServers 是外部 MCP Server 配置（key 即 Server 名称，仅 Streamable HTTP）。
 	MCPServers map[string]MCPServerConfig `json:"mcp_servers,omitempty"`
 }
 
-// MCPServerConfig 是一个 MCP Server 的本地配置。
-//
-// stdio 与 HTTP 二选一：填了 Command 走 stdio，填了 URL 走 Streamable HTTP。
-// Headers / Env 支持 ${VAR} 从进程环境展开。
+// MCPServerConfig 是一个外部 MCP Server 的本地配置（仅 Streamable HTTP）。
 type MCPServerConfig struct {
-	// Command/Args/Env 是 stdio 传输（仅 CLI；不继承父进程环境）。
-	Command string            `json:"command,omitempty"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	// URL/Headers 是 Streamable HTTP 传输。
-	URL     string            `json:"url,omitempty"`
+	// URL 是 Server 地址。
+	URL string `json:"url"`
+	// Headers 是请求头；值支持 ${VAR} 从进程环境展开。
 	Headers map[string]string `json:"headers,omitempty"`
 	// Disabled 为真时跳过该 Server。
 	Disabled bool `json:"disabled,omitempty"`
-	// TimeoutSeconds 是单次 tools/call 的默认超时；0 用 60s。
-	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
-	// ReadOnlyTools 是免确认的工具名白名单。其余工具首次调用需确认。
-	ReadOnlyTools []string `json:"read_only_tools,omitempty"`
 }
 
-// IsStdio 报告该配置是否走 stdio 传输。
-func (c MCPServerConfig) IsStdio() bool { return strings.TrimSpace(c.Command) != "" }
-
-// Validate 校验单个 Server 配置：两种传输必须恰好选一个。
+// Validate 校验单个 Server 配置。
 func (c MCPServerConfig) Validate() error {
-	hasCmd := strings.TrimSpace(c.Command) != ""
-	hasURL := strings.TrimSpace(c.URL) != ""
-	switch {
-	case hasCmd && hasURL:
-		return errors.New("mcp: command and url are mutually exclusive")
-	case !hasCmd && !hasURL:
-		return errors.New("mcp: either command (stdio) or url (http) is required")
-	}
-	if c.TimeoutSeconds < 0 || c.TimeoutSeconds > int(mcp.MaxCallTimeout.Seconds()) {
-		return fmt.Errorf("mcp: timeout_seconds must be within 0..%d", int(mcp.MaxCallTimeout.Seconds()))
+	if strings.TrimSpace(c.URL) == "" {
+		return errors.New("mcp: url is required")
 	}
 	return nil
 }
 
-// ReadOnly 报告工具是否在免确认白名单内。
-func (c MCPServerConfig) ReadOnly(tool string) bool {
-	for _, t := range c.ReadOnlyTools {
-		if t == tool {
-			return true
+// EnvKey 返回持有凭据的环境变量名。
+func (c Config) EnvKey() string {
+	if k := strings.TrimSpace(c.APIKeyEnv); k != "" {
+		return k
+	}
+	return defaultAPIKeyEnv
+}
+
+// Secret 返回本次要注入子进程的凭据：优先 api_key，其次 APIKeyEnv 指向的环境变量。
+func (c Config) Secret(env []string) string {
+	if v := strings.TrimSpace(c.APIKey); v != "" {
+		return v
+	}
+	if v, ok := envGet(env, c.EnvKey()); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+// GuardLimits 返回重复调用护栏阈值（0 值由 acp 包补默认）。
+func (c Config) GuardLimits() acp.GuardLimits {
+	return acp.GuardLimits{Warn: c.GuardWarn, Pause: c.GuardPause}
+}
+
+// PlanToolsEnabled 报告是否把规划工具组注入会话（默认开）。
+func (c Config) PlanToolsEnabled() bool {
+	return c.PlanTools == nil || *c.PlanTools
+}
+
+// ACPCommand 返回 ACP adapter 可执行文件。
+func (c Config) ACPCommand() string {
+	if v := strings.TrimSpace(c.Command); v != "" {
+		return v
+	}
+	return defaultACPCommand
+}
+
+// CodexBinary 返回注入子进程的 codex 可执行文件。
+func (c Config) CodexBinary() string {
+	if v := strings.TrimSpace(c.CodexPath); v != "" {
+		return v
+	}
+	return defaultCodexPath
+}
+
+// Sandbox 返回 codex 的沙盒档位。
+func (c Config) Sandbox() string {
+	if v := strings.TrimSpace(c.SandboxMode); v != "" {
+		return v
+	}
+	return defaultSandboxMode
+}
+
+// Approval 返回 codex 的审批策略。
+func (c Config) Approval() string {
+	if v := strings.TrimSpace(c.ApprovalPolicy); v != "" {
+		return v
+	}
+	return defaultApprovalMode
+}
+
+// Validate 报告配置是否足以发起一次会话。
+func (c Config) Validate(env []string) error {
+	if strings.TrimSpace(c.BaseURL) == "" {
+		return errors.New("base_url is not configured: set it in ~/.gocloudagent/config.json, `gocloudagent config set base_url <url>`, or $GOCLOUDAGENT_BASE_URL")
+	}
+	if c.Secret(env) == "" {
+		return fmt.Errorf("model credential is not configured: set $%s or api_key_env in ~/.gocloudagent/config.json", c.EnvKey())
+	}
+	for name, srv := range c.MCPServers {
+		if err := srv.Validate(); err != nil {
+			return fmt.Errorf("mcp_servers.%s: %w", name, err)
 		}
 	}
-	return false
+	return nil
 }
 
 // HomeDir 返回 ~/.gocloudagent（尊重 GOCLOUDAGENT_HOME 覆盖，便于测试隔离）。
@@ -141,6 +198,7 @@ func HomeDir(env []string) string {
 	return filepath.Join(home, ".gocloudagent")
 }
 
+// configPath 返回配置文件路径。
 func configPath(env []string) string { return filepath.Join(HomeDir(env), "config.json") }
 
 // LoadConfig 读取 CLI 配置。文件不存在返回零值（不报错）；权限过宽返回 ErrInsecureConfig。
@@ -153,7 +211,7 @@ func LoadConfig(env []string) (Config, error) {
 		}
 		return Config{}, err
 	}
-	// 与 sbcli 同口径：任何 group/other 权限位都拒绝，避免同机其他用户读到 token。
+	// 与 sbcli 同口径：任何 group/other 权限位都拒绝，避免同机其他用户读到凭据。
 	if perm := st.Mode().Perm(); perm&0o077 != 0 {
 		return Config{}, fmt.Errorf("%w: %s has mode %04o, want 0600", ErrInsecureConfig, path, perm)
 	}
@@ -189,112 +247,53 @@ func SaveConfig(env []string, cfg Config) (string, error) {
 	return path, nil
 }
 
-func overlayString(dst *string, value string) {
-	if strings.TrimSpace(value) != "" {
-		*dst = value
-	}
-}
-
-func overlayPositive(dst *int, value int) {
-	if value > 0 {
-		*dst = value
-	}
-}
-
-// overlayConfig 用调用方显式提供的字段覆盖文件配置：零值视为「没传」。
-// 调用方（RunCommand / cmdRun / cmdResume）构造的 Options.Config 只带命令行给出的值，
-// 未给出的字段是零值，不能把文件里已配好的 endpoint/token 抹掉。
-func overlayConfig(base, override Config) Config {
-	overlayString(&base.Endpoint, override.Endpoint)
-	overlayString(&base.Token, override.Token)
-	overlayString(&base.Model, override.Model)
-	overlayString(&base.Output, override.Output)
-	overlayString(&base.SearchProvider, override.SearchProvider)
-	overlayString(&base.SearchAPIKey, override.SearchAPIKey)
-	overlayPositive(&base.MaxIterations, override.MaxIterations)
-	overlayPositive(&base.MaxRunSeconds, override.MaxRunSeconds)
-	overlayPositive(&base.CompactTriggerTokens, override.CompactTriggerTokens)
-	overlayPositive(&base.CompactKeepTokens, override.CompactKeepTokens)
-	if override.Yolo {
-		base.Yolo = true
-	}
-	if override.HTTPAllowPrivate {
-		base.HTTPAllowPrivate = true
-	}
-	base.ShellIsolation = overlayShellIsolation(base.ShellIsolation, override.ShellIsolation)
-	if len(override.MCPServers) > 0 {
-		// map 按 key 合并：命令行给出的 Server 覆盖同名项，其余保留。
-		if base.MCPServers == nil {
-			base.MCPServers = make(map[string]MCPServerConfig, len(override.MCPServers))
-		}
-		for k, v := range override.MCPServers {
-			base.MCPServers[k] = v
-		}
-	}
-	return base
-}
-
-// MergeEnv 叠加 GOCLOUDAGENT_* 环境变量覆盖。
+// MergeEnv 叠加 GOCLOUDAGENT_* 环境变量覆盖（env 优先于文件）。
 func MergeEnv(cfg Config, env []string) Config {
-	envString(env, "GOCLOUDAGENT_ENDPOINT", &cfg.Endpoint)
-	envString(env, "GOCLOUDAGENT_TOKEN", &cfg.Token)
+	envString(env, "GOCLOUDAGENT_BASE_URL", &cfg.BaseURL)
+	envString(env, "GOCLOUDAGENT_API_KEY", &cfg.APIKey)
+	envString(env, "GOCLOUDAGENT_API_KEY_ENV", &cfg.APIKeyEnv)
 	envString(env, "GOCLOUDAGENT_MODEL", &cfg.Model)
-	envString(env, "GOCLOUDAGENT_OUTPUT", &cfg.Output)
-	envString(env, "GOCLOUDAGENT_SEARCH_PROVIDER", &cfg.SearchProvider)
-	envString(env, "GOCLOUDAGENT_SEARCH_API_KEY", &cfg.SearchAPIKey)
-	if v, ok := envGet(env, "GOCLOUDAGENT_YOLO"); ok && (v == "1" || strings.EqualFold(v, "true")) {
-		cfg.Yolo = true
-	}
-	envPositive(env, "GOCLOUDAGENT_MAX_ITERATIONS", &cfg.MaxIterations)
-	envPositive(env, "GOCLOUDAGENT_MAX_RUN_SECONDS", &cfg.MaxRunSeconds)
-	envPositive(env, "GOCLOUDAGENT_COMPACT_TRIGGER_TOKENS", &cfg.CompactTriggerTokens)
-	envPositive(env, "GOCLOUDAGENT_COMPACT_KEEP_TOKENS", &cfg.CompactKeepTokens)
-	if cfg.Output == "" {
-		cfg.Output = "text"
+	envString(env, "GOCLOUDAGENT_COMMAND", &cfg.Command)
+	envString(env, "GOCLOUDAGENT_CODEX_PATH", &cfg.CodexPath)
+	envString(env, "GOCLOUDAGENT_WORKSPACE", &cfg.Workspace)
+	envString(env, "GOCLOUDAGENT_SANDBOX_MODE", &cfg.SandboxMode)
+	envString(env, "GOCLOUDAGENT_APPROVAL_POLICY", &cfg.ApprovalPolicy)
+	envString(env, "GOCLOUDAGENT_INSTRUCTIONS", &cfg.Instructions)
+	envPositive(env, "GOCLOUDAGENT_GUARD_WARN", &cfg.GuardWarn)
+	envPositive(env, "GOCLOUDAGENT_GUARD_PAUSE", &cfg.GuardPause)
+	if v, ok := envGet(env, "GOCLOUDAGENT_HTTP_ALLOW_PRIVATE"); ok && (v == "1" || strings.EqualFold(v, "true")) {
+		cfg.HTTPAllowPrivate = true
 	}
 	return cfg
 }
 
-func envString(env []string, key string, dst *string) {
-	if value, ok := envGet(env, key); ok {
-		*dst = value
-	}
-}
-
-func envPositive(env []string, key string, dst *int) {
-	if value, ok := envGet(env, key); ok {
-		setPositiveInt(dst, value)
-	}
-}
-
-// setPositiveInt 解析正整数配置；非法值保持原样（0 即用默认值），
-// 避免把 `config set compact_keep_tokens abc` 变成静默清零。
-func setPositiveInt(dst *int, v string) {
-	if n, err := strconv.Atoi(v); err == nil && n > 0 {
-		*dst = n
-	}
-}
-
-// masked 返回可安全展示的副本：Token、SearchAPIKey 部分掩码；MCP 的 URL 隐藏
-// userinfo/query/fragment，Header 与 Env 的值一律替换为 ***（键名保留以便排查）。
-// 不修改接收者：MCPServers 是 map，必须复制。
+// masked 返回可安全展示的副本：凭据部分掩码，MCP Header 值一律替换为 ***。
 func (c Config) masked() Config {
-	c.Token = maskSecret(c.Token)
-	c.SearchAPIKey = maskSecret(c.SearchAPIKey)
+	c.APIKey = maskSecret(c.APIKey)
 	if len(c.MCPServers) == 0 {
 		return c
 	}
 	servers := make(map[string]MCPServerConfig, len(c.MCPServers))
 	for name, srv := range c.MCPServers {
-		srv.URL = maskURL(srv.URL)
 		srv.Headers = maskValues(srv.Headers)
-		srv.Env = maskValues(srv.Env)
 		servers[name] = srv
 	}
 	c.MCPServers = servers
 	return c
 }
 
+// maskSecret 掩码一个凭据：短值整体替换，长值保留首尾各 4 位。
+func maskSecret(s string) string {
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 8 {
+		return "***"
+	}
+	return s[:4] + "***" + s[len(s)-4:]
+}
+
+// maskValues 把 map 的值全部替换为 ***（键名保留以便排查）。
 func maskValues(in map[string]string) map[string]string {
 	if len(in) == 0 {
 		return in
@@ -306,23 +305,7 @@ func maskValues(in map[string]string) map[string]string {
 	return out
 }
 
-// Validate 报告配置是否足以发起一次 run。
-func (c Config) Validate() error {
-	if strings.TrimSpace(c.Endpoint) == "" {
-		return errors.New("endpoint is not configured: set it in ~/.gocloudagent/config.json, `gocloudagent config set endpoint <url>`, or $GOCLOUDAGENT_ENDPOINT")
-	}
-	if strings.TrimSpace(c.Token) == "" {
-		return errors.New("token is not configured: set $GOCLOUDAGENT_TOKEN or run `gocloudagent config set token <key>`")
-	}
-	// MCP 配置非法时不静默跳过该 Server：配置错误必须在启动阶段暴露。
-	for name, srv := range c.MCPServers {
-		if err := srv.Validate(); err != nil {
-			return fmt.Errorf("mcp_servers.%s: %w", name, err)
-		}
-	}
-	return nil
-}
-
+// envGet 取环境变量（后出现的覆盖先出现的，与 exec 的语义一致）。
 func envGet(env []string, key string) (string, bool) {
 	prefix := key + "="
 	for i := len(env) - 1; i >= 0; i-- {
@@ -331,4 +314,29 @@ func envGet(env []string, key string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// envString 用环境变量覆盖字符串字段（空值不覆盖）。
+func envString(env []string, key string, dst *string) {
+	if value, ok := envGet(env, key); ok && strings.TrimSpace(value) != "" {
+		*dst = value
+	}
+}
+
+// envPositive 用环境变量覆盖正整数字段（非法值保持原样）。
+func envPositive(env []string, key string, dst *int) {
+	value, ok := envGet(env, key)
+	if !ok {
+		return
+	}
+	n := 0
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return
+		}
+		n = n*10 + int(r-'0')
+	}
+	if n > 0 {
+		*dst = n
+	}
 }

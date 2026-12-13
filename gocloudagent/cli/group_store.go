@@ -1,14 +1,28 @@
-// 文件说明：group_store.go — 本地群的轮次 / 任务 / 事件持久化（实现 gocloudagent/group.Store，planv6.8 §13.8）
+// 文件说明：group_store.go — group.Store 的本地文件实现（groups/<name>/state.json）
 //
 // 用法
 //
-//	openGroupStore(path) (*fileGroupStore, error)   // 打开（不存在则初始化）groups/<name>/state.json
+//	store, err := openGroupStore(groupStatePath(env, name))
+//	engine, err := group.NewEngine(planner, runner, store, members)
 //
-// 状态整份落在 groups/<name>/state.json（临时文件 + rename 写入，0600）：
-//   - turns：轮次（含决策、确认状态、再规划次数）+ 任务 + 事件（seq 单调，单轮最多保留最近 1000 条）；
-//   - claims：会话占用（threadID → turnID），进程重启后清空（本进程没有活动轮次）。
-// 单进程单写：所有方法在同一把锁下读改写；迁移以 from 为前置条件（乐观锁语义与宿主实现一致），
-// 非法迁移返回 group.ErrIllegalTransition，不静默覆盖终态。计划文件（plan.md 等）另由 plan.FileStore 落盘。
+// 调用架构
+//
+//	[上游] gocloudagent/cli（group_cmd.go）
+//	         │ 调用本包导出 API
+//	         ▼
+//	[本文件] gocloudagent/cli/group_store.go
+//	         │ 依赖
+//	         ▼
+//	[下游] gocloudagent/group（Store 端口）、gocloudagent/plan
+//	[同包] group_cmd.go, group_config.go
+//
+// 主要符号
+//
+//	type fileGroupStore struct{…}
+//	func openGroupStore(path string) (*fileGroupStore, error)
+//
+// 单进程单写：所有方法在同一把锁下读改写；迁移以 from 为前置条件，
+// 非法迁移返回 group.ErrIllegalTransition，不静默覆盖终态。
 
 package cli
 
@@ -22,22 +36,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
 )
 
-// groupStoreMaxEvents 是单轮保留的事件上限（超出丢最旧；终端不需要完整回放）。
+// groupStoreMaxEvents 是单轮保留的事件上限（超出丢最旧）。
 const groupStoreMaxEvents = 1000
 
+// storedTurn 是一个轮次及其任务与事件。
 type storedTurn struct {
-	Turn group.Turn `json:"turn"`
-	// ErrorCode 是最近一次失败 / 取消的原因码（展示用；group.Turn 不承载它）。
+	Turn      group.Turn    `json:"turn"`
 	ErrorCode string        `json:"error_code,omitempty"`
 	Tasks     []group.Task  `json:"tasks"`
 	Events    []group.Event `json:"events"`
 }
 
+// groupState 是整份状态文件的内容。
 type groupState struct {
 	Turns  map[string]*storedTurn `json:"turns"`
 	Claims map[string]string      `json:"claims"`
@@ -50,9 +64,10 @@ type fileGroupStore struct {
 	st   groupState
 }
 
+// 保证实现 group.Store 端口。
 var _ group.Store = (*fileGroupStore)(nil)
 
-// openGroupStore 读取状态文件；不存在时初始化空状态并落盘。
+// openGroupStore 打开状态文件；不存在时初始化空状态并落盘。
 func openGroupStore(path string) (*fileGroupStore, error) {
 	s := &fileGroupStore{path: path, st: groupState{Turns: map[string]*storedTurn{}, Claims: map[string]string{}}}
 	raw, err := os.ReadFile(path)
@@ -68,21 +83,22 @@ func openGroupStore(path string) (*fileGroupStore, error) {
 	if s.st.Turns == nil {
 		s.st.Turns = map[string]*storedTurn{}
 	}
-	// 进程重启：内存里的执行循环已不存在，占用位随之失效；未终态轮次由 Engine.Converge 收敛。
+	// 进程重启：内存里的执行循环已不存在，占用位随之失效。
 	s.st.Claims = map[string]string{}
 	return s, nil
 }
 
 // saveLocked 整份写回；调用方持有 s.mu。
 func (s *fileGroupStore) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(&s.st)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".state.*")
+	tmp, err := os.CreateTemp(dir, ".state.*")
 	if err != nil {
 		return err
 	}
@@ -102,7 +118,7 @@ func (s *fileGroupStore) saveLocked() error {
 	return os.Rename(tmp.Name(), s.path)
 }
 
-// writes 执行一次读改写并落盘；write 返回 error 时状态不落盘但内存已改，调用方按错误处理。
+// update 执行一次读改写并落盘。
 func (s *fileGroupStore) update(write func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -112,16 +128,15 @@ func (s *fileGroupStore) update(write func() error) error {
 	return s.saveLocked()
 }
 
-func (s *fileGroupStore) turnLocked(turnID string) *storedTurn {
-	return s.st.Turns[turnID]
-}
+// turnLocked 取轮次；调用方持有 s.mu。
+func (s *fileGroupStore) turnLocked(turnID string) *storedTurn { return s.st.Turns[turnID] }
 
+// CreateTurn 建轮次并落首条事件；幂等键命中时返回已有轮次与 reused=true。
 func (s *fileGroupStore) CreateTurn(_ context.Context, t group.Turn) (group.Turn, bool, error) {
 	var reused bool
 	err := s.update(func() error {
 		if t.ID == "" {
-			// 引擎不指定 ID：与宿主实现一致，由存储分配。
-			t.ID = uuid.NewString()
+			t.ID = newID()
 		}
 		if t.IdempotencyKey != "" {
 			for _, st := range s.st.Turns {
@@ -151,6 +166,7 @@ func (s *fileGroupStore) CreateTurn(_ context.Context, t group.Turn) (group.Turn
 	return t, reused, err
 }
 
+// TransitionTurn 状态迁移；from 不匹配返回 group.ErrIllegalTransition。
 func (s *fileGroupStore) TransitionTurn(_ context.Context, turnID, from, to, errorCode string) error {
 	return s.update(func() error {
 		st := s.turnLocked(turnID)
@@ -160,15 +176,12 @@ func (s *fileGroupStore) TransitionTurn(_ context.Context, turnID, from, to, err
 		st.Turn.Status = to
 		st.Turn.Version++
 		st.Turn.UpdatedAt = time.Now().UTC()
-		if errorCode == "" {
-			st.ErrorCode = ""
-		} else {
-			st.ErrorCode = errorCode
-		}
+		st.ErrorCode = errorCode
 		return nil
 	})
 }
 
+// SaveDecision 持久化决策。
 func (s *fileGroupStore) SaveDecision(_ context.Context, turnID string, d plan.Decision, confirmState string) error {
 	return s.update(func() error {
 		st := s.turnLocked(turnID)
@@ -182,6 +195,7 @@ func (s *fileGroupStore) SaveDecision(_ context.Context, turnID string, d plan.D
 	})
 }
 
+// SaveReplans 持久化已消耗的再规划次数。
 func (s *fileGroupStore) SaveReplans(_ context.Context, turnID string, replans int) error {
 	return s.update(func() error {
 		st := s.turnLocked(turnID)
@@ -193,6 +207,7 @@ func (s *fileGroupStore) SaveReplans(_ context.Context, turnID string, replans i
 	})
 }
 
+// LoadTurn 取轮次快照。
 func (s *fileGroupStore) LoadTurn(_ context.Context, turnID string) (group.Turn, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -203,6 +218,7 @@ func (s *fileGroupStore) LoadTurn(_ context.Context, turnID string) (group.Turn,
 	return st.Turn, true, nil
 }
 
+// CreateTasks 按决策全量重建该轮任务。
 func (s *fileGroupStore) CreateTasks(_ context.Context, turnID string, tasks []group.Task) error {
 	return s.update(func() error {
 		st := s.turnLocked(turnID)
@@ -221,6 +237,7 @@ func (s *fileGroupStore) CreateTasks(_ context.Context, turnID string, tasks []g
 	})
 }
 
+// mutateTask 定位并修改一个任务。
 func (s *fileGroupStore) mutateTask(taskID string, mutate func(*group.Task) error) error {
 	return s.update(func() error {
 		for _, st := range s.st.Turns {
@@ -234,6 +251,7 @@ func (s *fileGroupStore) mutateTask(taskID string, mutate func(*group.Task) erro
 	})
 }
 
+// TransitionTask 任务迁移；from 不匹配返回 group.ErrIllegalTransition。
 func (s *fileGroupStore) TransitionTask(_ context.Context, taskID, from, to, result, errorCode string) error {
 	return s.mutateTask(taskID, func(task *group.Task) error {
 		if task.Status != from {
@@ -249,6 +267,7 @@ func (s *fileGroupStore) TransitionTask(_ context.Context, taskID, from, to, res
 	})
 }
 
+// SetTaskRunID 记录子 run 关联。
 func (s *fileGroupStore) SetTaskRunID(_ context.Context, taskID, runID string) error {
 	return s.mutateTask(taskID, func(task *group.Task) error {
 		task.RunID = runID
@@ -256,6 +275,7 @@ func (s *fileGroupStore) SetTaskRunID(_ context.Context, taskID, runID string) e
 	})
 }
 
+// LoadTasks 按轮次取全部任务。
 func (s *fileGroupStore) LoadTasks(_ context.Context, turnID string) ([]group.Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -266,6 +286,7 @@ func (s *fileGroupStore) LoadTasks(_ context.Context, turnID string) ([]group.Ta
 	return append([]group.Task(nil), st.Tasks...), nil
 }
 
+// AppendEvent 落一条结构帧并原子分配单调 seq。
 func (s *fileGroupStore) AppendEvent(_ context.Context, turnID string, e group.Event) (group.Event, error) {
 	err := s.update(func() error {
 		st := s.turnLocked(turnID)
@@ -287,6 +308,7 @@ func (s *fileGroupStore) AppendEvent(_ context.Context, turnID string, e group.E
 	return e, err
 }
 
+// ListEvents 返回 after 之后的事件。
 func (s *fileGroupStore) ListEvents(_ context.Context, turnID string, after int) ([]group.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,6 +325,7 @@ func (s *fileGroupStore) ListEvents(_ context.Context, turnID string, after int)
 	return out, nil
 }
 
+// Claim 占用会话（同一 thread 同时只允许一个活动轮次）。
 func (s *fileGroupStore) Claim(_ context.Context, threadID, turnID string) error {
 	return s.update(func() error {
 		if other, busy := s.st.Claims[threadID]; busy && other != turnID {
@@ -313,6 +336,7 @@ func (s *fileGroupStore) Claim(_ context.Context, threadID, turnID string) error
 	})
 }
 
+// Release 释放会话占用。
 func (s *fileGroupStore) Release(_ context.Context, threadID, turnID string) error {
 	return s.update(func() error {
 		if s.st.Claims[threadID] == turnID {
@@ -322,6 +346,7 @@ func (s *fileGroupStore) Release(_ context.Context, threadID, turnID string) err
 	})
 }
 
+// listTurns 按条件列出轮次（时间升序）。
 func (s *fileGroupStore) listTurns(include func(string) bool) ([]group.Turn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -335,14 +360,7 @@ func (s *fileGroupStore) listTurns(include func(string) bool) ([]group.Turn, err
 	return out, nil
 }
 
+// ListUnfinishedTurns 返回非终态轮次（Converge 用）。
 func (s *fileGroupStore) ListUnfinishedTurns(_ context.Context) ([]group.Turn, error) {
 	return s.listTurns(func(status string) bool { return !group.TerminalTurn(status) })
-}
-
-// ListResumableTurns 返回可由用户显式恢复的轮次（非终态 + interrupted），时间升序。
-// 与 ListUnfinishedTurns（只给 Converge 用）分开：interrupted 是终态，但 /group resume 应当认它。
-func (s *fileGroupStore) ListResumableTurns(_ context.Context) ([]group.Turn, error) {
-	return s.listTurns(func(status string) bool {
-		return !group.TerminalTurn(status) || status == group.TurnInterrupted
-	})
 }

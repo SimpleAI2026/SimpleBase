@@ -20,7 +20,7 @@ vi.mock('@/docs/catalog', async () => {
 })
 
 import Sandboxes from '@/pages/Sandboxes.vue'
-import AgentManager from '@/pages/AgentManager.vue'
+import AgentWorkspace from '@/pages/AgentWorkspace.vue'
 import GoFunctions from '@/pages/GoFunctions.vue'
 import CronJobs from '@/pages/CronJobs.vue'
 import FunctionTriggers from '@/pages/FunctionTriggers.vue'
@@ -146,7 +146,7 @@ describe('loading surfaces', () => {
     api.agentTags.list.mockResolvedValue([])
     api.agentThreads.create.mockResolvedValue({ id: 'th-1', title: '云助手', updated_at: 't' })
     api.agentThreads.messages.mockResolvedValue([])
-    const { wrapper } = await mountWithApp(AgentManager, {
+    const { wrapper } = await mountWithApp(AgentWorkspace, {
       stubs: { ConversationView: true, AgentComposer: true }
     })
     // 分区制（planv6.7 AGC-NAV）：骨架期间不显示空态文案。
@@ -173,7 +173,7 @@ describe('loading surfaces', () => {
     })
     api.agentTags.list.mockResolvedValue([])
     api.agentThreads.messages.mockResolvedValue([{ id: 'm1', role: 'user', content: '旧消息', created_at: 't' }])
-    const { wrapper } = await mountWithApp(AgentManager)
+    const { wrapper } = await mountWithApp(AgentWorkspace)
     expect(wrapper.text()).toContain('旧消息')
     const next = hold<unknown[]>()
     api.agentThreads.messages.mockReturnValue(next.promise)

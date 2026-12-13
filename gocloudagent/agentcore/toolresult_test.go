@@ -6,14 +6,14 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli, gocloudagent/cloudagent, gocloudagent/group, gocloudagent/plan 等 6 个
+//	[上游] gocloudagent/cloudagent, gocloudagent/plan, internal/agentbridge
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/agentcore/toolresult_test.go
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] emit_token_test.go, messages.go, model.go, model_internal_test.go, model_length_test.go 等 13 个
+//	[同包] toolresult.go, redact.go, toolcall.go
 //
 // 主要符号
 //

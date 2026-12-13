@@ -95,9 +95,16 @@ type LogLevelCount struct {
 	Count int64
 }
 
+// LLMSettings 是项目模型设置（与 /console/models 同源）。
+//
+// 安全口径：APIKey 只应由 ResolveModelEndpoint 读取并注入子进程环境，
+// 不得回传任何 API 响应、不得落日志 / 审计 / 错误文案。
 type LLMSettings struct {
-	ProjectID    string
-	DefaultModel string
+	ProjectID       string
+	DefaultProvider string
+	DefaultModel    string
+	BaseURL         string
+	APIKey          string
 }
 
 type SettingsReader interface {

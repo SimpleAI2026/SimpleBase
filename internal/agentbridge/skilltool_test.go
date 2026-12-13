@@ -28,7 +28,7 @@
 
 package agentbridge
 
-// cli_tool_planv6_test.go：planv6.0 §3.4/§3.5 单元测试。
+// skilltool_test.go：planv6.0 §3.4/§3.5 单元测试。
 // - gate：wait 超时后登记自清理（不残留）；text 协议跳过 gate；
 // - redactArgv：--statement 只留首关键字+200 字符；kv --arg 除首个外 ***；
 //   敏感 flag 值 ***；
@@ -49,19 +49,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	agentskills "github.com/linkxzhou/SimpleBase/internal/agentbridge/agentskills"
 )
 
 // text 协议跳过 gate：同一工具调用不再等待收束信号。
-// 注意：eino 没有公开的 call ID 注入器，这里 callID 恒为空，因此该用例只能证明
+// 注意：这里没有 call ID 注入器，callID 恒为空，因此该用例只能证明
 // 「text 协议下 execSimplebase 不进入确认等待」，不能区分 text/native 的 gate 分支；
-// gate 本身的时序语义由 cloudagent.ToolCallGate 的单元测试保证。
+// gate 本身的时序语义由 agentcore.ToolCallGate 的单元测试保证。
 func TestExecSimplebase_TextProtocolSkipsGate(t *testing.T) {
 	var waits int32
 	rt := &RuntimeProvider{
-		ToolProtocol: "text",
-		Confirm:      &recordingWaiter{waitFn: func() { atomic.AddInt32(&waits, 1) }},
+		Confirm: &recordingWaiter{waitFn: func() { atomic.AddInt32(&waits, 1) }},
 	}
 	// 调用本身因未配置 APIBaseURL 返回错误，无妨。
 	_, _ = rt.execSimplebase(context.Background(), cloudagent.RunRequest{RunID: "r", Context: RunContext{ProjectID: "p"}}, []string{"database", "list"}, "")
@@ -107,7 +107,7 @@ func TestExecSimplebase_StdinLimit(t *testing.T) {
 	}
 }
 
-// 分类逻辑在 cloudagent.ValidateExecutable / ProcessStartFailure 测试；这里只验证宿主：
+// 分类逻辑在 agentcore.ValidateExecutable / ProcessStartFailure 测试；这里只验证宿主：
 // 启动失败的响应不泄露二进制路径与委托令牌。
 func TestSafeCLIFailureResponse(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-simplebase")
@@ -138,7 +138,7 @@ func TestSubprocessCLI_DatabaseListReadOnly(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v: %s", err, output)
 	}
-	if category := cloudagent.ValidateExecutable(cliPath); category != "" {
+	if category := agentcore.ValidateExecutable(cliPath); category != "" {
 		t.Fatalf("built CLI unavailable: %s", category)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

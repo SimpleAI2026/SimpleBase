@@ -1,8 +1,8 @@
 import { flushPromises } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetApiMocks } from '@/test/api-mock'
-import { mountWithApp } from '@/test/helpers'
+import { api, resetApiMocks } from '@/test/api-mock'
+import { defaultRoutes, mountWithApp } from '@/test/helpers'
 import { clearTokens, setTokens } from '@/services/http'
 
 vi.mock('@/services/api', async () => {
@@ -41,6 +41,10 @@ import DefaultLayout from '@/layouts/DefaultLayout.vue'
 // DefaultLayout 现在经 useSidebar() 关闭移动抽屉，需要真实 SidebarProvider 提供上下文；
 // 其余 Sidebar 组件仍走 uiStubs 展示桩。
 const layoutStubs = { SidebarProvider: RealSidebarProvider }
+const protectedRoutes = [
+  ...defaultRoutes,
+  { path: '/users', name: 'users', component: { template: '<div>users</div>' }, meta: { requiresProjectAdmin: true } }
+]
 import { useAuthStore } from '@/stores/auth'
 
 describe('DefaultLayout', () => {
@@ -74,6 +78,37 @@ describe('DefaultLayout', () => {
     expect(wrapper.find('.switcher').exists()).toBe(true)
     expect(wrapper.find('.nav-stub').exists()).toBe(true)
     expect(wrapper.text()).toContain('dash')
+  })
+
+  it('re-evaluates a protected deep link after asynchronous bootstrap', async () => {
+    api.auth.me.mockResolvedValue({
+      id: 'u1', username: 'member', role: 'user', displayName: '', email: '', status: 'active',
+      mustChangePassword: false, projects: []
+    })
+    const { router } = await mountWithApp(DefaultLayout, {
+      stubs: layoutStubs,
+      path: '/users',
+      routes: protectedRoutes
+    })
+    expect(router.currentRoute.value.name).toBe('agents')
+  })
+
+  it('keeps an authorized deep link and re-evaluates it after project changes', async () => {
+    api.auth.me.mockResolvedValue({
+      id: 'u1', username: 'owner', role: 'user', displayName: '', email: '', status: 'active',
+      mustChangePassword: false,
+      projects: [{ id: 'testprj1', name: 'Test', owner: true }]
+    })
+    const { router, pinia } = await mountWithApp(DefaultLayout, {
+      stubs: layoutStubs,
+      path: '/users',
+      routes: protectedRoutes
+    })
+    expect(router.currentRoute.value.name).toBe('users')
+    const { useProjectStore } = await import('@/stores/project')
+    useProjectStore(pinia).setProject('other-project')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('agents')
   })
 
   it('shows the route title, mock badge, and opens settings', async () => {

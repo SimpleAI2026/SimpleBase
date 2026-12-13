@@ -42,6 +42,7 @@ type patchUserRequest struct {
 type userListResponse struct {
 	Users      []userListItem `json:"users"`
 	NextCursor string         `json:"next_cursor"`
+	Total      int64          `json:"total"`
 }
 
 type userListItem struct {
@@ -61,11 +62,23 @@ func (h *UsersHandler) List(c echo.Context) error {
 	}
 	limit := httpkit.QueryLimit(c, 0, 0)
 	cursor := c.QueryParam("cursor")
-	list, next, err := h.users.List(c.Request().Context(), limit, cursor)
+	filter := auth.UserListFilter{
+		Keyword: c.QueryParam("q"),
+		Role:    auth.Role(c.QueryParam("role")),
+		Status:  c.QueryParam("status"),
+	}
+	if filter.Role != "" && !filter.Role.Valid() {
+		return httpkit.WriteError(c, httpkit.BadRequest(c, "invalid role filter"))
+	}
+	if filter.Status != "" && filter.Status != auth.UserStatusActive && filter.Status != auth.UserStatusDisabled {
+		return httpkit.WriteError(c, httpkit.BadRequest(c, "invalid status filter"))
+	}
+	page, err := h.users.List(c.Request().Context(), limit, cursor, filter)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	out := userListResponse{NextCursor: next}
+	list := page.Users
+	out := userListResponse{NextCursor: page.NextCursor, Total: page.Total}
 	// planv5.0 §4 P0.1：记录逐用户 ProjectIDsFor 的调用次数（N+1 证据），
 	// 不记录用户身份。
 	projectQueries := int64(0)

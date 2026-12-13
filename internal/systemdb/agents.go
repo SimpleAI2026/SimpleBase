@@ -49,10 +49,34 @@ const (
 
 	// cloudAgentColumns 是 sys_cloud_agents 未归档行的读取列清单，
 	// 与 scanCloudAgent 的扫描顺序一一对应（planv6.0 §7 A3）。
-	cloudAgentColumns = `id, project_id, name, module, description, system_prompt, tool_ids, model_override, team_enabled, created_at, updated_at, builtin_key`
+	cloudAgentColumns = `id, project_id, name, module, description, system_prompt, tool_ids, model_override, team_enabled, created_at, updated_at, builtin_key, COALESCE(identity_mode, 'autonomous'), COALESCE(guardrails_json, '{}'), COALESCE(framework, 'codex-acp')`
 	// agentRunColumns 是 sys_agent_runs 的读取列清单，与 scanAgentRun 的顺序一一对应。
-	agentRunColumns = `id, thread_id, project_id, agent_id, status, error, started_at, finished_at, created_at, duration_ms, prompt_tokens, completion_tokens, reasoning_tokens, tool_calls, error_code, COALESCE(initiator_id, '')`
+	agentRunColumns = `id, thread_id, project_id, agent_id, status, error, started_at, finished_at, created_at, duration_ms, prompt_tokens, completion_tokens, reasoning_tokens, tool_calls, error_code, COALESCE(initiator_id, ''), COALESCE(source, 'manual'), COALESCE(cached_tokens, 0), COALESCE(model, '')`
 )
+
+// AgentIdentityAutonomous 是自主身份：委托令牌直接取助手自身权限。
+const AgentIdentityAutonomous = "autonomous"
+
+// AgentIdentityDelegated 是委托身份：委托令牌取助手权限与发起人实时权限的交集。
+const AgentIdentityDelegated = "delegated"
+
+// AgentFrameworkCodexACP 是默认执行框架标识（sys_cloud_agents.framework）。
+const AgentFrameworkCodexACP = "codex-acp"
+
+// AgentGuardrails 是单个助手的运行护栏与并发配置，序列化进 guardrails_json。
+//
+// 零值语义：RepeatWarn 0 取默认 4，RepeatPause 0 取默认 8，
+// MaxConcurrency 0 取全局默认（agent.acp.max_concurrent_default）。
+type AgentGuardrails struct {
+	// RepeatWarn / RepeatPause 是连续相同工具调用的告警与暂停阈值。
+	RepeatWarn  int `json:"repeat_warn"`
+	RepeatPause int `json:"repeat_pause"`
+	// MaxConcurrency 是该助手的并发 run 上限。
+	MaxConcurrency int `json:"max_concurrency"`
+	// IdleTimeoutSeconds / HardTimeoutSeconds 覆盖全局空闲与硬上限（0 = 用全局）。
+	IdleTimeoutSeconds int `json:"idle_timeout_seconds"`
+	HardTimeoutSeconds int `json:"hard_timeout_seconds"`
+}
 
 // CloudAgent 是 sys_cloud_agents 一行。
 type CloudAgent struct {
@@ -66,6 +90,12 @@ type CloudAgent struct {
 	ModelOverride string
 	BuiltinKey    string
 	TeamEnabled   bool
+	// IdentityMode 是身份模式：autonomous（自主授权）/ delegated（委托降权）。
+	IdentityMode string
+	// Guardrails 是运行护栏与并发配置（guardrails_json）。
+	Guardrails AgentGuardrails
+	// Framework 是执行框架标识，当前只有 codex-acp。
+	Framework string
 	// 写能力不再按助手配置：所有助手都可写，破坏性命令仍由人工确认拦截
 	// （planv6.7 v2 §3.4）。v48 的 writable 列保留在库里但不再读写。
 	CreatedAt time.Time
@@ -93,15 +123,33 @@ func (s *Store) CreateCloudAgent(ctx context.Context, a CloudAgent) (CloudAgent,
 	if a.TeamEnabled {
 		team = 1
 	}
+	a.normalizeDefaults()
+	guardJSON, err := marshalGuardrails(a.Guardrails)
+	if err != nil {
+		return CloudAgent{}, err
+	}
 	_, err = sqlDB.ExecContext(ctx,
-		`INSERT INTO sys_cloud_agents(id, project_id, name, module, description, system_prompt, tool_ids, model_override, team_enabled, created_at, updated_at, archived_at, builtin_key)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-		a.ID, a.ProjectID, a.Name, a.Module, a.Description, a.SystemPrompt, toolJSON, a.ModelOverride, team, now, now, a.BuiltinKey)
+		`INSERT INTO sys_cloud_agents(id, project_id, name, module, description, system_prompt, tool_ids, model_override, team_enabled, created_at, updated_at, archived_at, builtin_key, identity_mode, guardrails_json, framework)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+		a.ID, a.ProjectID, a.Name, a.Module, a.Description, a.SystemPrompt, toolJSON, a.ModelOverride, team, now, now, a.BuiltinKey,
+		a.IdentityMode, guardJSON, a.Framework)
 	if err != nil {
 		return CloudAgent{}, err
 	}
 	s.notifyWrite(ctx)
 	return a, nil
+}
+
+// normalizeDefaults 回填 identity_mode / framework 的默认值。
+func (a *CloudAgent) normalizeDefaults() {
+	switch a.IdentityMode {
+	case AgentIdentityAutonomous, AgentIdentityDelegated:
+	default:
+		a.IdentityMode = AgentIdentityAutonomous
+	}
+	if a.Framework == "" {
+		a.Framework = AgentFrameworkCodexACP
+	}
 }
 
 // ListCloudAgents 列出未归档 agent。
@@ -143,10 +191,16 @@ func (s *Store) UpdateCloudAgent(ctx context.Context, a CloudAgent) (CloudAgent,
 	if a.TeamEnabled {
 		team = 1
 	}
+	a.normalizeDefaults()
+	guardJSON, err := marshalGuardrails(a.Guardrails)
+	if err != nil {
+		return CloudAgent{}, err
+	}
 	res, err := sqlDB.ExecContext(ctx,
-		`UPDATE sys_cloud_agents SET name=?, module=?, description=?, system_prompt=?, tool_ids=?, model_override=?, team_enabled=?, updated_at=?
+		`UPDATE sys_cloud_agents SET name=?, module=?, description=?, system_prompt=?, tool_ids=?, model_override=?, team_enabled=?, updated_at=?, identity_mode=?, guardrails_json=?, framework=?
 		 WHERE id=? AND project_id=? AND archived_at IS NULL`,
-		a.Name, a.Module, a.Description, a.SystemPrompt, toolJSON, a.ModelOverride, team, now, a.ID, a.ProjectID)
+		a.Name, a.Module, a.Description, a.SystemPrompt, toolJSON, a.ModelOverride, team, now,
+		a.IdentityMode, guardJSON, a.Framework, a.ID, a.ProjectID)
 	if err != nil {
 		return CloudAgent{}, err
 	}
@@ -223,9 +277,9 @@ type rowScanner interface {
 
 func scanCloudAgent(sc rowScanner) (CloudAgent, error) {
 	var a CloudAgent
-	var toolJSON string
+	var toolJSON, guardJSON string
 	var team int64
-	if err := sc.Scan(&a.ID, &a.ProjectID, &a.Name, &a.Module, &a.Description, &a.SystemPrompt, &toolJSON, &a.ModelOverride, &team, &a.CreatedAt, &a.UpdatedAt, &a.BuiltinKey); err != nil {
+	if err := sc.Scan(&a.ID, &a.ProjectID, &a.Name, &a.Module, &a.Description, &a.SystemPrompt, &toolJSON, &a.ModelOverride, &team, &a.CreatedAt, &a.UpdatedAt, &a.BuiltinKey, &a.IdentityMode, &guardJSON, &a.Framework); err != nil {
 		return CloudAgent{}, err
 	}
 	ids, err := unmarshalStringSlice(toolJSON)
@@ -234,7 +288,34 @@ func scanCloudAgent(sc rowScanner) (CloudAgent, error) {
 	}
 	a.ToolIDs = ids
 	a.TeamEnabled = team != 0
+	g, err := unmarshalGuardrails(guardJSON)
+	if err != nil {
+		return CloudAgent{}, err
+	}
+	a.Guardrails = g
+	a.normalizeDefaults()
 	return a, nil
+}
+
+// marshalGuardrails 序列化护栏配置，空值写 `{}`。
+func marshalGuardrails(g AgentGuardrails) (string, error) {
+	b, err := json.Marshal(g)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// unmarshalGuardrails 反序列化护栏配置，空串或 `null` 返回零值。
+func unmarshalGuardrails(s string) (AgentGuardrails, error) {
+	if strings.TrimSpace(s) == "" {
+		return AgentGuardrails{}, nil
+	}
+	var g AgentGuardrails
+	if err := json.Unmarshal([]byte(s), &g); err != nil {
+		return AgentGuardrails{}, err
+	}
+	return g, nil
 }
 
 func marshalStringSlice(ids []string) (string, error) {

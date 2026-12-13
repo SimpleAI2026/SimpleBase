@@ -41,8 +41,8 @@ describe('starter-storage', () => {
   })
 
   it('pending 读取即清除，只续跑一次', () => {
-    savePendingStarter({ templateId: 'dashboard', name: '看板', engine: 'sqlite' })
-    expect(takePendingStarter()).toEqual({ templateId: 'dashboard', name: '看板', engine: 'sqlite' })
+    savePendingStarter({ templateId: 'jd', name: '看板', engine: 'sqlite' })
+    expect(takePendingStarter()).toEqual({ templateId: 'jd', name: '看板', engine: 'sqlite' })
     expect(takePendingStarter()).toBeNull()
   })
 
@@ -62,11 +62,11 @@ describe('starter-storage', () => {
   })
 
   it('去重键按「项目 + 模板」区分', () => {
-    expect(starterAlreadySent('p1', 'dashboard')).toBe(false)
-    markStarterSent('p1', 'dashboard')
-    expect(starterAlreadySent('p1', 'dashboard')).toBe(true)
-    expect(starterAlreadySent('p2', 'dashboard')).toBe(false)
-    expect(starterAlreadySent('p1', 'notice')).toBe(false)
+    expect(starterAlreadySent('p1', 'jd')).toBe(false)
+    markStarterSent('p1', 'jd')
+    expect(starterAlreadySent('p1', 'jd')).toBe(true)
+    expect(starterAlreadySent('p2', 'jd')).toBe(false)
+    expect(starterAlreadySent('p1', 'x-feeds')).toBe(false)
   })
 
   it('Storage 读写抛错（配额 / 隐私模式）时同样降级，不影响主流程', () => {
@@ -111,11 +111,12 @@ describe('starter-storage', () => {
 })
 
 describe('starter-prompts：模板', () => {
-  it('B1 只展示数据通道为只读快照的三个模板', () => {
-    expect(STARTER_TEMPLATES.map((t) => t.id)).toEqual(['dashboard', 'portfolio', 'notice'])
+  it('展示对应 examples 站点的三个应用模板', () => {
+    expect(STARTER_TEMPLATES.map((t) => t.id)).toEqual(['jd', 'wechat', 'x-feeds'])
     // 需要匿名写入的模板依赖 B3，不能出现在前端
     for (const id of ['todo', 'booking', 'survey']) expect(findStarterTemplate(id)).toBeUndefined()
-    expect(findStarterTemplate(' dashboard ')?.id).toBe('dashboard')
+    expect(findStarterTemplate(' jd ')?.id).toBe('jd')
+    expect(findStarterTemplate('x-feeds')?.id).toBe('x-feeds')
     expect(findStarterTemplate(undefined)).toBeUndefined()
   })
 })

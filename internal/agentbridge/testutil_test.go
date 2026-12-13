@@ -2,7 +2,7 @@
 //
 // 用法
 //
-//	同包调用：testPolicy → failclosed_test.go, module_skills_test.go；onceStream → failclosed_test.go；errDB → tools_build_errors_test.go
+//	同包调用：testPolicy → failclosed_test.go, module_skills_test.go；errDB → tools_build_errors_test.go
 //
 // 调用架构
 //
@@ -14,7 +14,7 @@
 //	         ▼
 //	[下游] 仅标准库 / 第三方
 //	[同包] access_db.go, access_llm.go, access_object.go, access_test.go, bridge_test.go 等 33 个
-//	[关键引用] testPolicy ← failclosed_test.go, module_skills_test.go；onceStream ← failclosed_test.go；errDB ← tools_build_errors_test.go
+//	[关键引用] testPolicy ← failclosed_test.go, module_skills_test.go；errDB ← tools_build_errors_test.go
 //
 // 主要符号
 //
@@ -22,9 +22,6 @@
 //	(testPolicy) Classify(argv []string, stdin string) (cloudagent.ToolDecision, error)
 //	(testPolicy) RedactArgv(argv []string) []string
 //	isTestDestructive(argv []string, stdin string) bool
-//	type onceStream struct{…}
-//	(s *onceStream) Next() (string, bool, error)
-//	(*onceStream) Close() error
 //	type errDB struct{…}
 //	... 另有 10 个顶层符号
 
@@ -33,7 +30,6 @@ package agentbridge
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
@@ -88,20 +84,6 @@ func isTestDestructive(argv []string, stdin string) bool {
 	}
 	return false
 }
-
-type onceStream struct {
-	content string
-	done    bool
-}
-
-func (s *onceStream) Next() (string, bool, error) {
-	if s.done {
-		return "", true, io.EOF
-	}
-	s.done = true
-	return s.content, true, nil
-}
-func (*onceStream) Close() error { return nil }
 
 type errDB struct {
 	dbs []DatabaseInfo

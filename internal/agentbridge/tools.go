@@ -1,20 +1,19 @@
-// 文件说明：tools.go — internal/agentbridge 的内部实现（emptyInput、listCollectionsInput 等）
+// 文件说明：tools.go — 宿主内置数据工具（list_databases / readonly_sql / …）的 MCPTool 实现
 //
 // 用法
 //
-//	同包调用：toolDeps → runtime_provider.go, skilltool.go；buildTools() → runtime_provider.go, skilltool.go
+//	tools, err := buildTools([]string{ToolListDatabases, ToolReadonlySQL}, toolDeps{DB: db, Obj: obj, Logs: logs})
 //
 // 调用架构
 //
-//	[上游] internal/agentrun, internal/api, internal/app
+//	[上游] internal/agentbridge/run_tools.go, skilltool.go
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/agentbridge/tools.go
 //	         │ 依赖
 //	         ▼
-//	[下游] 仅标准库 / 第三方
-//	[同包] access_db.go, access_llm.go, access_object.go, access_test.go, bridge_test.go 等 33 个
-//	[关键引用] toolDeps ← runtime_provider.go, skilltool.go；buildTools ← runtime_provider.go, skilltool.go
+//	[下游] gocloudagent/agentcore（脱敏序列化）、internal/auth
+//	[同包] mcptool.go, schema.go, tools_sandbox.go, context.go
 //
 // 主要符号
 //
@@ -26,7 +25,9 @@
 //	type searchLogsInput struct{…}
 //	type toolDeps struct{…}
 //	type toolBuilder struct{…}
-//	... 另有 9 个顶层符号
+//	func buildTools(ids []string, deps toolDeps) ([]MCPTool, error)
+//
+// 工具实现直接产出 MCPTool，由 run 级 MCP 端点暴露给 codex-acp。
 
 package agentbridge
 
@@ -35,9 +36,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/components/tool/utils"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
@@ -71,7 +69,7 @@ type toolDeps struct {
 
 type toolBuilder struct {
 	id    string
-	build func(toolDeps) (tool.InvokableTool, error)
+	build func(toolDeps) MCPTool
 }
 
 var builtinTools = []toolBuilder{
@@ -84,23 +82,20 @@ var builtinTools = []toolBuilder{
 	{ToolLogLevelStats, logLevelStatsTool},
 }
 
-func buildTools(ids []string, deps toolDeps) ([]tool.BaseTool, error) {
+// buildTools 按助手启用的工具 ID 装配内置数据工具（未登记的 ID 一律忽略）。
+func buildTools(ids []string, deps toolDeps) ([]MCPTool, error) {
 	want := map[string]bool{}
 	for _, id := range ids {
 		if KnownTool(id) {
 			want[id] = true
 		}
 	}
-	out := make([]tool.BaseTool, 0, len(want))
+	out := make([]MCPTool, 0, len(want))
 	for _, builder := range builtinTools {
 		if !want[builder.id] {
 			continue
 		}
-		t, err := builder.build(deps)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
+		out = append(out, builder.build(deps))
 	}
 	if err := buildSandboxTools(&out, want, deps); err != nil {
 		return nil, err
@@ -108,8 +103,8 @@ func buildTools(ids []string, deps toolDeps) ([]tool.BaseTool, error) {
 	return out, nil
 }
 
-func listDatabasesTool(deps toolDeps) (tool.InvokableTool, error) {
-	return utils.InferTool(ToolListDatabases, "List user databases in this project (id, name, status). No storage paths or credentials.",
+func listDatabasesTool(deps toolDeps) MCPTool {
+	return newMCPTool(ToolListDatabases, "List user databases in this project (id, name, status). No storage paths or credentials.", true,
 		func(ctx context.Context, _ emptyInput) (string, error) {
 			rc, err := requireRun(ctx)
 			if err != nil {
@@ -126,8 +121,8 @@ func listDatabasesTool(deps toolDeps) (tool.InvokableTool, error) {
 		})
 }
 
-func listCollectionsTool(deps toolDeps) (tool.InvokableTool, error) {
-	return utils.InferTool(ToolListCollections, "List table/collection names in a database via information_schema.",
+func listCollectionsTool(deps toolDeps) MCPTool {
+	return newMCPTool(ToolListCollections, "List table/collection names in a database via information_schema.", true,
 		func(ctx context.Context, in listCollectionsInput) (string, error) {
 			rc, err := requireRun(ctx)
 			if err != nil {
@@ -147,8 +142,8 @@ func listCollectionsTool(deps toolDeps) (tool.InvokableTool, error) {
 		})
 }
 
-func readonlySQLTool(deps toolDeps) (tool.InvokableTool, error) {
-	return utils.InferTool(ToolReadonlySQL, "Run a single readonly SQL statement (SELECT/WITH/EXPLAIN/DESCRIBE/SHOW). Writes are rejected.",
+func readonlySQLTool(deps toolDeps) MCPTool {
+	return newMCPTool(ToolReadonlySQL, "Run a single readonly SQL statement (SELECT/WITH/EXPLAIN/DESCRIBE/SHOW). Writes are rejected.", true,
 		func(ctx context.Context, in readonlySQLInput) (string, error) {
 			rc, err := requireRun(ctx)
 			if err != nil {
@@ -168,8 +163,8 @@ func readonlySQLTool(deps toolDeps) (tool.InvokableTool, error) {
 		})
 }
 
-func listObjectsTool(deps toolDeps) (tool.InvokableTool, error) {
-	return utils.InferTool(ToolListObjects, "List project object-store keys (relative keys, size, last modified). No credentials.",
+func listObjectsTool(deps toolDeps) MCPTool {
+	return newMCPTool(ToolListObjects, "List project object-store keys (relative keys, size, last modified). No credentials.", true,
 		func(ctx context.Context, in listObjectsInput) (string, error) {
 			rc, err := requireRun(ctx)
 			if err != nil {
@@ -186,8 +181,8 @@ func listObjectsTool(deps toolDeps) (tool.InvokableTool, error) {
 		})
 }
 
-func headObjectTool(deps toolDeps) (tool.InvokableTool, error) {
-	return utils.InferTool(ToolHeadObject, "Return metadata for one project-relative object key (size, etag, content type). Does not read the body.",
+func headObjectTool(deps toolDeps) MCPTool {
+	return newMCPTool(ToolHeadObject, "Return metadata for one project-relative object key (size, etag, content type). Does not read the body.", true,
 		func(ctx context.Context, in headObjectInput) (string, error) {
 			rc, err := requireRun(ctx)
 			if err != nil {
@@ -207,8 +202,8 @@ func headObjectTool(deps toolDeps) (tool.InvokableTool, error) {
 		})
 }
 
-func searchLogsTool(deps toolDeps) (tool.InvokableTool, error) {
-	return utils.InferTool(ToolSearchLogs, "Search recent project log events by optional level and substring.",
+func searchLogsTool(deps toolDeps) MCPTool {
+	return newMCPTool(ToolSearchLogs, "Search recent project log events by optional level and substring.", true,
 		func(ctx context.Context, in searchLogsInput) (string, error) {
 			rc, err := requireRun(ctx)
 			if err != nil {
@@ -239,8 +234,8 @@ func searchLogsTool(deps toolDeps) (tool.InvokableTool, error) {
 		})
 }
 
-func logLevelStatsTool(deps toolDeps) (tool.InvokableTool, error) {
-	return utils.InferTool(ToolLogLevelStats, "Count log events in this project grouped by level.",
+func logLevelStatsTool(deps toolDeps) MCPTool {
+	return newMCPTool(ToolLogLevelStats, "Count log events in this project grouped by level.", true,
 		func(ctx context.Context, _ emptyInput) (string, error) {
 			rc, err := requireRun(ctx)
 			if err != nil {

@@ -263,20 +263,12 @@ type AuthConfig struct {
 }
 
 const (
-	AgentToolProtocolAuto   = "auto"
-	AgentToolProtocolNative = "native"
-	AgentToolProtocolText   = "text"
 
-	// 模型调用轮数预算：长任务（多库排查、多次重试 + 收尾）通常在 20 轮以上，
-	// 36 给到约 2.5 倍余量；上限 96 约等于 300s 超时内 3s 级调用间隔的可信上沿。
-	defaultAgentMaxIterations = 36
 	// defaultAgentRunTimeout 是 run 的空闲超时：连续这么久没有模型输出或工具事件才中断。
 	// 工具执行期间计时暂停，因此值按「模型思考 / 网络等待」的容忍度来读，而不是任务总时长。
 	defaultAgentRunTimeout = 300 * time.Second
 	// defaultAgentRunTimeoutMax 是 run 的硬上限：无论有无进展，总时长到点即中断。
 	defaultAgentRunTimeoutMax = 30 * time.Minute
-	// maxAgentMaxIterations 是轮数预算的硬上限（校验与文档同口径）。
-	maxAgentMaxIterations = 96
 )
 
 // SandboxBackendLocal / SandboxBackendFake 是 sandbox.backend 的合法取值。

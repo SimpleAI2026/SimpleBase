@@ -1,5 +1,5 @@
 import type { AgentMessage, ChatMsg } from '@/services/types'
-import { agentRunFailureText, isIterationLimitedCode, isResumableCode, isRetryableCode } from '@/utils/agent-errors'
+import { agentRunFailureText, isResumableCode, isRetryableCode } from '@/utils/agent-errors'
 import { settleToolCards } from '@/utils/tool-cards'
 
 /**
@@ -7,7 +7,6 @@ import { settleToolCards } from '@/utils/tool-cards'
  * `agentModule` 由调用方按 `m.agent_id` 解析（这里不依赖助手列表）。
  */
 export function toChatMessage(m: AgentMessage, agentModule?: string, taskOf?: { taskId: string; turnId: string }): ChatMsg {
-  const limited = m.role === 'assistant' && isIterationLimitedCode(m.error_code)
   // 两种超时都按 timeout 收尾（工具卡片按「已超时」标记）；文案由错误码决定，不在这里硬编码。
   const timedOut = m.error_code === 'llm_timeout' || m.error_code === 'run_timeout'
   const endReason = m.run_status === 'canceled' ? 'canceled' : m.run_status === 'failed'
@@ -24,14 +23,12 @@ export function toChatMessage(m: AgentMessage, agentModule?: string, taskOf?: { 
     turnId: taskOf?.turnId,
     toolCalls: m.tool_calls && endReason ? settleToolCards(m.tool_calls, endReason) : m.tool_calls,
     // 失败详情与实时路径同口径：error_message 优先，旧数据只有 error_code 时回退映射文案。
-    // 预算耗尽不是失败：只标 iterationLimited，留给「继续」提示，不画成红色错误。
-    error: !limited && (m.error_code || m.error_message)
+    error: m.error_code || m.error_message
       ? agentRunFailureText({ code: m.error_code, message: m.error_message })
       : undefined,
     errorCode: m.error_code,
     retryable: isRetryableCode(m.error_code),
     resumable: isResumableCode(m.error_code),
-    iterationLimited: limited,
     canceled: m.run_status === 'canceled'
   }
 }

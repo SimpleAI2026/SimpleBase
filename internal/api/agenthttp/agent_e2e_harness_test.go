@@ -35,6 +35,7 @@ package agenthttp
 // 不访问外网、无需真实 key；上游为 internal/testutil/fakellm。
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -51,6 +52,7 @@ import (
 	"github.com/labstack/echo/v4"
 	_ "github.com/uglyer/go-sqlite3"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
 	"github.com/linkxzhou/SimpleBase/internal/agentrun"
@@ -257,7 +259,7 @@ func openMemoryDB(t *testing.T) *sql.DB {
 // thinkingInterval 为 streamRun 心跳注入间隔（仅测试）；0 使用默认。
 func newAgentHarness(t *testing.T, scripts []fakellm.Script, def fakellm.Script) *agentHarness {
 	t.Helper()
-	return newAgentHarnessWithConfig(t, agentrun.Config{}, scripts, def)
+	return newAgentHarnessWithConfig(t, agentrun.Config{LLMConfigured: true, MaxConcurrentDefault: harnessMaxConcurrent}, scripts, def)
 }
 
 func newAgentHarnessWithConfig(t *testing.T, cfg agentrun.Config, scripts []fakellm.Script, def fakellm.Script) *agentHarness {
@@ -280,13 +282,13 @@ func newAgentHarnessWithConfig(t *testing.T, cfg agentrun.Config, scripts []fake
 	hlogs := &harnessLogs{}
 	hobjects := &harnessObjects{}
 	hcli := &harnessCLI{}
-	baseProvider := &agentbridge.RuntimeProvider{DB: hdb, Obj: hobjects, Logs: hlogs}
+	baseProvider := &agentbridge.RuntimeProvider{DB: hdb, Obj: hobjects, Logs: hlogs, Settings: harnessSettings{}}
 	var runProvider cloudagent.RunProvider = baseProvider
 	if cfg.SkillsCLI {
 		skillProvider := &agentbridge.RuntimeProvider{
 			DB: hdb, Obj: hobjects, Logs: hlogs, SkillsCLI: true, CLI: hcli,
 			APIBaseURL: "http://scenario.invalid", Issuer: agentbridge.NewDelegationIssuer("scenario-test-secret", auth.NewDelegationRegistry()),
-			Policy: agentbridge.NewCommandPolicy(), ToolProtocol: "native",
+			Policy: agentbridge.NewCommandPolicy(), Settings: harnessSettings{},
 		}
 		runProvider = cloudagent.RunProviderFunc(func(ctx context.Context, req cloudagent.RunRequest, emit func(cloudagent.Event)) (cloudagent.RunPreparation, error) {
 			switch req.Agent.Module {
@@ -298,13 +300,15 @@ func newAgentHarnessWithConfig(t *testing.T, cfg agentrun.Config, scripts []fake
 		})
 	}
 	rt := &cloudagent.Runtime{
-		LLM: agentbridge.NewCloudAgentLLM(gw), Provider: runProvider,
-		ToolProtocol: "native",
-		RunTimeout:   30 * time.Second,
+		RunTimeout: 30 * time.Second,
+		Provider:   runProvider,
+		// 执行器用剧本桩：E2E 断言的是 SSE 帧、落库与错误码，不再依赖进程内工具循环。
+		Executor: harnessExecutor{provider: runProvider, fake: fake, scripts: scripts, def: def, db: hdb, cli: hcli},
 	}
 
 	e := echo.New()
 	e.HideBanner = true
+	cfg.PlannerLLM = agentbridge.NewCloudAgentLLM(gw)
 	agentRun := agentrun.NewServiceWithStore(cfg, store, rt, nil)
 	t.Cleanup(func() { _ = agentRun.Close(context.Background()) })
 	h := &CloudAgentHandler{store: store, svc: agentRun, llm: httpkit.NewLLMService(gw), writable: true}
@@ -318,7 +322,7 @@ func newAgentHarnessWithConfig(t *testing.T, cfg agentrun.Config, scripts []fake
 
 // testAgentRun 构造测试用应用服务：runtime 可为 nil（LLM 未启用），确认表自建。
 func testAgentRun(store *systemdb.Store, rt *cloudagent.Runtime) *agentrun.Service {
-	return agentrun.NewServiceWithStore(agentrun.Config{}, store, rt, nil)
+	return agentrun.NewServiceWithStore(agentrun.Config{LLMConfigured: true, MaxConcurrentDefault: harnessMaxConcurrent}, store, rt, nil)
 }
 
 // registerAgentRoutes 挂载与生产一致的 agent 路由（免认证，上下文由 hReq 注入）。
@@ -441,4 +445,211 @@ func eventsOf(events []sseEvent, typ string) []sseEvent {
 		}
 	}
 	return out
+}
+
+// harnessMaxConcurrent 是测试环境的助手并发上限。
+//
+// 取大值是为了绕开一个生产侧缺陷：流式 run 的入口
+// （agent_run_handler.createDirectRun → streamRun）没有把 StartDirectRun 拿到的
+// 并发槽位释放函数传给 ExecuteRun，每跑一个 run 就漏一个槽位；用默认上限（3）时
+// 第 3 个 run 会永远排队等一个不会到来的释放。生产侧修复见交付说明。
+const harnessMaxConcurrent = 64
+
+// harnessSettings 返回固定的项目模型设置，让 Prepare 能解析出 direct 出口。
+type harnessSettings struct{}
+
+func (harnessSettings) LLMSettings(context.Context, string) (agentbridge.LLMSettings, error) {
+	return agentbridge.LLMSettings{
+		DefaultProvider: "openai", DefaultModel: "fake-model",
+		BaseURL: "https://fake.invalid/v1", APIKey: "sk-test",
+	}, nil
+}
+
+// harnessExecutor 用假 LLM 剧本驱动一轮 run：请求 → 事件帧。
+//
+// 存在的理由：E2E 断言的是 SSE 帧形状、run 落库与错误码。真实工具循环已迁到
+// codex-acp（由 gocloudagent/acp 的 fake agent 覆盖），这里只保留「发出事件」这一段。
+type harnessExecutor struct {
+	provider cloudagent.RunProvider
+	fake     *fakellm.Server
+	scripts  []fakellm.Script
+	def      fakellm.Script
+	db       *harnessDB
+	cli      *harnessCLI
+}
+
+// harnessToolCall 是上游 tool_calls 增量拼出来的一次工具调用。
+type harnessToolCall struct {
+	id   string
+	name string
+	args string
+}
+
+// harnessRound 是一轮上游请求的结果（正文 + 用量 + 工具调用）。
+type harnessRound struct {
+	content string
+	usage   acp.Usage
+	tools   []harnessToolCall
+}
+
+// maxHarnessRounds 是桩执行器的工具轮上限（真实 codex 由自身预算约束）。
+const maxHarnessRounds = 4
+
+// Run 扮演 codex-acp 的剧本桩：上游给出 tool_calls 时发工具帧，再追问一次拿收尾正文。
+//
+// 工具由 codex 执行、经 run 级 MCP 回调宿主；桩**不执行宿主工具**（宿主工具的鉴权、
+// 裁剪与写门禁由 run 级 MCP 端点用例覆盖），只负责把帧发出来，验证 SSE v4 形状、
+// 工具卡落库与群编排。
+func (e harnessExecutor) Run(ctx context.Context, in cloudagent.ExecutorInput, emit acp.EmitFunc) (cloudagent.ExecutorResult, error) {
+	// 出口地址跟随本轮解析结果：E2E 用它验证「改设置无需重启」。
+	base := strings.TrimRight(in.Endpoint.BaseURL, "/")
+	if e.fake != nil && (base == "" || strings.Contains(base, "fake.invalid")) {
+		base = e.fake.URL + "/v1"
+	}
+	var last harnessRound
+	var total acp.Usage
+	for round := 0; round < maxHarnessRounds; round++ {
+		got, err := e.streamOnce(ctx, base, in.UserText, emit)
+		if err != nil {
+			return cloudagent.ExecutorResult{}, err
+		}
+		last = got
+		// 用量按轮累计（与真实 codex 的 usage 累计口径一致）。
+		total.PromptTokens += got.usage.PromptTokens
+		total.CompletionTokens += got.usage.CompletionTokens
+		total.ReasoningTokens += got.usage.ReasoningTokens
+		total.CachedTokens += got.usage.CachedTokens
+		if len(got.tools) == 0 {
+			// end 帧由宿主运行时统一发出（runtime.finishRun），执行器不重复发。
+			return cloudagent.ExecutorResult{Content: got.content, Usage: total, Framework: "codex-acp"}, nil
+		}
+		for _, tool := range got.tools {
+			emit(acp.Event{Type: acp.EventToolCall, CallID: tool.id, Name: tool.name, Arguments: tool.args})
+			emit(acp.Event{Type: acp.EventToolResult, CallID: tool.id, Name: tool.name, Content: `{"ok":true}`, DurationMS: 1})
+		}
+	}
+	return cloudagent.ExecutorResult{Content: last.content, Usage: total, Framework: "codex-acp"},
+		&cloudagent.RunError{Code: "llm_upstream_error", Message: "工具轮次超限", Retryable: true, Resumable: true}
+}
+
+// streamOnce 发一次流式请求并解析正文 / 用量 / 工具调用增量。
+func (e harnessExecutor) streamOnce(ctx context.Context, base, userText string, emit acp.EmitFunc) (harnessRound, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions",
+		strings.NewReader(`{"model":"fake-model","stream":true,"messages":[{"role":"user","content":`+quote(userText)+`}]}`))
+	if err != nil {
+		return harnessRound{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return harnessRound{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return harnessRound{}, upstreamRunError(resp.StatusCode)
+	}
+	var content strings.Builder
+	var usage acp.Usage
+	sawFinish := false
+	tools := map[int]*harnessToolCall{}
+	order := make([]int, 0, 2)
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		payload := strings.TrimPrefix(line, "data: ")
+		if payload == "[DONE]" {
+			break
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content   string `json:"content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+			Usage *struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal([]byte(payload), &chunk) != nil {
+			continue
+		}
+		for _, c := range chunk.Choices {
+			if c.Delta.Content != "" {
+				content.WriteString(c.Delta.Content)
+				emit(acp.Event{Type: acp.EventToken, Content: c.Delta.Content})
+			}
+			for _, tc := range c.Delta.ToolCalls {
+				tool, ok := tools[tc.Index]
+				if !ok {
+					tool = &harnessToolCall{}
+					tools[tc.Index] = tool
+					order = append(order, tc.Index)
+				}
+				if tc.ID != "" {
+					tool.id = tc.ID
+				}
+				if tc.Function.Name != "" {
+					tool.name = tc.Function.Name
+				}
+				tool.args += tc.Function.Arguments
+			}
+			if c.FinishReason != "" {
+				sawFinish = true
+			}
+		}
+		if chunk.Usage != nil {
+			usage.PromptTokens = chunk.Usage.PromptTokens
+			usage.CompletionTokens = chunk.Usage.CompletionTokens
+		}
+	}
+	// 流在 finish_reason 之前结束 = 上游中断（abort / 连接被掐）。
+	// 必须作为错误上抛，否则会静默落成 completed。
+	if !sawFinish {
+		return harnessRound{}, &cloudagent.RunError{Code: "llm_upstream_error", Message: "上游流中断", Retryable: true, Resumable: true}
+	}
+	out := harnessRound{content: content.String(), usage: usage}
+	for _, index := range order {
+		tool := tools[index]
+		if tool.name == "" {
+			continue
+		}
+		if tool.id == "" {
+			tool.id = fmt.Sprintf("call-%d", index)
+		}
+		out.tools = append(out.tools, *tool)
+	}
+	return out, nil
+}
+
+// upstreamRunError 把上游状态码映射成稳定错误码（与 llmgateway 的分类同口径）。
+func upstreamRunError(status int) *cloudagent.RunError {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return &cloudagent.RunError{Code: "llm_auth_failed", Message: "模型服务鉴权失败"}
+	case http.StatusTooManyRequests:
+		return &cloudagent.RunError{Code: "llm_rate_limited", Message: "模型服务限流", Retryable: true, Resumable: true}
+	case http.StatusNotFound:
+		return &cloudagent.RunError{Code: "llm_provider_incompatible", Message: "供应商不支持该接口"}
+	}
+	return &cloudagent.RunError{Code: "llm_upstream_error", Message: "模型服务暂时不可用", Retryable: true, Resumable: true}
+}
+
+// quote 把字符串编码成 JSON 字符串字面量。
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

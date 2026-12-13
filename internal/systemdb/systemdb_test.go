@@ -42,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/duckdb/duckdb-go/v2"
 	"github.com/google/uuid"
 	_ "github.com/uglyer/go-sqlite3"
 
@@ -616,6 +617,73 @@ func TestSettingsCRUDAndUnavailable(t *testing.T) {
 	pl, err := s.ListProjectSettings(ctx, "p1")
 	if err != nil || len(pl) != 1 || pl[0].ValueJSON != `{"a":2}` {
 		t.Fatalf("project settings: %+v err=%v", pl, err)
+	}
+}
+
+func TestLogStatsErrors(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("duckdb", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := EnsureSystemSchema(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStoreForTest(db)
+	hour := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	for _, event := range []LogEvent{
+		{ProjectID: "p1", Level: "info", Message: "p1 info", OccurredAt: hour.Add(time.Minute)},
+		{ProjectID: "p1", Level: "error", Message: "p1 error", OccurredAt: hour.Add(2 * time.Minute)},
+		{ProjectID: "p1", Level: "info", Message: "next hour", OccurredAt: hour.Add(time.Hour)},
+		{ProjectID: "p2", Level: "error", Message: "p2 error", OccurredAt: hour.Add(3 * time.Minute)},
+		{Level: "warn", Message: "global", OccurredAt: hour.Add(4 * time.Minute)},
+	} {
+		s.RecordLog(event)
+	}
+	if err := s.FlushLogs(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	from, to := hour.Add(-time.Minute), hour.Add(2*time.Hour)
+	stats, err := s.LogStats(ctx, "p1", "hour", from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats) != 2 {
+		t.Fatalf("stats len=%d, want 2: %+v", len(stats), stats)
+	}
+	if stats[0].Key != hour.Format(time.RFC3339) || stats[0].Count != 3 || stats[0].Errors != 1 {
+		t.Fatalf("first hour: %+v", stats[0])
+	}
+	if stats[1].Key != hour.Add(time.Hour).Format(time.RFC3339) || stats[1].Count != 1 || stats[1].Errors != 0 {
+		t.Fatalf("second hour: %+v", stats[1])
+	}
+
+	otherProject, err := s.LogStats(ctx, "p2", "hour", from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(otherProject) != 1 || otherProject[0].Count != 2 || otherProject[0].Errors != 1 {
+		t.Fatalf("project scope: %+v", otherProject)
+	}
+
+	byLevel, err := s.LogStats(ctx, "p1", "level", from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantByLevel := map[string]LogStat{
+		"error": {Key: "error", Count: 1, Errors: 1},
+		"info":  {Key: "info", Count: 2, Errors: 0},
+		"warn":  {Key: "warn", Count: 1, Errors: 0},
+	}
+	if len(byLevel) != len(wantByLevel) {
+		t.Fatalf("level stats: %+v", byLevel)
+	}
+	for _, stat := range byLevel {
+		if want, ok := wantByLevel[stat.Key]; !ok || stat != want {
+			t.Errorf("level stat %+v, want %+v", stat, want)
+		}
 	}
 }
 

@@ -39,7 +39,6 @@ import (
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/mcp"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/tools"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
@@ -66,7 +65,7 @@ func mcpRequest(projectID string) cloudagent.RunRequest {
 }
 
 // SSRF 防护的核心：这些地址一律拒绝（planv6.2 §4.2-5；
-// 判定已下沉 gocloudagent/tools.IsBlockedIP，此处为宿主接线的重复锁定）。
+// 判定已下沉 gocloudagent/mcp.IsBlockedIP，此处为宿主接线的重复锁定）。
 func TestIsBlockedIP(t *testing.T) {
 	blocked := []string{
 		"127.0.0.1",       // 回环
@@ -85,7 +84,7 @@ func TestIsBlockedIP(t *testing.T) {
 		if ip == nil {
 			t.Fatalf("bad test ip %q", s)
 		}
-		if !tools.IsBlockedIP(ip) {
+		if !mcp.IsBlockedIP(ip) {
 			t.Fatalf("%s should be blocked", s)
 		}
 	}
@@ -96,11 +95,11 @@ func TestIsBlockedIP(t *testing.T) {
 		if ip == nil {
 			t.Fatalf("bad test ip %q", s)
 		}
-		if tools.IsBlockedIP(ip) {
+		if mcp.IsBlockedIP(ip) {
 			t.Fatalf("%s should be allowed", s)
 		}
 	}
-	if !tools.IsBlockedIP(nil) {
+	if !mcp.IsBlockedIP(nil) {
 		t.Fatal("nil ip should be blocked")
 	}
 }

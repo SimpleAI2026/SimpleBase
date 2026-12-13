@@ -15,7 +15,7 @@ function thread(id: string): AgentThread {
   return { id, title: id, tag_id: 'general', created_at: 't', updated_at: 't' }
 }
 
-function setup(starterQuery: () => unknown = () => 'dashboard') {
+function setup(starterQuery: () => unknown = () => 'jd') {
   const calls: string[] = []
   const projectId = ref('p1')
   const section = ref('alerts')
@@ -105,7 +105,7 @@ describe('useStarterThread', () => {
 
     expect(s.starterSite.value).toEqual({ publishable: false, reason: 'site_domain_unconfigured' })
     expect(s.startTurn.mock.calls[0][1]).toContain('站点可发布=false (site_domain_unconfigured)')
-    expect(s.buildStarterSeed('dashboard')).toContain('站点基址=-')
+    expect(s.buildStarterSeed('jd')).toContain('站点基址=-')
   })
 
   it('模板不存在或没有项目：只清掉 query，不建会话', async () => {

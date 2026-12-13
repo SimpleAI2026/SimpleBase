@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/mcp"
 	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
@@ -70,6 +69,10 @@ type upsertAgentBody struct {
 	ToolIDs       []string `json:"tool_ids"`
 	ModelOverride *string  `json:"model_override"`
 	TeamEnabled   *bool    `json:"team_enabled"`
+	// IdentityMode / Guardrails 是 ACP 运行时新增的助手配置：身份模式决定委托令牌口径，
+	// 护栏决定重复调用阈值与并发上限（缺省不改动）。
+	IdentityMode *string             `json:"identity_mode"`
+	Guardrails   *agentGuardrailsDTO `json:"guardrails"`
 }
 
 func (h *CloudAgentHandler) denyReadonly(c echo.Context) error {
@@ -182,7 +185,7 @@ func (h *CloudAgentHandler) validateAgentCapabilities(projectID string, body ups
 		}
 	}
 	// MCP 引用需要宿主装配了连接器，否则保存后 run 会直接报错（planv6.2 §4.1）。
-	if cloudagent.HasMCPTools(a.ToolIDs) && !h.caps().MCPConfigured {
+	if agentbridge.HasMCPTools(a.ToolIDs) && !h.caps().MCPConfigured {
 		return systemdb.CloudAgent{}, errors.New("mcp is not enabled; remove mcp: tool ids from this agent")
 	}
 	return a, nil
@@ -212,6 +215,24 @@ func normalizeAgent(projectID string, body upsertAgentBody, cur systemdb.CloudAg
 	if body.TeamEnabled != nil {
 		a.TeamEnabled = *body.TeamEnabled
 	}
+	if body.IdentityMode != nil {
+		mode := strings.TrimSpace(*body.IdentityMode)
+		if mode != systemdb.AgentIdentityAutonomous && mode != systemdb.AgentIdentityDelegated {
+			return systemdb.CloudAgent{}, errors.New("identity_mode must be autonomous or delegated")
+		}
+		a.IdentityMode = mode
+	}
+	if body.Guardrails != nil {
+		g := systemdb.AgentGuardrails{
+			RepeatWarn: body.Guardrails.RepeatWarn, RepeatPause: body.Guardrails.RepeatPause,
+			MaxConcurrency:     body.Guardrails.MaxConcurrency,
+			IdleTimeoutSeconds: body.Guardrails.IdleTimeoutS, HardTimeoutSeconds: body.Guardrails.HardTimeoutS,
+		}
+		if err := validateGuardrails(g); err != nil {
+			return systemdb.CloudAgent{}, err
+		}
+		a.Guardrails = g
+	}
 	if strings.TrimSpace(a.Name) == "" {
 		return systemdb.CloudAgent{}, errors.New("name is required")
 	}
@@ -232,7 +253,7 @@ func normalizeAgent(projectID string, body upsertAgentBody, cur systemdb.CloudAg
 		}
 		// mcp: 引用（planv6.2 §3.2）：格式非法直接 400，不静默丢弃——
 		// 静默丢弃会让用户以为能力已启用，实际没有。
-		if cloudagent.HasMCPTools([]string{id}) {
+		if agentbridge.HasMCPTools([]string{id}) {
 			if _, _, ok := mcp.ParseToolID(id); !ok {
 				return systemdb.CloudAgent{}, fmt.Errorf("invalid mcp tool id: %s", id)
 			}
@@ -241,6 +262,24 @@ func normalizeAgent(projectID string, body upsertAgentBody, cur systemdb.CloudAg
 	}
 	a.ToolIDs = filtered
 	return a, nil
+}
+
+// validateGuardrails 校验护栏阈值：告警/暂停必须是正数且暂停大于告警，
+// 并发上限 1-50，超时非负（0 表示沿用实例默认）。
+func validateGuardrails(g systemdb.AgentGuardrails) error {
+	if g.RepeatWarn < 0 || g.RepeatPause < 0 {
+		return errors.New("guardrails repeat thresholds must not be negative")
+	}
+	if g.RepeatWarn > 0 && g.RepeatPause > 0 && g.RepeatPause <= g.RepeatWarn {
+		return errors.New("guardrails repeat_pause must be greater than repeat_warn")
+	}
+	if g.MaxConcurrency < 0 || g.MaxConcurrency > 50 {
+		return errors.New("guardrails max_concurrency must be 0-50")
+	}
+	if g.IdleTimeoutSeconds < 0 || g.HardTimeoutSeconds < 0 {
+		return errors.New("guardrails timeouts must not be negative")
+	}
+	return nil
 }
 
 // ListAgentModels 返回项目可用模型列表（BUG-07）。

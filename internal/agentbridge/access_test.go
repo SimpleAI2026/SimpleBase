@@ -296,47 +296,14 @@ func TestLLMChatClient(t *testing.T) {
 	if err != nil || resp.Content != "ok" {
 		t.Fatalf("chat=%+v err=%v", resp, err)
 	}
-	stream, err := c.Stream(ctx, "p", cloudagent.ChatRequest{Messages: []cloudagent.ChatMessage{{Role: "u", Content: "q"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tok, done, err := stream.Next()
-	if err != nil || tok != "hel" {
-		t.Fatalf("tok=%q done=%v err=%v", tok, done, err)
-	}
-	tok, done, err = stream.Next()
-	if err != nil || !done || tok != "lo" {
-		t.Fatalf("second tok=%q done=%v err=%v", tok, done, err)
-	}
-	if err := stream.Close(); err != nil {
-		t.Fatal(err)
-	}
-
 	bad := NewCloudAgentLLM(&fakeGateway{chatErr: errors.New("x"), streamErr: errors.New("y")})
 	if _, err := bad.Chat(ctx, "p", cloudagent.ChatRequest{}); err == nil {
 		t.Fatal("chat err")
 	}
-	if _, err := bad.Stream(ctx, "p", cloudagent.ChatRequest{}); err == nil {
-		t.Fatal("stream err")
-	}
-
-	// token stream edge cases：空 seqStream 返回 EOF，finish 必须为 true。
-	ts := &llmTokenStream{r: &seqStream{}}
-	if _, finish, err := ts.Next(); err != io.EOF || !finish {
-		t.Fatalf("empty stream: finish=%v err=%v", finish, err)
-	}
-	if _, finish, err := ts.Next(); err != io.EOF || !finish {
-		t.Fatalf("empty stream again: finish=%v err=%v", finish, err)
-	}
-	nilChunk := &llmTokenStream{r: &oneNilStream{}}
-	tok, finish, err := nilChunk.Next()
-	if err != nil || tok != "" || finish {
-		t.Fatalf("nil chunk: %q %v %v", tok, finish, err)
-	}
 }
 
-// 请求 / 增量帧的双向映射：工具定义、工具调用增量与用量都要原样过网关形状。
-func TestLLMChatClient_RequestAndDeltaMapping(t *testing.T) {
+// 请求与工具调用的双向映射：工具定义、消息形状与非流式工具调用都要原样过网关。
+func TestLLMChatClient_RequestAndToolCallMapping(t *testing.T) {
 	gw := &fakeGateway{reader: &seqStream{chunks: []*providers.StreamChunk{
 		{Type: "tool_call_delta", ToolCallDelta: &providers.ToolCallDelta{Index: 1, ID: "call-1", FunctionName: "lookup", ArgumentsDelta: `{"a"`}},
 		{Type: "delta", Content: "x", Usage: &providers.Usage{PromptTokens: 4, CompletionTokens: 2, ReasoningTokens: 1}, FinishReason: "tool_calls"},
@@ -370,18 +337,6 @@ func TestLLMChatClient_RequestAndDeltaMapping(t *testing.T) {
 		t.Fatalf("tool without parameters must get an empty object schema, got %#v", req.Tools[1].Function.Parameters)
 	}
 
-	stream, err := c.Stream(context.Background(), "p", cloudagent.ChatRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	delta, err := stream.(agentcore.DeltaStream).NextDelta()
-	if err != nil || delta.ToolCall == nil || delta.ToolCall.Index != 1 || delta.ToolCall.ID != "call-1" || delta.ToolCall.Name != "lookup" || delta.ToolCall.ArgsDelta != `{"a"` || delta.Finish {
-		t.Fatalf("tool delta = %+v err=%v", delta, err)
-	}
-	delta, err = stream.(agentcore.DeltaStream).NextDelta()
-	if err != nil || delta.Content != "x" || delta.Usage == nil || delta.Usage.PromptTokens != 4 || delta.Usage.CompletionTokens != 2 || delta.Usage.ReasoningTokens != 1 || delta.Finish {
-		t.Fatalf("usage delta = %+v err=%v", delta, err)
-	}
 	// 非流式的工具调用：网关的 providers.ToolCall → Agent 的扁平 ChatToolCall。
 	gw.resp = llmgateway.Response{Content: "", ToolCalls: []providers.ToolCall{{ID: "tc1", Type: "function", Function: providers.FunctionCall{Name: "g", Arguments: "[]"}}}}
 	resp, err := c.Chat(context.Background(), "p", cloudagent.ChatRequest{})

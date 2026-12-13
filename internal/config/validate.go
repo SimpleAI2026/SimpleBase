@@ -1,4 +1,4 @@
-// 文件说明：validate.go — 配置整体校验：Validate 与存储 / 沙盒 / Agent / LLM / Shell 隔离的子校验
+// 文件说明：validate.go — 配置整体校验：Validate 与存储 / 沙盒 / Agent / LLM 的子校验
 //
 // 用法
 //
@@ -18,7 +18,6 @@
 // 主要符号
 //
 //	func validateLLMAgent(l LLMConfig) []error
-//	func validateShellIsolation(c ShellIsolationConfig) []error
 //	func validateAgent(a AgentConfig) []error
 //	func (c Config) Validate() error
 //	func validateStorage(s StorageConfig, cacheDir string) error
@@ -57,56 +56,9 @@ func (e *validationErrors) addErr(err error) {
 
 func validateLLMAgent(l LLMConfig) []error {
 	var errs validationErrors
-	switch strutil.Normalize(l.AgentToolProtocol) {
-	case "", AgentToolProtocolAuto, AgentToolProtocolNative, AgentToolProtocolText:
-	default:
-		errs = append(errs, fmt.Errorf("llm.agent_tool_protocol must be auto, native or text (got %q)", l.AgentToolProtocol))
-	}
-	errs.add(l.AgentMaxIterations < 0 || l.AgentMaxIterations > maxAgentMaxIterations, fmt.Errorf("llm.agent_max_iterations must be 1-%d (got %d)", maxAgentMaxIterations, l.AgentMaxIterations))
 	errs.add(l.AgentRunTimeout != 0 && (l.AgentRunTimeout < 10*time.Second || l.AgentRunTimeout > 15*time.Minute), fmt.Errorf("llm.agent_run_timeout must be 10s-15m (got %s)", l.AgentRunTimeout))
 	errs.add(l.AgentRunTimeoutMax != 0 && (l.AgentRunTimeoutMax < time.Minute || l.AgentRunTimeoutMax > 2*time.Hour), fmt.Errorf("llm.agent_run_timeout_max must be 1m-2h (got %s)", l.AgentRunTimeoutMax))
 	errs.add(l.AgentRunTimeoutMax != 0 && l.AgentRunTimeout != 0 && l.AgentRunTimeoutMax < l.AgentRunTimeout, fmt.Errorf("llm.agent_run_timeout_max must be >= llm.agent_run_timeout (got %s < %s)", l.AgentRunTimeoutMax, l.AgentRunTimeout))
-	return errs
-}
-
-func validateShellIsolation(c ShellIsolationConfig) []error {
-	var errs validationErrors
-	switch c.EffectiveMode() {
-	case "read-only", "workspace-write", "danger-full-access":
-	default:
-		errs = append(errs, fmt.Errorf("agent.shell_isolation.mode must be read-only, workspace-write or danger-full-access (got %q)", c.Mode))
-	}
-	errs.add(c.MemoryMaxBytes < 0 || c.PidsMax < 0 || c.Timeout < 0, errors.New("agent.shell_isolation.memory_max_bytes, pids_max and timeout must not be negative"))
-	if c.CPUMax != "" {
-		f := strings.Fields(c.CPUMax)
-		ok := len(f) >= 1 && len(f) <= 2
-		for i, tok := range f {
-			if tok == "max" && i == 0 {
-				continue
-			}
-			if tok == "" || strings.Trim(tok, "0123456789") != "" {
-				ok = false
-			}
-		}
-		if !ok {
-			errs = append(errs, fmt.Errorf("agent.shell_isolation.cpu_max must be \"<quota|max> [period]\" (got %q)", c.CPUMax))
-		}
-	}
-	for _, group := range []struct {
-		name  string
-		paths []string
-	}{{"writable_roots", c.WritableRoots}, {"deny_read", c.DenyRead}} {
-		for _, p := range group.paths {
-			if !strings.HasPrefix(p, "/") && p != "~" && !strings.HasPrefix(p, "~/") {
-				errs = append(errs, fmt.Errorf("agent.shell_isolation.%s entries must be absolute or start with ~ (got %q)", group.name, p))
-			}
-		}
-	}
-	for _, p := range []struct{ name, v string }{{"bwrap_path", c.BwrapPath}, {"helper_path", c.HelperPath}} {
-		if p.v != "" && !strings.HasPrefix(p.v, "/") {
-			errs = append(errs, fmt.Errorf("agent.shell_isolation.%s must be absolute (got %q)", p.name, p.v))
-		}
-	}
 	return errs
 }
 
@@ -114,7 +66,33 @@ func validateAgent(a AgentConfig) []error {
 	var errs validationErrors
 	errs.add(a.DelegationTTL != 0 && (a.DelegationTTL < time.Minute || a.DelegationTTL > 30*time.Minute), fmt.Errorf("agent.delegation_ttl must be 1m-30m (got %s)", a.DelegationTTL))
 	errs.add(a.ConfirmTimeout != 0 && (a.ConfirmTimeout < 10*time.Second || a.ConfirmTimeout > 10*time.Minute), fmt.Errorf("agent.confirm_timeout must be 10s-10m (got %s)", a.ConfirmTimeout))
-	errs = append(errs, validateShellIsolation(a.ShellIsolation)...)
+	errs = append(errs, validateACP(a.ACP)...)
+	return errs
+}
+
+// validateACP 校验 agent.acp 段。enabled=false 时只校验收到的取值是否合法。
+func validateACP(c ACPConfig) []error {
+	var errs validationErrors
+	switch c.LLMMode {
+	case "", ACPModeAuto, ACPModeDirect, ACPModeGateway:
+	default:
+		errs = append(errs, fmt.Errorf("agent.acp.llm_mode must be auto, direct or gateway (got %q)", c.LLMMode))
+	}
+	switch c.SandboxMode {
+	case "", "read-only", "workspace-write", "danger-full-access":
+	default:
+		errs = append(errs, fmt.Errorf("agent.acp.sandbox_mode must be read-only, workspace-write or danger-full-access (got %q)", c.SandboxMode))
+	}
+	errs.add(c.HandshakeTimeout != 0 && (c.HandshakeTimeout < time.Second || c.HandshakeTimeout > 5*time.Minute), fmt.Errorf("agent.acp.handshake_timeout must be 1s-5m (got %s)", c.HandshakeTimeout))
+	errs.add(c.CloseGrace != 0 && (c.CloseGrace < time.Second || c.CloseGrace > time.Minute), fmt.Errorf("agent.acp.close_grace must be 1s-1m (got %s)", c.CloseGrace))
+	errs.add(c.QueueTimeout != 0 && (c.QueueTimeout < 10*time.Second || c.QueueTimeout > time.Hour), fmt.Errorf("agent.acp.queue_timeout must be 10s-1h (got %s)", c.QueueTimeout))
+	errs.add(c.MaxConcurrentDefault < 0 || c.MaxConcurrentDefault > 32, fmt.Errorf("agent.acp.max_concurrent_default must be 0-32 (got %d)", c.MaxConcurrentDefault))
+	if c.WorkspaceRoot != "" && !strings.HasPrefix(c.WorkspaceRoot, "/") {
+		errs = append(errs, fmt.Errorf("agent.acp.workspace_root must be absolute (got %q)", c.WorkspaceRoot))
+	}
+	if c.Enabled && strings.TrimSpace(c.EffectiveCommand()) == "" {
+		errs = append(errs, errors.New("agent.acp.command is required when agent.acp.enabled=true"))
+	}
 	return errs
 }
 

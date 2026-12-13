@@ -54,7 +54,7 @@ export interface UseCronJobFormOptions {
   projectId: Ref<string>
   /** 弹窗打开状态，打开时初始化表单 */
   open: Ref<boolean>
-  /** 新建时预选的助手（AgentManager 跳转而来）；有值则默认切到「助手」类型 */
+  /** 新建时预选的助手（AgentWorkspace 跳转而来）；有值则默认切到「助手」类型 */
   presetAgentId?: Ref<string | undefined>
   /** 保存成功后回调（宿主负责 emit saved + 关窗） */
   onSaved: () => void

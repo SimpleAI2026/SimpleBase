@@ -1,4 +1,4 @@
-// 文件说明：agent_plan_tools_test.go — 宿主规划工具组的装配、历史重放与 plan 帧下发（planv6.8 B14）
+// 文件说明：plan_tools_test.go — 宿主规划工具组的装配、历史重放与 plan 帧下发（planv6.8 B14）
 
 package agentrun
 
@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/cloudwego/eino/components/tool"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
@@ -39,23 +37,13 @@ func planCards(t *testing.T, calls ...string) string {
 	return string(raw)
 }
 
-func invoke(t *testing.T, tools []tool.BaseTool, name, args string, ctx context.Context) string {
+func invoke(t *testing.T, tools []plan.Tool, name, args string, ctx context.Context) string {
 	t.Helper()
 	for _, tl := range tools {
-		info, err := tl.Info(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Name != name {
+		if tl.Spec().Name != name {
 			continue
 		}
-		inv, ok := tl.(interface {
-			InvokableRun(context.Context, string, ...tool.Option) (string, error)
-		})
-		if !ok {
-			t.Fatalf("tool %s not invokable", name)
-		}
-		out, err := inv.InvokableRun(ctx, args)
+		out, err := tl.Invoke(ctx, args)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

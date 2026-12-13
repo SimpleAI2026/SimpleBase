@@ -180,6 +180,7 @@ func (a *App) buildAPIDeps(cfg config.Config, reg prometheus.Registerer, h apiHa
 		System:                 a.systemStore,
 		SiteTraffic:            a.usageSvc,
 		CloudAgent:             h.runtime,
+		MCPAttachers:           a.mcpAttachers(),
 		AgentRun:               h.agentRun,
 		Delegations:            a.delegations,
 		CronScheduler:          h.cronScheduler,

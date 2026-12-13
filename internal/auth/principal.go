@@ -67,6 +67,9 @@ type Principal struct {
 	// Delegated 标记助手委托令牌主体（planv6.0 D1）：路由级 delegable 标记
 	// 由 api 包注入 Echo context，Require 据此拒绝未标记路由（默认拒绝）。
 	Delegated bool
+	// RunID 只在委托令牌主体上有值：run 级端点（如 run 级 MCP）据此校验
+	// 「令牌只能访问签发给它的那次 run」，跨 run 一律拒绝。
+	RunID string
 }
 
 // 系统主体的规范操作人标识，取代散落的字面量。

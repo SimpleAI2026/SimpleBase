@@ -86,6 +86,10 @@ type DirectRun struct {
 	Run     systemdb.AgentRun
 	Agent   systemdb.CloudAgent
 	Request cloudagent.RunRequest
+	// Release 释放已占用的并发槽位（立即获得时非空）；ExecuteRun 结束后调用。
+	Release func()
+	// Queued 为真表示建 run 时槽位已满：run 落 queued 行，ExecuteRun 排队等待后转 running。
+	Queued bool
 	// LLMNotConfigured 为 true 表示模型服务未配置：run 未创建，入口按流式 / 非流式各自给出 503。
 	LLMNotConfigured bool
 }
@@ -181,13 +185,27 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 		mentionsJSON, _ = json.Marshal([]Mention{{AgentID: agent.ID}})
 	}
 
+	// 并发槽位：立即可得 → running；已满 → queued，由 ExecuteRun 排队等待后转 running。
+	release, acquired := s.scheduler.TryAcquire(agent.ID, s.concurrencyLimit(agent))
+	releaseSlot := func() {
+		if release != nil {
+			release()
+			release = nil
+		}
+	}
+	status := systemdb.AgentRunRunning
+	if !acquired {
+		status = systemdb.AgentRunQueued
+	}
+
 	now := time.Now().UTC()
 	run, err := s.ports.Runs.CreateAgentRun(ctx, systemdb.AgentRun{
 		ID: claimID, ThreadID: threadID, ProjectID: in.ProjectID, AgentID: agent.ID,
-		Status: systemdb.AgentRunRunning, StartedAt: now, RetryOfRunID: in.RetryOfRunID,
-		InitiatorID: in.Principal.Actor(),
+		Status: status, StartedAt: now, RetryOfRunID: in.RetryOfRunID,
+		InitiatorID: in.Principal.Actor(), Source: systemdb.AgentRunSourceManual,
 	})
 	if err != nil {
+		releaseSlot()
 		return DirectRun{}, err
 	}
 	// 重试复用原 user 消息，不再 Append（BUG-03）。续跑每次都是新的一轮用户指令，照常落库。
@@ -200,6 +218,7 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 			AgentID: agent.ID, MentionsJSON: string(mentionsJSON), RunID: run.ID,
 		})
 		if err != nil {
+			releaseSlot()
 			return DirectRun{}, err
 		}
 	}
@@ -211,6 +230,7 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 	}
 	hist, err := s.historyForRun(ctx, in.ProjectID, threadID, userMsg, in.RetryOfRunID, histMode)
 	if err != nil {
+		releaseSlot()
 		return DirectRun{}, err
 	}
 	userText := in.Content
@@ -230,10 +250,11 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 		History: agentbridge.Messages(hist), Stream: in.Stream, Subject: in.Principal.Actor(),
 		Context: agentbridge.RunContext{
 			ProjectID: in.ProjectID, Principal: in.Principal, Skills: skills,
-			ExtraTools: s.runPlanningTools(ctx, in.ProjectID, run.ID, agent, hist),
+			IdentityMode:  agent.IdentityMode,
+			PlanningTools: s.runPlanningTools(ctx, in.ProjectID, run.ID, agent, hist),
 		},
 	}
-	return DirectRun{Run: run, Agent: agent, Request: req}, nil
+	return DirectRun{Run: run, Agent: agent, Request: req, Release: release, Queued: !acquired}, nil
 }
 
 // resolveDirectAgent 解析固定助手会话这次 run 的目标助手，并校验：
@@ -509,11 +530,28 @@ func (s *Service) ExecuteRun(extra context.Context, d DirectRun, emit func(cloud
 	s.wg.Add(1)
 	defer s.wg.Done()
 	out := RunOutcome{}
+	release := d.Release
 	if s.runtime == nil {
+		if release != nil {
+			release()
+		}
 		_ = s.failRun(context.WithoutCancel(s.root), d.Run, "模型服务未配置")
 		out.RunErr = &cloudagent.RunError{Code: "llm_not_configured", Message: "模型服务未配置"}
 		return out
 	}
+	if release == nil {
+		// 排队中的 run：等槽位（受排队超时、停机与取消约束），出队后转 running。
+		rel, err := s.acquireQueued(extra, d)
+		if err != nil {
+			out.RunErr = err
+			if perr := s.finishRun(context.WithoutCancel(s.root), d.Run, d.Agent, cloudagent.RunResult{}, err); perr != nil {
+				out.PersistErr = perr
+			}
+			return out
+		}
+		release = rel
+	}
+	defer release()
 	runCtx, cancel := context.WithCancel(s.root)
 	defer cancel()
 	if extra != nil {
@@ -523,7 +561,11 @@ func (s *Service) ExecuteRun(extra context.Context, d DirectRun, emit func(cloud
 	runCtx = llmgateway.WithTraceMeta(runCtx, d.Run.ID, "agent")
 	var onEvent func(cloudagent.Event)
 	if emit != nil {
-		onEvent = s.onRunEvent(runCtx, d.Run, d.Agent, emit)
+		onEvent = s.onRunEvent(runCtx, d.Run, d.Agent, func(ev cloudagent.Event) {
+			if ev.Type != "end" && ev.Type != "error" {
+				emit(ev)
+			}
+		})
 	}
 	res, runErr := s.runtime.StartRun(runCtx, d.Request, onEvent)
 	out.Result, out.RunErr = res, runErr
@@ -569,6 +611,9 @@ func (s *Service) CancelRun(ctx context.Context, projectID, runID string) (syste
 	}
 	if s.runtime != nil {
 		s.runtime.CancelRun(runID)
+	}
+	if run.Status == systemdb.AgentRunQueued {
+		s.cancelQueued(runID)
 	}
 	finished := time.Now().UTC()
 	if run.Status == systemdb.AgentRunRunning || run.Status == systemdb.AgentRunQueued {
@@ -674,7 +719,7 @@ func (s *Service) Finish(ctx context.Context, in agentbridge.RunFinish) error {
 
 // runTerminalTargets 是 run 状态的合法迁移目标（终态无出边；终态 → 同状态视为幂等重复）。
 var runTerminalTargets = map[string][]string{
-	systemdb.AgentRunQueued:  {systemdb.AgentRunCompleted, systemdb.AgentRunFailed, systemdb.AgentRunCanceled},
+	systemdb.AgentRunQueued:  {systemdb.AgentRunRunning, systemdb.AgentRunCompleted, systemdb.AgentRunFailed, systemdb.AgentRunCanceled},
 	systemdb.AgentRunRunning: {systemdb.AgentRunCompleted, systemdb.AgentRunFailed, systemdb.AgentRunCanceled},
 }
 
@@ -696,8 +741,7 @@ func (s *Service) transitionRun(ctx context.Context, run systemdb.AgentRun, to, 
 // 固定助手会话、群任务与取消路径共用；仓储的单向迁移语义（终态不可覆盖）保证并发收尾幂等。
 func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent systemdb.CloudAgent, res cloudagent.RunResult, runErr error) error {
 	status, code, detail := systemdb.AgentRunCompleted, "", ""
-	switch {
-	case runErr != nil:
+	if runErr != nil {
 		status = systemdb.AgentRunFailed
 		if errors.Is(runErr, context.Canceled) {
 			status = systemdb.AgentRunCanceled
@@ -711,11 +755,6 @@ func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent sy
 				detail = strutil.TruncateRunes(runErr.Error(), runErrorDetailLimit)
 			}
 		}
-	case res.Reason == cloudagent.RunErrorCodeMaxIterations:
-		// 预算耗尽不是失败：run 已完成一部分，用 error_code 标记「可继续」，
-		// 让历史消息与列表在刷新后仍能给出续跑入口。
-		code = cloudagent.RunErrorCodeMaxIterations
-		detail = "本轮预算已用尽，可继续"
 	}
 	// 二期 trace（§10.3）：run 收尾时把工具卡片补写为 tool span（trace_id=run.ID）。
 	// 解析失败静默丢弃：工具卡片格式由 gocloudagent 保证，坏数据不应影响 run 收尾。
@@ -734,10 +773,12 @@ func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent sy
 	}
 	if err := s.ports.Runs.UpdateAgentRunMetrics(ctx, run.ProjectID, run.ID, systemdb.AgentRun{
 		DurationMS: res.DurationMS, PromptTokens: res.PromptTokens, CompletionTokens: res.CompletionTokens,
-		ReasoningTokens: res.ReasoningTokens, ToolCalls: res.ToolCalls, ErrorCode: code,
+		ReasoningTokens: res.ReasoningTokens, CachedTokens: res.CachedTokens, ToolCalls: res.ToolCalls,
+		ErrorCode: code, Model: res.Model,
 	}); err != nil {
 		return err
 	}
+	s.recordRunUsage(ctx, run, res, status, code)
 	if s.ports.Audit != nil {
 		// planv6.0 v2 §3.3：写能力的审计只记元数据（是否可写 + 工具调用数），
 		// 不落 argv / stdin / LLM 正文。
@@ -746,4 +787,239 @@ func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent sy
 		_ = s.ports.Audit.Record(ctx, audit.Event{ProjectID: run.ProjectID, PrincipalID: run.InitiatorID, Kind: "agent.run", Status: status, Detail: detail})
 	}
 	return nil
+}
+
+// acquireQueued 为排队中的 run 等待并发槽位：出队后把 queued 行转成 running。
+// 失败分三类：排队超时（queue_timeout）、取消（context.Canceled）与停机（ErrStopping）。
+func (s *Service) acquireQueued(extra context.Context, d DirectRun) (func(), error) {
+	waitCtx, cancel := context.WithTimeout(s.root, s.queueTimeout())
+	defer cancel()
+	if extra != nil {
+		stop := context.AfterFunc(extra, cancel)
+		defer stop()
+	}
+	s.queueCancels.Store(d.Run.ID, cancel)
+	defer s.queueCancels.Delete(d.Run.ID)
+
+	release, err := s.scheduler.Acquire(waitCtx, d.Agent.ID, s.concurrencyLimit(d.Agent))
+	switch {
+	case err == nil:
+	case s.stopping.Load() || errors.Is(err, ErrStopping):
+		return nil, ErrStopping
+	case errors.Is(err, context.DeadlineExceeded):
+		return nil, &cloudagent.RunError{Code: "queue_timeout", Message: "排队超时，本轮未执行", Retryable: true}
+	case errors.Is(err, context.Canceled):
+		return nil, context.Canceled
+	default:
+		return nil, err
+	}
+	if d.Run.Status == systemdb.AgentRunQueued {
+		started := time.Now().UTC()
+		_ = s.transitionRun(context.WithoutCancel(s.root), d.Run, systemdb.AgentRunRunning, "", &started, nil)
+	}
+	return release, nil
+}
+
+// recordRunUsage 记本轮 token 用量；direct 模式（Codex 直连供应商，绕过网关）
+// 另补一条只有模型 / 耗时 / token 的合成 trace（无正文、无工具定义）。
+func (s *Service) recordRunUsage(ctx context.Context, run systemdb.AgentRun, res cloudagent.RunResult, status, code string) {
+	if res.PromptTokens == 0 && res.CompletionTokens == 0 {
+		return
+	}
+	if s.ports.Usage != nil {
+		_ = s.ports.Usage.RecordLLM(ctx, run.ProjectID, res.Provider, res.Model, usage.LLMUsage{
+			PromptTokens:     res.PromptTokens,
+			CompletionTokens: res.CompletionTokens,
+			TotalTokens:      res.PromptTokens + res.CompletionTokens,
+		})
+	}
+	if s.ports.Traces == nil || res.LLMMode != agentbridge.ACPModeDirect {
+		return
+	}
+	traceStatus := "ok"
+	if status == systemdb.AgentRunFailed {
+		traceStatus = "error"
+	}
+	s.ports.Traces.RecordLLMTrace(systemdb.LLMTrace{
+		ProjectID:    run.ProjectID,
+		TraceID:      run.ID,
+		Caller:       "agent",
+		Source:       "agent_acp",
+		SpanKind:     "llm",
+		Name:         res.Model,
+		Model:        res.Model,
+		Provider:     res.Provider,
+		Status:       traceStatus,
+		Stream:       true,
+		DurationMs:   res.DurationMS,
+		InputTokens:  int64(res.PromptTokens),
+		OutputTokens: int64(res.CompletionTokens),
+		ErrorCode:    code,
+	})
+}
+
+// concurrencyLimit 返回该助手的并发上限：助手护栏优先，其次实例默认，最后 3。
+func (s *Service) concurrencyLimit(agent systemdb.CloudAgent) int {
+	if agent.Guardrails.MaxConcurrency > 0 {
+		return agent.Guardrails.MaxConcurrency
+	}
+	if s.cfg.MaxConcurrentDefault > 0 {
+		return s.cfg.MaxConcurrentDefault
+	}
+	return defaultMaxConcurrency
+}
+
+// convergeQueuedRuns 把上一进程残留的 queued 行落 failed + error_code=interrupted：
+// 排队只在进程内调度，重启后不会有人再执行它们（Converge 启动时调用一次）。
+func (s *Service) convergeQueuedRuns(ctx context.Context) {
+	if s.ports.Runs == nil {
+		return
+	}
+	runs, err := s.ports.Runs.ListQueuedAgentRuns(ctx)
+	if err != nil {
+		return
+	}
+	finished := time.Now().UTC()
+	for _, run := range runs {
+		_ = s.ports.Runs.UpdateAgentRunStatus(ctx, run.ProjectID, run.ID, systemdb.AgentRunFailed, "进程重启，排队已中断", nil, &finished)
+		_ = s.ports.Runs.UpdateAgentRunMetrics(ctx, run.ProjectID, run.ID, systemdb.AgentRun{ErrorCode: "interrupted"})
+	}
+}
+
+// GetRun 取单条 run（必须属于该项目）；供运行详情与 run 级 MCP 端点使用。
+func (s *Service) GetRun(ctx context.Context, projectID, runID string) (systemdb.AgentRun, error) {
+	if s.ports.Runs == nil {
+		return systemdb.AgentRun{}, ErrStoreUnavailable
+	}
+	return s.ports.Runs.GetAgentRun(ctx, projectID, runID)
+}
+
+// RunStats 返回窗口内的状态分布；agentID 为空表示整个项目。
+func (s *Service) RunStats(ctx context.Context, projectID, agentID string, since time.Time) (systemdb.AgentRunStats, error) {
+	if s.ports.Runs == nil {
+		return systemdb.AgentRunStats{}, ErrStoreUnavailable
+	}
+	return s.ports.Runs.AgentRunStatsFor(ctx, projectID, agentID, since)
+}
+
+// RunMCPSession 是 run 级 MCP 端点的一次工具装配结果。
+type RunMCPSession struct {
+	// Tools 是本 run 可见的宿主工具（数据 / CLI / 沙盒 + 规划工具）。
+	Tools []agentbridge.MCPTool
+	// Invoke 在本 run 的运行上下文里执行工具：主体取令牌主体，事件写入 run 事件环。
+	Invoke func(ctx context.Context, name, args string) (string, error)
+}
+
+// isTerminalRunStatus 报告 run 是否已进入终态（终态 run 的 run 级端点一律 404）。
+func isTerminalRunStatus(status string) bool {
+	switch status {
+	case systemdb.AgentRunCompleted, systemdb.AgentRunFailed, systemdb.AgentRunCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+// RunMCPSession 装配 run 级 MCP 端点要暴露的工具集。
+//
+// 生命周期与授权：
+//   - run 不存在或已终态 → ErrRunNotFound（端点 404，令牌随之失效）；
+//   - 主体必须是签发给本 run 的委托令牌（p.RunID == runID 由入口校验）；
+//   - 工具的可写性取令牌权限位（委托降权已在签发时完成），执行端仍按策略 fail-closed。
+func (s *Service) RunMCPSession(ctx context.Context, projectID, runID string, p auth.Principal) (RunMCPSession, error) {
+	if s.ports.Runs == nil || s.ports.Agents == nil {
+		return RunMCPSession{}, ErrStoreUnavailable
+	}
+	run, err := s.ports.Runs.GetAgentRun(ctx, projectID, runID)
+	if err != nil || isTerminalRunStatus(run.Status) {
+		return RunMCPSession{}, ErrRunNotFound
+	}
+	agent, err := s.ports.Agents.GetCloudAgent(ctx, projectID, run.AgentID)
+	if err != nil {
+		return RunMCPSession{}, ErrRunNotFound
+	}
+	writable := p.HasPermission(auth.DatabaseWrite)
+	rc := agentbridge.RunContext{
+		ProjectID: projectID, Principal: p, Skills: agentbridge.SkillsForModule(agent.Module),
+		RunID: run.ID, ThreadID: run.ThreadID, Writable: writable, IdentityMode: agent.IdentityMode,
+		Headless: run.Source == systemdb.AgentRunSourceCron,
+	}
+	emit := func(ev cloudagent.Event) {
+		if ev.Type == "end" {
+			return
+		}
+		if ev.RunID == "" {
+			ev.RunID = run.ID
+		}
+		s.AppendEvent(run.ID, ev)
+	}
+	tools := make([]agentbridge.MCPTool, 0, 16)
+	if provider := s.provider(); provider != nil {
+		spec := agentbridge.Agent(agent)
+		spec.Writable = writable
+		set, err := provider.MCPTools(cloudagent.RunRequest{
+			Agent: spec, RunID: run.ID, ThreadID: run.ThreadID, Context: rc, Headless: rc.Headless,
+		})
+		if err != nil {
+			return RunMCPSession{}, err
+		}
+		tools = append(tools, set.All()...)
+	}
+	for _, t := range s.runPlanningToolsForMCP(ctx, projectID, run, agent) {
+		tools = append(tools, agentbridge.PlanMCPTool(t))
+	}
+	byName := make(map[string]agentbridge.MCPTool, len(tools))
+	for _, t := range tools {
+		byName[t.Name] = t
+	}
+	invoke := func(ctx context.Context, name, args string) (string, error) {
+		tool, ok := byName[name]
+		if !ok {
+			return "", fmt.Errorf("unknown tool %q", name)
+		}
+		runCtx := cloudagent.WithRunContext(ctx, cloudagent.RunContext{
+			RunID: run.ID, ThreadID: run.ThreadID, Value: rc, Emit: emit,
+		})
+		return tool.Invoke(runCtx, args)
+	}
+	return RunMCPSession{Tools: tools, Invoke: invoke}, nil
+}
+
+// AgentRunInput 是「门户一键运行」的输入：指定助手与内容，内部建会话与 run。
+type AgentRunInput struct {
+	ProjectID string
+	AgentID   string
+	Principal auth.Principal
+	Content   string
+	Stream    bool
+}
+
+// StartAgentRun 为指定助手新建会话并落一次 run（集群门户的一键运行入口）。
+// 会话标题取内容前 40 个字符；后续执行仍走 ExecuteRun，与会话内发消息同一条路径。
+func (s *Service) StartAgentRun(ctx context.Context, in AgentRunInput) (DirectRun, error) {
+	if s.stopping.Load() {
+		return DirectRun{}, ErrStopping
+	}
+	if strings.TrimSpace(in.AgentID) == "" {
+		return DirectRun{}, &InvalidError{Message: "agent_id is required"}
+	}
+	if strings.TrimSpace(in.Content) == "" {
+		return DirectRun{}, ErrRunContentRequired
+	}
+	agent, err := s.ports.Agents.GetCloudAgent(ctx, in.ProjectID, in.AgentID)
+	if err != nil {
+		return DirectRun{}, &InvalidError{Message: "agent not found"}
+	}
+	thread, err := s.ports.Threads.CreateAgentThread(ctx, systemdb.AgentThread{
+		ProjectID: in.ProjectID, AgentID: agent.ID,
+		Title:     strutil.TruncateRunes(strings.TrimSpace(in.Content), 40),
+		CreatedBy: in.Principal.Actor(),
+	})
+	if err != nil {
+		return DirectRun{}, err
+	}
+	return s.StartDirectRun(ctx, DirectRunInput{
+		ProjectID: in.ProjectID, Thread: thread, Principal: in.Principal,
+		Content: in.Content, Stream: in.Stream,
+	})
 }

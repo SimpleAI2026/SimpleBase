@@ -15,8 +15,8 @@ node examples/jd/server/main.mjs
 
 | 页面 | 路由（hash） | BFF |
 | --- | --- | --- |
-| 首页（分类、热门搜索、秒杀、推荐） | `#/` | `GET /api/home` |
-| 商品列表（搜索、排序、分页） | `#/products?category=&keyword=&sort=&page=` | `GET /api/products` |
+| 首页（分类、热门搜索、秒杀、推荐、品牌墙） | `#/` | `GET /api/home` |
+| 商品列表（搜索、排序、价格区间、评分筛选、分页） | `#/products?category=&keyword=&sort=&min_price=&max_price=&rating=&page=` | `GET /api/products` |
 | 商品详情（规格、评价、同类推荐） | `#/product/<sku>` | `GET /api/products/<sku>` |
 | 购物车（勾选、加减、删除、全选） | `#/cart` | `GET/POST/PATCH/DELETE /api/cart` |
 | 结算抽屉（地址、优惠券、算价） | 购物车「去结算」 | `POST /api/price` |
@@ -33,11 +33,11 @@ node examples/jd/server/main.mjs
 
 | 能力 | 落在哪 |
 | --- | --- |
-| 数据库（SQL） | `products`、`orders`、`order_items`、`reviews`、`coupons`、`addresses`、`daily_stats`、`audit_log` 等 11 张表 |
+| 数据库（SQL） | `products`、`orders`、`order_items`、`reviews`、`coupons`、`addresses`、`daily_stats`、`brands`、`audit_log` 等 12 张表 |
 | 集合文档 | `jd_events`（订单/支付/收货/取消事件流，驱动 record_change 触发器） |
 | KV | `jd:hot:search`、`jd:flash:end`、`jd:seckill:lock`、下单幂等锁 `jd:order:idem:*` |
 | 对象存储 | `jd/*.svg` 商品图、`jd/reviews/*` 评价晒图（`object_event:jd/reviews/` 触发审计） |
-| 云函数 | `pricing.Quote/Tick`、`recommend.Rank`、`audit.OnRecord/OnObject/OnHttp` |
+| 云函数 | `pricing.Quote/Tick`、`recommend.Rank`、`filters.Parse`、`audit.OnRecord/OnObject/OnHttp` |
 | 定时任务 | `jd_daily`（每天 02:00 cron），有 completed 运行记录 |
 | 事件触发器 | `record_change:jd_events`、`object_event:jd/reviews/`、`http` |
 | 事务与幂等 | 下单在 `sql.batch({transactional:true})` 里扣库存、写单、锁券、清车；UUID 幂等键 + KV 抢锁 |
@@ -49,6 +49,7 @@ node examples/jd/server/main.mjs
 
 - **算价在云函数里**：`pricing.Quote`（`functions/pricing.go`）处理满减券、折扣券、包邮门槛（满 99 免运费）与 PLUS 免运费，BFF 只负责取数与落库。
 - **首页排序在云函数里**：`recommend.Rank`（`functions/recommend.go`）按销量、评分、价格与秒杀加权打分，同分用 ID 保证稳定顺序，不 import `sort`。
+- **商品筛选在云函数里**：`filters.Parse`（`functions/filters.go`）把价格区间（元 → 分）与最低评分解析成查询条件，非法参数（负数、超过两位小数、区间颠倒）直接返回错误。
 - **下单是一个事务**：扣库存（`stock >= qty` 条件更新）、写订单、写订单行、累加销量、锁定优惠券、清购物车在一个 `sql.batch({ transactional: true })` 里；任一步 `rows_affected` 不符则整体回滚。
 - **幂等**：`Idempotency-Key` 必须是 UUID，先查 `orders.idem_key`，再用 KV `SET NX EX 600` 抢锁；重复提交返回同一订单。
 - **秒杀价**：`is_flash` 且未过 `flash_end_at` 时展示 `flash_price_minor`，首页倒计时按 `flash_end_at` 走。
@@ -58,10 +59,10 @@ node examples/jd/server/main.mjs
 
 控制台切到 `ex-jd001`：
 
-- 库 `jd`：`categories`(8)、`products`(38)、`coupons`(4)、`user_coupons`(2)、`cart_items`(3)、`favorites`(3)、`orders`(2)、`order_items`、`reviews`(5)、`daily_stats`(1)，以及 `_migrations`。
+- 库 `jd`：`categories`(8)、`products`(38)、`coupons`(4)、`user_coupons`(2)、`cart_items`(3)、`favorites`(3)、`orders`(2)、`order_items`、`reviews`(5)、`daily_stats`(1)、`brands`(6)，以及 `_migrations`。
 - KV：`jd:hot:search`、`jd:flash:end`、`jd:seckill:lock`。
 - 对象：`jd/` 下 38 张商品图。
-- 云函数：`pricing`（`Quote` / `Tick` 试跑）、`recommend`（`Rank` 试跑）。
+- 云函数：`pricing`（`Quote` / `Tick` 试跑）、`recommend`（`Rank` 试跑）、`filters`（`Parse` 试跑）。
 - 定时任务：`jd_daily`（每天 02:00）有一条 completed 运行记录。
 
 命令行自检：

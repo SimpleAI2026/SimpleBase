@@ -28,13 +28,23 @@ type workspaceCapabilitiesDTO struct {
 	ConfirmPolicies []string `json:"confirm_policy"`
 	// MissingTables 非空表示未升级：前端应提示先建表而不是直接报错。
 	MissingTables []string `json:"missing_tables,omitempty"`
+	// ACPReady 表示 ACP 运行时（codex-acp）可用；false 时前端必须明确提示「运行引擎不可用」，
+	// 不得静默降级或显示虚假进度。Runtime 是执行内核标识（codex-acp）。
+	ACPReady      bool   `json:"acp_ready"`
+	LLMConfigured bool   `json:"llm_configured"`
+	Runtime       string `json:"runtime"`
 }
 
 // WorkspaceCapabilities 返回协作协议的可用性（GET /agent-workspace-capabilities）。
 func (h *CloudAgentHandler) WorkspaceCapabilities(c echo.Context) error {
 	limits := plan.DefaultLimits()
+	caps := h.caps()
 	dto := workspaceCapabilitiesDTO{
-		ProtocolVersion: 3,
+		// SSE v4（ACP 运行时）：旧 v3 前端读到 4 必须明确失败，不做半可用降级。
+		ProtocolVersion: 4,
+		ACPReady:        caps.ACPReady,
+		LLMConfigured:   caps.LLMConfigured,
+		Runtime:         systemdb.AgentFrameworkCodexACP,
 		ThreadKinds: []string{systemdb.ThreadKindChat, systemdb.ThreadKindAlert,
 			systemdb.ThreadKindStatistics, systemdb.ThreadKindScheduled},
 		MaxTasks: limits.MaxDispatches, MaxDepth: limits.MaxDepth, MaxInstruction: limits.MaxMessage,

@@ -150,4 +150,4 @@ docs/  openspec/        用户文档 / 设计计划与变更规范（原 plan/ �
 
 ## 技术栈
 
-Go 1.25+（CGO）· DuckDB / SQLite / DuckLake · Echo v4 · AWS SDK v2（S3 兼容）· litellm + CloudWeGo Eino · Zap · Prometheus · Vue 3 + Vite + Tailwind
+Go 1.25+（CGO）· DuckDB / SQLite / DuckLake · Echo v4 · AWS SDK v2（S3 兼容）· litellm（LLM 网关）· codex-acp（ACP 执行内核）· Zap · Prometheus · Vue 3 + Vite + Tailwind

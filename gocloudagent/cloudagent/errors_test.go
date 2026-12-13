@@ -13,7 +13,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库 / 第三方
-//	[同包] callgate.go, callgate_test.go, confirmation.go, confirmation_test.go, errors.go 等 32 个
+//	[同包] confirmation.go, confirmation_test.go, errors.go 等同包文件
 //
 // 主要符号
 //

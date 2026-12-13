@@ -11,11 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 	"github.com/linkxzhou/SimpleBase/internal/api/llmhttp"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
-	"sync"
 )
 
 type fakeLLMSvc struct {
@@ -178,33 +176,4 @@ func (f *fakeAudit) Record(_ context.Context, e httpkit.AuditEvent) error {
 
 func (f *fakeAudit) ListOperations(context.Context, string, string, int) ([]catalog.Operation, error) {
 	return f.ops, f.err
-}
-
-// scriptLLM 是可脚本化的 ChatClient 假实现（路由级用例用；handler 单测的同名实现在 internal/api/agenthttp）。
-type scriptLLM struct {
-	mu    sync.Mutex
-	steps [][]cloudagent.StreamDelta
-	n     int
-}
-
-func (s *scriptLLM) reset(steps [][]cloudagent.StreamDelta) {
-	s.mu.Lock()
-	s.steps = steps
-	s.n = 0
-	s.mu.Unlock()
-}
-func (s *scriptLLM) Chat(context.Context, string, cloudagent.ChatRequest) (cloudagent.ChatResponse, error) {
-	return cloudagent.ChatResponse{Content: "done"}, nil
-}
-func (s *scriptLLM) Stream(context.Context, string, cloudagent.ChatRequest) (cloudagent.TokenStream, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var deltas []cloudagent.StreamDelta
-	if s.n < len(s.steps) {
-		deltas = s.steps[s.n]
-		s.n++
-	} else {
-		deltas = []cloudagent.StreamDelta{{Content: "done", Finish: true}}
-	}
-	return &stepDelta{deltas: deltas}, nil
 }

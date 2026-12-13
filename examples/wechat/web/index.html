@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>微信 · 网页版示例</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2307c160'/%3E%3Ctext x='16' y='23' font-size='17' font-family='Helvetica,Arial' fill='%23fff' text-anchor='middle'%3E微%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --wx-green: #07c160;
+    --wx-green-dark: #06ad56;
+    --wx-blue: #10aeff;
+    --bg: #f7f7f7;
+    --panel: #fff;
+    --sidebar: #2e2e2e;
+    --sidebar-2: #242424;
+    --ink: #1a1a1a;
+    --ink-2: #666;
+    --ink-3: #999;
+    --line: #ededed;
+    --bubble-me: #95ec69;
+    --bubble-other: #fff;
+    --danger: #fa5151;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.5; }
+  button { font: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+  input, textarea { font: inherit; }
+  img { display: block; }
+  a { color: inherit; text-decoration: none; }
+
+  .app { display: grid; grid-template-columns: 64px 280px 1fr; height: 100vh; overflow: hidden; }
+  .rail { background: var(--sidebar); display: flex; flex-direction: column; align-items: center; padding: 16px 0; gap: 18px; }
+  .rail .avatar { width: 36px; height: 36px; border-radius: 6px; overflow: hidden; background: var(--wx-green); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .rail .avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .rail button { color: #bbb; font-size: 22px; line-height: 1; padding: 6px; border-radius: 6px; }
+  .rail button.active, .rail button:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+
+  .side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
+  .side .search { padding: 12px; }
+  .side .search input { width: 100%; padding: 8px 12px; border: none; border-radius: 6px; background: var(--bg); outline: none; }
+  .conv { display: flex; gap: 12px; align-items: center; padding: 12px 14px; cursor: pointer; border-bottom: 1px solid #f5f5f5; }
+  .conv:hover { background: #f5f5f5; }
+  .conv.active { background: #e8e8e8; }
+  .conv .cavatar { position: relative; width: 44px; height: 44px; border-radius: 6px; background: var(--wx-green); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; overflow: hidden; flex-shrink: 0; }
+  .conv .cavatar img { width: 100%; height: 100%; object-fit: cover; }
+  .conv .badge { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; background: var(--danger); color: #fff; border-radius: 9px; font-size: 11px; line-height: 18px; text-align: center; }
+  .conv .meta { flex: 1; min-width: 0; }
+  .conv .name { font-weight: 500; display: flex; justify-content: space-between; gap: 8px; }
+  .conv .name .time { font-size: 12px; color: var(--ink-3); font-weight: 400; flex-shrink: 0; }
+  .conv .last { color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .conv .mute { color: var(--ink-3); font-size: 12px; }
+
+  .main { display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+  .main header { padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+  .main header h1 { font-size: 16px; margin: 0; font-weight: 500; }
+  .main header .count { color: var(--ink-3); font-size: 12px; }
+  .main header .actions { margin-left: auto; display: flex; gap: 8px; }
+  .main header .actions button { color: var(--ink-2); font-size: 12px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+  .main header .actions button:hover { border-color: var(--wx-green); color: var(--wx-green); }
+
+  .stream { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+  .msg { display: flex; gap: 10px; max-width: 76%; }
+  .msg.mine { align-self: flex-end; flex-direction: row-reverse; }
+  .msg .mavatar { width: 38px; height: 38px; border-radius: 6px; background: var(--wx-green); color: #fff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
+  .msg .mavatar img { width: 100%; height: 100%; object-fit: cover; }
+  .msg .bubble { padding: 10px 14px; border-radius: var(--radius); background: var(--bubble-other); word-break: break-word; white-space: pre-wrap; box-shadow: 0 1px 1px rgba(0, 0, 0, .04); }
+  .msg.mine .bubble { background: var(--bubble-me); }
+  .msg .sender { font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+  .msg .time { font-size: 11px; color: var(--ink-3); margin-top: 4px; text-align: right; }
+  .msg.revoked .bubble { color: var(--ink-3); font-style: italic; background: transparent; box-shadow: none; }
+  .msg .reply { border-left: 2px solid var(--line); padding-left: 8px; color: var(--ink-3); font-size: 12px; margin-bottom: 4px; }
+
+  .composer { padding: 12px 20px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  .composer textarea { width: 100%; height: 64px; resize: none; border: none; outline: none; background: transparent; }
+  .composer .bar { display: flex; justify-content: flex-end; gap: 10px; align-items: center; }
+  .composer .hint { color: var(--ink-3); font-size: 12px; margin-right: auto; }
+  .composer .send { background: var(--wx-green); color: #fff; padding: 7px 22px; border-radius: 5px; font-size: 13px; }
+  .composer .send:hover { background: var(--wx-green-dark); }
+  .composer .send:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* 通讯录与朋友圈复用卡片布局 */
+  .cards { flex: 1; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-content: start; }
+  .card { background: var(--panel); border-radius: var(--radius); padding: 14px; }
+  .card .row { display: flex; align-items: center; gap: 10px; }
+  .card .row .cavatar { width: 40px; height: 40px; }
+  .card h3 { margin: 0 0 8px; font-size: 14px; font-weight: 500; }
+  .card p { margin: 0; color: var(--ink-2); font-size: 13px; }
+  .card .sub { color: var(--ink-3); font-size: 12px; margin-top: 4px; }
+  .card .like { margin-top: 10px; color: var(--ink-3); font-size: 12px; }
+  .card .like.on { color: var(--danger); }
+
+  /* 平台能力页 */
+  .platform { flex: 1; overflow-y: auto; padding: 20px; }
+  .platform h2 { font-size: 15px; margin: 0 0 10px; }
+  .platform section { background: var(--panel); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
+  .platform table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .platform th, .platform td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); color: var(--ink-2); word-break: break-all; }
+  .platform th { color: var(--ink-3); font-weight: 500; }
+  .platform .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .platform .btns button { border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; font-size: 12px; background: var(--panel); }
+  .platform .btns button:hover { border-color: var(--wx-green); color: var(--wx-green); }
+  .empty { color: var(--ink-3); text-align: center; padding: 40px; }
+
+  .toast { position: fixed; left: 50%; top: 24px; transform: translateX(-50%); background: rgba(0, 0, 0, .78); color: #fff; padding: 9px 18px; border-radius: 6px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 99; }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 56px 1fr; }
+    .main { grid-column: 2; }
+    .side.hide { display: none; }
+    .main { display: none; }
+    .main.show { display: flex; grid-column: 2; grid-row: 1; }
+    .side { grid-row: 1; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail">
+    <div class="avatar"><img id="myAvatar" alt="我"></div>
+    <button id="navChat" class="active" title="聊天">💬</button>
+    <button id="navContacts" title="通讯录">👥</button>
+    <button id="navMoments" title="朋友圈">📷</button>
+    <button id="navPlatform" title="平台能力">⚙️</button>
+  </nav>
+
+  <aside class="side" id="convSide">
+    <div class="search"><input id="convSearch" placeholder="搜索会话"></div>
+    <div id="convList"></div>
+  </aside>
+
+  <main class="main" id="chatMain">
+    <header>
+      <h1 id="chatTitle">微信</h1>
+      <span class="count" id="chatCount"></span>
+      <div class="actions">
+        <button id="muteBtn">免打扰</button>
+        <button id="readBtn">标为已读</button>
+      </div>
+    </header>
+    <div class="stream" id="stream"><div class="empty">选择左侧会话开始聊天</div></div>
+    <div class="composer">
+      <textarea id="composerInput" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+      <div class="bar">
+        <span class="hint">消息写入 SimpleBase 表，事件进入集合并触发云函数审计</span>
+        <button class="send" id="sendBtn">发送(S)</button>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="config.js"></script>
+<script>
+const API_BASE = (window.__SB_CONFIG__ && window.__SB_CONFIG__.apiBase) || ''
+const ME = 'u-me'
+let conversations = []
+let activeId = ''
+let view = 'chat'
+
+async function api(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers: { 'content-type': 'application/json', ...(options.headers || {}) } })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+  return data
+}
+
+function toast(text) {
+  const el = document.getElementById('toast')
+  el.textContent = text
+  el.classList.add('show')
+  clearTimeout(toast.timer)
+  toast.timer = setTimeout(() => el.classList.remove('show'), 2000)
+}
+
+function initials(name) { return (name || '?').slice(0, 1) }
+function avatarHtml(url, name, extraClass = '') {
+  return `<div class="cavatar ${extraClass}">${url ? `<img src="${url}" alt="">` : initials(name)}</div>`
+}
+function fmtTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const now = new Date()
+  const sameDay = d.toDateString() === now.toDateString()
+  return sameDay ? d.toTimeString().slice(0, 5) : `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+async function loadConversations() {
+  const data = await api('/api/conversations')
+  conversations = data.items || []
+  renderConversations()
+}
+
+function renderConversations() {
+  const keyword = (document.getElementById('convSearch').value || '').trim()
+  const list = conversations.filter(item => !keyword || item.title.includes(keyword))
+  const host = document.getElementById('convList')
+  if (!list.length) { host.innerHTML = '<div class="empty">没有会话</div>'; return }
+  host.innerHTML = list.map(item => `
+    <div class="conv ${item.id === activeId ? 'active' : ''}" data-id="${item.id}">
+      <div class="cavatar">
+        ${item.avatar_url ? `<img src="${item.avatar_url}" alt="">` : initials(item.title)}
+        ${item.unread ? `<span class="badge">${item.unread > 99 ? '99+' : item.unread}</span>` : ''}
+      </div>
+      <div class="meta">
+        <div class="name"><span>${esc(item.title)}</span><span class="time">${fmtTime(item.last_active_at)}</span></div>
+        <div class="last">${item.muted ? '🔇 ' : ''}${esc(item.last_message || '暂无消息')}</div>
+      </div>
+    </div>`).join('')
+  host.querySelectorAll('.conv').forEach(el => el.onclick = () => openConversation(el.dataset.id))
+}
+
+function esc(text) {
+  return String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+}
+
+async function openConversation(id) {
+  activeId = id
+  view = 'chat'
+  renderConversations()
+  const conv = conversations.find(item => item.id === id)
+  document.getElementById('chatTitle').textContent = conv?.title || '会话'
+  document.getElementById('muteBtn').textContent = conv?.muted ? '取消免打扰' : '免打扰'
+  await loadMessages()
+  document.getElementById('chatMain').classList.add('show')
+  const side = document.getElementById('convSide')
+  if (window.innerWidth <= 900) side.classList.add('hide')
+  await api(`/api/conversations/${id}/read`, { method: 'POST' }).catch(() => {})
+  loadConversations()
+}
+
+async function loadMessages() {
+  const data = await api(`/api/conversations/messages?id=${encodeURIComponent(activeId)}`)
+  const stream = document.getElementById('stream')
+  const items = data.items || []
+  document.getElementById('chatCount').textContent = items.length ? `${items.length} 条消息` : ''
+  if (!items.length) { stream.innerHTML = '<div class="empty">还没有消息，发第一条吧</div>'; return }
+  stream.innerHTML = items.map(item => `
+    <div class="msg ${item.mine ? 'mine' : ''} ${item.revoked ? 'revoked' : ''}">
+      <div class="mavatar">${item.sender_avatar_url ? `<img src="${item.sender_avatar_url}" alt="">` : initials(item.sender_name)}</div>
+      <div>
+        ${item.mine ? '' : `<div class="sender">${esc(item.sender_name)}</div>`}
+        ${item.reply_to ? '<div class="reply">引用了一条消息</div>' : ''}
+        <div class="bubble">${item.revoked ? '你撤回了一条消息' : esc(item.content)}</div>
+        <div class="time">${fmtTime(item.created_at)}</div>
+      </div>
+    </div>`).join('')
+  stream.scrollTop = stream.scrollHeight
+  document.querySelectorAll('.msg.mine:not(.revoked)').forEach(el => {
+    el.oncontextmenu = event => {
+      event.preventDefault()
+      const id = items.find(m => m.mine && !m.revoked)?.id
+      if (id) revokeMessage(id)
+    }
+  })
+}
+
+async function sendMessage() {
+  const input = document.getElementById('composerInput')
+  const content = input.value.trim()
+  if (!content || !activeId) return
+  const button = document.getElementById('sendBtn')
+  button.disabled = true
+  try {
+    const idem = crypto.randomUUID()
+    await api('/api/messages', { method: 'POST', headers: { 'idempotency-key': idem }, body: JSON.stringify({ conversation_id: activeId, content }) })
+    input.value = ''
+    await loadMessages()
+    await loadConversations()
+  } catch (error) {
+    toast(error.message)
+  } finally {
+    button.disabled = false
+  }
+}
+
+async function revokeMessage(id) {
+  if (!confirm('撤回这条消息？')) return
+  try {
+    await api(`/api/messages/${id}/revoke`, { method: 'POST', body: JSON.stringify({ conversation_id: activeId }) })
+    await loadMessages()
+  } catch (error) {
+    toast(error.message)
+  }
+}
+
+document.getElementById('sendBtn').onclick = sendMessage
+document.getElementById('composerInput').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    sendMessage()
+  }
+})
+document.getElementById('convSearch').oninput = renderConversations
+document.getElementById('readBtn').onclick = () => activeId && api(`/api/conversations/${activeId}/read`, { method: 'POST' }).then(loadConversations).catch(error => toast(error.message))
+document.getElementById('muteBtn').onclick = () => {
+  if (!activeId) return
+  const conv = conversations.find(item => item.id === activeId)
+  api(`/api/conversations/${activeId}/mute`, { method: 'POST', body: JSON.stringify({ muted: !conv?.muted }) })
+    .then(() => openConversation(activeId))
+    .catch(error => toast(error.message))
+}
+
+async function loadContacts() {
+  const data = await api('/api/contacts')
+  const host = document.getElementById('stream')
+  view = 'contacts'
+  document.getElementById('chatTitle').textContent = '通讯录'
+  document.getElementById('chatCount').textContent = `${data.users.length} 位联系人 · ${data.requests.length} 条好友申请`
+  document.querySelector('.composer').style.display = 'none'
+  host.innerHTML = `
+    ${data.requests.length ? `<div class="card" style="grid-column:1/-1"><h3>新的朋友</h3>${data.requests.map(() => '<p>申请添加你为朋友</p>').join('')}</div>` : ''}
+    ${data.users.map(user => `
+      <div class="card"><div class="row">
+        ${avatarHtml(user.avatar_url, user.name)}
+        <div><div>${esc(user.name)}</div><div class="sub">${user.status === 'online' ? '在线' : '离线'}</div></div>
+      </div></div>`).join('')}`
+}
+
+async function loadMoments() {
+  const data = await api('/api/moments')
+  const host = document.getElementById('stream')
+  view = 'moments'
+  document.getElementById('chatTitle').textContent = '朋友圈'
+  document.getElementById('chatCount').textContent = `${data.items.length} 条动态`
+  document.querySelector('.composer').style.display = 'none'
+  host.innerHTML = data.items.length ? data.items.map(item => `
+    <div class="card" style="grid-column:1/-1"><div class="row">
+      ${avatarHtml(item.author.avatar_url, item.author.name)}
+      <div><div>${esc(item.author.name)}</div><div class="sub">${fmtTime(item.created_at)}</div></div>
+    </div>
+    <p style="margin-top:10px">${esc(item.content)}</p>
+    <button class="like ${item.liked ? 'on' : ''}" data-id="${item.id}">${item.liked ? '♥' : '♡'} ${item.likes}</button>
+    </div>`).join('') : '<div class="empty">还没有动态</div>'
+  host.querySelectorAll('.like').forEach(el => el.onclick = async () => {
+    await api(`/api/moments/${el.dataset.id}/like`, { method: 'POST' })
+    loadMoments()
+  })
+}
+
+async function loadPlatform() {
+  const data = await api('/api/platform')
+  const host = document.getElementById('stream')
+  view = 'platform'
+  document.getElementById('chatTitle').textContent = '平台能力'
+  document.getElementById('chatCount').textContent = ''
+  document.querySelector('.composer').style.display = 'none'
+  const table = (title, header, rows) => `
+    <section><h2>${title}</h2>${rows.length ? `<table><thead><tr>${header.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="empty">暂无数据</p>'}</section>`
+  host.innerHTML = `<div class="platform">
+    ${table('KV 键值', ['key', 'type', 'ttl', 'value'], data.kv.map(k => [k.key, k.type, k.ttl, k.value]))}
+    ${table('对象存储', ['key', 'size'], data.objects.map(o => [o.key, o.size]))}
+    ${table('云函数', ['name', 'version', 'exports'], data.functions.map(f => [f.name, f.latest_version, (f.exports || []).join(', ')]))}
+    ${table('定时任务', ['name', 'cron', 'last'], data.cron_jobs.map(j => [j.name, j.cron_expr, j.last_run_status]))}
+    ${table('事件触发器', ['kind', 'target', 'export', 'calls'], data.triggers.map(t => [t.kind, t.target, t.func_export, t.calls]))}
+    ${table('审计轨迹', ['source', 'action', 'detail', 'at'], data.audit.items.map(a => [a.source, a.action, a.detail, a.created_at]))}
+    <section><h2>演示动作</h2><div class="btns">
+      <button data-act="emit-event">写入消息事件</button>
+      <button data-act="upload">上传对象</button>
+      <button data-act="invoke-trigger">invoke HTTP 触发器</button>
+    </div><p class="sub">默认关闭，启动 BFF 时设置 WECHAT_PLATFORM_WRITE=1 才可用。</p></section>
+  </div>`
+  host.querySelectorAll('[data-act]').forEach(el => el.onclick = async () => {
+    try {
+      if (el.dataset.act === 'emit-event') await api('/api/platform/emit-event', { method: 'POST', body: JSON.stringify({ detail: '来自平台页的演示消息事件' }) })
+      if (el.dataset.act === 'upload') await api('/api/platform/upload', { method: 'POST', body: JSON.stringify({ key: `wechat/demo-${Date.now()}.txt`, content: 'SimpleBase 示例对象' }) })
+      if (el.dataset.act === 'invoke-trigger') await api('/api/platform/invoke-trigger', { method: 'POST', body: '{}' })
+      toast('已执行，刷新查看审计轨迹')
+      loadPlatform()
+    } catch (error) {
+      toast(error.message)
+    }
+  })
+}
+
+document.getElementById('navChat').onclick = () => switchView('chat')
+document.getElementById('navContacts').onclick = () => switchView('contacts')
+document.getElementById('navMoments').onclick = () => switchView('moments')
+document.getElementById('navPlatform').onclick = () => switchView('platform')
+
+async function switchView(next) {
+  view = next
+  document.querySelectorAll('.rail button').forEach(el => el.classList.remove('active'))
+  document.getElementById(`nav${next[0].toUpperCase() + next.slice(1)}`).classList.add('active')
+  document.querySelector('.composer').style.display = next === 'chat' ? '' : 'none'
+  if (next === 'chat') {
+    document.getElementById('chatTitle').textContent = conversations.find(item => item.id === activeId)?.title || '微信'
+    if (activeId) await loadMessages()
+    else document.getElementById('stream').innerHTML = '<div class="empty">选择左侧会话开始聊天</div>'
+  }
+  if (next === 'contacts') await loadContacts()
+  if (next === 'moments') await loadMoments()
+  if (next === 'platform') await loadPlatform()
+}
+
+loadConversations().catch(error => toast(error.message))
+</script>
+</body>
+</html>

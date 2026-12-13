@@ -2,7 +2,7 @@
 //
 // 用法
 //
-//	LLMConfig、EffectiveAgentToolProtocol、EffectiveAgentMaxIterations（包内使用，由同包 handler / 路由装配调用）
+//	LLMConfig、AgentConfig、MCPConfig、ACPConfig 与 Effective* 取值函数（包内使用，由同包 handler / 路由装配调用）
 //
 // 调用架构
 //
@@ -18,13 +18,10 @@
 // 主要符号
 //
 //	type LLMConfig struct {…}
-//	func (l LLMConfig) EffectiveAgentToolProtocol() string
-//	func (l LLMConfig) EffectiveAgentMaxIterations() int
 //	func (l LLMConfig) EffectiveAgentRunTimeout() time.Duration
 //	type AgentConfig struct {…}
 //	type MCPConfig struct {…}
 //	func (m MCPConfig) EffectiveMaxServersPerProject() int
-//	type ShellIsolationConfig struct {…}
 //	... 另有 11 个顶层符号
 
 package config
@@ -39,28 +36,8 @@ type LLMConfig struct {
 	Enabled   bool                      `yaml:"enabled"`
 	Providers map[string]ProviderConfig `yaml:"providers"`
 	// 云 Agent 运行参数（planv4.0 cloud-agent-optimization-plan §6）。零值表示默认。
-	AgentToolProtocol  string        `yaml:"agent_tool_protocol"`   // auto | native | text
-	AgentMaxIterations int           `yaml:"agent_max_iterations"`  // 1–96，模型调用轮数
 	AgentRunTimeout    time.Duration `yaml:"agent_run_timeout"`     // 10s–15m，空闲超时（无进展）
 	AgentRunTimeoutMax time.Duration `yaml:"agent_run_timeout_max"` // 1m–2h，run 硬上限
-}
-
-// EffectiveAgentToolProtocol 返回归一后的工具协议，空值视为 auto。
-func (l LLMConfig) EffectiveAgentToolProtocol() string {
-	switch p := strutil.Normalize(l.AgentToolProtocol); p {
-	case AgentToolProtocolNative, AgentToolProtocolText:
-		return p
-	default:
-		return AgentToolProtocolAuto
-	}
-}
-
-// EffectiveAgentMaxIterations 返回模型调用轮数上限，零值为 36（与 CLI 默认一致）。
-func (l LLMConfig) EffectiveAgentMaxIterations() int {
-	if l.AgentMaxIterations <= 0 {
-		return defaultAgentMaxIterations
-	}
-	return l.AgentMaxIterations
 }
 
 // EffectiveAgentRunTimeout 返回 run 的空闲超时（多久没有进展就中断），零值为 300s。
@@ -94,14 +71,112 @@ type AgentConfig struct {
 	// 开启后按「元数据层（默认 info）」+「内容层（脱敏 + 截断）」两级输出，
 	// 内容层是 internal/AGENTS.md 脱敏约定的显式例外，仅在此开关为真时生效。
 	TraceLog bool `yaml:"trace_log"`
-	// ShellIsolation 是本机 shell 的隔离策略（planv6.2）。默认关闭。
-	// 服务端云助手的 sandbox_shell 走云沙盒（sandbox.*），不经过它；
-	// 目前只有 gocloudagent CLI 会启动本机 shell，而 CLI 读的是 ~/.gocloudagent/config.json，
-	// 这一段在服务端只做解析与校验，供操作者对照抄写。
-	ShellIsolation ShellIsolationConfig `yaml:"shell_isolation"`
 	// MCP 是外部 MCP Server 接入开关（planv6.2 §6-4）。默认关闭：
 	// 关闭时 Agent 保存 mcp: 引用会被拒绝，run 也不会装配 MCP 工具。
 	MCP MCPConfig `yaml:"mcp"`
+	// ACP 是外部编码 Agent（默认 codex-acp）执行内核的配置。
+	// 它是唯一的执行内核：acp.enabled=false 只表示本实例未启用 ACP 运行时，
+	// 发起 run 直接返回 acp_unavailable，不存在第二条执行路径。
+	ACP ACPConfig `yaml:"acp"`
+}
+
+// ACPConfig 是 agent.acp 段：ACP 客户端、Codex Profile 与 run 隔离参数。
+type ACPConfig struct {
+	// Enabled 是 ACP 运行时总开关。默认 false。
+	Enabled bool `yaml:"enabled"`
+	// Command 是 ACP Agent 可执行文件（默认 codex-acp）；空且 Enabled 时按默认值。
+	Command string `yaml:"command"`
+	// CodexPath 是注入子进程的 CODEX_PATH（默认 codex）。
+	CodexPath string `yaml:"codex_path"`
+	// LLMMode 是模型出口：auto（默认）| direct | gateway。
+	LLMMode string `yaml:"llm_mode"`
+	// HandshakeTimeout 是 initialize 握手超时，默认 30s。
+	HandshakeTimeout time.Duration `yaml:"handshake_timeout"`
+	// CloseGrace 是取消后强杀前的宽限期，默认 5s。
+	CloseGrace time.Duration `yaml:"close_grace"`
+	// QueueTimeout 是排队等待槽位的上限，默认 5m。
+	QueueTimeout time.Duration `yaml:"queue_timeout"`
+	// SandboxMode 是 Codex 沙盒档位：read-only | workspace-write | danger-full-access。
+	SandboxMode string `yaml:"sandbox_mode"`
+	// MaxConcurrentDefault 是未单独配置助手时的并发 run 上限，默认 3。
+	MaxConcurrentDefault int `yaml:"max_concurrent_default"`
+	// WorkspaceRoot 是每 run 隔离工作区父目录；空 = <storage.data_dir>/agent-runs。
+	WorkspaceRoot string `yaml:"workspace_root"`
+}
+
+// ACP 模型出口枚举。
+const (
+	ACPModeAuto    = "auto"
+	ACPModeDirect  = "direct"
+	ACPModeGateway = "gateway"
+)
+
+// EffectiveCommand 返回 ACP Agent 可执行文件名。
+func (c ACPConfig) EffectiveCommand() string {
+	if c.Command == "" {
+		return "codex-acp"
+	}
+	return c.Command
+}
+
+// EffectiveCodexPath 返回子进程 CODEX_PATH。
+func (c ACPConfig) EffectiveCodexPath() string {
+	if c.CodexPath == "" {
+		return "codex"
+	}
+	return c.CodexPath
+}
+
+// EffectiveLLMMode 返回归一后的模型出口模式，未知值按 auto 处理。
+func (c ACPConfig) EffectiveLLMMode() string {
+	switch c.LLMMode {
+	case ACPModeDirect, ACPModeGateway:
+		return c.LLMMode
+	default:
+		return ACPModeAuto
+	}
+}
+
+// EffectiveHandshakeTimeout 返回握手超时，零值取 30s。
+func (c ACPConfig) EffectiveHandshakeTimeout() time.Duration {
+	if c.HandshakeTimeout <= 0 {
+		return 30 * time.Second
+	}
+	return c.HandshakeTimeout
+}
+
+// EffectiveCloseGrace 返回取消后宽限期，零值取 5s。
+func (c ACPConfig) EffectiveCloseGrace() time.Duration {
+	if c.CloseGrace <= 0 {
+		return 5 * time.Second
+	}
+	return c.CloseGrace
+}
+
+// EffectiveQueueTimeout 返回排队超时，零值取 5m。
+func (c ACPConfig) EffectiveQueueTimeout() time.Duration {
+	if c.QueueTimeout <= 0 {
+		return 5 * time.Minute
+	}
+	return c.QueueTimeout
+}
+
+// EffectiveSandboxMode 返回 Codex 沙盒档位，未指定取 workspace-write。
+func (c ACPConfig) EffectiveSandboxMode() string {
+	switch c.SandboxMode {
+	case "read-only", "workspace-write", "danger-full-access":
+		return c.SandboxMode
+	default:
+		return "workspace-write"
+	}
+}
+
+// EffectiveMaxConcurrentDefault 返回默认并发上限，零值取 3。
+func (c ACPConfig) EffectiveMaxConcurrentDefault() int {
+	if c.MaxConcurrentDefault <= 0 {
+		return 3
+	}
+	return c.MaxConcurrentDefault
 }
 
 // MCPConfig 是 agent.mcp 段。
@@ -122,30 +197,6 @@ func (m MCPConfig) EffectiveMaxServersPerProject() int {
 		return 10
 	}
 	return m.MaxServersPerProject
-}
-
-// ShellIsolationConfig 是 agent.shell_isolation 段。字段含义见 gosandbox/host.Policy。
-// internal/config 不 import gosandbox，所以校验在本包内自行完成。
-type ShellIsolationConfig struct {
-	Enabled          bool          `yaml:"enabled"`
-	Mode             string        `yaml:"mode"` // read-only | workspace-write | danger-full-access
-	WritableRoots    []string      `yaml:"writable_roots"`
-	ReadOnlySubpaths []string      `yaml:"read_only_subpaths"`
-	DenyRead         []string      `yaml:"deny_read"`
-	MemoryMaxBytes   int64         `yaml:"memory_max_bytes"`
-	CPUMax           string        `yaml:"cpu_max"`
-	PidsMax          int64         `yaml:"pids_max"`
-	Timeout          time.Duration `yaml:"timeout"`
-	BwrapPath        string        `yaml:"bwrap_path"`
-	HelperPath       string        `yaml:"helper_path"`
-}
-
-// EffectiveMode 返回生效档位；未指定取 workspace-write。
-func (c ShellIsolationConfig) EffectiveMode() string {
-	if c.Mode == "" {
-		return "workspace-write"
-	}
-	return c.Mode
 }
 
 func (a AgentConfig) EffectiveDelegationTTL() time.Duration {

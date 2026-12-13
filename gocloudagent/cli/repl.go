@@ -1,547 +1,332 @@
-// 文件说明：repl.go — gocloudagent/cli 中 Options、Run 等符号的实现
+// 文件说明：repl.go — 单助手交互式 REPL（每轮经 acp.Runner 驱动本地 codex-acp）
 //
 // 用法
 //
-//	Run(opts Options) int  // Run 是 CLI 的总入口，返回进程退出码
-//	SetVersion(v string)  // SetVersion 允许入口设置版本号
+//	c, err := openConversation(ctx, opts, cfg, "")   // 新会话
+//	c, err = openConversation(ctx, opts, cfg, "id")    // 恢复会话
+//	c.prompt(ctx, "你好", renderer)                    // 跑一轮
 //
 // 调用架构
 //
-//	[上游] gocloudagent
+//	[上游] gocloudagent/cli（command.go）
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/cli/repl.go
 //	         │ 依赖
 //	         ▼
-//	[下游] gocloudagent/agentcore, gocloudagent/tools
-//	[同包] client.go, command.go, compaction.go, config.go, prompt.go, repl_output.go 等 10 个
+//	[下游] gocloudagent/acp（唯一执行内核）、gocloudagent/plan（本地 MCP 工具组）
+//	[同包] command.go, acp.go, plan_mcp.go, session.go
 //
 // 主要符号
 //
-//	type Options struct {…}
-//	Run(opts Options) int
-//	SetVersion(v string)
-//	... 另有 19 个顶层符号
+//	type conversation struct{…}
+//	type replOptions struct{…}
+//	func openConversation(ctx context.Context, opts replOptions, cfg Config, sessionID string) (*conversation, error)
+//	func (c *conversation) prompt(ctx context.Context, text string, r *renderer)
+//	func (c *conversation) Close()
+//	func runREPL(ctx context.Context, opts replOptions, cfg Config) int
+//
+// REPL 指令：/help /new /resume [id] /sessions /status /exit。
 
 package cli
 
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
+	"path/filepath"
 	"strings"
-	"syscall"
-	"time"
 
-	"go.uber.org/zap"
-
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/mcp"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/tools"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
 )
 
-// Options 是一次 CLI 调用的完整配置（由 cmd 组装）。
-type Options struct {
-	Config    Config
-	Env       []string
-	Cwd       string
-	SessionID string // resume 目标；空表示新建
-	Prompt    string
-	Headless  bool
-	JSON      bool
-	Yolo      bool
-	// FlagErr 是命令行解析阶段的错误（如非法的 --shell-isolation），Run 会按用法错误报告。
-	FlagErr error
-	Stdin   io.Reader
-	Stdout  io.Writer
-	Stderr  io.Writer
-	// Confirm 为 nil 时（非交互）破坏性操作直接拒绝（fail-closed）。
-	Confirm tools.ConfirmFunc
-	// MaxDuration 单次运行墙钟时限（O3-6），0 表示不限（测试时用）。
-	MaxDuration time.Duration
+// replOptions 是 REPL 与 headless 共用的运行参数。
+type replOptions struct {
+	// Env 是宿主进程环境。
+	Env []string
+	// Config 是 CLI 配置。
+	Config Config
+	// Stdout / Stderr 是输出流。
+	Stdout io.Writer
+	// Stderr 是诊断输出流。
+	Stderr io.Writer
+	// Stdin 是输入流。
+	Stdin io.Reader
+	// JSON 为真时以 JSONL 输出事件。
+	JSON bool
+	// SessionID 非空时恢复该会话。
+	SessionID string
+	// ExtraEnv 是额外注入子进程的环境（测试用脚本化 fake agent）。
+	ExtraEnv []string
 }
 
-// Exit codes 与 sbcli 保持同一套约定（0 成功 / 1 用法 / 2 API / 4 配置）。
-const (
-	exitOK     = 0
-	exitUsage  = 1
-	exitAPI    = 2
-	exitConfig = 4
-)
-
-// Run 是 CLI 的总入口，返回进程退出码。
-func Run(opts Options) int {
-	if opts.Stdout == nil {
-		opts.Stdout = os.Stdout
-	}
-	if opts.Stderr == nil {
-		opts.Stderr = os.Stderr
-	}
-	if opts.Stdin == nil {
-		opts.Stdin = os.Stdin
-	}
-	if opts.Cwd == "" {
-		opts.Cwd, _ = os.Getwd()
-	}
-	// 配置链路：配置文件是基线，显式字段其次，GOCLOUDAGENT_* 环境变量最后覆盖。
-	// 之前这里只叠 env，导致 run/resume 完全不读配置文件——配置全写在文件里的用户
-	// 每次都被判成「未配置」。
-	fileCfg, err := LoadConfig(opts.Env)
-	if err != nil {
-		// 权限不合规时 fail-closed：不静默退回 env，否则同机其他用户能读到的 token
-		// 会被当成「没配」，问题被掩盖。
-		return fail(opts, exitConfig, "config_invalid", err.Error())
-	}
-	if opts.FlagErr != nil {
-		return fail(opts, exitUsage, "usage", opts.FlagErr.Error())
-	}
-	cfg := MergeEnv(overlayConfig(fileCfg, opts.Config), opts.Env)
-	if opts.Yolo {
-		cfg.Yolo = true
-	}
-	if err := cfg.Validate(); err != nil {
-		return fail(opts, exitConfig, "config_invalid", err.Error())
-	}
-
-	session, err := openOrCreateSession(opts, cfg)
-	if err != nil {
-		return fail(opts, exitConfig, "session_error", err.Error())
-	}
-
-	runtime, err := buildRunner(opts, cfg, session)
-	if err != nil {
-		return fail(opts, exitUsage, "setup_failed", err.Error())
-	}
-	// MCP 连接与 stdio 子进程必须在所有退出路径上回收（含信号中断）。
-	if runtime.Close != nil {
-		defer runtime.Close()
-	}
-
-	// 交互模式：有 TTY 且未给 prompt。预算按「单轮」计，已合并的配置值经 opts 带进去。
-	if !opts.Headless && strings.TrimSpace(opts.Prompt) == "" && isTTY(opts.Stdin) {
-		opts.MaxDuration = runLimit(opts, cfg)
-		return runREPL(opts, cfg, runtime, session)
-	}
-
-	prompt := strings.TrimSpace(opts.Prompt)
-	if prompt == "" {
-		// 非 TTY 且无 prompt：从 stdin 读一次（支持管道）。
-		b, rerr := io.ReadAll(io.LimitReader(opts.Stdin, 1<<20))
-		if rerr != nil {
-			return fail(opts, exitUsage, "stdin_failed", rerr.Error())
-		}
-		prompt = strings.TrimSpace(string(b))
-	}
-	if prompt == "" {
-		return fail(opts, exitUsage, "usage", "no prompt given: pass a prompt argument, -p \"...\", or pipe text on stdin")
-	}
-	// planv6.1 O3-6: 给 Run 加墙钟超时（防 layout-config-recreation 式黑洞）。
-	// opts.MaxDuration 是调用方显式覆盖；否则取配置里的 max_run_seconds。
-	baseCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	ctx := baseCtx
-	if limit := runLimit(opts, cfg); limit > 0 {
-		var tcancel context.CancelFunc
-		ctx, tcancel = context.WithTimeout(baseCtx, limit)
-		defer tcancel()
-	}
-	result, err := runtime.Run(ctx, prompt, emitFunc(opts))
-	if err != nil {
-		// 只把本轮自己的墙钟截止报成 timeout。HTTP 客户端的 DeadlineExceeded
-		// 也会冒泡上来；未配置 max_run_seconds 时那会被写成「run exceeded 0s」。
-		if runDeadlineFired(ctx, err) {
-			return fail(opts, exitAPI, "timeout", fmt.Sprintf("run exceeded %s", runLimit(opts, cfg)))
-		}
-		if errors.Is(err, context.Canceled) {
-			return fail(opts, exitUsage, "canceled", "interrupted")
-		}
-		return fail(opts, exitAPI, "run_failed", err.Error())
-	}
-	if opts.JSON {
-		usage := &CLIUsage{
-			PromptTokens:     result.PromptTokens,
-			CompletionTokens: result.CompletionTokens,
-			TotalTokens:      result.PromptTokens + result.CompletionTokens,
-			ReasoningTokens:  result.ReasoningTokens,
-		}
-		writeJSONEvent(opts, CLIEvent{
-			Type: "end", Content: result.Content, Message: result.Reason,
-			Usage: usage, Model: result.Model, DurationMS: result.DurationMS,
-		})
-	} else {
-		fmt.Fprintln(opts.Stdout, result.Content)
-	}
-	return exitOK
+// conversation 是一个本地会话：会话文件 + 一个 ACP 会话。
+type conversation struct {
+	session *Session
+	acp     *acpSession
+	planSrv *planServer
+	workDir string
 }
 
-// runLimit 返回单次 run 的墙钟上限；0 表示不限。
-// opts.MaxDuration 是调用方显式覆盖（测试用），否则取配置的 max_run_seconds。
-func runLimit(opts Options, cfg Config) time.Duration {
-	if opts.MaxDuration > 0 {
-		return opts.MaxDuration
+// Close 关闭 ACP 会话（会话文件保留）。
+func (c *conversation) Close() {
+	if c == nil {
+		return
 	}
-	if cfg.MaxRunSeconds > 0 {
-		return time.Duration(cfg.MaxRunSeconds) * time.Second
+	if c.acp != nil {
+		_ = c.acp.Close()
+		c.acp = nil
 	}
-	return 0
+	if c.planSrv != nil {
+		_ = c.planSrv.Close()
+		c.planSrv = nil
+	}
 }
 
-// runDeadlineFired 区分「本轮墙钟到点」和「下层 HTTP 客户端自己的超时」。
-// 两者的错误都是 context.DeadlineExceeded，但只有本轮 ctx 被取消时才是前者。
-func runDeadlineFired(ctx context.Context, err error) bool {
-	return errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded)
-}
-
-func openOrCreateSession(opts Options, cfg Config) (*Session, error) {
-	if strings.TrimSpace(opts.SessionID) != "" {
-		path, err := FindSession(opts.Env, opts.SessionID)
+// openConversation 打开（或新建）一个会话并连上 codex-acp。
+func openConversation(ctx context.Context, opts replOptions, cfg Config, sessionID string) (*conversation, error) {
+	var (
+		sess *Session
+		err  error
+	)
+	if strings.TrimSpace(sessionID) != "" {
+		path, ferr := FindSession(opts.Env, sessionID)
+		if ferr != nil {
+			return nil, ferr
+		}
+		sess, err = OpenSession(path)
 		if err != nil {
 			return nil, err
 		}
-		return OpenSession(path)
+	} else {
+		sess, err = NewSession(opts.Env, cfg, workspaceDir(cfg))
+		if err != nil {
+			return nil, err
+		}
 	}
-	return NewSession(opts.Env, cfg, opts.Cwd)
+	conv := &conversation{session: sess, workDir: workspaceOf(sess, cfg)}
+	if err := conv.start(ctx, opts, cfg); err != nil {
+		return nil, err
+	}
+	return conv, nil
 }
 
-// buildLocalTools 装配模型客户端与本机工具集（文件 / shell / http / 搜索 / todo / 规划工具 / MCP）。
-// 单助手会话与本地群模式共用：返回的释放函数关闭 MCP 连接并释放客户端空闲连接。
-func buildLocalTools(opts Options, cfg Config) (*HTTPClient, []tool.BaseTool, func(), error) {
-	home, _ := os.UserHomeDir()
-	if v, ok := envGet(opts.Env, "HOME"); ok && v != "" {
-		home = v
-	}
-	// 隔离策略非法时 fail-closed：不静默退回裸执行。
-	iso, err := cfg.ShellIsolation.Policy(opts.Cwd, home)
+// start 建立 ACP 会话（并注入本地规划工具组与外部 MCP Server）。
+func (c *conversation) start(ctx context.Context, opts replOptions, cfg Config) error {
+	servers, err := externalMCPServers(cfg, opts.Env)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("shell_isolation: %w", err)
+		return err
 	}
-	ws := &tools.Workspace{Root: opts.Cwd, Confirm: opts.Confirm, Yolo: cfg.Yolo, Isolation: iso}
-	approve := func(q string) bool { return cfg.Yolo || (opts.Confirm != nil && opts.Confirm(q)) }
-	client := &HTTPClient{Endpoint: cfg.Endpoint, Token: cfg.Token}
-	localTools, err := tools.Toolset{
-		Workspace: ws,
-		HTTP:      &tools.HTTPTools{Policy: tools.NetPolicy{AllowPrivate: cfg.HTTPAllowPrivate}, Approve: approve},
-		Search:    &tools.SearchClient{Provider: tools.SearchProvider(cfg.SearchProvider), APIKey: cfg.SearchAPIKey},
-		Todo:      &tools.TodoManager{},
-	}.Build()
-	if err != nil {
-		return nil, nil, nil, err
+	var planSrv *planServer
+	if cfg.PlanToolsEnabled() {
+		// 规划记录落在会话目录下（planning-with-files 布局）。
+		planDir := filepath.Join(HomeDir(opts.Env), "sessions", c.session.ID, "plan")
+		tools := &plan.Tools{Store: &plan.FileStore{Dir: planDir}}
+		planSrv, err = startPlanServer(tools)
+		if err != nil {
+			return err
+		}
+		servers = append(servers, planSrv.MCPServer())
+		c.planSrv = planSrv
 	}
-	// MCP：连接在这里建立，由返回的释放函数关闭（planv6.2 §5.2）。
-	// 单个 Server 失败只 warn，不阻止 CLI 启动。
-	// 启动期整体限时：与 `mcp tools` 同口径（30 秒），避免一台慢 Server 拖住 CLI 启动。
-	mcpCtx, mcpCancel := context.WithTimeout(context.Background(), mcpStartupTimeout)
-	defer mcpCancel()
-	mcpTools, closeMCP, err := connectMCPServers(mcpCtx, cfg, mcpServerEnv{
-		Workspace:        ws,
-		IsolationEnabled: iso.Enabled,
-		Env:              opts.Env,
-		Cwd:              opts.Cwd,
-		Warn:             func(msg string, fields ...zap.Field) { fmt.Fprintln(opts.Stderr, "warn:", msg) },
+	c.acp = newACPSession(acpOptions{
+		Config:     cfg,
+		WorkDir:    c.workDir,
+		ProcessEnv: opts.Env,
+		Env:        opts.ExtraEnv,
+		MCPServers: servers,
+		ResumeID:   c.session.ACPSessionID(),
+		OnStderr:   func(line string) { fmt.Fprintf(opts.Stderr, "[agent] %s\n", agentcore.RedactSecrets(line)) },
 	})
-	if err != nil {
-		return nil, nil, nil, err
+	if err := c.acp.Start(ctx); err != nil {
+		if planSrv != nil {
+			_ = planSrv.Close()
+			c.planSrv = nil
+		}
+		return err
 	}
-	if len(mcpTools) > 0 {
-		localTools = append(localTools, mcpTools...)
-		fmt.Fprintf(opts.Stderr, "mcp: %d tools from %d servers\n", len(mcpTools), len(cfg.MCPServers))
-	}
-	return client, localTools, func() {
-		closeMCP()
-		client.CloseIdleConnections()
-	}, nil
+	// 记录 ACP 会话 id，/resume 用它恢复对话。
+	_ = c.session.AppendACPSessionID(c.acp.SessionID())
+	return nil
 }
 
-func buildRunner(opts Options, cfg Config, session *Session) (*SessionRunner, error) {
-	client, localTools, release, err := buildLocalTools(opts, cfg)
-	if err != nil {
-		return nil, err
-	}
-	// 规划工具组绑定到会话的计划目录（FileStore）。
-	planSet, err := tools.Toolset{Extra: planTools(session, client, cfg)}.Build()
-	if err != nil {
-		release()
-		return nil, err
-	}
-	runner := &SessionRunner{
-		Session:              session,
-		Client:               client,
-		Tools:                append(localTools, planSet...),
-		Model:                cfg.Model,
-		MaxIterations:        cfg.MaxIterations,
-		CompactTriggerTokens: cfg.CompactTriggerTokens,
-		CompactKeepTokens:    cfg.CompactKeepTokens,
-		Warn:                 func(msg string, fields ...zap.Field) { fmt.Fprintln(opts.Stderr, "warn:", msg) },
-		Close:                release,
-	}
-	return runner, nil
-}
-
-// runREPL 是交互模式：行缓冲 + ANSI 流式渲染（不引 TUI 库，§5.4）。
-// /group <name> 进入本地群模式（planv6.8 §13.8）：之后输入的每条消息先经 Plan 栅栏分工，
-// 整份计划需要确认时在终端 [a]pprove/[e]dit/[r]eject，人工待办在轮次停下时就地回复。
-func runREPL(opts Options, cfg Config, runtime *SessionRunner, session *Session) int {
-	templates, err := LoadPromptTemplates(opts.Env)
-	if err != nil {
-		fmt.Fprintf(opts.Stderr, "warn: load prompt templates: %v\n", err)
-		templates = map[string]PromptTemplate{}
-	}
-	fmt.Fprintf(opts.Stdout, "gocloudagent %s\nsession %s\n", version, session.ID)
-	fmt.Fprintf(opts.Stdout, "/help 帮助  /session 会话信息  /compact 压缩上下文  /group 群模式  /exit 退出")
-	if len(templates) > 0 {
-		fmt.Fprintf(opts.Stdout, "  （另有 %d 个提示词模板，/help 查看）", len(templates))
-	}
-	fmt.Fprint(opts.Stdout, "\n\n")
-
-	reader := bufio.NewReader(opts.Stdin)
-	var grp *groupRuntime
-	for {
-		fmt.Fprint(opts.Stdout, "> ")
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				fmt.Fprintln(opts.Stdout)
-				return exitOK
-			}
-			return fail(opts, exitUsage, "read_failed", err.Error())
-		}
-		text := strings.TrimSpace(line)
-		if text == "" {
-			continue
-		}
-		if handled, quit := runBuiltin(opts, runtime, session, templates, text); quit {
-			return exitOK
-		} else if handled {
-			continue
-		}
-		if strings.HasPrefix(text, "/group") || text == "/reply" || strings.HasPrefix(text, "/reply ") || text == "/unable" || strings.HasPrefix(text, "/unable ") {
-			grp = runGroupCommand(replGroupContext{opts: opts, cfg: cfg, runtime: runtime, reader: reader}, grp, text)
-			continue
-		}
-		if grp != nil {
-			ctx, stop := interruptContext(context.Background(), 0)
-			grp.submit(ctx, text, true, false)
-			stop()
-			grp.loadHistory()
-			continue
-		}
-		// `/name args` 展开成模板文本（只做文本替换，不授予任何权限）。
-		if expanded, ok := ExpandSlashCommand(templates, text); ok {
-			text = expanded
-			if strings.TrimSpace(text) == "" {
-				continue
-			}
-		}
-		runTurn(opts, runtime, text)
-	}
-}
-
-// replGroupContext 是 REPL 处理群命令所需的最小上下文。
-type replGroupContext struct {
-	opts    Options
-	cfg     Config
-	runtime *SessionRunner
-	reader  *bufio.Reader
-}
-
-// runGroupCommand 处理 /group、/reply、/unable；返回（可能更新的）当前群运行时。
-func runGroupCommand(rc replGroupContext, grp *groupRuntime, text string) *groupRuntime {
-	out := rc.opts.Stdout
-	fields := strings.Fields(text)
-	cmd := fields[0]
-	rest := strings.TrimSpace(strings.TrimPrefix(text, cmd))
-	switch {
-	case cmd == "/group" && (rest == "" || rest == "status"):
-		if grp == nil {
-			names, err := ListGroups(rc.opts.Env)
-			if err != nil {
-				fmt.Fprintf(out, "error: %v\n", err)
-				return grp
-			}
-			if len(names) == 0 {
-				fmt.Fprintf(out, "还没有群：先 `gocloudagent group new <name>` 生成 %s/<name>.json，再 /group <name> 进入。\n", GroupsDir(rc.opts.Env))
-				return grp
-			}
-			fmt.Fprintf(out, "可用的群（/group <name> 进入）：%s\n", strings.Join(names, ", "))
-			return grp
-		}
-		grp.status()
-	case cmd == "/group" && rest == "off":
-		if grp != nil {
-			fmt.Fprintf(out, "已退出群 %s，回到单助手会话。\n", grp.Name)
-		}
-		return nil
-	case cmd == "/group" && rest == "resume":
-		if grp == nil {
-			fmt.Fprintln(out, "先 /group <name> 进入一个群。")
-			return grp
-		}
-		ctx, stop := interruptContext(context.Background(), 0)
-		defer stop()
-		if !grp.resume(ctx, true) {
-			fmt.Fprintln(out, "没有可恢复的轮次。")
-		}
-		grp.loadHistory()
-	case cmd == "/group":
-		def, err := LoadGroup(rc.opts.Env, rest)
-		if err != nil {
-			fmt.Fprintf(out, "error: %v\n", err)
-			return grp
-		}
-		rt, err := newGroupRuntime(rc.opts.Env, rc.cfg, def, rc.runtime.Client, rc.runtime.Tools, groupRuntimeOptions{
-			Out: out, In: rc.reader, MaxIterations: rc.runtime.MaxIterations, Warn: rc.runtime.Warn,
-		})
-		if err != nil {
-			fmt.Fprintf(out, "error: group: %v\n", err)
-			return grp
-		}
-		memberIDs := make([]string, 0, len(def.Members))
-		for _, m := range def.Members {
-			memberIDs = append(memberIDs, "@"+m.ID)
-		}
-		fmt.Fprintf(out, "已进入群 %s（成员：%s）。直接输入消息，Plan 栅栏会决定分工；/group status 看最近一轮，/group off 退出。\n", def.Name, strings.Join(memberIDs, " "))
-		if turnID, taskID := rt.waitingHumanTask(); taskID != "" {
-			_ = turnID
-			rt.printWaitingHuman(turnID)
-		}
-		return rt
-	case cmd == "/reply" || cmd == "/unable":
-		if grp == nil {
-			fmt.Fprintln(out, "当前不在群模式（/group <name>）。")
-			return grp
-		}
-		if cmd == "/unable" && rest == "" {
-			rest = "无法处理"
-		}
-		outcome := group.ReplyContinue
-		if cmd == "/unable" {
-			outcome = group.ReplyUnable
-		}
-		ctx, stop := interruptContext(context.Background(), 0)
-		err := grp.reply(ctx, outcome, rest)
-		stop()
-		if err != nil {
-			fmt.Fprintf(out, "error: %v\n", err)
-		}
-		grp.loadHistory()
-	}
-	return grp
-}
-
-// runBuiltin 处理 REPL 内建斜杠命令。handled 表示已处理（调用方继续读下一行）；
-// quit 表示应当退出 REPL。两者都为 false 时 text 交给模板展开与模型。
-func runBuiltin(opts Options, runtime *SessionRunner, session *Session, templates map[string]PromptTemplate, text string) (handled, quit bool) {
-	switch text {
-	case "/exit", "/quit":
-		return true, true
-	case "/help", "/?":
-		fmt.Fprint(opts.Stdout, replHelp(templates))
-	case "/session":
-		fmt.Fprintf(opts.Stdout, "session %s\npath %s\nendpoint %s\n",
-			session.ID, session.Path, session.Meta.Endpoint)
-	case "/compact":
-		replCompact(opts, runtime)
-	case "/mcp":
-		replMCP(opts, runtime)
-	default:
-		return false, false
-	}
-	return true, false
-}
-
-// replCompact 手动压缩：忽略触发阈值，直接按 keep 预算切一刀（§13.5）。
-// 摘要是一次独立的模型调用，与普通轮次一样可被 Ctrl+C 打断。
-func replCompact(opts Options, runtime *SessionRunner) {
-	ctx, stop := interruptContext(context.Background(), 0)
-	ok, err := runtime.ForceCompact(ctx)
-	stop()
-	switch {
-	case err != nil && !errors.Is(err, context.Canceled):
-		fmt.Fprintf(opts.Stderr, "error: compact failed: %v\n", err)
-	case ok:
-		fmt.Fprintln(opts.Stdout, "已压缩上下文：早期对话已摘要，原文仍保留在会话文件里。")
-	default:
-		fmt.Fprintln(opts.Stdout, "无需压缩：当前历史不足以切出一个完整回合。")
-	}
-}
-
-// replMCP 显示已装配的 MCP 工具（planv6.2 §5.2）。
-func replMCP(opts Options, runtime *SessionRunner) {
-	names := mcpToolNames(runtime.Tools)
-	if len(names) == 0 {
-		fmt.Fprintln(opts.Stdout, "未连接任何 MCP Server（在 ~/.gocloudagent/config.json 的 mcp_servers 里配置）")
+// prompt 跑一轮：用户消息进会话文件，事件边渲染边落盘。
+func (c *conversation) prompt(ctx context.Context, text string, r *renderer) {
+	if c.acp == nil {
 		return
 	}
-	fmt.Fprintf(opts.Stdout, "已连接 %d 个 MCP 工具:\n", len(names))
-	for _, n := range names {
-		fmt.Fprintf(opts.Stdout, "  %s\n", mcp.DisplayName(n))
-	}
-}
-
-// runTurn 执行一轮对话：Ctrl+C 取消本轮；配置了墙钟上限时按单轮套超时。
-func runTurn(opts Options, runtime *SessionRunner, text string) {
-	ctx, stop := interruptContext(context.Background(), opts.MaxDuration)
-	result, err := runtime.Run(ctx, text, replEmitter(opts))
-	stop()
-	if err != nil && !errors.Is(err, context.Canceled) {
-		fmt.Fprintf(opts.Stderr, "error: %v\n", err)
-	}
-	if result.Content != "" {
-		fmt.Fprintln(opts.Stdout)
-	}
-}
-
-// interruptContext 返回一个在收到 os.Interrupt 时被取消的 ctx；limit>0 时额外套超时。
-// 调用方必须调用返回的 stop：它取消 ctx、结束信号监听并回收协程。
-func interruptContext(parent context.Context, limit time.Duration) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(parent)
-	if limit > 0 {
-		var tcancel context.CancelFunc
-		ctx, tcancel = context.WithTimeout(ctx, limit)
-		prev := cancel
-		cancel = func() { tcancel(); prev() }
-	}
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt)
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-sigCh:
-			cancel()
-		case <-done:
+	_ = c.session.AppendMessage("user", agentcore.RedactSecrets(text))
+	var sb strings.Builder
+	emit := func(ev acp.Event) {
+		switch ev.Type {
+		case acp.EventToken:
+			sb.WriteString(ev.Content)
+		case acp.EventToolCall:
+			_ = c.session.AppendToolCall(ev.CallID, ev.Name, agentcore.RedactSecrets(ev.Arguments))
+		case acp.EventToolResult:
+			_ = c.session.AppendToolResult(ev.CallID, ev.Name, agentcore.RedactSecrets(ev.Content), ev.IsError)
 		}
-		signal.Stop(sigCh)
-	}()
-	return ctx, func() {
-		close(done)
-		cancel()
+		r.Event(ev)
 	}
-}
-
-// isTTY 判断是否为字符设备（管道/重定向时为 false）。
-func isTTY(r io.Reader) bool {
-	f, ok := r.(*os.File)
-	if !ok {
-		return false
-	}
-	st, err := f.Stat()
+	res, err := c.acp.Prompt(ctx, text, emit)
 	if err != nil {
-		return false
+		fmt.Fprintf(optsStderr(r), "gocloudagent: %v\n", err)
+		return
 	}
-	return st.Mode()&os.ModeCharDevice != 0
+	content := res.Text
+	if strings.TrimSpace(content) == "" {
+		content = sb.String()
+	}
+	_ = c.session.AppendMessage("assistant", agentcore.RedactSecrets(content))
 }
 
-// version 由 cmd 通过 -ldflags 覆盖。
-var version = "dev"
-
-// SetVersion 允许入口设置版本号。
-func SetVersion(v string) {
-	if strings.TrimSpace(v) != "" {
-		version = v
+// runREPL 跑交互式循环。
+func runREPL(ctx context.Context, opts replOptions, cfg Config) int {
+	conv, err := openConversation(ctx, opts, cfg, opts.SessionID)
+	if err != nil {
+		fmt.Fprintln(opts.Stderr, "gocloudagent:", err)
+		return exitError
 	}
+	defer conv.Close()
+
+	renderer := newRenderer(opts.Stdout, opts.Stderr, opts.JSON)
+	if !opts.JSON {
+		fmt.Fprintf(opts.Stdout, "gocloudagent (codex-acp) · session %s · /help for commands\n", conv.session.ID)
+	}
+	reader := bufio.NewReader(opts.Stdin)
+	for {
+		if !opts.JSON {
+			fmt.Fprint(opts.Stdout, "> ")
+		}
+		line, err := reader.ReadString('\n')
+		text := strings.TrimSpace(line)
+		if err != nil && text == "" {
+			break
+		}
+		if text != "" {
+			if strings.HasPrefix(text, "/") {
+				next, quit := handleSlash(ctx, opts, cfg, conv, text)
+				if quit {
+					return exitOK
+				}
+				if next != nil {
+					conv.Close()
+					conv = next
+				}
+			} else {
+				conv.prompt(ctx, text, renderer)
+				renderer.Finish()
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	renderer.Finish()
+	return exitOK
+}
+
+// handleSlash 处理 REPL 指令；返回新会话（/new、/resume）与是否退出。
+func handleSlash(ctx context.Context, opts replOptions, cfg Config, conv *conversation, line string) (*conversation, bool) {
+	fields := strings.Fields(line)
+	cmd := strings.ToLower(fields[0])
+	arg := ""
+	if len(fields) > 1 {
+		arg = strings.TrimSpace(strings.Join(fields[1:], " "))
+	}
+	switch cmd {
+	case "/help", "/?":
+		printREPLHelp(opts.Stdout)
+	case "/exit", "/quit":
+		return nil, true
+	case "/status":
+		fmt.Fprintf(opts.Stdout, "session: %s\nmodel: %s\nworkspace: %s\nacp session: %s\n",
+			conv.session.ID, cfg.Model, conv.workDir, conv.acp.SessionID())
+	case "/sessions":
+		sessions, err := ListSessions(opts.Env)
+		if err != nil {
+			fmt.Fprintln(opts.Stderr, "gocloudagent:", err)
+			break
+		}
+		for _, s := range sessions {
+			fmt.Fprintf(opts.Stdout, "%s  %s  %s\n", s.ID, s.CreatedAt.Format("2006-01-02 15:04"), s.Model)
+		}
+	case "/new":
+		next, err := openConversation(ctx, opts, cfg, "")
+		if err != nil {
+			fmt.Fprintln(opts.Stderr, "gocloudagent:", err)
+			break
+		}
+		fmt.Fprintf(opts.Stdout, "new session: %s\n", next.session.ID)
+		return next, false
+	case "/resume":
+		id := arg
+		if id == "" {
+			sessions, err := ListSessions(opts.Env)
+			if err != nil {
+				fmt.Fprintln(opts.Stderr, "gocloudagent:", err)
+				break
+			}
+			for _, s := range sessions {
+				fmt.Fprintf(opts.Stdout, "%s  %s  %s\n", s.ID, s.CreatedAt.Format("2006-01-02 15:04"), s.Model)
+			}
+			fmt.Fprintln(opts.Stdout, "usage: /resume <session-id>")
+			break
+		}
+		next, err := openConversation(ctx, opts, cfg, id)
+		if err != nil {
+			fmt.Fprintln(opts.Stderr, "gocloudagent:", err)
+			break
+		}
+		fmt.Fprintf(opts.Stdout, "resumed session: %s\n", next.session.ID)
+		return next, false
+	default:
+		fmt.Fprintf(opts.Stderr, "unknown command: %s (try /help)\n", cmd)
+	}
+	return nil, false
+}
+
+// printREPLHelp 打印 REPL 指令说明。
+func printREPLHelp(w io.Writer) {
+	fmt.Fprint(w, `commands:
+  /help              show this help
+  /status            show the current session
+  /sessions          list local sessions
+  /new               start a new session
+  /resume <id>       resume an existing session
+  /exit              leave the REPL
+
+Anything else is sent to the agent as a message.
+`)
+}
+
+// workspaceDir 返回本次会话的工作目录（配置优先，否则进程当前目录）。
+func workspaceDir(cfg Config) string {
+	if w := strings.TrimSpace(cfg.Workspace); w != "" {
+		return w
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		return cwd
+	}
+	return "."
+}
+
+// workspaceOf 返回会话的工作目录（会话记录优先，其次配置，最后当前目录）。
+func workspaceOf(sess *Session, cfg Config) string {
+	if sess != nil && strings.TrimSpace(sess.Meta.Cwd) != "" {
+		return sess.Meta.Cwd
+	}
+	return workspaceDir(cfg)
+}
+
+// optsStderr 返回渲染器的诊断流（REPL 内部提示用）。
+func optsStderr(r *renderer) io.Writer {
+	if r == nil {
+		return io.Discard
+	}
+	return r.errw
 }

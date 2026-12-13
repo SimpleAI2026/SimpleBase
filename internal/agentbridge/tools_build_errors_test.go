@@ -17,8 +17,8 @@
 //
 // 主要符号
 //
-//	invokeTool(t *testing.T, tools []tool.BaseTool, idx int, ctx context.Context, args string) (string, error)
-//	expectToolError(t *testing.T, tools []tool.BaseTool, idx int, ctx context.Context, args, wantSub string)
+//	invokeTool(t *testing.T, tools []MCPTool, idx int, ctx context.Context, args string) (string, error)
+//	expectToolError(t *testing.T, tools []MCPTool, idx int, ctx context.Context, args, wantSub string)
 //	TestBuildToolsAllAndErrorPaths(t *testing.T)
 
 package agentbridge
@@ -30,20 +30,14 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/cloudwego/eino/components/tool"
 )
 
-func invokeTool(t *testing.T, tools []tool.BaseTool, idx int, ctx context.Context, args string) (string, error) {
+func invokeTool(t *testing.T, tools []MCPTool, idx int, ctx context.Context, args string) (string, error) {
 	t.Helper()
-	inv, ok := tools[idx].(tool.InvokableTool)
-	if !ok {
-		t.Fatal("not invokable")
-	}
-	return inv.InvokableRun(ctx, args)
+	return tools[idx].Invoke(ctx, args)
 }
 
-func expectToolError(t *testing.T, tools []tool.BaseTool, idx int, ctx context.Context, args, wantSub string) {
+func expectToolError(t *testing.T, tools []MCPTool, idx int, ctx context.Context, args, wantSub string) {
 	t.Helper()
 	_, err := invokeTool(t, tools, idx, ctx, args)
 	if err == nil {

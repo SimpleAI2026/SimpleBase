@@ -1,16 +1,13 @@
 // 文件说明：schema.go — plan / explore / reflect 工具的 JSON Schema（planv6.8 §13.4）
 //
-// schema 用手写 JSON 固定下来（字段描述就是给模型的说明书），再转成 eino ToolInfo；
-// 原生 function calling 与 text 协议回退（agentcore.toolProtocolPrompt）共用同一份。
+// schema 用手写 JSON 固定下来（字段描述就是给模型的说明书），再转成 agentcore.ToolSpec；
+// 宿主 MCP、CLI 与 Planner 共用同一份。
 
 package plan
 
 import (
 	"encoding/json"
 	"fmt"
-
-	"github.com/cloudwego/eino/schema"
-	"github.com/eino-contrib/jsonschema"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
@@ -143,31 +140,28 @@ const reflectSchema = `{
   }
 }`
 
-// toolInfo 把手写 schema 转成 eino ToolInfo；schema 是编译期常量，解析失败即程序错误。
-func toolInfo(name, desc, raw string) *schema.ToolInfo {
-	var js jsonschema.Schema
-	if err := json.Unmarshal([]byte(raw), &js); err != nil {
-		panic(fmt.Sprintf("plan: invalid %s schema: %v", name, err))
+// toolSpec 把手写 schema 转成与运行时无关的 ToolSpec。
+// schema 是编译期常量，解析失败即程序错误（用 panic 暴露）。
+func toolSpec(name, desc, raw string) agentcore.ToolSpec {
+	if !json.Valid([]byte(raw)) {
+		panic("plan: invalid " + name + " schema")
 	}
-	return &schema.ToolInfo{Name: name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&js)}
+	return agentcore.ToolSpec{Name: name, Description: desc, Parameters: json.RawMessage(raw)}
 }
 
-// PlanToolInfo / ExploreToolInfo / ReflectToolInfo 返回工具描述（Planner 与 text 协议共用）。
-func PlanToolInfo() *schema.ToolInfo { return toolInfo(ToolPlan, planDescription, planSchema) }
-func ExploreToolInfo() *schema.ToolInfo {
-	return toolInfo(ToolExplore, exploreDescription, exploreSchema)
-}
-func ReflectToolInfo() *schema.ToolInfo {
-	return toolInfo(ToolReflect, reflectDescription, reflectSchema)
-}
-
-// PlanSchemaJSON 返回 plan 工具参数的原始 JSON Schema（原生 function calling 用）。
-func PlanSchemaJSON() json.RawMessage { return json.RawMessage(planSchema) }
-
-// PlanToolSpec 返回 plan 工具的 ToolSpec（Planner 原生 function calling 用）。
+// PlanToolSpec / ExploreToolSpec / ReflectToolSpec 返回工具描述（宿主 MCP 与 CLI 共用）。
 func PlanToolSpec() agentcore.ToolSpec {
-	return agentcore.ToolSpec{Name: ToolPlan, Description: planDescription, Parameters: PlanSchemaJSON()}
+	return toolSpec(ToolPlan, planDescription, planSchema)
 }
+func ExploreToolSpec() agentcore.ToolSpec {
+	return toolSpec(ToolExplore, exploreDescription, exploreSchema)
+}
+func ReflectToolSpec() agentcore.ToolSpec {
+	return toolSpec(ToolReflect, reflectDescription, reflectSchema)
+}
+
+// PlanSchemaJSON 返回 plan 工具参数的原始 JSON Schema。
+func PlanSchemaJSON() json.RawMessage { return json.RawMessage(planSchema) }
 
 // ParseDecision 解析 plan 工具参数（宽容：容忍代码块包裹与首尾杂文）。
 func ParseDecision(raw string) (Decision, error) {

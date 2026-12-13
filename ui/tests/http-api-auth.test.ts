@@ -75,7 +75,7 @@ describe('httpApi auth/users mapping', () => {
     httpMock.get.mockResolvedValue({ data: undefined })
     expect((await httpApi.auth.me()).projects).toEqual([])
     httpMock.get.mockResolvedValue({ data: undefined })
-    expect(await httpApi.users.list(5, 'c')).toEqual({ users: [], nextCursor: '' })
+    expect(await httpApi.users.list(5, 'c')).toEqual({ users: [], nextCursor: '', total: 0 })
     httpMock.post.mockResolvedValue({ data: undefined })
     await httpApi.auth.logout('')
     expect(httpMock.post.mock.calls.at(-1)?.[1]).toEqual({ refresh_token: undefined })
@@ -147,12 +147,17 @@ describe('httpApi auth/users mapping', () => {
             project_count: 2
           }
         ],
-        next_cursor: 'c'
+        next_cursor: 'c',
+        total: 1
       }
     })
-    const list = await httpApi.users.list()
+    const list = await httpApi.users.list(20, undefined, { keyword: 'a', role: 'admin', status: 'active' })
     expect(list.users[0].projectCount).toBe(2)
     expect(list.nextCursor).toBe('c')
+    expect(list.total).toBe(1)
+    expect(httpMock.get).toHaveBeenCalledWith('/v1/users', {
+      params: { limit: 20, cursor: undefined, q: 'a', role: 'admin', status: 'active' }
+    })
 
     httpMock.post.mockResolvedValue({
       data: { id: 'u2', username: 'b', role: 'user', status: 'active' }

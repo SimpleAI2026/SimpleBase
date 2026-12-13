@@ -76,3 +76,16 @@ INSERT INTO reviews SELECT 'rev-demo-0004', (SELECT id FROM products WHERE sku =
 INSERT INTO reviews SELECT 'rev-demo-0005', (SELECT id FROM products WHERE sku = 'sku-4001'), 'user-demo-0001', '买买买', 4, '版型正，洗过一次没缩水，就是白色容易脏。', '2026-11-07T09:00:00Z', '' WHERE NOT EXISTS (SELECT 1 FROM reviews WHERE id = 'rev-demo-0005');
 -- 统计
 INSERT INTO daily_stats SELECT '2026-11-06', 12842, 1823400000, 10231, '' WHERE NOT EXISTS (SELECT 1 FROM daily_stats WHERE day = '2026-11-06');
+-- 品牌墙（004_shop_enhance 新增 brands 与 product_brands 关联表）
+INSERT INTO brands SELECT 'b-apple', 'Apple', 0 WHERE NOT EXISTS (SELECT 1 FROM brands WHERE id = 'b-apple');
+INSERT INTO brands SELECT 'b-huawei', '华为', 1 WHERE NOT EXISTS (SELECT 1 FROM brands WHERE id = 'b-huawei');
+INSERT INTO brands SELECT 'b-xiaomi', '小米', 2 WHERE NOT EXISTS (SELECT 1 FROM brands WHERE id = 'b-xiaomi');
+INSERT INTO brands SELECT 'b-lenovo', '联想', 3 WHERE NOT EXISTS (SELECT 1 FROM brands WHERE id = 'b-lenovo');
+INSERT INTO brands SELECT 'b-sony', '索尼', 4 WHERE NOT EXISTS (SELECT 1 FROM brands WHERE id = 'b-sony');
+INSERT INTO brands SELECT 'b-nike', '耐克', 5 WHERE NOT EXISTS (SELECT 1 FROM brands WHERE id = 'b-nike');
+INSERT INTO product_brands SELECT p.id, 'b-apple' FROM products p WHERE p.sku IN ('sku-1001', 'sku-1002') AND NOT EXISTS (SELECT 1 FROM product_brands pb WHERE pb.product_id = p.id);
+INSERT INTO product_brands SELECT p.id, 'b-huawei' FROM products p WHERE p.sku IN ('sku-1003', 'sku-1004') AND NOT EXISTS (SELECT 1 FROM product_brands pb WHERE pb.product_id = p.id);
+INSERT INTO product_brands SELECT p.id, 'b-xiaomi' FROM products p WHERE p.sku IN ('sku-2001', 'sku-2002') AND NOT EXISTS (SELECT 1 FROM product_brands pb WHERE pb.product_id = p.id);
+INSERT INTO product_brands SELECT p.id, 'b-lenovo' FROM products p WHERE p.sku IN ('sku-2003', 'sku-2004') AND NOT EXISTS (SELECT 1 FROM product_brands pb WHERE pb.product_id = p.id);
+INSERT INTO product_brands SELECT p.id, 'b-sony' FROM products p WHERE p.sku IN ('sku-3001', 'sku-3002') AND NOT EXISTS (SELECT 1 FROM product_brands pb WHERE pb.product_id = p.id);
+INSERT INTO product_brands SELECT p.id, 'b-nike' FROM products p WHERE p.sku IN ('sku-4001', 'sku-4002') AND NOT EXISTS (SELECT 1 FROM product_brands pb WHERE pb.product_id = p.id);

@@ -1,8 +1,9 @@
-// 文件说明：main.go — Command gocloudagent 是 gocloudagent 的独立命令行版本（planv6.0
+// 文件说明：main.go — Command gocloudagent：本地编码助手命令行（执行内核为 codex-acp）
 //
 // 用法
 //
-//	包内实现细节，由上层包经包级 API 间接触达。
+//	gocloudagent                      进入交互式 REPL
+//	gocloudagent -p "帮我看看这个仓库" 跑一轮 headless
 //
 // 调用架构
 //
@@ -13,11 +14,12 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] gocloudagent
+//	[关键引用] gocloudagent.RunCLI ← cli_entry.go
 //
 // 主要符号
 //
 //	var version
-//	main()
+//	func main()
 
 package main
 

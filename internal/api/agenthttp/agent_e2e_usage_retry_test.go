@@ -42,7 +42,8 @@ import (
 func TestAgentE2EUsageAggregatesAcrossToolTurns(t *testing.T) {
 	toolCall := fakellm.Script{
 		Steps: []fakellm.Step{
-			{Content: `TOOL_CALL {"name":"list_databases","arguments":{}}`, FinishReason: "tool_calls"},
+			{ToolID: "c1", ToolName: "list_databases", ToolIndex: 0, ToolArgs: `{}`},
+			{FinishReason: "tool_calls"},
 			{PromptTokens: 5, CompletionTokens: 3},
 		},
 	}
@@ -55,7 +56,6 @@ func TestAgentE2EUsageAggregatesAcrossToolTurns(t *testing.T) {
 		},
 	}
 	hs := newAgentHarness(t, []fakellm.Script{toolCall, final}, toolCall)
-	hs.runtime.ToolProtocol = "text"
 	threadID := hs.createThread(t)
 	events := hs.createRun(t, threadID, "列库", nil)
 
@@ -106,9 +106,8 @@ func TestAgentE2ERetryReusesUserMessage(t *testing.T) {
 		Body:       `{"error":{"message":"boom"}}`,
 	}
 	ok := fakellm.Script{
-		// 网关对 500 会重试（MaxRetries=3，共 4 次）。成功剧本放在第 5 次，
-		// 留给 agent 级 retry，而不是被同一次 run 的 HTTP 重试吃掉。
-		Seq: 5,
+		// 桩执行器不做重试：首轮失败只发一次请求（seq 1），agent 级 retry 从 seq 2 起。
+		Seq: 2,
 		Steps: []fakellm.Step{
 			{Content: "重试成功"},
 			{FinishReason: "stop"},
@@ -250,37 +249,11 @@ func TestAgentE2EErrorFrameCarriesFlags(t *testing.T) {
 	}
 }
 
-// 预算耗尽的 run 落 completed + error_code=max_iterations，历史消息能还原「可继续」。
-func TestAgentE2EMaxIterationsPersistsResumable(t *testing.T) {
-	// 每轮都要求调工具：迭代预算 1 时必然耗尽。
-	toolLoop := fakellm.Script{
-		Steps: []fakellm.Step{
-			{Content: `TOOL_CALL {"name":"list_databases","arguments":{}}`, FinishReason: "tool_calls"},
-		},
-	}
-	hs := newAgentHarness(t, nil, toolLoop)
-	hs.runtime.ToolProtocol = "text"
-	hs.runtime.MaxIterations = 1
-	threadID := hs.createThread(t)
-	events := hs.createRun(t, threadID, "无限工具", nil)
-	end := eventsOf(events, "end")
-	if len(end) != 1 || end[0].Reason != "max_iterations" {
-		t.Fatalf("end=%+v", end)
-	}
-	rec := hs.req("GET", "/agent-threads/"+threadID+"/runs", nil)
-	if !strings.Contains(rec.Body.String(), `"max_iterations"`) {
-		t.Fatalf("max_iterations not persisted: %s", rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"status":"completed"`) {
-		t.Fatalf("budget exhaustion must stay completed: %s", rec.Body.String())
-	}
-}
-
 // 续跑：超时失败后以 continue_of_run_id 发起，历史带上一轮的工具摘要，user 消息分成两条。
 func TestAgentE2EContinueAfterTimeout(t *testing.T) {
 	fail := fakellm.Script{HTTPStatus: 500, Body: `{"error":{"message":"boom"}}`}
 	ok := fakellm.Script{
-		Seq: 5,
+		Seq: 2,
 		Steps: []fakellm.Step{
 			{Content: "继续完成"},
 			{FinishReason: "stop"},

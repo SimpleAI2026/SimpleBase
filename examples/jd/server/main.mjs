@@ -109,10 +109,21 @@ async function listProducts(query) {
   const page = Math.max(1, Number(query.get('page')) || 1)
   const size = Math.min(24, Math.max(1, Number(query.get('size')) || 12))
 
+  // 价格区间与最低评分经云函数 filters.Parse 校验并换算（元 → 分）。
+  const parsed = await callFunction('filters', 'Parse', {
+    min_price: query.get('min_price') || '',
+    max_price: query.get('max_price') || '',
+    rating: query.get('rating') || ''
+  })
+  if (parsed.error) bad(parsed.error)
+
   const where = []
   const args = []
   if (category) { where.push('category_id = ?'); args.push(category) }
   if (keyword) { where.push('(name LIKE ? OR subtitle LIKE ? OR tags LIKE ?)'); args.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`) }
+  if (parsed.min_minor > 0) { where.push('price_minor >= ?'); args.push(parsed.min_minor) }
+  if (parsed.max_minor > 0) { where.push('price_minor <= ?'); args.push(parsed.max_minor) }
+  if (parsed.min_rating > 0) { where.push('rating >= ?'); args.push(parsed.min_rating) }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : ''
 
   const total = Number(rows(await sql.query(`SELECT COUNT(*) AS c FROM products ${clause}`, args))[0]?.c || 0)
@@ -148,14 +159,15 @@ async function hotSearch() {
 }
 
 async function home() {
-  const [cats, hot, flash, best] = await Promise.all([
+  const [cats, hot, flash, best, brands] = await Promise.all([
     categories(),
     hotSearch(),
     sql.query('SELECT * FROM products WHERE is_flash = TRUE ORDER BY sales DESC LIMIT 6', [], { maxRows: 6 }),
-    sql.query('SELECT * FROM products ORDER BY sales DESC LIMIT 12', [], { maxRows: 12 })
-  ])
+    sql.query('SELECT * FROM products ORDER BY sales DESC LIMIT 12', [], { maxRows: 12 }),
+    sql.query('SELECT id, name FROM brands ORDER BY sort_order LIMIT 12', [], { maxRows: 12 }).catch(() => ({ columns: [], rows: [] }))  ])
   const flashRows = rows(flash)
   const bestRows = rows(best)
+  const brandRows = rows(brands)
   const ranked = await callFunction('recommend', 'Rank', {
     seed: randomUUID().slice(0, 8),
     items: flashRows.concat(bestRows).map(item => ({
@@ -175,6 +187,7 @@ async function home() {
   return {
     categories: cats,
     hot_search: hot,
+    brands: brandRows.map(row => ({ id: row.id, name: row.name })),
     flash: (await attachImages(flashRows)).map(shapeProduct),
     recommend: (await attachImages(picked)).map(shapeProduct),
     flash_end_at: flashRows.find(item => item.flash_end_at)?.flash_end_at || null
@@ -546,9 +559,15 @@ async function stats() {
   const daily = rows(await sql.query('SELECT day, orders, gmv_minor, buyers FROM daily_stats ORDER BY day DESC LIMIT 14', [], { maxRows: 14 }))
   const realtime = rows(await sql.query('SELECT status, COUNT(*) AS c FROM orders GROUP BY status'))[0]
   const summary = rows(await sql.query("SELECT COUNT(*) AS orders, COALESCE(SUM(pay_minor), 0) AS gmv FROM orders WHERE status IN ('paid', 'completed')"))[0]
+  const byCategory = rows(await sql.query(
+    `SELECT c.name AS name, COUNT(*) AS orders, COALESCE(SUM(o.pay_minor), 0) AS gmv_minor
+     FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id JOIN categories c ON c.id = p.category_id
+     GROUP BY c.name ORDER BY gmv_minor DESC LIMIT 6`, [], { maxRows: 6 }
+  ))
   return {
     daily: daily.map(row => ({ ...row, orders: Number(row.orders), gmv_minor: Number(row.gmv_minor), buyers: Number(row.buyers) })),
-    summary: { orders: Number(summary?.orders || 0), gmv_minor: Number(summary?.gmv || 0), status: realtime?.status || '' }
+    summary: { orders: Number(summary?.orders || 0), gmv_minor: Number(summary?.gmv || 0), status: realtime?.status || '' },
+    by_category: byCategory.map(row => ({ name: row.name, orders: Number(row.orders), gmv_minor: Number(row.gmv_minor) }))
   }
 }
 

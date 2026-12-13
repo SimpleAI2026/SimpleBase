@@ -517,7 +517,7 @@ describe('useAgentConversation edge branches', () => {
   })
 })
 
-// fix-agent-skill-rejection-and-plan-output F1：固定助手会话绑定 plan 帧；max_iterations 置提示标志。
+// fix-agent-skill-rejection-and-plan-output F1：固定助手会话绑定 plan 帧。
 describe('useAgentConversation · plan 帧', () => {
   beforeEach(() => {
     resetApiMocks()
@@ -561,24 +561,6 @@ describe('useAgentConversation · plan 帧', () => {
     expect(conv.plan.value).toBeNull()
   })
 
-  it('end.reason=max_iterations 置提示标志，开始下一次 run 时清除', () => {
-    const messages: ChatMsg[] = []
-    const conv = useAgentConversation({ projectId: () => 'p1', threadId: () => 'th-1', messages: () => messages })
-    let handlers: AgentStreamHandlers = {}
-    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
-      handlers = h
-      return { close: vi.fn() }
-    })
-    conv.start({ content: 'a', mentions: [] }, {})
-    handlers.onEnd?.('max_iterations')
-    expect(conv.phase.value).toBe('done')
-    expect(conv.iterationLimited.value).toBe(true)
-    conv.start({ content: 'b', mentions: [] }, {})
-    expect(conv.iterationLimited.value).toBe(false)
-    handlers.onEnd?.('stop')
-    expect(conv.iterationLimited.value).toBe(false)
-  })
-
   it('错误气泡带再执行标记：超时可继续，鉴权失败不可', () => {
     // canContinue 是 computed：消息数组用 ref，切换 run 后才能重新求值。
     const messages = ref<ChatMsg[]>([])
@@ -603,21 +585,5 @@ describe('useAgentConversation · plan 帧', () => {
     handlers.onError?.(auth)
     expect(messages.value[3].resumable).toBe(false)
     expect(conv.canContinue.value).toBe(false)
-  })
-
-  it('预算耗尽不算失败：只标 iterationLimited 并可继续', () => {
-    const messages = ref<ChatMsg[]>([])
-    const conv = useAgentConversation({ projectId: () => 'p1', threadId: () => 'th-1', messages: () => messages.value })
-    let handlers: AgentStreamHandlers = {}
-    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
-      handlers = h
-      return { close: vi.fn() }
-    })
-    conv.start({ content: 'a', mentions: [] }, {})
-    handlers.onEnd?.('max_iterations')
-    expect(messages.value[1].error).toBeUndefined()
-    expect(messages.value[1].iterationLimited).toBe(true)
-    expect(messages.value[1].resumable).toBe(true)
-    expect(conv.canContinue.value).toBe(true)
   })
 })

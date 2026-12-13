@@ -149,17 +149,17 @@ func (h *builtinMCPHandler) policyTable(name string) (map[string]cloudagent.Tool
 	return table, true
 }
 
-// attachBuiltinMCP 把内置 MCP 注入云助手运行时的连接器与策略。
+// BuiltinMCPAttacher 是可注入内置 MCP 的宿主组件（连接器与策略共同实现）。
+type BuiltinMCPAttacher interface {
+	SetBuiltin(b agentbridge.BuiltinMCP)
+}
+
+// attachBuiltinMCP 把内置 MCP 注入宿主连接器与策略。
 // 必须在服务开始接收请求之前调用（NewRouter 内完成）。
-func attachBuiltinMCP(rt *cloudagent.Runtime, b agentbridge.BuiltinMCP) {
-	if rt == nil {
-		return
-	}
-	type builtinSetter interface{ SetBuiltin(agentbridge.BuiltinMCP) }
-	if s, ok := rt.MCP.(builtinSetter); ok {
-		s.SetBuiltin(b)
-	}
-	if s, ok := rt.MCPPolicy.(builtinSetter); ok {
-		s.SetBuiltin(b)
+func attachBuiltinMCP(attachers []BuiltinMCPAttacher, b agentbridge.BuiltinMCP) {
+	for _, a := range attachers {
+		if a != nil {
+			a.SetBuiltin(b)
+		}
 	}
 }

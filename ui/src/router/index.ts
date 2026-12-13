@@ -106,10 +106,48 @@ const routes: RouteRecordRaw[] = [
         meta: { titleKey: 'nav.sandboxes' }
       },
       {
+        // ACP 运行时：单 run 三栏观测（更具体的路径排在参数路由之前）。
+        path: 'agents/:agentID/runs/:runID',
+        name: 'agent-run-view',
+        component: () => import('../pages/AgentRunView.vue'),
+        meta: { titleKey: 'nav.agentRuns' }
+      },
+      {
+        path: 'agents/:agentID',
+        name: 'agent-detail',
+        component: () => import('../pages/AgentDetail.vue'),
+        meta: { titleKey: 'nav.agents' }
+      },
+      {
+        // 云助手集群门户（默认落地页）。
         path: 'agents',
         name: 'agents',
-        component: () => import('../pages/AgentManager.vue'),
+        component: () => import('../pages/AgentFleet.vue'),
         meta: { titleKey: 'nav.agents' }
+      },
+      {
+        // 全局运行监控（跨助手）。
+        path: 'agent-runs',
+        name: 'agent-runs',
+        component: () => import('../pages/AgentRuns.vue'),
+        meta: { titleKey: 'nav.agentRuns' }
+      },
+      {
+        path: 'threads/:threadID',
+        name: 'agent-thread',
+        component: () => import('../pages/AgentWorkspace.vue'),
+        meta: { titleKey: 'nav.agents' }
+      },
+      {
+        path: 'threads',
+        name: 'agent-threads',
+        component: () => import('../pages/AgentWorkspace.vue'),
+        meta: { titleKey: 'nav.agents' }
+      },
+      {
+        // 设计稿里的 /console/runs 是运行监控的别名，落到同一页面。
+        path: 'runs',
+        redirect: (to) => ({ name: 'agent-runs', query: to.query, hash: to.hash })
       },
       {
         path: 'models',

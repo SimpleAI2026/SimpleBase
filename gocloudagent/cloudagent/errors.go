@@ -27,9 +27,6 @@ type RunError struct {
 
 func (e *RunError) Error() string { return e.Message }
 
-// RunErrorCodeMaxIterations 是模型调用轮数预算耗尽时的稳定错误码（run 落库与 UI 共用）。
-const RunErrorCodeMaxIterations = "max_iterations"
-
 // RunErrorCodeRunTimeout 是 run 级超时（空闲超时或硬上限）的稳定错误码。
 // 与 llm_timeout 分开：后者只表示上游模型/网络调用自身的超时，处理方式不同。
 const RunErrorCodeRunTimeout = "run_timeout"

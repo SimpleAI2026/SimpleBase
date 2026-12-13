@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli, gocloudagent/cloudagent, gocloudagent/tools, internal/agentbridge 等 5 个
+//	[上游] gocloudagent/cli, gocloudagent/cloudagent, internal/agentbridge 等 5 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/mcp/limits.go
@@ -23,7 +23,7 @@
 
 // Package mcp 是 gocloudagent 的 MCP 客户端封装（planv6.2 §3.1）。
 //
-// 边界：本包只依赖 eino 与官方 go-sdk，**不 import gocloudagent 根包**，
+// 边界：本包只依赖官方 go-sdk，**不 import gocloudagent 根包**，
 // 也不把 SDK 类型（*mcp.ClientSession / *mcp.Tool 等）暴露给调用方——
 // 对外只有 Session / ToolInfo / CallResult 三个自有类型，换 SDK 的影响面
 // 限定在本包内。

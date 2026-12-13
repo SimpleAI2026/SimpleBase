@@ -9,14 +9,14 @@
 | 案例类型 | 例子 | 能否 `site deploy` |
 | --- | --- | --- |
 | 纯静态页面 | 构建后只含 HTML/JS/CSS/图片，不调后端 | 可以，直接发布 |
-| 前端 + 同源 BFF | `examples/jd`、`examples/shop`（`web/` 里 `fetch('/api/...')`，业务与 Key 在 `server/main.mjs`） | 前端可发布，但**必须另起 BFF** 并在 `web/config.js` 填 BFF 公开地址（见 §1「前端调后端」）；BFF 不能放进对象存储 |
+| 前端 + 同源 BFF | `examples/jd`、`examples/shop`、`examples/wechat`、`examples/x-feeds`（`web/` 里 `fetch('/api/...')`，业务与 Key 在 `server/main.mjs`） | 前端可发布，但**必须另起 BFF** 并在 `web/config.js` 填 BFF 公开地址（见 §1「前端调后端」）；BFF 不能放进对象存储 |
 | 仅服务端 | `iot-telemetry`、`community`、`ops-assistant` | 不适用 |
 
 ## 1. 编译 JS 与静态站点产物
 
 ### 仓库内 `examples` 的编译步骤
 
-`packages/js-sdk/dist` 只服务 `examples/*/server/main.mjs`（Node BFF，`shop`、`jd`、`iot-telemetry`），**与前端静态产物无关**：浏览器里跑的 `web/index.html` 不 import SDK。未编译就运行 BFF 会报找不到模块：
+`packages/js-sdk/dist` 只服务 `examples/*/server/main.mjs`（Node BFF，`shop`、`jd`、`wechat`、`x-feeds`、`iot-telemetry`），**与前端静态产物无关**：浏览器里跑的 `web/index.html` 不 import SDK。未编译就运行 BFF 会报找不到模块：
 
 ```bash
 # 1) 编译 JS SDK（tsup 输出 dist/index.js、index.cjs、index.d.ts）

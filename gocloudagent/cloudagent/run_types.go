@@ -16,8 +16,8 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] callgate.go, callgate_test.go, confirmation.go, confirmation_test.go, errors.go 等 32 个
-//	[关键引用] Event ← confirmation.go, confirmation_test.go；RunRequest ← mcpaccess.go, mcptool.go；RunResult ← runtime.go, trace.go
+//	[同包] runtime.go, confirmation.go, confirmation_test.go, errors.go 等同包文件
+//	[关键引用] Event ← confirmation.go, runtime.go；RunRequest ← runtime.go；RunResult ← runtime.go, trace.go
 //
 // 主要符号
 //
@@ -66,6 +66,22 @@ type Event struct {
 	// Decision 是 plan 工具记录的结构化计划（v3 `plan` 帧的 decision 字段）：宿主的规划工具
 	// 经 Emit 下发，Runtime 不解释其内容。群轮次由 group 的 broker 承载，不走这里。
 	Decision json.RawMessage `json:"decision,omitempty"`
+
+	// ParentCallID 非空表示该工具帧来自子代理（SSE v4）。
+	ParentCallID string `json:"parent_call_id,omitempty"`
+	// Diffs 是文件变更块（SSE v4）。
+	Diffs []DiffBlock `json:"diffs,omitempty"`
+	// GuardrailKind / GuardrailCount / GuardrailTool 用于 guardrail_warning 帧。
+	GuardrailKind  string `json:"guardrail_kind,omitempty"`
+	GuardrailCount int    `json:"guardrail_count,omitempty"`
+	GuardrailTool  string `json:"guardrail_tool,omitempty"`
+}
+
+// DiffBlock 是一个文件的变更摘要（SSE v4 的 diffs 元素）。
+type DiffBlock struct {
+	Path  string `json:"path"`
+	Kind  string `json:"kind,omitempty"`
+	Patch string `json:"patch,omitempty"`
 }
 
 // EventStep is one agent or human step in a collaboration route.
@@ -100,6 +116,15 @@ type RunResult struct {
 	PromptTokens     int
 	CompletionTokens int
 	ReasoningTokens  int
+	CachedTokens     int
 	ToolCalls        int
 	Reason           string
+	// Framework 是本轮执行框架（codex-acp）。
+	Framework string
+	// Model 是本轮实际使用的模型名（宿主解析后的出口模型）。
+	Model string
+	// Provider 是模型供应商标识（用量记账用，不含凭据）。
+	Provider string
+	// LLMMode 是模型出口模式：direct（Codex 直连供应商）或 gateway（经宿主翻译）。
+	LLMMode string
 }

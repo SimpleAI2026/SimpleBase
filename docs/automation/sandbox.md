@@ -59,14 +59,8 @@ API 层的文件路径仍是 `/workspace` 下的绝对路径（由 `sandbox.work
 
 继续阅读：[API 全览](/docs/automation/sandbox-api) · [e2e 用法](/docs/automation/sandbox-e2e)。
 
-## 与 CLI 本机 shell 隔离的关系
+## 与 ACP 运行时沙盒的关系
 
-云沙盒（本页）与 gocloudagent CLI 的**本机 shell 隔离**共用同一套底层（`gosandbox/host`），但配置与用途互相独立：
+云沙盒（本页）由 `gosandbox` 执行后端提供，服务端云助手的 `sandbox_*` 工具与 HTTP API 走它。ACP 运行时（codex-acp）自己的本机沙盒由 `agent.acp.sandbox_mode`（`read-only` / `workspace-write` / `danger-full-access`）控制，与本页的 `sandbox:` 段互相独立，详见 [ACP 运行时](/docs/ops/acp-runtime)。
 
-| | 云沙盒 | CLI 本机 shell 隔离 |
-|---|---|---|
-| 作用对象 | 服务端云助手的 `sandbox_*` 工具、HTTP API | 自托管机器上 gocloudagent CLI 的 `shell` 工具 |
-| 默认 | 随 `sandbox.enabled` | 关闭（`shell_isolation.enabled: false`） |
-| 配置位置 | 服务器 `config.yaml` 的 `sandbox:` | CLI 的 `~/.gocloudagent/config.json` 的 `shell_isolation`，或 `--shell-isolation <mode>` |
-
-两者都不承诺挡住内核提权漏洞。`--yolo` 只跳过破坏性命令的确认，不会关闭本机隔离；隔离开启但环境不满足时，命令不会执行。详见 `gosandbox/README.md`。
+两者都不承诺挡住内核提权漏洞；隔离开启但环境不满足时命令不会执行，不退回裸执行。

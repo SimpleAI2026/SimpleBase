@@ -42,6 +42,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -53,6 +54,7 @@ import (
 	"github.com/labstack/echo/v4"
 	_ "github.com/uglyer/go-sqlite3"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
@@ -166,7 +168,6 @@ func newSkillRouterEnv(t *testing.T) *skillRouterEnv {
 		DataHandler:     NewDataHandler(&fakeDataService{dbs: []catalog.Database{cat.db}, lease: &fakeSQLLease{}}, true),
 		Usage:           &fakeUsage{},
 		Audit:           &fakeAudit{},
-		LLM:             &fakeLLMSvc{names: []string{"openai"}},
 		S3FileStore:     objectstore.NewMemoryFileStore(),
 		System:          store,
 		Delegations:     delegations,
@@ -183,18 +184,39 @@ func newSkillRouterEnv(t *testing.T) *skillRouterEnv {
 	provider := &agentbridge.RuntimeProvider{
 		SkillsCLI: true, CLI: agentbridge.InProcessCLI{},
 		APIBaseURL: srv.URL, Policy: agentbridge.NewCommandPolicy(), Issuer: agentbridge.NewDelegationIssuer("test-secret", delegations),
-		ConfirmTimeout: 30 * time.Second, DelegationTTL: time.Minute, ToolProtocol: "native",
+		ConfirmTimeout: 30 * time.Second, DelegationTTL: time.Minute,
+		Settings: staticModelSettings{},
 	}
-	rt := &cloudagent.Runtime{
-		LLM: llm, Provider: provider, ConfirmTimeout: 30 * time.Second,
-		ToolProtocol: "native", RunTimeout: 2 * time.Minute, MaxIterations: 8,
+	// 工具调用真执行：走 RuntimeProvider 的同一实现（策略 / 委托 / 白名单都在里面）。
+	exec := func(ctx context.Context, callID, args string) (string, bool) {
+		var in struct {
+			Argv  []string `json:"argv"`
+			Stdin string   `json:"stdin"`
+		}
+		if json.Unmarshal([]byte(args), &in) != nil || len(in.Argv) == 0 {
+			return "", false
+		}
+		req := cloudagent.RunRequest{RunID: cloudagentRunIDFrom(ctx)}
+		// 身份与项目上下文来自 run ctx（生产里由 RuntimeProvider 读 req.Context）；
+		// 助手从落库 run 还原。
+		if rc, ok := cloudagent.RunContextFrom(ctx); ok {
+			req.Context = rc.Value
+		}
+		if agent, aerr := agentForRunID(ctx, store, "proj-1"); aerr == nil {
+			req.Agent = agentbridge.Agent(agent)
+		}
+		out, err := provider.ExecSimplebase(ctx, req, callID, in.Argv, in.Stdin)
+		if err != nil {
+			return agentcore.ErrorEnvelope("call_failed", err.Error()), true
+		}
+		return out, true
 	}
+	rt := &cloudagent.Runtime{Provider: provider, Executor: scriptExecutor{llm: llm, exec: exec}}
 	deps.CloudAgent = rt
-	// 与 app 装配一致：确认表先构造并注入运行时与宿主 Provider，应用服务持有同一个实例。
+	// 与 app 装配一致：确认表先构造并注入宿主 Provider，应用服务持有同一个实例。
 	confirms := agentrun.NewConfirmHub()
-	rt.Confirm = confirms
 	provider.Confirm = confirms
-	deps.AgentRun = agentrun.NewServiceWithStore(agentrun.Config{SkillsCLI: true}, deps.System, rt, confirms)
+	deps.AgentRun = agentrun.NewServiceWithStore(agentrun.Config{SkillsCLI: true, LLMConfigured: true}, deps.System, rt, confirms)
 	// CloudAgent 在 NewRouter 内被引用；重新构造以挂载 agent 路由。
 	e2 := NewRouter(deps)
 	counterSrv.inner = e2
@@ -296,7 +318,7 @@ func (env *skillRouterEnv) req(method, path string, body []byte) *httptest.Respo
 // srRun 对真实 router 发起流式 run，读到 end 返回全部事件。
 // srRun 对真实 router 发起流式 run，读到 end 返回全部事件。
 // 技能由 thread 绑定的助手 module 决定，请求体不再传 skills。
-func (env *skillRouterEnv) run(t *testing.T, content string, module string, steps [][]cloudagent.StreamDelta) []sseEvent {
+func (env *skillRouterEnv) run(t *testing.T, content string, module string, steps [][]scriptStep) []sseEvent {
 	t.Helper()
 	env.dataHits.reset()
 	env.llm.reset(steps)
@@ -358,18 +380,6 @@ func (env *skillRouterEnv) createThread(t *testing.T) string {
 	return out.ID
 }
 
-// toolStdin 构造带 stdin 的 simplebase 工具参数（planv6.0 D3）。
-func toolStdin(id string, argv []string, stdin string) []cloudagent.StreamDelta {
-	raw, _ := json.Marshal(map[string]any{"argv": argv, "stdin": stdin})
-	s := string(raw)
-	cut := len(s) / 2
-	return []cloudagent.StreamDelta{
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ID: id, Name: "simplebase", ArgsDelta: s[:cut]}},
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ArgsDelta: s[cut:]}},
-		{Finish: true},
-	}
-}
-
 // sseHelpers：lastReason/resultIsError 的 sseEvent 版本（与桩服务版参数类型不同）。
 func sseLastReason(evs []sseEvent) string {
 	for i := len(evs) - 1; i >= 0; i-- {
@@ -398,10 +408,10 @@ func TestAgentSkillsRouterE2E_16_GoFunctionCreateInvoke(t *testing.T) {
 	env := newSkillRouterEnv(t)
 	src := base64.StdEncoding.EncodeToString([]byte("package main\ntype Req struct{ Name string }\nfunc Hello(req Req) string { return \"hi\" }"))
 	evs := env.run(t, "写一个 Hello 云函数并调用", "gofunction",
-		[][]cloudagent.StreamDelta{
-			toolStdin("c1", []string{"function", "create", "--name", "hello", "--file", "-", "--source-b64", src}, ""),
-			toolDeltas("c2", []string{"function", "invoke", "--name", "hello", "--export", "Hello"}),
-			textDeltas("hi"),
+		[][]scriptStep{
+			toolStdinStep("c1", []string{"function", "create", "--name", "hello", "--file", "-", "--source-b64", src}, ""),
+			toolStep("c2", []string{"function", "invoke", "--name", "hello", "--export", "Hello"}),
+			textStep("hi"),
 		})
 	if env.dataHits.count(http.MethodPost, "/gofunctions", true) != 1 {
 		t.Fatalf("create gofunction hits=%+v（P0-1：委托白名单与真实路由不匹配）", env.dataHits.hits)
@@ -463,9 +473,9 @@ func TestAgentSkillsRouterE2E_17_DelegationCannotCallAgentRoutes(t *testing.T) {
 func TestAgentSkillsRouterE2E_18_HostFileForbiddenInAgentMode(t *testing.T) {
 	env := newSkillRouterEnv(t)
 	evs := env.run(t, "把宿主机文件传上去", "gofunction",
-		[][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"function", "create", "--name", "evil", "--file", "/etc/hosts"}),
-			textDeltas("no"),
+		[][]scriptStep{
+			toolStep("c1", []string{"function", "create", "--name", "evil", "--file", "/etc/hosts"}),
+			textStep("no"),
 		})
 	if env.dataHits.total() != 0 {
 		t.Fatalf("expected 0 HTTP calls, got %+v（P0-3：助手模式读宿主机文件）", env.dataHits.hits)
@@ -485,9 +495,9 @@ func TestAgentSkillsRouterE2E_19_InitiatorCheck(t *testing.T) {
 	env := newSkillRouterEnv(t)
 	env.dataHits.reset()
 	thread := env.createThreadFor(t, "database")
-	env.llm.reset([][]cloudagent.StreamDelta{
-		toolDeltas("c1", []string{"database", "delete", "--id", "db-1"}),
-		textDeltas("done"),
+	env.llm.reset([][]scriptStep{
+		toolStep("c1", []string{"database", "delete", "--id", "db-1"}),
+		textStep("done"),
 	})
 	body, _ := json.Marshal(map[string]any{"content": "删掉库", "stream": true})
 	endpoint := env.srv.URL + "/v1/projects/proj-1/agent-threads/" + thread + "/runs"
@@ -570,3 +580,35 @@ func TestAgentSkillsRouterE2E_20_ProjectSkillPrefixes(t *testing.T) {
 }
 
 var _ = io.Discard
+
+// staticModelSettings 返回固定的项目模型设置，让 Prepare 解析出 direct 出口
+// （本文件验证的是委托令牌与真实路由，不是模型出口）。
+type staticModelSettings struct{}
+
+func (staticModelSettings) LLMSettings(context.Context, string) (agentbridge.LLMSettings, error) {
+	return agentbridge.LLMSettings{
+		DefaultProvider: "openai", DefaultModel: "fake-model",
+		BaseURL: "https://fake.invalid/v1", APIKey: "sk-test",
+	}, nil
+}
+
+// agentForRunID 按 run id 反查助手（执行器桩没有 RunRequest，只能从落库的 run 还原）。
+func agentForRunID(ctx context.Context, store *systemdb.Store, projectID string) (systemdb.CloudAgent, error) {
+	runID := cloudagentRunIDFrom(ctx)
+	if runID == "" {
+		return systemdb.CloudAgent{}, errors.New("no run id")
+	}
+	run, err := store.GetAgentRun(ctx, projectID, runID)
+	if err != nil {
+		return systemdb.CloudAgent{}, err
+	}
+	return store.GetCloudAgent(ctx, projectID, run.AgentID)
+}
+
+// cloudagentRunIDFrom 从 run ctx 取 run id（执行器桩构造 req 用）。
+func cloudagentRunIDFrom(ctx context.Context) string {
+	if rc, ok := cloudagent.RunContextFrom(ctx); ok {
+		return rc.RunID
+	}
+	return ""
+}

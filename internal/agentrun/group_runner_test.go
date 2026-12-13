@@ -10,10 +10,10 @@ package agentrun
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
@@ -22,18 +22,35 @@ import (
 )
 
 type groupRunnerChat struct {
-	streamErr error
+	// chatErr 让 Chat 直接失败（用于验证上游超时 / 限流如何落库）。
+	chatErr error
 }
 
-func (groupRunnerChat) Chat(context.Context, string, agentcore.ChatRequest) (agentcore.ChatResponse, error) {
+func (c groupRunnerChat) Chat(context.Context, string, agentcore.ChatRequest) (agentcore.ChatResponse, error) {
+	if c.chatErr != nil {
+		return agentcore.ChatResponse{}, c.chatErr
+	}
 	return agentcore.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
 }
 
-func (c groupRunnerChat) Stream(context.Context, string, agentcore.ChatRequest) (agentcore.TokenStream, error) {
-	if c.streamErr != nil {
-		return nil, c.streamErr
+// chatExecutor 把 agentcore.ChatClient 的执行结果映射成执行器结果，
+// 让群任务用例继续验证「模型失败 / 限流 / 超时」如何落库。
+type chatExecutor struct{ chat agentcore.ChatClient }
+
+func (e chatExecutor) Run(ctx context.Context, in cloudagent.ExecutorInput, emit acp.EmitFunc) (cloudagent.ExecutorResult, error) {
+	resp, err := e.chat.Chat(ctx, in.RunID, agentcore.ChatRequest{Messages: []agentcore.ChatMessage{{Role: "user", Content: in.UserText}}})
+	if err != nil {
+		return cloudagent.ExecutorResult{}, err
 	}
-	return nil, errors.New("stream fallback")
+	if resp.Content != "" {
+		emit(acp.Event{Type: acp.EventToken, Content: resp.Content})
+	}
+	emit(acp.Event{Type: acp.EventEnd, Reason: "stop"})
+	return cloudagent.ExecutorResult{
+		Content:   resp.Content,
+		Usage:     acp.Usage{PromptTokens: resp.Usage.PromptTokens, CompletionTokens: resp.Usage.CompletionTokens},
+		Framework: "codex-acp",
+	}, nil
 }
 
 func setupCollabGroupRunnerTask(t *testing.T, chat agentcore.ChatClient) (*Service, *collabGroupRunner, group.TaskInput) {
@@ -62,7 +79,8 @@ func setupCollabGroupRunnerTask(t *testing.T, chat agentcore.ChatClient) (*Servi
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := NewServiceWithStore(Config{}, store, &cloudagent.Runtime{LLM: chat, RunTimeout: time.Minute, ToolProtocol: "native"}, nil)
+	rt := &cloudagent.Runtime{RunTimeout: time.Minute, Provider: staticProvider{}, Executor: chatExecutor{chat: chat}}
+	s := NewServiceWithStore(Config{LLMConfigured: true}, store, rt, nil)
 	runner := &collabGroupRunner{svc: s, projectID: "testprj1"}
 	input := group.TaskInput{TurnID: turn.ID, TaskID: task.ID, AgentID: agentID, Message: "work"}
 	return s, runner, input
@@ -94,7 +112,7 @@ func TestCollabGroupRunnerRunTaskInitializesEventsBeforePublish(t *testing.T) {
 }
 
 func TestCollabGroupRunnerRunTaskPreservesTimeout(t *testing.T) {
-	s, runner, input := setupCollabGroupRunnerTask(t, groupRunnerChat{streamErr: context.DeadlineExceeded})
+	s, runner, input := setupCollabGroupRunnerTask(t, groupRunnerChat{chatErr: context.DeadlineExceeded})
 	ctx := withCollabGroupIdentity(context.Background(), auth.Principal{UserID: "u1"}, "", false)
 	runID := ""
 	input.OnRunID = func(id string) { runID = id }
@@ -182,19 +200,6 @@ func (stalledChat) Chat(ctx context.Context, _ string, _ agentcore.ChatRequest) 
 	<-ctx.Done()
 	return agentcore.ChatResponse{}, ctx.Err()
 }
-
-func (stalledChat) Stream(ctx context.Context, _ string, _ agentcore.ChatRequest) (agentcore.TokenStream, error) {
-	return &stalledStream{ctx: ctx}, nil
-}
-
-type stalledStream struct{ ctx context.Context }
-
-func (s *stalledStream) Next() (string, bool, error) {
-	<-s.ctx.Done()
-	return "", false, s.ctx.Err()
-}
-
-func (*stalledStream) Close() error { return nil }
 
 // run 级超时：任务失败码为 run_timeout，结束帧同时带 reason=timeout 与 code=run_timeout。
 func TestCollabGroupRunnerRunTaskRunTimeoutCode(t *testing.T) {

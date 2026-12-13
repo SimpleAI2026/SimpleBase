@@ -4,13 +4,14 @@ import { orElse, orUndefined, type WireRecord } from '@/services/wire'
 import type {
   AgentRunRequest,
   AgentStreamHandlers,
+  AgentToolResultExtra,
   AgentTurnRequest,
   LlmStreamConnection
 } from '@/services/types'
 import { t } from '@/locales'
 import { baseURL, getAccessToken, getApiKey } from '@/services/http'
 import { projectPath } from '@/services/paths'
-import { isAgentTaskStatus, toAgentPlanDecision, toAgentProgress, toAgentRunMetrics } from '@/services/converters/agent'
+import { isAgentTaskStatus, toAgentDiffBlocks, toAgentPlanDecision, toAgentProgress, toAgentRunMetrics } from '@/services/converters/agent'
 
 /**
  * 逐帧解析 SSE 的 `data:` 行并回调 JSON 对象。
@@ -228,7 +229,8 @@ function dispatchThinkingFrame(obj: WireRecord, handlers: AgentStreamHandlers): 
 }
 
 function dispatchTokenFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
-  const text = (obj.content || obj.delta || '') as string
+  // SSE v4：token 帧只带 content（旧的 chunk / delta 别名已下线）。
+  const text = (obj.content || '') as string
   if (text) handlers.onToken?.(text)
 }
 
@@ -250,15 +252,49 @@ function dispatchConfirmationResolvedFrame(obj: WireRecord, handlers: AgentStrea
 }
 
 function dispatchToolCallFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
-  handlers.onToolCall?.(orElse(obj, 'name', ''), orElse(obj, 'arguments', ''), orUndefined(obj, 'call_id'))
+  // SSE v4：parent_call_id 非空表示这次调用来自子代理（工具卡按它缩进嵌套）。
+  handlers.onToolCall?.(
+    orElse(obj, 'name', ''),
+    orElse(obj, 'arguments', ''),
+    orUndefined(obj, 'call_id'),
+    orUndefined(obj, 'parent_call_id')
+  )
 }
 
 function dispatchToolProgressFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
-  handlers.onToolProgress?.(orElse(obj, 'name', ''), Number(obj.elapsed_ms || 0), orUndefined(obj, 'call_id'))
+  handlers.onToolProgress?.(
+    orElse(obj, 'name', ''),
+    Number(obj.elapsed_ms || 0),
+    orUndefined(obj, 'call_id'),
+    orUndefined(obj, 'parent_call_id')
+  )
 }
 
 function dispatchToolResultFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
-  handlers.onToolResult?.(orElse(obj, 'name', ''), orElse(obj, 'content', ''), orUndefined(obj, 'call_id'), Number(obj.duration_ms || 0), obj.is_error === true, obj.truncated === true)
+  // SSE v4：工具结果附带子代理归属与文件变更块（diffs）。
+  const extra: AgentToolResultExtra = {
+    parentCallId: orUndefined(obj, 'parent_call_id'),
+    diffs: toAgentDiffBlocks(obj.diffs)
+  }
+  handlers.onToolResult?.(
+    orElse(obj, 'name', ''),
+    orElse(obj, 'content', ''),
+    orUndefined(obj, 'call_id'),
+    Number(obj.duration_ms || 0),
+    obj.is_error === true,
+    obj.truncated === true,
+    extra
+  )
+}
+
+/** SSE v4 护栏告警帧：kind=warn 是提示，kind=pause 表示本轮已被护栏暂停。 */
+function dispatchGuardrailWarningFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onGuardrailWarning?.({
+    kind: String(obj.guardrail_kind || 'warn'),
+    count: Number(obj.guardrail_count || 0),
+    tool: orUndefined(obj, 'guardrail_tool'),
+    message: orUndefined(obj, 'message')
+  })
 }
 
 function openAgentRunStream(
@@ -361,7 +397,7 @@ function openAgentRunStream(
       handlers.onUsage?.(toAgentRunMetrics(obj))
       return
     }
-    if (obj?.type === 'token' || obj?.type === 'chunk') {
+    if (obj?.type === 'token') {
       dispatchTokenFrame(obj, handlers)
       return
     }
@@ -391,6 +427,10 @@ function openAgentRunStream(
     }
     if (obj?.type === 'tool_result') {
       dispatchToolResultFrame(obj, handlers)
+      return
+    }
+    if (obj?.type === 'guardrail_warning') {
+      dispatchGuardrailWarningFrame(obj, handlers)
     }
   }
   ;(async () => {

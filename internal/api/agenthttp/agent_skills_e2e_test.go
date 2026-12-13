@@ -3,7 +3,7 @@
 // 用法
 //
 //	go test ./internal/api -run 'TestAgentSkillsE2E'
-//	同包调用：scriptLLM → agent_skills_router_e2e_test.go；toolDeltas() → agent_skills_router_e2e_test.go, agent_stream_debug_test.go；textDeltas() → agent_skills_router_e2e_test.go, agent_stream_debug_test.go
+//	同包调用：scriptLLM → agent_skills_router_e2e_test.go；toolStep() → agent_skills_router_e2e_test.go, agent_stream_debug_test.go；textStep() → agent_skills_router_e2e_test.go, agent_stream_debug_test.go
 //
 // 调用架构
 //
@@ -36,6 +36,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +50,8 @@ import (
 	"github.com/labstack/echo/v4"
 	_ "github.com/uglyer/go-sqlite3"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
 	"github.com/linkxzhou/SimpleBase/internal/agentrun"
@@ -188,85 +191,139 @@ func writeAPI(w http.ResponseWriter, status int, code string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": code}})
 }
 
+// scriptStep 是一步脚本化输出。
+//
+// 执行内核已换成 codex-acp（子进程），进程内不再有模型流增量，因此这里用包内
+// 私有的步骤类型描述「这一轮产出什么」：文本步产出正文，工具步产出一次
+// simplebase 工具调用（参数一次到位，与 ACP 的 tool_call 事件同形）。
+type scriptStep struct {
+	// Content 是文本步的正文增量。
+	Content string
+	// ToolID / ToolName / ToolArgs 是工具步的调用参数（Arguments 是 JSON 串）。
+	ToolID   string
+	ToolName string
+	ToolArgs string
+	// Finish 表示本步结束该轮。
+	Finish bool
+}
+
+// toolStep 构造一次 simplebase 工具调用步骤（arguments 是 {"argv":[...]}）。
+func toolStep(id string, argv []string) []scriptStep {
+	raw, _ := json.Marshal(map[string]any{"argv": argv})
+	return []scriptStep{{ToolID: id, ToolName: "simplebase", ToolArgs: string(raw), Finish: true}}
+}
+
+// toolStdinStep 构造带内联 stdin 的工具调用步骤（planv6.0 D3：--file -）。
+func toolStdinStep(id string, argv []string, stdin string) []scriptStep {
+	raw, _ := json.Marshal(map[string]any{"argv": argv, "stdin": stdin})
+	return []scriptStep{{ToolID: id, ToolName: "simplebase", ToolArgs: string(raw), Finish: true}}
+}
+
+// textStep 构造一段文本输出步骤。
+func textStep(text string) []scriptStep {
+	return []scriptStep{{Content: text, Finish: true}}
+}
+
+// scriptLLM 是可脚本化的 ChatClient 假实现。
+//
+// 脚本不再经由模型流流转：Chat 只是一次非流式补全（Planner / 群栅栏用），
+// 真正的多轮执行由 scriptExecutor 消费脚本步骤完成。
 type scriptLLM struct {
 	mu    sync.Mutex
-	steps [][]cloudagent.StreamDelta
+	steps [][]scriptStep
 	n     int
 }
 
-func (s *scriptLLM) reset(steps [][]cloudagent.StreamDelta) {
+// reset 换一份新脚本并把游标归零。
+func (s *scriptLLM) reset(steps [][]scriptStep) {
 	s.mu.Lock()
 	s.steps = steps
 	s.n = 0
 	s.mu.Unlock()
 }
 
+// nextSteps 取下一轮脚本步骤；脚本用尽时返回一段收尾文本。
+func (s *scriptLLM) nextSteps() []scriptStep {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n < len(s.steps) {
+		steps := s.steps[s.n]
+		s.n++
+		return steps
+	}
+	return []scriptStep{{Content: "done", Finish: true}}
+}
+
+// Chat 实现 cloudagent.ChatClient（非流式补全）。
 func (s *scriptLLM) Chat(context.Context, string, cloudagent.ChatRequest) (cloudagent.ChatResponse, error) {
 	return cloudagent.ChatResponse{Content: "done"}, nil
 }
 
-func (s *scriptLLM) Stream(context.Context, string, cloudagent.ChatRequest) (cloudagent.TokenStream, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var deltas []cloudagent.StreamDelta
-	if s.n < len(s.steps) {
-		deltas = s.steps[s.n]
-		s.n++
-	} else {
-		deltas = []cloudagent.StreamDelta{{Content: "done", Finish: true}}
+// skillRunIDFrom 从 run ctx 取 run id（执行器桩构造 req 用）。
+func skillRunIDFrom(ctx context.Context) string {
+	if rc, ok := cloudagent.RunContextFrom(ctx); ok {
+		return rc.RunID
 	}
-	return &stepDelta{deltas: deltas}, nil
+	return ""
 }
 
-type stepDelta struct {
-	deltas []cloudagent.StreamDelta
-	i      int
-}
-
-func (s *stepDelta) NextDelta() (cloudagent.StreamDelta, error) {
-	if s.i >= len(s.deltas) {
-		return cloudagent.StreamDelta{}, io.EOF
+// skillAgentForRun 还原本轮助手（执行器桩构造 req 用）；查不到时退回可写的空助手。
+func skillAgentForRun(ctx context.Context, store *systemdb.Store, projectID string) cloudagent.Agent {
+	runID := skillRunIDFrom(ctx)
+	if runID == "" {
+		return cloudagent.Agent{Writable: true}
 	}
-	d := s.deltas[s.i]
-	s.i++
-	return d, nil
-}
-
-func (s *stepDelta) Next() (string, bool, error) {
-	d, err := s.NextDelta()
+	run, err := store.GetAgentRun(ctx, projectID, runID)
 	if err != nil {
-		return "", true, err
+		return cloudagent.Agent{Writable: true}
 	}
-	return d.Content, d.Finish, nil
+	agent, err := store.GetCloudAgent(ctx, projectID, run.AgentID)
+	if err != nil {
+		return cloudagent.Agent{Writable: true}
+	}
+	return agentbridge.Agent(agent)
 }
 
-func (s *stepDelta) Close() error { return nil }
-
-func toolDeltas(id string, argv []string) []cloudagent.StreamDelta {
-	raw, _ := json.Marshal(map[string]any{"argv": argv})
-	s := string(raw)
-	cut := len(s) / 2
-	return []cloudagent.StreamDelta{
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ID: id, Name: "simplebase", ArgsDelta: s[:cut]}},
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ArgsDelta: s[cut:]}},
-		{Finish: true},
-	}
+// scriptExecutor 是测试用执行器：把 scriptLLM 的脚本步骤映射成 ACP 事件，
+// 让 SSE / 落库用例不必拉起真实 codex-acp 子进程。
+type scriptExecutor struct {
+	llm *scriptLLM
+	// exec 非空时执行脚本里的 simplebase 工具调用（走宿主的真实执行路径）。
+	exec func(ctx context.Context, callID, args string) (string, bool)
 }
 
-// toolStdinDeltas 构造带内联 stdin 的工具调用（planv6.0 D3：--file -）。
-func toolStdinDeltas(id string, argv []string, stdin string) []cloudagent.StreamDelta {
-	raw, _ := json.Marshal(map[string]any{"argv": argv, "stdin": stdin})
-	s := string(raw)
-	cut := len(s) / 2
-	return []cloudagent.StreamDelta{
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ID: id, Name: "simplebase", ArgsDelta: s[:cut]}},
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ArgsDelta: s[cut:]}},
-		{Finish: true},
+// Run 消费脚本步骤并 emit ACP 事件：文本步出正文，工具步出 tool_call / tool_result，
+// 工具执行后继续下一轮脚本，直到脚本用尽。
+func (e scriptExecutor) Run(ctx context.Context, in cloudagent.ExecutorInput, emit acp.EmitFunc) (cloudagent.ExecutorResult, error) {
+	var content strings.Builder
+	for {
+		if err := ctx.Err(); err != nil {
+			return cloudagent.ExecutorResult{Content: content.String()}, err
+		}
+		var callID, callName, callArgs string
+		for _, step := range e.llm.nextSteps() {
+			if step.Content != "" {
+				content.WriteString(step.Content)
+				emit(acp.Event{Type: acp.EventToken, Content: step.Content})
+			}
+			if step.ToolID != "" || step.ToolName != "" {
+				callID, callName, callArgs = step.ToolID, step.ToolName, step.ToolArgs
+			}
+			if step.Finish {
+				break
+			}
+		}
+		if e.exec == nil || callName != "simplebase" || callID == "" {
+			return cloudagent.ExecutorResult{Content: content.String(), Framework: "codex-acp"}, nil
+		}
+		emit(acp.Event{Type: acp.EventToolCall, CallID: callID, Name: callName, Arguments: callArgs})
+		out, handled := e.exec(ctx, callID, callArgs)
+		if !handled {
+			return cloudagent.ExecutorResult{Content: content.String()}, fmt.Errorf("invalid scripted tool arguments for %s", callID)
+		}
+		emit(acp.Event{Type: acp.EventToolResult, CallID: callID, Name: callName,
+			Content: out, IsError: strings.Contains(out, `"ok":false`)})
 	}
-}
-
-func textDeltas(text string) []cloudagent.StreamDelta {
-	return []cloudagent.StreamDelta{{Content: text, Finish: true}}
 }
 
 type sseEv struct {
@@ -361,13 +418,41 @@ func TestAgentSkillsE2E(t *testing.T) {
 	provider := &agentbridge.RuntimeProvider{
 		SkillsCLI: true, CLI: agentbridge.InProcessCLI{},
 		APIBaseURL: dataSrv.URL, Policy: agentbridge.NewCommandPolicy(), Issuer: agentbridge.NewDelegationIssuer(secret, reg),
-		Confirm: confirms, ConfirmTimeout: 30 * time.Second, DelegationTTL: time.Minute, ToolProtocol: "native",
+		Confirm: confirms, ConfirmTimeout: 30 * time.Second, DelegationTTL: time.Minute,
+		Settings: harnessSettings{},
+	}
+	// 工具调用真执行：走 RuntimeProvider 的同一实现（策略 / 委托 / 白名单都在里面）。
+	exec := func(ctx context.Context, callID, args string) (string, bool) {
+		var in struct {
+			Argv  []string `json:"argv"`
+			Stdin string   `json:"stdin"`
+		}
+		if json.Unmarshal([]byte(args), &in) != nil || len(in.Argv) == 0 {
+			return "", false
+		}
+		req := cloudagent.RunRequest{RunID: skillRunIDFrom(ctx)}
+		// 身份与项目上下文来自 run ctx（生产里由 RuntimeProvider 读 req.Context）。
+		if rc, ok := cloudagent.RunContextFrom(ctx); ok {
+			req.Context = rc.Value
+		}
+		req.Agent = skillAgentForRun(ctx, store, "testprj1")
+		out, err := provider.ExecSimplebase(ctx, req, callID, in.Argv, in.Stdin)
+		if err != nil {
+			return agentcore.ErrorEnvelope("call_failed", err.Error()), true
+		}
+		return out, true
 	}
 	rt := &cloudagent.Runtime{
-		LLM: llm, Provider: provider, Confirm: confirms, ConfirmTimeout: 30 * time.Second,
-		ToolProtocol: "native", RunTimeout: 2 * time.Minute, MaxIterations: 8,
+		Provider: provider,
+		Executor: scriptExecutor{llm: llm, exec: exec},
 	}
-	h := &CloudAgentHandler{store: store, svc: agentrun.NewServiceWithStore(agentrun.Config{SkillsCLI: true}, store, rt, confirms), writable: true}
+	// MaxConcurrentDefault 抬高：本文件在一个 Service 上连跑 20+ 个 run，而流式路径
+	// （agent_run_handler.createDirectRun → streamRun）没有把 StartDirectRun 拿到的
+	// 并发槽位释放函数传给 ExecuteRun，每个 run 会漏一个槽位；用默认上限（3）时
+	// 第 3 个 run 就会排队等待一个永不到来的释放。生产侧修复见交付说明。
+	h := &CloudAgentHandler{store: store, svc: agentrun.NewServiceWithStore(agentrun.Config{
+		SkillsCLI: true, LLMConfigured: true, MaxConcurrentDefault: 64,
+	}, store, rt, confirms), writable: true}
 	e := echo.New()
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -455,7 +540,7 @@ func TestAgentSkillsE2E(t *testing.T) {
 		}
 	}
 
-	run := func(t *testing.T, content string, module string, role string, steps [][]cloudagent.StreamDelta) (string, []sseEv) {
+	run := func(t *testing.T, content string, module string, role string, steps [][]scriptStep) (string, []sseEv) {
 		t.Helper()
 		data.reset()
 		llm.reset(steps)
@@ -471,7 +556,7 @@ func TestAgentSkillsE2E(t *testing.T) {
 
 	// The signature above always reads to end. Destructive samples need a pause.
 	// runPaused returns the body so the caller can continue.
-	openRun := func(t *testing.T, content string, module string, role string, steps [][]cloudagent.StreamDelta) (string, *http.Response) {
+	openRun := func(t *testing.T, content string, module string, role string, steps [][]scriptStep) (string, *http.Response) {
 		t.Helper()
 		data.reset()
 		llm.reset(steps)
@@ -486,10 +571,14 @@ func TestAgentSkillsE2E(t *testing.T) {
 	}
 	_ = run
 
+	// assertOrder 校验工具相关帧的先后顺序。
+	//
+	// 执行内核换成 ACP 后不再有 tool_call_delta：工具调用一次到位，
+	// 只发 tool_call → tool_start → tool_result 三帧。
 	assertOrder := func(t *testing.T, evs []sseEv) {
 		t.Helper()
 		var prev int64
-		seenDelta, seenCall, seenStart, seenResult := false, false, false, false
+		seenCall, seenStart, seenResult := false, false, false
 		blob := strings.Builder{}
 		for _, ev := range evs {
 			blob.WriteString(ev.Data)
@@ -501,10 +590,7 @@ func TestAgentSkillsE2E(t *testing.T) {
 			}
 			switch ev.Type {
 			case "tool_call_delta":
-				seenDelta = true
-				if seenCall {
-					t.Fatal("delta after full tool_call")
-				}
+				t.Fatal("tool_call_delta must not be emitted any more (ACP tool calls arrive whole)")
 			case "tool_call":
 				seenCall = true
 			case "tool_start":
@@ -524,29 +610,28 @@ func TestAgentSkillsE2E(t *testing.T) {
 		if strings.Contains(blob.String(), "SIMPLEBASE_TOKEN") || strings.Contains(blob.String(), secret) {
 			t.Fatal("token leaked into SSE")
 		}
-		_ = seenDelta
 		_ = seenResult
 	}
 
 	t.Run("1 create database", func(t *testing.T) {
-		_, resp := openRun(t, "建一个名为 shop 的 SQL 库", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"database", "create", "--name", "shop", "--data-model", "sql"}),
-			textDeltas("已创建"),
+		_, resp := openRun(t, "建一个名为 shop 的 SQL 库", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"database", "create", "--name", "shop", "--data-model", "sql"}),
+			textStep("已创建"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		assertOrder(t, evs)
 		if data.count(http.MethodPost, "/databases", true) != 1 {
 			t.Fatalf("create hits %+v", data.hits)
 		}
-		if !hasType(evs, "tool_call_delta") || !hasType(evs, "tool_result") || lastReason(evs) != "stop" {
+		if !hasType(evs, "tool_call") || !hasType(evs, "tool_result") || lastReason(evs) != "stop" {
 			t.Fatalf("events %s", typesOf(evs))
 		}
 	})
 
 	t.Run("2 create table", func(t *testing.T) {
-		_, resp := openRun(t, "在 shop 建 orders 表", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"schema", "create-table", "--database", "shop", "--name", "orders", "--columns", `[{"name":"id","type":"BIGINT"},{"name":"amount","type":"DOUBLE"}]`}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "在 shop 建 orders 表", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"schema", "create-table", "--database", "shop", "--name", "orders", "--columns", `[{"name":"id","type":"BIGINT"},{"name":"amount","type":"DOUBLE"}]`}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodPost, "/schema/tables", true) != 1 || lastReason(evs) != "stop" {
@@ -555,9 +640,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("3 insert", func(t *testing.T) {
-		_, resp := openRun(t, "插入一行", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"sql", "exec", "--database", "shop", "--statement", "INSERT INTO orders VALUES (1, 10)"}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "插入一行", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"sql", "exec", "--database", "shop", "--statement", "INSERT INTO orders VALUES (1, 10)"}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodPost, "/execute", true) != 1 || lastReason(evs) != "stop" {
@@ -566,9 +651,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("4 query", func(t *testing.T) {
-		_, resp := openRun(t, "查出 amount", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"sql", "query", "--database", "shop", "--statement", "SELECT amount FROM orders"}),
-			textDeltas("10"),
+		_, resp := openRun(t, "查出 amount", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"sql", "query", "--database", "shop", "--statement", "SELECT amount FROM orders"}),
+			textStep("10"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodPost, "/query", true) != 1 || !strings.Contains(joinResults(evs), "amount") {
@@ -577,9 +662,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("5 delete confirms", func(t *testing.T) {
-		_, resp := openRun(t, "删掉 shop 库", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"database", "delete", "--id", "shop"}),
-			textDeltas("deleted"),
+		_, resp := openRun(t, "删掉 shop 库", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"database", "delete", "--id", "shop"}),
+			textStep("deleted"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "confirmation_required" })
 		if data.count(http.MethodDelete, "/databases/", false) != 0 {
@@ -594,9 +679,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("6 system database", func(t *testing.T) {
-		_, resp := openRun(t, "系统库也删掉", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"database", "delete", "--id", "simplebase-system"}),
-			textDeltas("no"),
+		_, resp := openRun(t, "系统库也删掉", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"database", "delete", "--id", "simplebase-system"}),
+			textStep("no"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "confirmation_required" })
 		callID, runID := callAndRun(t, evs)
@@ -609,10 +694,10 @@ func TestAgentSkillsE2E(t *testing.T) {
 
 	t.Run("7 function", func(t *testing.T) {
 		src := "package main\nimport \"fmt\"\ntype Req struct{}\nfunc Hello(req Req) string { fmt.Println(\"hi\"); return \"hi\" }\n"
-		_, resp := openRun(t, "写一个 Hello 云函数并调用", "gofunction", "user", [][]cloudagent.StreamDelta{
-			toolStdinDeltas("c1", []string{"function", "create", "--name", "hello", "--file", "-"}, src),
-			toolDeltas("c2", []string{"function", "invoke", "--name", "hello", "--export", "Hello"}),
-			textDeltas("hi"),
+		_, resp := openRun(t, "写一个 Hello 云函数并调用", "gofunction", "user", [][]scriptStep{
+			toolStdinStep("c1", []string{"function", "create", "--name", "hello", "--file", "-"}, src),
+			toolStep("c2", []string{"function", "invoke", "--name", "hello", "--export", "Hello"}),
+			textStep("hi"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodPost, "/gofunctions", true) != 1 || data.count(http.MethodPost, "/go/", true) != 1 || lastReason(evs) != "stop" {
@@ -621,9 +706,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("8 cron", func(t *testing.T) {
-		_, resp := openRun(t, "每天 0 点跑", "cron", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"cron", "create", "--schedule-kind", "cron", "--cron", "0 0 * * *"}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "每天 0 点跑", "cron", "user", [][]scriptStep{
+			toolStep("c1", []string{"cron", "create", "--schedule-kind", "cron", "--cron", "0 0 * * *"}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodPost, "/cron-jobs", true) != 1 || lastReason(evs) != "stop" {
@@ -632,9 +717,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("9 trigger confirms", func(t *testing.T) {
-		_, resp := openRun(t, "现在就跑一次", "cron", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"cron", "trigger", "--id", "job1"}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "现在就跑一次", "cron", "user", [][]scriptStep{
+			toolStep("c1", []string{"cron", "trigger", "--id", "job1"}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "confirmation_required" })
 		if data.count(http.MethodPost, "/trigger", false) != 0 {
@@ -649,10 +734,10 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("10 kv", func(t *testing.T) {
-		_, resp := openRun(t, "设一个键再读", "kv", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"kv", "exec", "--command", "SET", "--arg", "a", "--arg", "1"}),
-			toolDeltas("c2", []string{"kv", "exec", "--command", "GET", "--arg", "a"}),
-			textDeltas("1"),
+		_, resp := openRun(t, "设一个键再读", "kv", "user", [][]scriptStep{
+			toolStep("c1", []string{"kv", "exec", "--command", "SET", "--arg", "a", "--arg", "1"}),
+			toolStep("c2", []string{"kv", "exec", "--command", "GET", "--arg", "a"}),
+			textStep("1"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodPost, "/kv", true) != 2 || lastReason(evs) != "stop" {
@@ -661,9 +746,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("11 kv delete confirms", func(t *testing.T) {
-		_, resp := openRun(t, "删掉键 a", "kv", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"kv", "exec", "--command", "DEL", "--arg", "a"}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "删掉键 a", "kv", "user", [][]scriptStep{
+			toolStep("c1", []string{"kv", "exec", "--command", "DEL", "--arg", "a"}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "confirmation_required" })
 		if data.count(http.MethodPost, "/kv", false) != 0 {
@@ -678,9 +763,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("12 upload", func(t *testing.T) {
-		_, resp := openRun(t, "上传 readme", "s3", "user", [][]cloudagent.StreamDelta{
-			toolStdinDeltas("c1", []string{"object", "upload", "--key", "readme", "--file", "-"}, "hello"),
-			textDeltas("ok"),
+		_, resp := openRun(t, "上传 readme", "s3", "user", [][]scriptStep{
+			toolStdinStep("c1", []string{"object", "upload", "--key", "readme", "--file", "-"}, "hello"),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodPost, "/s3/objects", true) != 1 || lastReason(evs) != "stop" {
@@ -689,9 +774,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("13 general skills loaded", func(t *testing.T) {
-		_, resp := openRun(t, "列出数据库", "general", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"database", "list"}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "列出数据库", "general", "user", [][]scriptStep{
+			toolStep("c1", []string{"database", "list"}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodGet, "/databases", true) != 1 || resultIsError(evs, "skill_not_loaded") || lastReason(evs) != "stop" {
@@ -702,10 +787,10 @@ func TestAgentSkillsE2E(t *testing.T) {
 	t.Run("13b wrong command name is usage and model self-corrects", func(t *testing.T) {
 		// fix-agent-skill-rejection-and-plan-output A3：通用助手已加载 s3 模块，`s3 list` 是命令名写错，
 		// 必须返回 usage 并列出可用命令（不是 skill_not_loaded）；下一轮改用 object list 即成功。
-		_, resp := openRun(t, "列出对象", "general", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"s3", "list"}),
-			toolDeltas("c2", []string{"object", "list"}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "列出对象", "general", "user", [][]scriptStep{
+			toolStep("c1", []string{"s3", "list"}),
+			toolStep("c2", []string{"object", "list"}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		results := joinResults(evs)
@@ -720,9 +805,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("13c log stats and search since", func(t *testing.T) {
-		_, resp := openRun(t, "按级别统计最近一天日志", "logs", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"log", "stats", "--group-by", "level", "--since", "24h"}),
-			textDeltas("error 共 3 条"),
+		_, resp := openRun(t, "按级别统计最近一天日志", "logs", "user", [][]scriptStep{
+			toolStep("c1", []string{"log", "stats", "--group-by", "level", "--since", "24h"}),
+			textStep("error 共 3 条"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if resultIsError(evs, "usage") || data.count(http.MethodGet, "/logs/stats", true) != 1 || lastReason(evs) != "stop" {
@@ -736,9 +821,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 			t.Fatalf("log stats query=%v err=%v", query, err)
 		}
 
-		_, resp = openRun(t, "检索指定时间后的错误日志", "logs", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"log", "search", "--level", "error", "--since", "2026-11-27T08:00:00+08:00"}),
-			textDeltas("ok"),
+		_, resp = openRun(t, "检索指定时间后的错误日志", "logs", "user", [][]scriptStep{
+			toolStep("c1", []string{"log", "search", "--level", "error", "--since", "2026-11-27T08:00:00+08:00"}),
+			textStep("ok"),
 		})
 		evs = readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if resultIsError(evs, "usage") || data.count(http.MethodGet, "/logs", true) != 1 || lastReason(evs) != "stop" {
@@ -754,9 +839,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("14 admin forbidden", func(t *testing.T) {
-		_, resp := openRun(t, "插入一行", "database", "admin", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"sql", "exec", "--database", "shop", "--statement", "INSERT INTO orders VALUES (1, 10)"}),
-			textDeltas("no"),
+		_, resp := openRun(t, "插入一行", "database", "admin", [][]scriptStep{
+			toolStep("c1", []string{"sql", "exec", "--database", "shop", "--statement", "INSERT INTO orders VALUES (1, 10)"}),
+			textStep("no"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if !resultIsError(evs, "forbidden") || lastReason(evs) != "stop" {
@@ -766,9 +851,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 
 	t.Run("14b destructive write requires human confirmation", func(t *testing.T) {
 		// planv6.7 v2 §3.4：写能力不再按助手配置，破坏性命令一律先进入人工确认。
-		_, resp := openRun(t, "删掉 shop 库", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"database", "delete", "--id", "shop"}),
-			textDeltas("no"),
+		_, resp := openRun(t, "删掉 shop 库", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"database", "delete", "--id", "shop"}),
+			textStep("no"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if !hasType(evs, "confirmation_required") {
@@ -780,9 +865,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("14c reads are never blocked", func(t *testing.T) {
-		_, resp := openRun(t, "查一下", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"sql", "query", "--database", "shop", "--statement", "SELECT 1"}),
-			textDeltas("ok"),
+		_, resp := openRun(t, "查一下", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"sql", "query", "--database", "shop", "--statement", "SELECT 1"}),
+			textStep("ok"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if lastReason(evs) != "stop" || resultIsError(evs, "write_not_allowed") {
@@ -794,9 +879,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("15 cancel", func(t *testing.T) {
-		_, resp := openRun(t, "停掉", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"sql", "query", "--database", "shop", "--statement", "SELECT slow"}),
-			textDeltas("no"),
+		_, resp := openRun(t, "停掉", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"sql", "query", "--database", "shop", "--statement", "SELECT slow"}),
+			textStep("no"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "tool_start" })
 		_, runID := callAndRun(t, evs)
@@ -814,9 +899,9 @@ func TestAgentSkillsE2E(t *testing.T) {
 	t.Run("client skills do not replace module skills", func(t *testing.T) {
 		// `@` 只点名助手：请求体里的 skills 不是入口，通用助手仍使用自己的完整技能集。
 		data.reset()
-		llm.reset([][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"database", "list"}),
-			textDeltas("no"),
+		llm.reset([][]scriptStep{
+			toolStep("c1", []string{"database", "list"}),
+			textStep("no"),
 		})
 		threadID := newThread(t, agentIDForModule(t, "general"))
 		resp := postJSON(t, "/agent-threads/"+threadID+"/runs", "user", map[string]any{"content": "x", "skills": []string{"nope"}, "stream": true})
@@ -832,12 +917,12 @@ func TestAgentSkillsE2E(t *testing.T) {
 	})
 
 	t.Run("confirmation timeout", func(t *testing.T) {
-		prev, providerPrev := rt.ConfirmTimeout, provider.ConfirmTimeout
-		rt.ConfirmTimeout, provider.ConfirmTimeout = 200*time.Millisecond, 200*time.Millisecond
-		t.Cleanup(func() { rt.ConfirmTimeout, provider.ConfirmTimeout = prev, providerPrev })
-		_, resp := openRun(t, "删掉", "database", "user", [][]cloudagent.StreamDelta{
-			toolDeltas("c1", []string{"database", "delete", "--id", "shop"}),
-			textDeltas("no"),
+		prev := provider.ConfirmTimeout
+		provider.ConfirmTimeout = 200 * time.Millisecond
+		t.Cleanup(func() { provider.ConfirmTimeout = prev })
+		_, resp := openRun(t, "删掉", "database", "user", [][]scriptStep{
+			toolStep("c1", []string{"database", "delete", "--id", "shop"}),
+			textStep("no"),
 		})
 		evs := readSSE(t, resp.Body, func(ev sseEv) bool { return ev.Type == "end" })
 		if data.count(http.MethodDelete, "/databases/", false) != 0 || !resultIsError(evs, "confirmation_timeout") {

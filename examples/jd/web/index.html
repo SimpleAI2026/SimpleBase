@@ -139,6 +139,13 @@
   .tabbar { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
   .tabbar button { padding: 6px 16px; border-radius: 16px; background: #f4f4f4; color: var(--ink-2); font-size: 13px; }
   .tabbar button.on { background: var(--jd-red); color: #fff; }
+  .filters { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 12px; background: #fafafa; border-radius: 6px; }
+  .filters span { color: var(--ink-3); font-size: 12px; }
+  .filters button { padding: 4px 12px; border-radius: 12px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 12px; }
+  .filters button.on { border-color: var(--jd-red); color: var(--jd-red); background: #fff5f5; }
+  .brandwall { display: flex; gap: 10px; flex-wrap: wrap; }
+  .brandwall button { padding: 8px 18px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font-size: 13px; color: var(--ink-2); }
+  .brandwall button:hover { border-color: var(--jd-red); color: var(--jd-red); }
   .order { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px; overflow: hidden; }
   .order .head { background: #fafafa; padding: 10px 14px; display: flex; gap: 16px; font-size: 12px; color: var(--ink-3); flex-wrap: wrap; }
   .order .head .status { margin-left: auto; color: var(--jd-red); font-weight: 600; font-size: 13px; }
@@ -316,6 +323,12 @@ async function viewHome() {
       </div>
     </div>
 
+    ${data.brands?.length ? `<div class="panel" style="margin-top:16px">
+      <h2>品牌墙 <span class="more">按品牌找好物</span></h2>
+      <div class="brandwall">${data.brands.map(brand => `<button data-route="#/products?keyword=${encodeURIComponent(brand.name)}">${esc(brand.name)}</button>`).join('')}
+        <button data-route="#/coupons" style="background:var(--jd-red);color:#fff">领券中心 →</button></div>
+    </div>` : ''}
+
     ${data.flash.length ? `<div class="panel" style="margin-top:16px">
       <h2>⚡ 京东秒杀 <span class="more" id="flashClock">${flashClock(data.flash_end_at) ? `距结束 ${flashClock(data.flash_end_at)}` : ''}</span></h2>
       <div class="grid">${data.flash.map(productCard).join('')}</div>
@@ -351,6 +364,16 @@ async function viewProducts(params) {
       <h2>${keyword ? `搜索“${esc(keyword)}”` : '全部商品'} <span class="more">共 ${data.total} 件</span></h2>
       <div class="tabbar">
         ${SORT_OPTIONS.map(([value, label]) => `<button class="${sort === value ? 'on' : ''}" data-route="#/products?${keywordPart}${category ? `category=${encodeURIComponent(category)}&` : ''}sort=${value}">${label}</button>`).join('')}
+      </div>
+      <div class="filters">
+        <span>价格</span>
+        <button class="${params.get('min_price') === '0' && params.get('max_price') === '100' ? 'on' : ''}" data-route="#/products?${keywordPart}${category ? `category=${encodeURIComponent(category)}&` : ''}${sort ? `sort=${sort}&` : ''}min_price=0&max_price=100">0-100</button>
+        <button class="${params.get('min_price') === '100' && params.get('max_price') === '500' ? 'on' : ''}" data-route="#/products?${keywordPart}${category ? `category=${encodeURIComponent(category)}&` : ''}${sort ? `sort=${sort}&` : ''}min_price=100&max_price=500">100-500</button>
+        <button class="${params.get('min_price') === '500' && params.get('max_price') === '2000' ? 'on' : ''}" data-route="#/products?${keywordPart}${category ? `category=${encodeURIComponent(category)}&` : ''}${sort ? `sort=${sort}&` : ''}min_price=500&max_price=2000">500-2000</button>
+        <button class="${params.get('min_price') === '2000' ? 'on' : ''}" data-route="#/products?${keywordPart}${category ? `category=${encodeURIComponent(category)}&` : ''}${sort ? `sort=${sort}&` : ''}min_price=2000">2000 以上</button>
+        <span style="margin-left:8px">评分</span>
+        <button class="${params.get('rating') === '4' ? 'on' : ''}" data-route="#/products?${keywordPart}${category ? `category=${encodeURIComponent(category)}&` : ''}${sort ? `sort=${sort}&` : ''}rating=4">4 分以上</button>
+        <button class="${params.get('rating') === '4.8' ? 'on' : ''}" data-route="#/products?${keywordPart}${category ? `category=${encodeURIComponent(category)}&` : ''}${sort ? `sort=${sort}&` : ''}rating=4.8">4.8 分以上</button>
       </div>
       ${data.items.length ? `<div class="grid">${data.items.map(productCard).join('')}</div>` : '<div class="empty">没有符合条件的商品</div>'}
       ${pages > 1 ? `<div class="tabbar" style="margin-top:16px">
@@ -698,9 +721,14 @@ async function viewFavorites() {
 async function viewStats() {
   const data = await api('/api/stats')
   const max = Math.max(1, ...data.daily.map(row => row.gmv_minor))
-  const bars = data.daily.slice().reverse().map(row => `<div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px" title="${row.day} ¥${money(row.gmv_minor)}">
+  const bars = data.daily.slice().reverse().map(row => `<div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px" title="${row.day} ¥${money(row.gmv_minor)} · ${row.orders} 单">
     <div style="width:100%;max-width:42px;height:${Math.round(row.gmv_minor / max * 180)}px;background:linear-gradient(180deg,#ff6a3d,#e1251b);border-radius:4px 4px 0 0"></div>
     <span style="font-size:11px;color:#8c8c8c">${esc(String(row.day).slice(5))}</span>
+  </div>`).join('')
+  const totalGmv = data.by_category.reduce((sum, row) => sum + row.gmv_minor, 0) || 1
+  const shares = data.by_category.map(row => `<div style="margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:#4a4a4a"><span>${esc(row.name)}</span><span>${row.orders} 单 · ¥${money(row.gmv_minor)}</span></div>
+    <div style="height:8px;background:#f4f4f4;border-radius:4px;overflow:hidden;margin-top:4px"><div style="width:${Math.max(2, Math.round(row.gmv_minor / totalGmv * 100))}%;height:100%;background:var(--jd-red);border-radius:4px"></div></div>
   </div>`).join('')
   return `<div class="panel">
     <h2>经营看板 <span class="more">定时任务 jd_daily 写入 daily_stats</span></h2>
@@ -708,7 +736,10 @@ async function viewStats() {
       <div><div style="font-size:12px;color:#8c8c8c">累计成交订单</div><div style="font-size:26px;font-weight:700">${data.summary.orders}</div></div>
       <div><div style="font-size:12px;color:#8c8c8c">累计 GMV</div><div style="font-size:26px;font-weight:700;color:#e1251b">¥${money(data.summary.gmv_minor)}</div></div>
     </div>
-    <div style="display:flex;align-items:flex-end;gap:10px;height:220px;padding-top:10px;border-top:1px solid #e8e8e8">${bars || '<div class="empty" style="flex:1">暂无统计数据</div>'}</div>
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:20px">
+      <div style="display:flex;align-items:flex-end;gap:10px;height:220px;padding-top:10px;border-top:1px solid #e8e8e8">${bars || '<div class="empty" style="flex:1">暂无统计数据</div>'}</div>
+      <div><h3 style="margin:0 0 10px;font-size:13px;color:#4a4a4a">分类 GMV 占比</h3>${shares || '<div class="empty">暂无分类数据</div>'}</div>
+    </div>
   </div>`
 }
 

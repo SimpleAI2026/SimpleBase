@@ -57,9 +57,8 @@ func c1FailScript() fakellm.Script {
 func TestC1_RetryNonLatestRunRejected(t *testing.T) {
 	fail := c1FailScript()
 	ok := fakellm.Script{
-		// MaxRetries=3 时 500 会再试 3 次，共 4 次请求后本轮才失败。
-		// 下一次请求（seq 5）才是后面那个成功的 run。
-		Seq: 5,
+		// 桩执行器不做重试：首轮失败只发一次请求（seq 1），下一个 run 从 seq 2 起。
+		Seq: 2,
 		Steps: []fakellm.Step{
 			{Content: "成功"}, {FinishReason: "stop"},
 			{PromptTokens: 5, CompletionTokens: 3},
@@ -108,7 +107,7 @@ func TestC1_RetryUnknownRunRejected(t *testing.T) {
 func TestC1_RetryRunFromOtherThreadRejected(t *testing.T) {
 	fail := c1FailScript()
 	ok := fakellm.Script{
-		Seq: 5,
+		Seq: 2,
 		Steps: []fakellm.Step{
 			{Content: "成功"}, {FinishReason: "stop"},
 			{PromptTokens: 5, CompletionTokens: 3},
@@ -141,7 +140,7 @@ func TestC1_RetryRunFromOtherThreadRejected(t *testing.T) {
 func TestC1_RetryHistoryExcludesOldRunMessages(t *testing.T) {
 	fail := c1FailScript()
 	ok := fakellm.Script{
-		Seq: 5,
+		Seq: 2,
 		Steps: []fakellm.Step{
 			{Content: "重试答复"}, {FinishReason: "stop"},
 			{PromptTokens: 5, CompletionTokens: 3},

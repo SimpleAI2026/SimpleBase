@@ -30,6 +30,15 @@
       }
     },
     {
+      "name": "filters",
+      "file": "functions/filters.go",
+      "description": "商品筛选参数解析：价格区间（元转分）与最低评分校验",
+      "test": {
+        "function_name": "Parse",
+        "body": { "min_price": "100", "max_price": "500", "rating": "4.5" }
+      }
+    },
+    {
       "name": "audit",
       "file": "functions/audit.go",
       "description": "事件触发器回调：记录变更、对象事件、HTTP invoke 统一转发给 BFF 落库",

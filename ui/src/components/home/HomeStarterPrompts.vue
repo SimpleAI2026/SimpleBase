@@ -27,7 +27,7 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChartColumnIcon, MegaphoneIcon, UserRoundIcon } from '@lucide/vue'
+import { ChartColumnIcon, MegaphoneIcon, MessagesSquareIcon, NewspaperIcon, StoreIcon, UserRoundIcon } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { STARTER_TEMPLATES, type StarterTemplate } from '@/constants/starter-prompts'
 
@@ -39,7 +39,10 @@ const templates = STARTER_TEMPLATES
 const ICONS: Record<StarterTemplate['icon'], Component> = {
   dashboard: ChartColumnIcon,
   portfolio: UserRoundIcon,
-  notice: MegaphoneIcon
+  notice: MegaphoneIcon,
+  store: StoreIcon,
+  chat: MessagesSquareIcon,
+  feed: NewspaperIcon
 }
 
 function iconOf(name: StarterTemplate['icon']): Component {

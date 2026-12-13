@@ -6,14 +6,14 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli, gocloudagent/cloudagent, gocloudagent/group, gocloudagent/plan 等 6 个
+//	[上游] gocloudagent/plan, internal/agentbridge
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/agentcore/toolcall_test.go
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] emit_token_test.go, messages.go, model.go, model_internal_test.go, model_length_test.go 等 13 个
+//	[同包] toolcall.go, toolresult.go, toolresult_test.go
 //
 // 主要符号
 //
@@ -24,7 +24,6 @@
 //	TestExtractToolCallNoArgsDefaultsToEmptyObject(t *testing.T)
 //	TestExtractToolCallStillRejectsBadName(t *testing.T)
 //	TestExtractToolCallNullArgumentsFallsBackToTopLevel(t *testing.T)
-//	TestParseAssistantRecoversMisformattedToolCall(t *testing.T)
 //	... 另有 4 个顶层符号
 
 package agentcore
@@ -122,18 +121,6 @@ func TestExtractToolCallNullArgumentsFallsBackToTopLevel(t *testing.T) {
 	}
 	if args != `{"command":"ls"}` {
 		t.Fatalf("args = %q", args)
-	}
-}
-
-// ParseAssistant 端到端：偏差格式也要产出一个带正确参数的 ToolCall。
-func TestParseAssistantRecoversMisformattedToolCall(t *testing.T) {
-	msg := ParseAssistant(`TOOL_CALL {"name":"shell","command":"pwd"}`)
-	if len(msg.ToolCalls) != 1 {
-		t.Fatalf("tool calls = %+v", msg.ToolCalls)
-	}
-	tc := msg.ToolCalls[0]
-	if tc.Function.Name != "shell" || tc.Function.Arguments != `{"command":"pwd"}` {
-		t.Fatalf("call = %+v", tc.Function)
 	}
 }
 

@@ -60,53 +60,53 @@ describe('Home：一句话建应用', () => {
   it('点卡片打开确认弹窗（还没建项目）', async () => {
     const { wrapper } = await mountHome({ apiKey: true })
     expect(dialogEl()).toBeNull()
-    await wrapper.get('[data-starter="dashboard"]').trigger('click')
+    await wrapper.get('[data-starter="jd"]').trigger('click')
     await waitDialog()
     expect(dialogEl()).not.toBeNull()
     expect(api.projects.create).not.toHaveBeenCalled()
   })
 
   it('已登录：确认后建项目并跳转 agents?starter=', async () => {
-    api.projects.create.mockResolvedValue({ id: 'ab12cd34', name: '销售数据看板', createdAt: 't' })
+    api.projects.create.mockResolvedValue({ id: 'ab12cd34', name: '仿 JD 购物商城', createdAt: 't' })
     api.projects.list.mockResolvedValue([])
     const { wrapper, router } = await mountHome({ apiKey: true })
-    await wrapper.get('[data-starter="dashboard"]').trigger('click')
+    await wrapper.get('[data-starter="jd"]').trigger('click')
     await okModal()
     await flushPromises()
     expect(api.projects.create).toHaveBeenCalledTimes(1)
     expect(api.projects.create.mock.calls[0][0].id).toMatch(/^[a-z0-9]{8}$/)
     expect(router.currentRoute.value.name).toBe('agents')
-    expect(router.currentRoute.value.query.starter).toBe('dashboard')
+    expect(router.currentRoute.value.query.starter).toBe('jd')
     expect(useProjectStore().id).toBe('ab12cd34')
   })
 
   it('未登录：关闭确认弹窗、打开登录框并记住意图，不建项目', async () => {
     const { wrapper } = await mountHome({ apiKey: false })
-    await wrapper.get('[data-starter="notice"]').trigger('click')
+    await wrapper.get('[data-starter="x-feeds"]').trigger('click')
     await okModal()
     await flushPromises()
     expect(api.projects.create).not.toHaveBeenCalled()
     expect(useAuthStore().loginOpen).toBe(true)
     expect(dialogEl()).toBeNull()
-    expect(sessionStorage.getItem('sb_pending_starter')).toContain('notice')
+    expect(sessionStorage.getItem('sb_pending_starter')).toContain('x-feeds')
   })
 
   it('登录成功后续跑同一张卡片，并预填之前的项目名与引擎', async () => {
     await mountHome({ apiKey: false })
-    savePendingStarter({ templateId: 'portfolio', name: '我的作品集', engine: 'sqlite' })
+    savePendingStarter({ templateId: 'wechat', name: '微信聊天网页版', engine: 'sqlite' })
     // 模拟登录成功：登录态变化触发续跑。
     const auth = useAuthStore()
     auth.user = { id: 'u', username: 'a', role: 'user' } as never
     auth.accessToken = 't'
     await flushPromises()
     expect(dialogEl()).not.toBeNull()
-    expect((inDialog().get('#starter-project-name').element as HTMLInputElement).value).toBe('我的作品集')
+    expect((inDialog().get('#starter-project-name').element as HTMLInputElement).value).toBe('微信聊天网页版')
     // 只续跑一次：pending 已被消费
     expect(sessionStorage.getItem('sb_pending_starter')).toBeNull()
   })
 
   it('进入页面时已有 pending 且已登录：自动续跑', async () => {
-    savePendingStarter({ templateId: 'notice', name: '公告', engine: 'duckdb' })
+    savePendingStarter({ templateId: 'x-feeds', name: '类 X 的 feeds 平台', engine: 'duckdb' })
     await mountHome({ apiKey: true })
     expect(dialogEl()).not.toBeNull()
   })
@@ -115,7 +115,7 @@ describe('Home：一句话建应用', () => {
     api.projects.create.mockRejectedValue(Object.assign(new Error('配额不足'), { status: 403 }))
     const err = vi.spyOn(toast, 'error').mockImplementation(() => '' as never)
     const { wrapper, router } = await mountHome({ apiKey: true })
-    await wrapper.get('[data-starter="dashboard"]').trigger('click')
+    await wrapper.get('[data-starter="jd"]').trigger('click')
     await okModal()
     await flushPromises()
     expect(err).toHaveBeenCalledWith('配额不足')

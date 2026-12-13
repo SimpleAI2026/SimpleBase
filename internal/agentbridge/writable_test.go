@@ -54,7 +54,7 @@ func makeAgentRequest(writable bool) cloudagent.RunRequest {
 // 不可写助手：写命令返回 write_not_allowed，且不进入确认流程。
 func TestExecSimplebase_ReadonlyAgentRejectsWrite(t *testing.T) {
 	sb := newSkillRecorder()
-	r := &RuntimeProvider{CLI: sb, ToolProtocol: "text", APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: testPolicy{}}
+	r := &RuntimeProvider{CLI: sb, APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: testPolicy{}}
 	req := makeAgentRequest(false)
 	ctx := withRunContext(context.Background(), RunContext{Skills: []string{"database"}, Writable: false})
 	out, err := r.execSimplebase(ctx, req, []string{"sql", "exec", "--database", "shop", "--statement", "INSERT INTO t VALUES (1)"}, "")
@@ -75,7 +75,7 @@ func TestExecSimplebase_ReadonlyAgentRejectsWrite(t *testing.T) {
 // 不可写助手：只读命令放行。
 func TestExecSimplebase_ReadonlyAgentAllowsRead(t *testing.T) {
 	sb := newSkillRecorder()
-	r := &RuntimeProvider{CLI: sb, ToolProtocol: "text", APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: testPolicy{}}
+	r := &RuntimeProvider{CLI: sb, APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: testPolicy{}}
 	r.rememberToken("r1", "tok")
 	req := makeAgentRequest(false)
 	ctx := withRunContext(context.Background(), RunContext{Skills: []string{"database"}, Writable: false})
@@ -94,7 +94,7 @@ func TestExecSimplebase_ReadonlyAgentAllowsRead(t *testing.T) {
 // 可写助手：写命令放行（命令分类与降权不误伤）。
 func TestExecSimplebase_WritableAgentAllowsWrite(t *testing.T) {
 	sb := newSkillRecorder()
-	r := &RuntimeProvider{CLI: sb, ToolProtocol: "text", APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: testPolicy{}}
+	r := &RuntimeProvider{CLI: sb, APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: testPolicy{}}
 	r.rememberToken("r1", "tok")
 	req := makeAgentRequest(true)
 	ctx := withRunContext(context.Background(), RunContext{Skills: []string{"database"}, Writable: true})

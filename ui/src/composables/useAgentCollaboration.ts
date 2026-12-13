@@ -17,6 +17,7 @@ import { computed, reactive, ref } from 'vue'
 import { api } from '@/services/api'
 import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolProgress, applyToolResult, applyToolStart, settleToolCards } from '@/utils/tool-cards'
 import { agentRunFailureText } from '@/utils/agent-errors'
+import { applyToolExtra } from '@/components/agent/agent-view'
 import type {
   AgentMentionTarget,
   AgentTask,
@@ -206,10 +207,12 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
         const bubble = events.bubbleOf(rt.task)
         if (bubble) bubble.content = rt.content
       },
-      onToolCall: (name, args, callId) => {
+      onToolCall: (name: string, args: string, callId?: string, parentCallId?: string) => {
         const rt = events.activeRuntime(scope)
         if (!rt) return
         rt.toolCalls = applyToolCall(rt.toolCalls, name, args, callId)
+        // 子代理调用：记住父调用，界面按 parent_call_id 嵌套渲染。
+        applyToolExtra(rt.toolCalls, callId, parentCallId ? { parentCallId, diffs: [] } : undefined)
         events.syncToolCards(rt)
       },
       onToolCallDelta: (name, argsDelta, callId) => {
@@ -230,10 +233,12 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
         rt.toolCalls = applyToolProgress(rt.toolCalls, name, elapsed, callId)
         events.syncToolCards(rt)
       },
-      onToolResult: (name, content, callId, durationMs, isError, truncated) => {
+      onToolResult: (name, content, callId, durationMs, isError, truncated, extra) => {
         const rt = events.activeRuntime(scope)
         if (!rt) return
         rt.toolCalls = applyToolResult(rt.toolCalls, name, { content, durationMs, isError, truncated }, callId)
+        // SSE v4：子代理归属（parent_call_id）与文件变更块（diffs）。
+        applyToolExtra(rt.toolCalls, callId, extra)
         events.syncToolCards(rt)
       },
       onConfirmationRequired: (callId, argv, message) => {

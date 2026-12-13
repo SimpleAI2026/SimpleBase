@@ -1,0 +1,51 @@
+{
+  "project": { "id": "ex-xfeed", "name": "示例·X 信息流" },
+  "databases": [{ "name": "feeds", "data_model": "collection", "migrations": "migrations", "seed": "seed/feeds.sql" }],
+  "collections": [
+    {
+      "database": "feeds",
+      "name": "feed_events",
+      "seed": [{ "id": "evt-demo-0001", "kind": "post", "action": "create", "detail": "种子事件：帖子互动写入集合，驱动 record_change 触发器", "at": "2026-11-01T00:00:00Z" }]
+    }
+  ],
+  "kv": "seed/kv.json",
+  "objects": [{ "dir": "seed/images", "prefix": "x-feeds/avatars/" }],
+  "functions": [
+    {
+      "name": "timeline",
+      "file": "functions/timeline.go",
+      "description": "时间线合并：按关注关系与互动量排序、去重",
+      "test": {
+        "function_name": "Merge",
+        "body": { "posts": [{ "id": "p1", "user_id": "u-zhang", "likes": 12, "replies": 3, "created_at": "2026-11-01T00:00:00Z" }], "following": ["u-zhang"], "limit": 10 }
+      }
+    },
+    {
+      "name": "audit",
+      "file": "functions/audit.go",
+      "description": "事件触发器回调：帖子事件、头像对象事件、HTTP invoke 转发给 BFF 落库",
+      "test": {
+        "function_name": "OnRecord",
+        "body": { "kind": "record_change", "target": "feed_events", "action": "create", "record_id": "selftest", "data": { "kind": "post" } }
+      }
+    }
+  ],
+  "function_triggers": [
+    { "kind": "record_change", "target": "feed_events", "events": ["create", "delete"], "func_file": "audit", "func_export": "OnRecord", "export_source": "record_change", "enabled": true },
+    { "kind": "object_event", "target": "x-feeds/avatars/", "events": ["upload", "delete"], "func_file": "audit", "func_export": "OnObject", "export_source": "object_event", "enabled": true },
+    { "kind": "http", "func_file": "audit", "func_export": "OnHttp", "export_source": "http", "enabled": true }
+  ],
+  "cron_jobs": [
+    {
+      "name": "feeds_daily",
+      "schedule_kind": "cron",
+      "cron_expr": "10 3 * * *",
+      "func_file": "timeline",
+      "func_export": "Tick",
+      "input_json": "{}",
+      "description": "每天 03:10 生成前一日热榜统计窗口",
+      "trigger_once": true
+    }
+  ],
+  "api_keys": [{ "label": "service", "permissions": ["database:read", "database:write"] }]
+}

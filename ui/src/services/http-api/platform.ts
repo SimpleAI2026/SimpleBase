@@ -138,12 +138,20 @@ export const platformApi = {
   },
 
   users: {
-    list: (limit, cursor) =>
+    list: (limit, cursor, filters) =>
       http
-        .get('/v1/users', { params: { limit: limit || 20, cursor: cursor || undefined } })
+        .get('/v1/users', {
+          params: {
+            limit: limit || 20,
+            cursor: cursor || undefined,
+            q: filters?.keyword || undefined,
+            role: filters?.role || undefined,
+            status: filters?.status || undefined
+          }
+        })
         .then((r): UserListResult => {
           const list = listOf(r.data?.users)
-          return { users: list.map(toUserItem), nextCursor: r.data?.next_cursor || '' }
+          return { users: list.map(toUserItem), nextCursor: r.data?.next_cursor || '', total: Number(r.data?.total ?? 0) }
         }),
     create: (req: CreateUserRequest) =>
       http
@@ -454,7 +462,7 @@ export const platformApi = {
         .get(projectPath(projectId, 'logs', 'stats'), { params: { ...logQueryParams(q), group_by: groupBy } })
         .then((r) => Array.isArray(r.data?.items) ? r.data.items.map((item: unknown) => {
           const stat = collectionWire(item)
-          return { key: String(stat.key ?? ''), count: Number(stat.count ?? 0) }
+          return { key: String(stat.key ?? ''), count: Number(stat.count ?? 0), errors: Number(stat.errors ?? 0) }
         }) : []),
     export: (projectId, q) =>
       http

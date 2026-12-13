@@ -16,13 +16,13 @@
 
 ## 1. 项目速览
 
-SimpleBase 是**单写实例**的云端数据库服务：每个项目一个 DuckDB 或 SQLite 单文件（SQL、集合、KV 共用；S3 模式下以快照加 manifest 同步），系统库使用 DuckLake；Echo 提供 REST API，`go:embed` 内嵌 Vue 控制台，进程内 `gofunction` 解释器运行 Go 云函数，`llmgateway` 封装多供应商 LLM 与云 Agent。
+SimpleBase 是**单写实例**的云端数据库服务：每个项目一个 DuckDB 或 SQLite 单文件（SQL、集合、KV 共用；S3 模式下以快照加 manifest 同步），系统库使用 DuckLake；Echo 提供 REST API，`go:embed` 内嵌 Vue 控制台，进程内 `gofunction` 解释器运行 Go 云函数，`llmgateway` 封装多供应商 LLM，云 Agent 经 ACP 交由外部编码 Agent（codex-acp）执行。
 
 ### 1.1 技术栈
 
 | 层 | 技术 |
 | --- | --- |
-| 后端 | Go 1.25（CGO，DuckDB 需要）· Echo v4 · DuckDB / SQLite / DuckLake · AWS SDK v2（S3 兼容）· litellm + CloudWeGo Eino · Zap · Prometheus |
+| 后端 | Go 1.25（CGO，DuckDB 需要）· Echo v4 · DuckDB / SQLite / DuckLake · AWS SDK v2（S3 兼容）· litellm（LLM 网关）· codex-acp（ACP 执行内核）· Zap · Prometheus |
 | 前端（`ui/`） | Vue 3 · TypeScript · Vite · Pinia · vue-router · vue-i18n · Tailwind CSS v4 · reka-ui 2.10.5（shadcn-vue 风格）· vue-sonner · ECharts · Monaco · driver.js 1.5.x（控制台使用引导，唯一引导库）· Vitest；Node 22.22+ / Yarn 4.17 |
 | SDK | `packages/go-sdk`（根模块内）· `packages/js-sdk`（TypeScript，Yarn Classic 1.22） |
 | 工具 | `skills/simplebase/scripts/sbdev.py`（Python 3）· OpenSpec CLI |
@@ -36,7 +36,7 @@ SimpleBase 是**单写实例**的云端数据库服务：每个项目一个 Duck
 | `gofunction/` | Go 解释器；实现全在 `gofunction/internal/interp` | 仅自身 |
 | `gosandbox/` | 通用沙盒执行层 | 仅自身 |
 | `godatabase/` | 数据库运行时库；宿主类型经 `internal/dbbridge` 注入 | 仅自身 |
-| `gocloudagent/` | 通用 Agent 运行时；宿主能力经 `internal/agentbridge` 注入 | `gosandbox` |
+| `gocloudagent/` | 通用 Agent 运行时：ACP 执行内核（codex-acp）、Plan / 群聊 / MCP / 本地 CLI；宿主能力经 `internal/agentbridge` 注入 | `gosandbox` |
 
 其余目录：`cmd/`（`simplebase` 服务与 CLI、`perfbench` 压测）、`ui/`（控制台与文档站）、`packages/`、`skills/simplebase/`（本地开发与云端重放）、`examples/`（站点与能力用例）、`scripts/`（测试 / 冒烟 / examples-verify）、`docs/`（用户文档）、`bench/agent/`（Python agent 评测）、`bench/perfbench/`（Go HTTP/DB/KV 压测）、`openspec/`（计划与变更规范唯一入口）。
 
@@ -106,7 +106,7 @@ cmd/simplebase → app（唯一组合根：装配、启动收敛、关停、app 
 - **Plan 与群会话**：Plan 只经 `plan` 工具产生，不得重新引入服务端写死的阶段流水线。`/runs` 只服务固定助手会话；群会话（`dispatch_mode=collaborative`）走 `/turns`，误发 `/runs` 返回 `400 turns_required`。run / 轮次状态机唯一权威在 `gocloudagent/group/state.go`，不在应用层复制。
 - **LLM 错误**：只在最终出口归一化；运行内部保留原始 `*providers.LiteLLMError` 供回退判断。
 - **技能文档**：SimpleBase 技能在 `internal/agentbridge/agentskills/simplebase/` 随宿主 embed；`gocloudagent/skills` 只是通用加载器，不内置平台内容。
-- **gocloudagent 子包**：依赖自下而上 —— `tools → agentcore, mcp`；`plan → agentcore`；`group → agentcore, plan`；`cloudagent → agentcore, mcp, tools`；`cli → agentcore, mcp, plan, tools`。`cloudagent` 与 `cli` 互不 import。CLI 产物输出到 `build/bin/gocloudagent`，不进服务镜像。
+- **gocloudagent 子包**：依赖自下而上 —— `acp → agentcore`；`plan → agentcore`；`group → agentcore, plan`；`cloudagent → acp, agentcore`；`mcp` 只依赖官方 go-sdk；`cli → acp, agentcore, group, mcp, plan`。`cloudagent` 与 `cli` 互不 import。执行内核是外部 codex-acp 子进程，模块内不实现模型流 / 工具调度 / 本机工具。CLI 产物输出到 `build/bin/gocloudagent`，不进服务镜像。
 - **共享工具**：`internal/utils/` 只放宿主私有零业务依赖工具；与数据库共用的工具在 `godatabase/{atomicfile,hashx,limit,singleflight,sqlval,sqlx}`，不保留副本。
 - **明确不做**：`domain/application/infra` 目录化、按聚合拆 `systemdb`、事件总线 / CQRS / 微服务、通用 `internal/usecase` 树、为关停新增配置项。
 

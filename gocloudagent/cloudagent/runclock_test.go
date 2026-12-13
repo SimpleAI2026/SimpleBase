@@ -14,8 +14,9 @@
 package cloudagent
 
 import (
-	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,44 +87,32 @@ func TestIdleClockStopPreventsFire(t *testing.T) {
 	}
 }
 
-// stalledLLM 的流永远没有事件：用来制造「空闲超时」而不是用户取消。
-type stalledLLM struct{}
-
-func (*stalledLLM) Chat(context.Context, string, ChatRequest) (ChatResponse, error) {
-	return ChatResponse{}, errors.New("unexpected chat")
-}
-
-func (*stalledLLM) Stream(ctx context.Context, _ string, _ ChatRequest) (TokenStream, error) {
-	return &stalledStream{ctx: ctx}, nil
-}
-
-type stalledStream struct{ ctx context.Context }
-
-func (s *stalledStream) Next() (string, bool, error) {
-	<-s.ctx.Done()
-	return "", false, s.ctx.Err()
-}
-
-func (*stalledStream) Close() error { return nil }
-
-// 空闲超时落 run_timeout（不是 canceled、也不是 llm_timeout）。
-func TestRunIdleTimeoutClassifiesRunTimeout(t *testing.T) {
-	rt := &Runtime{LLM: &stalledLLM{}, RunTimeout: 60 * time.Millisecond, RunTimeoutMax: 2 * time.Second}
-	started := time.Now()
-	result, err := rt.StartRun(context.Background(), RunRequest{
-		ThreadID: "t", RunID: "run-idle", UserText: "hi", Stream: true, Agent: Agent{ID: "a", Name: "Agent"},
-	}, nil)
-	var re *RunError
-	if !errors.As(err, &re) || re.Code != RunErrorCodeRunTimeout {
-		t.Fatalf("err=%v, want %s", err, RunErrorCodeRunTimeout)
+func TestWorkRootCleanupPreservesParentAndOtherRun(t *testing.T) {
+	parent := t.TempDir()
+	keep := filepath.Join(parent, "keep")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !re.Retryable || !re.Resumable {
-		t.Fatalf("run_timeout must be retryable+resumable: %+v", re)
+	r := &Runtime{Options: RunOptions{WorkspaceRoot: parent}}
+	first, cleanup, err := r.workRoot("same-id", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if result.Reason != "timeout" {
-		t.Fatalf("reason=%q", result.Reason)
+	defer cleanup()
+	second, cleanupSecond, err := r.workRoot("same-id", parent)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if time.Since(started) > 1500*time.Millisecond {
-		t.Fatalf("idle timeout must fire on the idle window, took %s", time.Since(started))
+	defer cleanupSecond()
+	cleanup()
+	if _, err := os.Stat(first); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("workspace remains: %v", err)
+	}
+	// D6 布局：work / codex_home / tmp 同级；另一个 run 的目录不受影响。
+	layout := workspaceLayout(second)
+	for _, path := range []string{keep, layout.work, layout.codexHome, layout.tmpDir} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("unrelated path removed: %v", err)
+		}
 	}
 }

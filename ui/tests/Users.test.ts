@@ -4,6 +4,7 @@ import { toast } from 'vue-sonner'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { clickText, mountWithApp, installJsdomPolyfills, pickSelectOption, realSelectStubs, selectTriggers } from '@/test/helpers'
 import { useAuthStore } from '@/stores/auth'
+import type { UserItem, UserListFilters, UserListResult } from '@/services/types'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')
@@ -12,22 +13,22 @@ vi.mock('@/services/api', async () => {
 
 import Users from '@/pages/Users.vue'
 
-const rows = [
+const rows: UserItem[] = [
   {
     id: 'u-self', username: 'root', role: 'superadminl1', displayName: 'Root',
-    status: 'active', projectCount: 2, lastLoginAt: '2026-01-01T00:00:00Z'
+    email: '', mustChangePassword: false, status: 'active', projectCount: 2, lastLoginAt: '2026-01-01T00:00:00Z'
   },
   {
     id: 'u-admin', username: 'ada', role: 'admin', displayName: '',
-    status: 'active', projectCount: 1, lastLoginAt: ''
+    email: '', mustChangePassword: false, status: 'active', projectCount: 1, lastLoginAt: ''
   },
   {
     id: 'u-user', username: 'bob', role: 'user', displayName: 'Bobby',
-    status: 'disabled', projectCount: 0
+    email: '', mustChangePassword: false, status: 'disabled', projectCount: 0
   },
   {
     id: 'u-seed', username: 'simplebase2026', role: 'user', displayName: 'Seed',
-    status: 'active', projectCount: 1, lastLoginAt: '2026-01-02T00:00:00Z'
+    email: '', mustChangePassword: false, status: 'active', projectCount: 1, lastLoginAt: '2026-01-02T00:00:00Z'
   }
 ]
 
@@ -39,32 +40,56 @@ const formStub = {
   }
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => { resolve = r })
+  return { promise, resolve }
+}
+
 installJsdomPolyfills()
 
 describe('Users page', () => {
   beforeEach(() => resetApiMocks())
 
-  it('paginates with cursors and keeps filters per page', async () => {
+  it('paginates with cursors and resets pagination when filters change', async () => {
     api.users.list
-      .mockResolvedValueOnce({ users: [{ ...rows[0] }], nextCursor: 'c-page2' })
-      .mockResolvedValueOnce({ users: [{ ...rows[1] }], nextCursor: '' })
+      .mockResolvedValueOnce({ users: [{ ...rows[0] }], nextCursor: 'c-page2', total: 21 })
+      .mockResolvedValueOnce({ users: [{ ...rows[1] }], nextCursor: '', total: 21 })
+      .mockResolvedValueOnce({ users: [{ ...rows[0] }], nextCursor: '', total: 1 })
     const { wrapper, pinia } = await mountWithApp(Users, { stubs: { ...formStub, ...realSelectStubs }, attachTo: document.body })
     useAuthStore(pinia).applyTokens({
       accessToken: 'a', refreshToken: 'r',
       user: { id: 'u-self', username: 'root', role: 'superadminl1', displayName: 'Root', email: '', status: 'active', mustChangePassword: false }
     })
     await flushPromises()
-    expect(api.users.list).toHaveBeenNthCalledWith(1, 20, undefined)
+    expect(api.users.list).toHaveBeenNthCalledWith(1, 20, undefined, { keyword: undefined, role: undefined, status: undefined })
     expect(wrapper.text()).toContain('root')
     expect(wrapper.text()).not.toContain('ada')
     await wrapper.get('.pager-next').trigger('click')
     await flushPromises()
-    expect(api.users.list).toHaveBeenNthCalledWith(2, 20, 'c-page2')
+    expect(api.users.list).toHaveBeenNthCalledWith(2, 20, 'c-page2', { keyword: undefined, role: undefined, status: undefined })
     expect(wrapper.text()).toContain('ada')
+
+    const vm = wrapper.vm as unknown as { keyword: string; page: number; total: number; pageCount: number }
+    expect(vm.total).toBe(21)
+    expect(vm.pageCount).toBe(2)
+    vm.keyword = 'root'
+    await flushPromises()
+    expect(api.users.list).toHaveBeenNthCalledWith(3, 20, undefined, { keyword: 'root', role: undefined, status: undefined })
+    expect(vm.page).toBe(1)
+    expect(wrapper.text()).toContain('root')
   })
 
   it('filters roles and toggles accounts without dropping the list', async () => {
-    api.users.list.mockResolvedValue({ users: rows, nextCursor: '' })
+    api.users.list.mockImplementation((_limit?: number, _cursor?: string, filters?: UserListFilters) => {
+      const keyword = filters?.keyword?.toLowerCase() || ''
+      const users = rows.filter((u) =>
+        (!filters?.role || u.role === filters.role) &&
+        (!filters?.status || u.status === filters.status) &&
+        (!keyword || u.username.toLowerCase().includes(keyword) || u.displayName.toLowerCase().includes(keyword))
+      )
+      return Promise.resolve({ users, nextCursor: '', total: users.length })
+    })
     const { wrapper, pinia } = await mountWithApp(Users, { stubs: { ...formStub, ...realSelectStubs }, attachTo: document.body })
     useAuthStore(pinia).applyTokens({
       accessToken: 'a',
@@ -143,8 +168,36 @@ describe('Users page', () => {
     wrapper.unmount()
   })
 
+  it('keeps only the latest filtered response', async () => {
+    const first = deferred<UserListResult>()
+    const second = deferred<UserListResult>()
+    api.users.list
+      .mockResolvedValueOnce({ users: [], nextCursor: '', total: 0 })
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+    const { wrapper, pinia } = await mountWithApp(Users, { stubs: { ...formStub, ...realSelectStubs }, attachTo: document.body })
+    useAuthStore(pinia).applyTokens({
+      accessToken: 'a', refreshToken: 'r',
+      user: { id: 'u-self', username: 'root', role: 'superadminl1', displayName: 'Root', email: '', status: 'active', mustChangePassword: false }
+    })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { keyword: string }
+    vm.keyword = 'a'
+    await flushPromises()
+    vm.keyword = 'ada'
+    await flushPromises()
+    second.resolve({ users: [rows[1]], nextCursor: '', total: 1 })
+    await flushPromises()
+    expect(wrapper.text()).toContain('ada')
+    first.resolve({ users: [rows[0]], nextCursor: '', total: 1 })
+    await flushPromises()
+    expect(wrapper.text()).toContain('ada')
+    expect(wrapper.text()).not.toContain('Root')
+    expect(api.users.list).toHaveBeenCalledTimes(3)
+  })
+
   it('offers create from the empty list and retries a failed load', async () => {
-    api.users.list.mockResolvedValueOnce({ users: [], nextCursor: '' })
+    api.users.list.mockResolvedValueOnce({ users: [], nextCursor: '', total: 0 })
     const { wrapper, pinia } = await mountWithApp(Users, { stubs: { ...formStub, ...realSelectStubs }, attachTo: document.body })
     useAuthStore(pinia).applyTokens({
       accessToken: 'a',

@@ -1,39 +1,51 @@
-// 文件说明：group_cmd.go — `gocloudagent group ...` 子命令（planv6.8 §13.8 CLI 落地）
+// 文件说明：group_cmd.go — `gocloudagent group` 子命令：列群、看群、建群、跑一轮群消息
 //
 // 用法
 //
-//	gocloudagent group list                        列出群定义
-//	gocloudagent group show <name>                 查看成员与策略
-//	gocloudagent group new <name>                  生成单成员样例（已存在则不覆盖）
-//	gocloudagent group run <name> "消息" [--yes]    headless 跑一轮：Plan 栅栏 → 执行 → 结果
+//	gocloudagent group list
+//	gocloudagent group show <name>
+//	gocloudagent group new <name>
+//	gocloudagent group run <name> "消息"
 //
-// headless 下整份计划需要确认时：--yes 批准，否则按策略拒绝并记录；人工任务只提示，
-// 到 REPL（/group <name>）里用 /reply 处理。退出码沿用 CLI 约定：0 完成 / 1 用法或拒绝 / 2 失败 / 4 配置。
+// 调用架构
+//
+//	[上游] gocloudagent/cli（command.go 子命令分发表）
+//	         │ 调用本包导出 API
+//	         ▼
+//	[本文件] gocloudagent/cli/group_cmd.go
+//	         │ 依赖
+//	         ▼
+//	[下游] gocloudagent/group（引擎）、gocloudagent/plan（规划器）
+//	[同包] group_config.go, group_runner.go, group_store.go, chatclient.go
+//
+// 主要符号
+//
+//	func cmdGroup(env []string, args []string, stdout, stderr *os.File) int
+//	func runGroupTurn(ctx context.Context, env []string, cfg Config, name, message string, stdout, stderr *os.File) int
+//
+// 执行链：group.Engine（栅栏 → 分工 → 调度）→ groupRunner（每个成员任务经
+// acp.Runner 跑）→ 本地规划工具组（经本地 MCP 注入）。
 
 package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
-	"github.com/cloudwego/eino/components/tool"
-	"go.uber.org/zap"
-
-	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
 )
 
+// cmdGroup 处理 group 子命令。
 func cmdGroup(env []string, args []string, stdout, stderr *os.File) int {
-	sub := "list"
-	if len(args) > 0 {
-		sub = args[0]
+	if len(args) == 0 {
+		printGroupUsage(stdout)
+		return exitOK
 	}
-	switch sub {
-	case "list", "ls":
+	switch args[0] {
+	case "list":
 		return groupList(env, stdout, stderr)
 	case "show":
 		if len(args) < 2 {
@@ -41,207 +53,180 @@ func cmdGroup(env []string, args []string, stdout, stderr *os.File) int {
 			return exitUsage
 		}
 		return groupShow(env, args[1], stdout, stderr)
-	case "new", "create":
+	case "new":
 		if len(args) < 2 {
 			fmt.Fprintln(stderr, "usage: gocloudagent group new <name>")
 			return exitUsage
 		}
 		return groupNew(env, args[1], stdout, stderr)
 	case "run":
-		return groupRunCommand(env, args[1:], stdout, stderr)
+		if len(args) < 3 {
+			fmt.Fprintln(stderr, "usage: gocloudagent group run <name> \"message\"")
+			return exitUsage
+		}
+		return groupRun(env, args[1], strings.Join(args[2:], " "), stdout, stderr)
 	case "help", "-h", "--help":
-		fmt.Fprint(stdout, `gocloudagent group <subcommand>
-
-  list                        show defined groups
-  show <name>                 show members and policies
-  new <name>                  scaffold a one-member group (never overwrites)
-  run <name> "message" [--yes] [--json] [--cwd dir]
-                              run one turn headless: plan fence → dispatch → result
-  help                        show this message
-
-Groups live in ~/.gocloudagent/groups/<name>.json:
-  {"name":"review","fallback_member":"explorer",
-   "members":[{"id":"explorer","instruction":"You map the code...","tools":["read","glob","grep"]},
-              {"id":"writer","instruction":"You implement...","tools":["read","write","edit","bash"]}]}
-Each member = model + instruction + tool subset. Every message is planned first
-(gocloudagent/group fence); plan files and turn state are kept under groups/<name>/.
-In the REPL, "/group <name>" enters a group; "/reply" answers human tasks.
-`)
+		printGroupUsage(stdout)
 		return exitOK
 	default:
-		fmt.Fprintf(stderr, "unknown group subcommand %q (try `gocloudagent group help`)\n", sub)
+		fmt.Fprintf(stderr, "unknown group subcommand: %s\n", args[0])
+		printGroupUsage(stderr)
 		return exitUsage
 	}
 }
 
+// groupList 列出全部群。
 func groupList(env []string, stdout, stderr *os.File) int {
-	names, err := ListGroups(env)
+	groups, err := ListGroups(env)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return exitConfig
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
 	}
-	if len(names) == 0 {
-		fmt.Fprintf(stdout, "no groups defined (try `gocloudagent group new <name>`; files live in %s)\n", GroupsDir(env))
+	if len(groups) == 0 {
+		fmt.Fprintln(stdout, "no groups yet; create one with: gocloudagent group new <name>")
 		return exitOK
 	}
-	for _, name := range names {
-		def, err := LoadGroup(env, name)
-		if err != nil {
-			fmt.Fprintf(stdout, "%s\t(invalid: %v)\n", name, err)
-			continue
-		}
-		ids := make([]string, 0, len(def.Members))
-		for _, m := range def.Members {
-			ids = append(ids, m.ID)
-		}
-		fmt.Fprintf(stdout, "%s\t%d members\t%s\n", name, len(def.Members), strings.Join(ids, ","))
+	for _, g := range groups {
+		fmt.Fprintf(stdout, "%-20s members=%d confirm=%s fallback=%s\n",
+			g.Name, len(g.Members), orDefault(g.ConfirmPolicy, plan.ConfirmAuto), orDefault(g.FallbackMember, "-"))
 	}
 	return exitOK
 }
 
+// groupShow 打印一个群的成员与策略。
 func groupShow(env []string, name string, stdout, stderr *os.File) int {
-	def, err := LoadGroup(env, name)
+	g, err := LoadGroup(env, name)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return groupConfigExit(err)
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
 	}
-	fmt.Fprintf(stdout, "group %s\n", def.Name)
-	if def.RoutingPrompt != "" {
-		fmt.Fprintf(stdout, "  routing prompt : %s\n", def.RoutingPrompt)
+	fmt.Fprintf(stdout, "group: %s\n", g.Name)
+	fmt.Fprintf(stdout, "confirm policy: %s\n", orDefault(g.ConfirmPolicy, plan.ConfirmAuto))
+	fmt.Fprintf(stdout, "fallback member: %s\n", orDefault(g.FallbackMember, "-"))
+	if g.RoutingPrompt != "" {
+		fmt.Fprintf(stdout, "routing prompt: %s\n", g.RoutingPrompt)
 	}
-	policy := strings.ToLower(strings.TrimSpace(def.ConfirmPolicy))
-	if policy == "" {
-		policy = "auto"
+	fmt.Fprintln(stdout, "members:")
+	for _, m := range g.Members {
+		fmt.Fprintf(stdout, "  - %s: %s\n", m.ID, m.Instruction)
 	}
-	fmt.Fprintf(stdout, "  confirm policy : %s\n", policy)
-	if def.FallbackMember != "" {
-		fmt.Fprintf(stdout, "  fallback       : @%s\n", def.FallbackMember)
-	}
-	fmt.Fprintf(stdout, "  human tasks    : %v\n", def.HumanEnabled())
-	for _, m := range def.Members {
-		model := m.Model
-		if model == "" {
-			model = "(default)"
-		}
-		tools := strings.Join(m.Tools, ",")
-		if tools == "" {
-			tools = "(all)"
-		}
-		fmt.Fprintf(stdout, "  @%-12s model=%s tools=%s\n    %s\n", m.ID, model, tools, firstLine(m.Instruction, 160))
-	}
-	fmt.Fprintf(stdout, "plan files & turn state: %s\n", GroupStateDir(env, def.Name))
 	return exitOK
 }
 
+// groupNew 创建一个单成员样例群（不覆盖已有文件）。
 func groupNew(env []string, name string, stdout, stderr *os.File) int {
-	path, created, err := ScaffoldGroup(env, name)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return groupConfigExit(err)
-	}
-	if created {
-		fmt.Fprintf(stdout, "created %s\nedit members (id / instruction / tools), then `/group %s` in the REPL or `gocloudagent group run %s \"...\"`\n", path, strings.TrimSpace(name), strings.TrimSpace(name))
-	} else {
-		fmt.Fprintf(stdout, "exists %s (not overwritten)\n", path)
-	}
-	return exitOK
-}
-
-// groupRunCommand 处理 `group run <name> <message> [--yes] [--json] [--cwd dir]`。
-func groupRunCommand(env []string, args []string, stdout, stderr *os.File) int {
-	opts := Options{Env: env, Stdout: stdout, Stderr: stderr, Headless: true}
-	yes := false
-	var positional []string
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--yes", "-y":
-			yes = true
-		case "--json":
-			opts.JSON = true
-		case "--cwd":
-			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: gocloudagent group run <name> \"message\" [--yes] [--json] [--cwd dir]")
-				return exitUsage
-			}
-			i++
-			opts.Cwd = args[i]
-		case "--shell-isolation":
-			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "usage: gocloudagent group run <name> \"message\" [--yes] [--json] [--cwd dir]")
-				return exitUsage
-			}
-			i++
-			iso, err := ShellIsolationFromFlag(args[i])
-			if err != nil {
-				fmt.Fprintf(stderr, "error: %v\n", err)
-				return exitUsage
-			}
-			opts.Config.ShellIsolation = overlayShellIsolation(opts.Config.ShellIsolation, iso)
-		default:
-			positional = append(positional, args[i])
-		}
-	}
-	if len(positional) < 2 {
-		fmt.Fprintln(stderr, "usage: gocloudagent group run <name> \"message\" [--yes] [--json] [--cwd dir]")
+	name = strings.TrimSpace(name)
+	if name == "" {
+		fmt.Fprintln(stderr, "group name must not be empty")
 		return exitUsage
 	}
-	return groupRun(opts, positional[0], strings.Join(positional[1:], " "), yes)
+	if _, err := LoadGroup(env, name); err == nil {
+		fmt.Fprintf(stderr, "gocloudagent: group %q already exists\n", name)
+		return exitError
+	}
+	g := GroupConfig{
+		Name:           name,
+		RoutingPrompt:  "先摸清结构再动笔；需要多步时按依赖顺序分工。",
+		FallbackMember: "assistant",
+		ConfirmPolicy:  plan.ConfirmAuto,
+		Members: []GroupMember{{
+			ID:          "assistant",
+			Instruction: "You are a careful assistant. Finish what you are asked and report the result.",
+		}},
+	}
+	path, err := SaveGroup(env, g)
+	if err != nil {
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
+	}
+	fmt.Fprintf(stdout, "created %s\n", path)
+	return exitOK
 }
 
-// groupRun 读取配置、装配模型客户端与工具集，再 headless 跑一轮。
-func groupRun(opts Options, name, message string, yes bool) int {
-	if opts.Cwd == "" {
-		opts.Cwd, _ = os.Getwd()
-	}
-	// 先认群再认配置：群名写错时直接给出用法提示，而不是先报模型未配置。
-	def, err := LoadGroup(opts.Env, name)
+// groupRun 跑一轮群消息（headless）。
+func groupRun(env []string, name, message string, stdout, stderr *os.File) int {
+	cfg, err := LoadConfig(env)
 	if err != nil {
-		return fail(opts, groupConfigExit(err), "group_invalid", err.Error())
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
 	}
-	fileCfg, err := LoadConfig(opts.Env)
-	if err != nil {
-		return fail(opts, exitConfig, "config_invalid", err.Error())
+	cfg = MergeEnv(cfg, env)
+	if err := cfg.Validate(env); err != nil {
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
 	}
-	cfg := MergeEnv(overlayConfig(fileCfg, opts.Config), opts.Env)
-	if err := cfg.Validate(); err != nil {
-		return fail(opts, exitConfig, "config_invalid", err.Error())
-	}
-	client, localTools, release, err := buildLocalTools(opts, cfg)
-	if err != nil {
-		return fail(opts, exitUsage, "setup_failed", err.Error())
-	}
-	defer release()
-	return runGroupHeadless(opts, cfg, def, client, localTools, message, yes)
+	return runGroupTurn(context.Background(), env, cfg, name, message, stdout, stderr)
 }
 
-// runGroupHeadless 用给定的模型客户端与工具集 headless 跑一轮（测试可直接注入假客户端）。
-func runGroupHeadless(opts Options, cfg Config, def GroupConfig, client agentcore.ChatClient, localTools []tool.BaseTool, message string, yes bool) int {
-	rt, err := newGroupRuntime(opts.Env, cfg, def, client, localTools, groupRuntimeOptions{
-		Out: opts.Stdout, MaxIterations: cfg.MaxIterations,
-		Warn: func(msg string, _ ...zap.Field) { fmt.Fprintln(opts.Stderr, "warn:", msg) },
+// runGroupTurn 装配群引擎并跑一轮。
+func runGroupTurn(ctx context.Context, env []string, cfg Config, name, message string, stdout, stderr *os.File) int {
+	g, err := LoadGroup(env, name)
+	if err != nil {
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
+	}
+	store, err := openGroupStore(groupStatePath(env, name))
+	if err != nil {
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
+	}
+	members := newGroupMembers(map[string]GroupConfig{name: g})
+	runner := newGroupRunner(cfg, env, g, groupPlanDir(env, name))
+	external, err := externalMCPServers(cfg, env)
+	if err != nil {
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
+	}
+	runner.withExternalServers(external)
+	planner := &plan.Planner{
+		LLM:   &chatClient{baseURL: cfg.BaseURL, apiKey: cfg.Secret(env), model: cfg.Model},
+		Scope: "cli",
+		Model: cfg.Model,
+	}
+	engine, err := group.NewEngine(planner, runner, store, members)
+	if err != nil {
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
+	}
+	res, err := engine.RunHeadless(ctx, group.TurnInput{
+		ThreadID:      "cli-" + name,
+		GroupID:       name,
+		Initiator:     "user:cli",
+		UserText:      message,
+		RoutingPrompt: g.RoutingPrompt,
 	})
 	if err != nil {
-		return fail(opts, exitUsage, "setup_failed", err.Error())
+		fmt.Fprintln(stderr, "gocloudagent:", err)
+		return exitError
 	}
-	baseCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	ctx := baseCtx
-	if limit := runLimit(opts, cfg); limit > 0 {
-		var tcancel context.CancelFunc
-		ctx, tcancel = context.WithTimeout(baseCtx, limit)
-		defer tcancel()
+	fmt.Fprintf(stdout, "turn %s: %s\n", res.TurnID, res.Status)
+	if strings.TrimSpace(res.Content) != "" {
+		fmt.Fprintln(stdout, res.Content)
 	}
-	code := rt.submit(ctx, message, false, yes)
-	if errors.Is(ctx.Err(), context.Canceled) && code != exitOK {
-		return fail(opts, exitUsage, "canceled", "interrupted")
+	if res.Status == group.TurnFailed {
+		return exitError
 	}
-	return code
+	return exitOK
 }
 
-// groupConfigExit 把群定义错误映射为退出码。
-func groupConfigExit(err error) int {
-	if errors.Is(err, ErrGroupNotFound) {
-		return exitUsage
+// printGroupUsage 打印 group 子命令用法。
+func printGroupUsage(w *os.File) {
+	fmt.Fprint(w, `usage:
+  gocloudagent group list            list local groups
+  gocloudagent group show <name>     show members and policy
+  gocloudagent group new <name>      create a single-member group
+  gocloudagent group run <name> msg  run one headless group turn
+
+Group definitions live in ~/.gocloudagent/groups/<name>.json.
+Each member task runs through codex-acp; the plan / explore / reflect tools
+are injected over a local in-process MCP server.
+`)
+}
+
+// orDefault 返回非空值，否则给出兜底。
+func orDefault(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
 	}
-	return exitConfig
+	return value
 }

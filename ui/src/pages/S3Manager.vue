@@ -288,6 +288,11 @@ interface FolderUploadTarget {
   key: string
 }
 
+interface FolderUploadFailure {
+  key: string
+  reason: string
+}
+
 function folderUploadKey(file: File): string {
   const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
   const parts = relative.split('/').filter(Boolean)
@@ -321,7 +326,7 @@ async function uploadFolder(files: File[]) {
     return
   }
   const pid = projectStore.id
-  const failures: string[] = []
+  const failures: FolderUploadFailure[] = []
   const controller = new AbortController()
   uploadAbort.value = controller
   let done = 0
@@ -333,14 +338,20 @@ async function uploadFolder(files: File[]) {
   for (const target of targets) {
     if (controller.signal.aborted) break
     if (target.file.size > MAX_UPLOAD_BYTES) {
-      failures.push(target.key)
+      failures.push({
+        key: target.key,
+        reason: t('pages.s3.fileTooLarge', {
+          size: (target.file.size / 1024 / 1024).toFixed(1),
+          max: MAX_UPLOAD_BYTES / 1024 / 1024
+        })
+      })
       done += 1
       advance()
       continue
     }
     const keyError = validateKey(target.key)
     if (keyError) {
-      failures.push(target.key)
+      failures.push({ key: target.key, reason: keyError })
       done += 1
       advance()
       continue
@@ -349,9 +360,9 @@ async function uploadFolder(files: File[]) {
       await api.s3.upload(pid, target.key, target.file, (pct) => advance(pct), controller.signal)
       done += 1
       advance()
-    } catch {
+    } catch (e) {
       if (controller.signal.aborted) break
-      failures.push(target.key)
+      failures.push({ key: target.key, reason: errorMessage(e, t('pages.s3.uploadFailed')) })
       done += 1
       advance()
     }
@@ -370,7 +381,7 @@ async function uploadFolder(files: File[]) {
     toast.error(
       t('pages.s3.folderUploadFailed', {
         count: failures.length,
-        names: failures.slice(0, 3).join(', ') + (failures.length > 3 ? '…' : '')
+        details: failures.slice(0, 3).map((failure) => `${failure.key}: ${failure.reason}`).join('; ') + (failures.length > 3 ? '…' : '')
       })
     )
   }

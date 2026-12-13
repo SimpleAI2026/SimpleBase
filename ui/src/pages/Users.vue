@@ -69,7 +69,7 @@
             @retry="load"
             @empty-action="openCreate"
           >
-            <TableEmpty v-if="hasData && !filtered.length" :colspan="6">
+            <TableEmpty v-if="hasData && !users.length" :colspan="6">
               <SbEmptyState
                 :description="t('common.noMatchFilter')"
                 :action-text="t('common.clearFilter')"
@@ -77,7 +77,7 @@
                 @action="clearFilters"
               />
             </TableEmpty>
-            <TableRow v-for="u in filteredPage" :key="u.id">
+            <TableRow v-for="u in users" :key="u.id">
               <TableCell class="font-medium">
                 {{ u.username }}
                 <span v-if="u.displayName" class="ml-1 text-xs text-muted-foreground">{{ u.displayName }}</span>
@@ -194,20 +194,9 @@ const statusFilter = ref<'all' | UserItem['status']>('all')
 const formOpen = ref(false)
 const editing = ref<UserItem | null>(null)
 
-const filtered = computed(() =>
-  users.value.filter((u) => {
-    if (roleFilter.value !== 'all' && u.role !== roleFilter.value) return false
-    if (statusFilter.value !== 'all' && u.status !== statusFilter.value) return false
-    const k = keyword.value.trim().toLowerCase()
-    if (k && !u.username.toLowerCase().includes(k) && !(u.displayName || '').toLowerCase().includes(k))
-      return false
-    return true
-  })
-)
-/** 当前页展示的行：筛选项仍作用于整页数据。 */
-const filteredPage = computed(() => filtered.value.slice(0, pageSize))
-const total = computed(() => (page.value - 1) * pageSize + filtered.value.length + (nextCursor.value ? 1 : 0))
-const pageCount = computed(() => (nextCursor.value ? page.value + 1 : page.value))
+const total = ref(0)
+const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const hasFilter = computed(() => Boolean(keyword.value.trim() || roleFilter.value !== 'all' || statusFilter.value !== 'all'))
 
 function roleText(r: UserRole | string) {
   if (r === 'superadminl1') return t('components.userMenu.roleSuper')
@@ -237,13 +226,23 @@ const loadState = useLoadState({
 })
 const { pending, hasData, run } = loadState
 
+let loadGeneration = 0
+
 function load() {
+  const generation = ++loadGeneration
+  const requestedPage = page.value
   return run(async () => {
-    const data = await api.users.list(pageSize, cursors.value[page.value - 1] || undefined)
+    const data = await api.users.list(pageSize, cursors.value[requestedPage - 1] || undefined, {
+      keyword: keyword.value.trim() || undefined,
+      role: roleFilter.value === 'all' ? undefined : roleFilter.value,
+      status: statusFilter.value === 'all' ? undefined : statusFilter.value
+    })
+    if (generation !== loadGeneration) return false
     users.value = data.users
+    total.value = data.total
     nextCursor.value = data.nextCursor || ''
-    if (nextCursor.value) cursors.value[page.value] = nextCursor.value
-    return data.users.length > 0
+    if (nextCursor.value) cursors.value[requestedPage] = nextCursor.value
+    return data.users.length > 0 || hasFilter.value
   })
 }
 
@@ -271,6 +270,13 @@ function onSaved() {
   formOpen.value = false
   void load()
 }
+
+watch([keyword, roleFilter, statusFilter], () => {
+  page.value = 1
+  cursors.value = ['']
+  nextCursor.value = ''
+  void load()
+})
 
 watch(() => auth.isSuper, (canLoad) => {
   if (canLoad) {

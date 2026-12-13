@@ -42,6 +42,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
 	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
@@ -53,10 +54,24 @@ type Config struct {
 	SkillsCLI bool
 	// Sandbox：云沙盒是否可用（沙盒模块的助手依赖它）。
 	Sandbox bool
+	// LLMConfigured：项目模型出口是否可用（ACP 运行时 + 模型设置）。
+	LLMConfigured bool
+	// MCPConfigured：外部 MCP 连接器是否装配。
+	MCPConfigured bool
+	// ConfirmTimeout：审批等待窗口，零值取 2m。
+	ConfirmTimeout time.Duration
+	// PlannerLLM 仅用于 plan / reflect，不参与 ACP 执行。
+	PlannerLLM agentcore.ChatClient
+	// MaxConcurrentDefault 是助手未配置并发上限时的默认值（零值取 3）。
+	MaxConcurrentDefault int
+	// QueueTimeout 是排队等待上限（零值取 5m）。
+	QueueTimeout time.Duration
 }
 
 // Capabilities 是入口做 503 / 能力判定用的只读快照，全部取自同一个 Service。
 type Capabilities struct {
+	// ACPReady 表示 ACP Agent 二进制可用（探活通过）。
+	ACPReady       bool
 	LLMConfigured  bool
 	MCPConfigured  bool
 	LLMSettings    bool // 是否装配了项目模型设置读取（ListAgentModels 的默认模型）
@@ -73,6 +88,11 @@ type Service struct {
 	runtime  *cloudagent.Runtime
 	events   *runEventHub
 	confirms *ConfirmHub
+	// llm 是计划器（Planner）用的最小 Chat 客户端；不参与 run 执行。
+	llm agentcore.ChatClient
+	// scheduler 是进程内并发调度器；queueCancels 登记排队中 run 的取消入口。
+	scheduler    *runScheduler
+	queueCancels sync.Map // runID → context.CancelFunc
 
 	root   context.Context
 	cancel context.CancelFunc
@@ -93,7 +113,7 @@ func NewService(cfg Config, ports Ports, runtime *cloudagent.Runtime, confirms *
 	}
 	return &Service{
 		cfg: cfg, ports: ports, runtime: runtime, events: newRunEventHub(), confirms: confirms,
-		root: root, cancel: cancel,
+		root: root, cancel: cancel, llm: cfg.PlannerLLM, scheduler: newRunScheduler(),
 	}
 }
 
@@ -104,15 +124,38 @@ func NewServiceWithStore(cfg Config, store SystemStore, runtime *cloudagent.Runt
 
 // Capabilities 返回入口判定用的能力快照。
 func (s *Service) Capabilities() Capabilities {
-	caps := Capabilities{SkillsCLI: s.cfg.SkillsCLI, Sandbox: s.cfg.Sandbox, ConfirmTimeout: s.confirmTimeout(), Stopping: s.stopping.Load()}
+	caps := Capabilities{
+		SkillsCLI:      s.cfg.SkillsCLI,
+		Sandbox:        s.cfg.Sandbox,
+		ConfirmTimeout: s.confirmTimeout(),
+		Stopping:       s.stopping.Load(),
+		LLMConfigured:  s.cfg.LLMConfigured,
+		MCPConfigured:  s.cfg.MCPConfigured,
+	}
 	if provider := s.provider(); provider != nil && provider.Settings != nil {
 		caps.LLMSettings = true
 	}
 	if s.runtime != nil {
-		caps.LLMConfigured = s.runtime.LLM != nil
-		caps.MCPConfigured = s.runtime.MCP != nil
+		if ok, _ := s.runtime.Capabilities(); ok {
+			caps.ACPReady = true
+		}
 	}
 	return caps
+}
+
+// queueTimeout 返回排队等待上限；未配置时用 5m（与 config.example.yaml 默认一致）。
+func (s *Service) queueTimeout() time.Duration {
+	if s.cfg.QueueTimeout > 0 {
+		return s.cfg.QueueTimeout
+	}
+	return 5 * time.Minute
+}
+
+// cancelQueued 取消一个仍在排队的 run 的等待（CancelRun 调用）。
+func (s *Service) cancelQueued(runID string) {
+	if cancel, ok := s.queueCancels.Load(runID); ok {
+		cancel.(context.CancelFunc)()
+	}
 }
 
 // BeginShutdown 进入停机（幂等、非阻塞）：之后拒绝新建 run / 轮次 / 群定时（ErrStopping），
@@ -124,6 +167,7 @@ func (s *Service) BeginShutdown() {
 		return
 	}
 	s.cancel()
+	s.scheduler.Shutdown()
 	s.groupEngines.Range(func(_, value any) bool {
 		value.(*group.Engine).BeginShutdown()
 		return true
@@ -180,6 +224,8 @@ func (s *Service) ActiveTurns() map[string]int {
 // Converge 启动收敛：只在启动时运行一次，避免把后续新建的在途轮次误判为僵尸。
 // 把上一进程残留的 running 轮次交给各项目引擎落 interrupted（不自动重跑）。
 func (s *Service) Converge(ctx context.Context) {
+	// 排队只在进程内调度：上一进程残留的 queued 行不会有人执行，统一落 failed + interrupted。
+	s.convergeQueuedRuns(ctx)
 	if s.ports.Collab == nil || s.ports.Collab.CollabSchemaReady(ctx) != nil {
 		return
 	}
@@ -231,13 +277,13 @@ func (s *Service) IsRunActive(runID string) bool {
 	return s.runtime != nil && s.runtime.IsRunActive(runID)
 }
 
-// llmConfigured 报告模型服务是否可用。
-func (s *Service) llmConfigured() bool { return s.runtime != nil && s.runtime.LLM != nil }
+// llmConfigured 报告模型出口是否可用。
+func (s *Service) llmConfigured() bool { return s.cfg.LLMConfigured }
 
 // confirmTimeout 返回审批等待窗口；未配置时用 2m（与 config.example.yaml 默认一致）。
 func (s *Service) confirmTimeout() time.Duration {
-	if s.runtime != nil && s.runtime.ConfirmTimeout > 0 {
-		return s.runtime.ConfirmTimeout
+	if s.cfg.ConfirmTimeout > 0 {
+		return s.cfg.ConfirmTimeout
 	}
 	return 2 * time.Minute
 }

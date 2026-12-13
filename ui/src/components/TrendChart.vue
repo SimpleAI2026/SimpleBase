@@ -57,6 +57,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import type { ECharts, EChartsOption, SeriesOption } from 'echarts'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cssVar, compact, withAlpha } from '@/utils/chart-theme'
+import { currentBcp47 } from '@/utils/format'
 import type { TrendPoint } from '../services/types'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer])
@@ -100,6 +101,19 @@ function themeColors() {
     card: cssVar('--card', '#ffffff'),
     sans: cssVar('--font-sans', 'system-ui, sans-serif'),
   }
+}
+
+function axisTimeLabel(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return value
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString(currentBcp47(), {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
 }
 
 function buildOption(): EChartsOption {
@@ -212,7 +226,7 @@ function buildOption(): EChartsOption {
       boundaryGap: true,
       axisLine: { lineStyle: { color: c.border, width: 1 } },
       axisTick: { show: false },
-      axisLabel: { color: c.muted, fontSize: 12, margin: 12, hideOverlap: true },
+      axisLabel: { color: c.muted, fontSize: 12, margin: 12, hideOverlap: true, formatter: axisTimeLabel },
     },
     // 左轴：请求；右轴：错误（量级常差两个数量级，共用一根轴时错误会贴在 0 线上）
     yAxis: [

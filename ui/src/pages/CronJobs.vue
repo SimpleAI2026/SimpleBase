@@ -306,7 +306,7 @@ function openRuns(record: CronJobItem, opts?: { trigger?: boolean }) {
 
 useProjectReload(projectId, load, { onSwitch: () => { page.value = 1 } })
 
-/** AgentManager 的「定时任务」菜单跳转而来：?agent=<id> 直接打开新建弹窗并预选该助手。 */
+/** AgentWorkspace 的「定时任务」菜单跳转而来：?agent=<id> 直接打开新建弹窗并预选该助手。 */
 const route = useRoute()
 const router = useRouter()
 const presetFromQuery = typeof route.query.agent === 'string' ? route.query.agent : ''

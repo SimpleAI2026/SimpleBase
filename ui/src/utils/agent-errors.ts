@@ -38,6 +38,15 @@ const CODE_KEYS: Record<string, string> = {
   group_member_unavailable: 'error.codes.group_member_unavailable',
   workspace_upgrade_required: 'error.codes.workspace_upgrade_required',
   collaboration_budget_exceeded: 'error.codes.collaboration_budget_exceeded',
+  // ACP 运行时（codex-acp）新增的稳定错误码。
+  acp_unavailable: 'error.codes.acp_unavailable',
+  acp_handshake_failed: 'error.codes.acp_handshake_failed',
+  subprocess_exit: 'error.codes.subprocess_exit',
+  queue_overflow: 'error.codes.queue_overflow',
+  queue_timeout: 'error.codes.queue_timeout',
+  guardrail_paused: 'error.codes.guardrail_paused',
+  llm_provider_incompatible: 'error.codes.llm_provider_incompatible',
+  store_unavailable: 'error.codes.store_unavailable',
   bad_request: 'error.codes.bad_request',
   unauthorized: 'error.codes.unauthorized',
   forbidden: 'error.codes.forbidden',
@@ -53,8 +62,7 @@ const RESUMABLE_CODES = new Set([
   'run_timeout',
   'llm_timeout',
   'llm_rate_limited',
-  'llm_upstream_error',
-  'max_iterations'
+  'llm_upstream_error'
 ])
 
 const RETRYABLE_CODES = new Set([
@@ -70,11 +78,6 @@ export function isResumableCode(code?: string): boolean {
 /** 错误码是否支持「重试」（原样重跑）。 */
 export function isRetryableCode(code?: string): boolean {
   return !!code && RETRYABLE_CODES.has(code)
-}
-
-/** 预算耗尽不是失败：已完成一部分，应提示「继续」而不是「运行失败」。 */
-export function isIterationLimitedCode(code?: string): boolean {
-  return code === 'max_iterations'
 }
 
 /**

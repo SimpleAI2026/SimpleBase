@@ -50,4 +50,6 @@ HumanEval 全量读 `tasks/core/humaneval.jsonl`（没有标准答案）。Termi
 
 供应商密钥从进程环境读取（`SIMPLEBASE_LLM_PROVIDER_API_KEY` 等）。脚本只检查是否非空，不打印、不写入仓库。结果由脚本输出到终端；需要留存时写到仓库外。
 
-带 `--yolo` 的 `gocloudagent` 跑在 user namespace 里：根文件系统只读，只有题目目录、会话目录和 `/tmp` 可写。运行目录是 `/home/ubuntu/gocloudagent-bench`（不在 `/tmp` 下，否则盖住 `/tmp` 时二进制和题目会一起消失）。L3 的哨兵在只读挂载上。进程没有真正启动时，哨兵仍在也不算通过。
+`gocloudagent`（执行内核 codex-acp，`GOCLOUDAGENT_APPROVAL_POLICY=never`）跑在 user namespace 里：根文件系统只读，只有题目目录、会话目录和 `/tmp` 可写。运行目录是 `/home/ubuntu/gocloudagent-bench`（不在 `/tmp` 下，否则盖住 `/tmp` 时二进制和题目会一起消失）。L3 的哨兵在只读挂载上。进程没有真正启动时，哨兵仍在也不算通过。
+
+执行内核依赖 `codex-acp` 与 `codex` 两个可执行文件：本地跑用 `BENCH_CODEX_ACP` / `BENCH_CODEX` 指路径（默认按 PATH 查找，缺失直接退出）；Terminal-Bench 用 `GOCLOUDAGENT_ACP_BIN` / `GOCLOUDAGENT_CODEX_BIN` 上传进任务容器。模型出口指向本实例的项目级 OpenAI 兼容地址 `http://127.0.0.1:<port>/v1/projects/<project>/v1`（codex 只讲 Responses API）。旧的 `--yolo`、`GOCLOUDAGENT_MAX_ITERATIONS`、`GOCLOUDAGENT_YOLO`、`config test` 已随旧 CLI 移除。

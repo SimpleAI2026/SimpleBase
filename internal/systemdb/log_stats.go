@@ -31,8 +31,9 @@ import (
 )
 
 type LogStat struct {
-	Key   string `json:"key"`
-	Count int64  `json:"count"`
+	Key    string `json:"key"`
+	Count  int64  `json:"count"`
+	Errors int64  `json:"errors"`
 }
 
 func (s *Store) LogStats(ctx context.Context, projectID, groupBy string, from, to time.Time) ([]LogStat, error) {
@@ -51,7 +52,7 @@ func (s *Store) LogStats(ctx context.Context, projectID, groupBy string, from, t
 	default:
 		return nil, fmt.Errorf("invalid log group")
 	}
-	query := `SELECT ` + expression + `, COUNT(*) FROM sys_log_events WHERE occurred_at >= ? AND occurred_at <= ?`
+	query := `SELECT ` + expression + `, COUNT(*), SUM(CASE WHEN level = 'error' THEN 1 ELSE 0 END) FROM sys_log_events WHERE occurred_at >= ? AND occurred_at <= ?`
 	args := []any{from.UTC(), to.UTC()}
 	if projectID != "" && !IsAdminProject(projectID) {
 		query += ` AND (project_id = ? OR project_id IS NULL)`
@@ -67,7 +68,7 @@ func (s *Store) LogStats(ctx context.Context, projectID, groupBy string, from, t
 	for rows.Next() {
 		var stat LogStat
 		var key any
-		if err := rows.Scan(&key, &stat.Count); err != nil {
+		if err := rows.Scan(&key, &stat.Count, &stat.Errors); err != nil {
 			return nil, err
 		}
 		switch value := key.(type) {

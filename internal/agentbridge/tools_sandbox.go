@@ -1,4 +1,29 @@
-// 文件说明：tools_sandbox.go — 云沙盒内置工具（sandbox_*）
+// 文件说明：tools_sandbox.go — 云沙盒内置工具（sandbox_*）的 MCPTool 实现
+//
+// 用法
+//
+//	tools, err := buildTools(sandboxToolIDs(), toolDeps{Sandbox: sb})
+//
+// 调用架构
+//
+//	[上游] internal/agentbridge/tools.go, run_tools.go
+//	         │ 调用本包导出 API
+//	         ▼
+//	[本文件] internal/agentbridge/tools_sandbox.go
+//	         │ 依赖
+//	         ▼
+//	[下游] gocloudagent/agentcore（脱敏序列化）、internal/auth
+//	[同包] tools.go, mcptool.go
+//
+// 主要符号
+//
+//	type sandboxExecInput struct{…}
+//	type sandboxShellInput struct{…}
+//	type sandboxReadFileInput struct{…}
+//	type sandboxWriteFileInput struct{…}
+//	func buildSandboxTools(out *[]MCPTool, want map[string]bool, deps toolDeps) error
+//	func sandboxOutputJSON(o SandboxOutput) map[string]any
+//	func requireSandboxRun(ctx context.Context) (RunContext, error)
 
 package agentbridge
 
@@ -6,9 +31,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/components/tool/utils"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
@@ -37,7 +59,7 @@ const maxShellCommandBytes = 4096
 
 // buildSandboxTools 装配四个云沙盒工具（cloud-agent-sandbox-plan §7）。
 // Sandbox 为 nil 或不可用时返回明确错误，工具仍注册但调用即失败。
-func buildSandboxTools(out *[]tool.BaseTool, want map[string]bool, deps toolDeps) error {
+func buildSandboxTools(out *[]MCPTool, want map[string]bool, deps toolDeps) error {
 	anyWanted := false
 	for _, id := range sandboxToolIDs() {
 		if want[id] {
@@ -51,15 +73,8 @@ func buildSandboxTools(out *[]tool.BaseTool, want map[string]bool, deps toolDeps
 	if deps.Sandbox == nil || !deps.Sandbox.Available() {
 		return fmt.Errorf("sandbox is not enabled; sandbox tools are unavailable")
 	}
-	add := func(t tool.InvokableTool, err error) error {
-		if err != nil {
-			return err
-		}
-		*out = append(*out, t)
-		return nil
-	}
 	if want[ToolSandboxExec] {
-		if err := add(utils.InferTool(ToolSandboxExec, "Run one command (argv, no shell) in this thread's sandbox. The current directory is the sandbox workspace; use relative paths.",
+		*out = append(*out, newMCPTool(ToolSandboxExec, "Run one command (argv, no shell) in this thread's sandbox. The current directory is the sandbox workspace; use relative paths.", false,
 			func(ctx context.Context, in sandboxExecInput) (string, error) {
 				rc, err := requireSandboxRun(ctx)
 				if err != nil {
@@ -73,12 +88,10 @@ func buildSandboxTools(out *[]tool.BaseTool, want map[string]bool, deps toolDeps
 					return "", err
 				}
 				return agentcore.MarshalToolJSON(sandboxOutputJSON(out))
-			})); err != nil {
-			return err
-		}
+			}))
 	}
 	if want[ToolSandboxShell] {
-		if err := add(utils.InferTool(ToolSandboxShell, "Run a shell command (/bin/sh -c) in this thread's sandbox. The current directory is the sandbox workspace; use relative paths.",
+		*out = append(*out, newMCPTool(ToolSandboxShell, "Run a shell command (/bin/sh -c) in this thread's sandbox. The current directory is the sandbox workspace; use relative paths.", false,
 			func(ctx context.Context, in sandboxShellInput) (string, error) {
 				rc, err := requireSandboxRun(ctx)
 				if err != nil {
@@ -95,12 +108,10 @@ func buildSandboxTools(out *[]tool.BaseTool, want map[string]bool, deps toolDeps
 					return "", err
 				}
 				return agentcore.MarshalToolJSON(sandboxOutputJSON(out))
-			})); err != nil {
-			return err
-		}
+			}))
 	}
 	if want[ToolSandboxReadFile] {
-		if err := add(utils.InferTool(ToolSandboxReadFile, "Read one file from this thread's sandbox. Path must be absolute under /workspace.",
+		*out = append(*out, newMCPTool(ToolSandboxReadFile, "Read one file from this thread's sandbox. Path must be absolute under /workspace.", false,
 			func(ctx context.Context, in sandboxReadFileInput) (string, error) {
 				rc, err := requireSandboxRun(ctx)
 				if err != nil {
@@ -115,12 +126,10 @@ func buildSandboxTools(out *[]tool.BaseTool, want map[string]bool, deps toolDeps
 					"stderr":    "",
 					"exit_code": 0,
 				})
-			})); err != nil {
-			return err
-		}
+			}))
 	}
 	if want[ToolSandboxWriteFile] {
-		if err := add(utils.InferTool(ToolSandboxWriteFile, "Write one file in this thread's sandbox. Path must be absolute under /workspace.",
+		*out = append(*out, newMCPTool(ToolSandboxWriteFile, "Write one file in this thread's sandbox. Path must be absolute under /workspace.", false,
 			func(ctx context.Context, in sandboxWriteFileInput) (string, error) {
 				rc, err := requireSandboxRun(ctx)
 				if err != nil {
@@ -134,9 +143,7 @@ func buildSandboxTools(out *[]tool.BaseTool, want map[string]bool, deps toolDeps
 					"stderr":    "",
 					"exit_code": 0,
 				})
-			})); err != nil {
-			return err
-		}
+			}))
 	}
 	return nil
 }

@@ -58,7 +58,6 @@ import (
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/mcp"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/tools"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
@@ -118,10 +117,7 @@ func (c *MCPConnector) Connect(ctx context.Context, req cloudagent.RunRequest, s
 	if err != nil {
 		return mcp.NewSessionSet(nil), err
 	}
-	principal := rc.Principal
-	if !req.Agent.Writable {
-		principal = stripWritePermissions(principal)
-	}
+	principal := EffectivePrincipal(rc.IdentityMode, req.Agent.Writable, rc.Principal)
 	sessions := make([]mcp.Session, 0, len(serverIDs))
 	for _, name := range serverIDs {
 		if c.builtin != nil {
@@ -159,6 +155,31 @@ func (c *MCPConnector) Connect(ctx context.Context, req cloudagent.RunRequest, s
 	return mcp.NewSessionSet(sessions), nil
 }
 
+// ServerSpec 把一个已启用的外部 MCP Server 转成 ACP 的 HTTP 描述。
+//
+// 只回传 URL 与已配置的静态 Header（凭据由宿主保管，不进日志）；Server 未配置、
+// 已停用或 URL 非法时 ok=false，由调用方跳过而不阻断 run。
+func (c *MCPConnector) ServerSpec(ctx context.Context, projectID, name string) (cloudagent.MCPServer, bool) {
+	if c == nil || c.store == nil || c.opts.DisableExternal {
+		return cloudagent.MCPServer{}, false
+	}
+	srv, err := c.store.GetMCPServerByName(ctx, projectID, name)
+	if err != nil || !srv.Enabled {
+		return cloudagent.MCPServer{}, false
+	}
+	if _, err := c.httpClient(srv); err != nil {
+		return cloudagent.MCPServer{}, false
+	}
+	headers := []cloudagent.HTTPHeader{}
+	for k, v := range systemdb.ParseMCPHeaders(srv.HeadersJSON) {
+		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			continue
+		}
+		headers = append(headers, cloudagent.HTTPHeader{Name: k, Value: v})
+	}
+	return cloudagent.MCPServer{Type: "http", Name: srv.Name, URL: strings.TrimSpace(srv.URL), Headers: headers}, true
+}
+
 // httpClient 构造已加固的 *http.Client（Header 注入 + SSRF 防护都在这里）。
 func (c *MCPConnector) httpClient(srv systemdb.MCPServer) (*http.Client, error) {
 	raw := strings.TrimSpace(srv.URL)
@@ -182,9 +203,9 @@ func (c *MCPConnector) httpClient(srv systemdb.MCPServer) (*http.Client, error) 
 	for k, v := range systemdb.ParseMCPHeaders(srv.HeadersJSON) {
 		headers.Set(k, v)
 	}
-	// 加固 Transport 已下沉到 gocloudagent/tools（planv6.8 §13.7）：
+	// 加固 Transport 在 gocloudagent/mcp（netguard.go）：
 	// 不复用连接、TLS ≥ 1.2、拨号时校验实际 IP（挡 DNS rebinding）。
-	transport := (tools.NetPolicy{}).NewGuardedTransport()
+	transport := (mcp.NetPolicy{}).NewGuardedTransport()
 	return &http.Client{
 		Transport: &mcp.HeaderTransport{Base: transport, Headers: headers, MaxResponseBytes: mcp.MaxEventBytes},
 		Timeout:   time.Duration(srv.TimeoutS) * time.Second,
@@ -224,8 +245,8 @@ func TestMCPServer(ctx context.Context, srv systemdb.MCPServer, opts MCPOptions)
 	return out, nil
 }
 
-// isBlockedIP 判定已下沉到 gocloudagent/tools.IsBlockedIP（planv6.8 §13.7），
-// 宿主不再保留副本；表驱动断言见 gocloudagent/tools 包的 netguard 测试。
+// isBlockedIP 判定在 gocloudagent/mcp.IsBlockedIP（netguard.go），宿主不再保留副本；
+// 表驱动断言见 gocloudagent/mcp 包的 netguard 测试。
 
 // MCPPolicy 从系统库的工具策略表判定只读/破坏性。
 //

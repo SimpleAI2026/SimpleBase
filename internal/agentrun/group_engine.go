@@ -70,8 +70,8 @@ func (s *Service) groupEngineFor(projectID string) (*group.Engine, error) {
 		return cached.(*group.Engine), nil
 	}
 	var planner *plan.Planner
-	if s.runtime != nil && s.runtime.LLM != nil {
-		planner = &plan.Planner{LLM: s.runtime.LLM, Scope: projectID}
+	if s.llm != nil {
+		planner = &plan.Planner{LLM: s.llm, Scope: projectID}
 	}
 	store := &collabGroupStore{store: s.ports.Collab, projectID: projectID, claimTurn: s.claimTurn}
 	engine, err := group.NewEngine(

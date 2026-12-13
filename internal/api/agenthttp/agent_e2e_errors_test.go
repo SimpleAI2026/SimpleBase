@@ -66,46 +66,6 @@ func TestAgentE2EUpstream401MapsToErrorCode(t *testing.T) {
 	}
 }
 
-// E07：工具执行错误返回 tool_result 帧且内容含错误（BUG-02：不吞成无响应）。
-func TestAgentE2EToolErrorMarksIsError(t *testing.T) {
-	toolCall := fakellm.Script{
-		Steps: []fakellm.Step{
-			{Content: `TOOL_CALL {"name":"readonly_sql","arguments":{"database_id":"d1","sql":"DELETE FROM x"}}`, FinishReason: "tool_calls"},
-			{PromptTokens: 5, CompletionTokens: 3},
-		},
-	}
-	final := fakellm.Script{
-		Seq: 2,
-		Steps: []fakellm.Step{
-			{Content: "无法执行删除：该语句被只读保护拒绝"},
-			{FinishReason: "stop"},
-			{PromptTokens: 8, CompletionTokens: 4},
-		},
-	}
-	hs := newAgentHarness(t, []fakellm.Script{toolCall, final}, toolCall)
-	hs.runtime.ToolProtocol = "text"
-	hs.db.sqlError = "sqlguard: write statements are not allowed"
-	threadID := hs.createThread(t)
-	events := hs.createRun(t, threadID, "删数据", nil)
-
-	results := eventsOf(events, "tool_result")
-	if len(results) == 0 {
-		t.Fatalf("tool_result missing: %+v", events)
-	}
-	if !strings.Contains(results[0].Content, "not allowed") || !strings.Contains(results[0].Content, `"is_error":true`) {
-		t.Fatalf("result content=%q", results[0].Content)
-	}
-	// 第二次请求把错误文本回给模型，模型据此答复用户。
-	reqs := hs.fake.Requests()
-	if len(reqs) < 2 {
-		t.Fatalf("requests=%d", len(reqs))
-	}
-	if !strings.Contains(reqs[1].Messages[len(reqs[1].Messages)-1].Content.String(), "not allowed") {
-		t.Fatalf("error text not fed back to model: %+v", reqs[1].Messages)
-	}
-}
-
-// E08：中途断流（无 finish/DONE）→ run failed，不挂起。
 func TestAgentE2EMidStreamAbortFailsRun(t *testing.T) {
 	hs := newAgentHarness(t, nil, fakellm.Script{
 		AbortMidStream: true,
@@ -131,26 +91,6 @@ func TestAgentE2EMidStreamAbortFailsRun(t *testing.T) {
 	}
 }
 
-// E09：长工具执行期间有心跳（progress 帧），不长时间静默。
-func TestAgentE2EToolProgressHeartbeat(t *testing.T) {
-	hs := newAgentHarness(t, nil, fakellm.Script{
-		Steps: []fakellm.Step{
-			{Content: `TOOL_CALL {"name":"list_databases","arguments":{}}`, FinishReason: "tool_calls"},
-			{PromptTokens: 5, CompletionTokens: 3},
-		},
-	})
-	hs.runtime.ToolProtocol = "text"
-	hs.db.blockFor = 700 * time.Millisecond
-	threadID := hs.createThread(t)
-	events := hs.createRun(t, threadID, "列库", nil)
-
-	progress := eventsOf(events, "tool_progress")
-	if len(progress) == 0 {
-		t.Fatalf("expected tool_progress heartbeats, events=%+v", events)
-	}
-}
-
-// E10：取消 run → canceled，事件流以 end(canceled) 结束。
 func TestAgentE2ECancelRun(t *testing.T) {
 	hs := newAgentHarness(t, nil, fakellm.Script{
 		Steps: []fakellm.Step{

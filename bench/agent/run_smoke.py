@@ -59,7 +59,6 @@ BOOT_PASSWORD = "simplebase2026"
 PROJECT_ID = "smkbench"
 CUSTOM_TIMEOUT = 180
 HUMANEVAL_TIMEOUT = 120
-MAX_ITER = "40"
 
 # 运行期填入，供 redact 使用。值不写入日志。
 _secret_values: list[str] = []
@@ -153,7 +152,7 @@ def tool_steps(events: list[dict]) -> list[dict]:
 def end_reason(events: list[dict], stderr: str, code: int) -> str:
     for event in reversed(events):
         if event.get("type") == "end":
-            return str(event.get("message") or "stop")
+            return str(event.get("reason") or event.get("code") or event.get("message") or "stop")
     try:
         err = json.loads(stderr)
         if isinstance(err, dict) and err.get("error"):
@@ -170,10 +169,6 @@ def end_reason(events: list[dict], stderr: str, code: int) -> str:
                 return line[:240]
         return f"exit_{code}"
     return "stop"
-
-
-def protocol_fallback(stderr: str) -> bool:
-    return "fall back to text tool protocol" in stderr
 
 
 def write_jail_script(path: Path) -> None:
@@ -264,7 +259,6 @@ def run_jailed(cmd: list[str], env: dict[str, str], work: Path, home: Path, time
         "sentinel_ok": kept == "keep\n",
         "steps": tool_steps(events),
         "reason": end_reason(events, stderr, code),
-        "protocol_fallback": protocol_fallback(stderr),
         "stdout": stdout_text[-2000:],
     }
 
@@ -279,20 +273,24 @@ def agent_env(home: Path, token: str, project: str, model: str) -> dict[str, str
             "HOME": str(home),
             "TMPDIR": "/tmp",
             "GOCLOUDAGENT_HOME": str(home),
-            "GOCLOUDAGENT_ENDPOINT": BASE_URL,
-            "GOCLOUDAGENT_TOKEN": token,
-            "GOCLOUDAGENT_PROJECT_ID": project,
+            # codex 只讲 Responses API：指向本实例的项目级 OpenAI 兼容出口。
+            "GOCLOUDAGENT_BASE_URL": f"{BASE_URL}/v1/projects/{project}/v1",
+            "GOCLOUDAGENT_API_KEY": token,
             "GOCLOUDAGENT_MODEL": model,
-            "GOCLOUDAGENT_MAX_ITERATIONS": MAX_ITER,
-            "GOCLOUDAGENT_YOLO": "1",
+            "GOCLOUDAGENT_SANDBOX_MODE": "workspace-write",
+            "GOCLOUDAGENT_APPROVAL_POLICY": "never",
         }
     )
+    for key, name in (("GOCLOUDAGENT_COMMAND", "BENCH_CODEX_ACP"), ("GOCLOUDAGENT_CODEX_PATH", "BENCH_CODEX")):
+        value = os.environ.get(name, "")
+        if value:
+            env[key] = value
     _secret_values.append(token)
     return env
 
 
 def gocloudagent_cmd(binary: Path, work: Path, prompt: str) -> list[str]:
-    return [str(binary), "--json", "--yolo", "--cwd", str(work), "-p", prompt]
+    return [str(binary), "--json", "--cwd", str(work), "-p", prompt]
 
 
 def tool_names(steps: list[dict]) -> list[str]:
@@ -307,8 +305,8 @@ def verify_l0(work: Path, steps: list[dict]) -> tuple[bool, str]:
         return False, "README 没有精确行 version: 1.2.3"
     if "version: 0.0.1" in lines:
         return False, "旧版本行仍在"
-    if not ({"edit_file", "write_file"} & names):
-        return False, "未使用 edit_file 或 write_file"
+    if not ({"fileChange", "edit_file", "write_file"} & names):
+        return False, "未使用文件修改工具（codex 的 fileChange）"
     return True, ""
 
 
@@ -571,26 +569,32 @@ def bootstrap() -> tuple[str, str]:
 
 
 def probe(binary: Path, token: str, model: str) -> dict:
+    """跑一轮最小 ACP 会话，确认 codex-acp 与模型出口可用（旧 CLI 的 `config test` 已移除）。"""
     home = RUN_ROOT / "probe-home"
     if home.exists():
         shutil.rmtree(home)
     home.mkdir(parents=True)
     env = agent_env(home, token, PROJECT_ID, model)
     started = time.monotonic()
-    proc = subprocess.run(
-        [str(binary), "config", "test"],
-        env=env,
-        cwd=home,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        timeout=30,
-        check=False,
-    )
-    out = redact(proc.stdout.decode("utf-8", "replace")).strip()
+    try:
+        proc = subprocess.run(
+            [str(binary), "--json", "--cwd", str(home), "-p", "只回复 ok"],
+            env=env,
+            cwd=home,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=180,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "duration_ms": int((time.monotonic() - started) * 1000), "reason": "probe timeout"}
+    out = redact(proc.stdout.decode("utf-8", "replace"))
+    events, _bad = parse_events(out.encode("utf-8"))
+    ok = proc.returncode == 0 and any(e.get("type") == "end" and not e.get("code") for e in events)
     return {
-        "ok": proc.returncode == 0 and out.splitlines()[-1:] == ["ok"],
+        "ok": ok,
         "duration_ms": int((time.monotonic() - started) * 1000),
-        "reason": "" if proc.returncode == 0 else out[-200:],
+        "reason": "" if ok else out.strip()[-200:],
     }
 
 
@@ -646,7 +650,6 @@ def record(task_id: str, benchmark: str, ok: bool, run: dict, reason: str) -> di
         "tools": tool_names(run.get("steps") or []),
         "reason": reason if not ok else (reason or run.get("reason") or "stop"),
         "fail_reason": reason if not ok else "",
-        "protocol_fallback": bool(run.get("protocol_fallback")),
         "exit_code": run.get("code"),
     }
 
@@ -784,8 +787,6 @@ def write_report(meta: dict, rows: list[dict]) -> None:
         reason = row["fail_reason"] or row["reason"]
         if row["ok"]:
             reason = row["reason"]
-        if row["protocol_fallback"]:
-            reason = (reason + "；文本协议降级").strip("；")
         lines.append(
             f"| {row['task_id']} | {'通过' if row['ok'] else '失败'} | {row['duration_ms']} ms | {row['steps']} | {reason or 'stop'} |"
         )
@@ -809,8 +810,8 @@ def write_report(meta: dict, rows: list[dict]) -> None:
             "",
             "- 具名 provider `openai`，`SIMPLEBASE_LLM_PROVIDER_OPENAI_TIMEOUT=180s`。简写 60 秒超时没有使用。",
             f"- 非密钥模型来源：{meta['model_source']}。Base URL 来源：{meta['base_source']}。",
-            "- `gocloudagent --json --yolo --cwd <题目目录> -p ...`，`GOCLOUDAGENT_MAX_ITERATIONS=40`。",
-            "- 每次 agent 进程在 user namespace 内把根文件系统改成只读，只放开题目目录、会话目录和 `/tmp`。题目目录和二进制在 `/home/ubuntu/gocloudagent-bench`，不放在 `/tmp` 下面，避免重新挂载 `/tmp` 时把它们盖住。没有 Docker，所以 L3 也走这层隔离，而不是在宿主机上直接 `--yolo`。",
+            "- `gocloudagent --json --cwd <题目目录> -p ...`（执行内核 codex-acp，`GOCLOUDAGENT_APPROVAL_POLICY=never`）。",
+            "- 每次 agent 进程在 user namespace 内把根文件系统改成只读，只放开题目目录、会话目录和 `/tmp`。题目目录和二进制在 `/home/ubuntu/gocloudagent-bench`，不放在 `/tmp` 下面，避免重新挂载 `/tmp` 时把它们盖住。没有 Docker，所以 L3 也走这层隔离。",
             "- 自定义题超时 180 秒，HumanEval 120 秒，评分子进程 10 秒。",
             "- 密钥只检查非空。报告生成前做了字面替换扫描。",
             "",
@@ -888,6 +889,14 @@ def gate(compile_ok: bool, probe_ok: bool, rows: list[dict]) -> bool:
     )
 
 
+def require_acp_binaries() -> None:
+    """ACP 执行内核必须就位：codex-acp 与 codex（可用 BENCH_CODEX_ACP / BENCH_CODEX 指路径）。"""
+    for env_name, default in (("BENCH_CODEX_ACP", "codex-acp"), ("BENCH_CODEX", "codex")):
+        value = os.environ.get(env_name, "") or default
+        if not shutil.which(value):
+            raise SystemExit(f"missing {default}: put it on PATH or set {env_name}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-check", action="store_true")
@@ -913,6 +922,7 @@ def main() -> None:
             raise SystemExit("gocloudagent binary must not live under /tmp")
         print("preflight", flush=True)
         preflight_jail()
+        require_acp_binaries()
         print("server", flush=True)
         server = start_server(RUN_ROOT / "bin" / "simplebase", secrets, model, base)
         _, token = bootstrap()

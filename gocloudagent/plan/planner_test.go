@@ -37,10 +37,6 @@ func (s *scriptedLLM) Chat(_ context.Context, _ string, req agentcore.ChatReques
 	return step.resp, step.err
 }
 
-func (s *scriptedLLM) Stream(context.Context, string, agentcore.ChatRequest) (agentcore.TokenStream, error) {
-	return nil, errors.New("stream not supported in scripted LLM")
-}
-
 func plannerRequest() Request {
 	return Request{
 		UserText: "帮我调研并总结",

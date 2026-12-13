@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
+import type { TrendPoint } from '@/services/types'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { clickText, installJsdomPolyfills, mountWithApp, openPopover, pickSelectOption, popoverEl, realPopoverStubs, realSelectStubs, selectTriggers } from '@/test/helpers'
 
@@ -10,12 +11,16 @@ vi.mock('@/services/api', async () => {
 })
 
 import Logs from '@/pages/Logs.vue'
+import ProjectScope from '@/components/ProjectScope.vue'
 
 installJsdomPolyfills()
 
 /** 保留策略在卡片头的真实 Popover 里（弹层 teleport 到 body）：挂到 document，并保留共享桩给其余控件。 */
-const mountLogs = () => mountWithApp(Logs, { attachTo: document.body, stubs: { ...realPopoverStubs, ...realSelectStubs, Button: false } })
+const mountLogs = () => mountWithApp(Logs, { attachTo: document.body, stubs: { ...realPopoverStubs, ...realSelectStubs, ProjectScope, Button: false } })
 const retentionInput = () => popoverEl<HTMLInputElement>('input[type="number"]')!
+interface LogsVM {
+  trendPoints: TrendPoint[]
+}
 
 describe('Logs (日志管理)', () => {
   beforeEach(() => {
@@ -70,6 +75,18 @@ describe('Logs (日志管理)', () => {
     expect(retentionInput()).not.toBeNull()
   })
 
+  it('uses real error counts from log stats for the trend', async () => {
+    api.logs.stats.mockResolvedValue([
+      { key: '2026-12-10T08:00:00Z', count: 3, errors: 1 },
+      { key: '2026-12-10T09:00:00Z', count: 2, errors: 0 }
+    ])
+    const { wrapper } = await mountLogs()
+    expect((wrapper.vm as unknown as LogsVM).trendPoints).toEqual([
+      { date: '2026-12-10T08:00:00Z', requests: 3, errors: 1 },
+      { date: '2026-12-10T09:00:00Z', requests: 2, errors: 0 }
+    ])
+  })
+
   it('handles load/save errors and skips work without a project', async () => {
     api.logs.list.mockRejectedValueOnce(new Error('log fail'))
     await mountLogs()
@@ -86,9 +103,13 @@ describe('Logs (日志管理)', () => {
 
     const { useProjectStore } = await import('@/stores/project')
     const store = useProjectStore(pinia)
+    api.logs.list.mockClear()
     store.projectId = ''
     await flushPromises()
     // 没有项目：页面显示空态，保留策略弹层随之不存在，不应再发起保存
+    expect(wrapper.text()).toContain('请先在右上角选择或创建一个项目')
+    expect(wrapper.find('[aria-busy="true"]').exists()).toBe(false)
+    expect(api.logs.list).not.toHaveBeenCalled()
     api.logs.putRetention.mockClear()
     document.body.querySelectorAll<HTMLElement>('button').forEach((b) => { if (b.textContent?.trim() === '保存') b.click() })
     await flushPromises()

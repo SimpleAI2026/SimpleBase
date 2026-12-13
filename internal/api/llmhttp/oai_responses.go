@@ -44,6 +44,16 @@ type oaiRespRequest struct {
 	Background         bool               `json:"background,omitempty"`
 	Conversation       json.RawMessage    `json:"conversation,omitempty"`
 	Text               *oaiRespTextConfig `json:"text,omitempty"`
+
+	// Codex（ACP 运行时）会发送、但本端点无状态且无法代跑的无害字段：显式解析并忽略。
+	// 显式列出是为了让契约可读、可测，而不是依赖「未知字段默认被丢弃」的隐式行为；
+	// 有状态字段（previous_response_id / background / conversation）仍然 400。
+	Store             *bool             `json:"store,omitempty"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
+	Include           []string          `json:"include,omitempty"`
+	PromptCacheKey    string            `json:"prompt_cache_key,omitempty"`
+	ParallelToolCalls *bool             `json:"parallel_tool_calls,omitempty"`
+	Reasoning         json.RawMessage   `json:"reasoning,omitempty"`
 }
 
 type oaiRespTextConfig struct {

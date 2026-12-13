@@ -50,6 +50,8 @@ var (
 	ErrRunNotFound             = errors.New("run not found")
 	ErrConfirmationNotFound    = errors.New("confirmation not found")
 	ErrQuotaExceeded           = errors.New("agent run quota exceeded")
+	// ErrStoreUnavailable：应用服务未装配存储端口（装配不变量被破坏），只读查询直接拒绝。
+	ErrStoreUnavailable = errors.New("agent store is unavailable")
 )
 
 // ErrTurnsRequired：群会话的消息必须走 POST /agent-threads/:id/turns（Plan 栅栏），

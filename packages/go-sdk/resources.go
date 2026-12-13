@@ -367,6 +367,7 @@ type User struct {
 type UserList struct {
 	Users      []User `json:"users"`
 	NextCursor string `json:"next_cursor"`
+	Total      int64  `json:"total"`
 }
 
 // ListUsers lists instance users. The server omits passwords.

@@ -1,4 +1,4 @@
-// 文件说明：tool.go — plan / explore / reflect 的 eino 工具实现
+// 文件说明：tool.go — plan / explore / reflect 工具实现（ToolSpec + Invoke，与运行时无关）
 //
 // Tools 绑定一个 Store；三个工具都只记录与反思，不执行任何副作用操作。
 //   - plan：有 Constraints 时按群约束严格校验（群聊 Planner / 助手 replan）；
@@ -18,9 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
 
@@ -39,9 +36,25 @@ type Tools struct {
 	Goal func() string
 }
 
-// All 返回 plan / explore / reflect 三个工具。
-func (t *Tools) All() []tool.BaseTool {
-	return []tool.BaseTool{&planTool{t}, &exploreTool{t}, &reflectTool{t}}
+// Tool 是与运行时无关的工具：Spec 描述参数，Invoke 执行并返回结果文本。
+type Tool interface {
+	Spec() agentcore.ToolSpec
+	Invoke(ctx context.Context, args string) (string, error)
+}
+
+// All 返回 plan / explore / reflect 三个工具（顺序固定）。
+func (t *Tools) All() []Tool {
+	return []Tool{&planTool{t}, &exploreTool{t}, &reflectTool{t}}
+}
+
+// Invoke 按工具名调用对应工具；名字未知时返回错误结果信封。
+func (t *Tools) Invoke(ctx context.Context, name, args string) (string, error) {
+	for _, tl := range t.All() {
+		if tl.Spec().Name == name {
+			return tl.Invoke(ctx, args)
+		}
+	}
+	return toolFailure("unknown_tool", "unknown planning tool: "+name), nil
 }
 
 func (t *Tools) store() Store {
@@ -65,9 +78,9 @@ func encode(v any) string {
 
 type planTool struct{ t *Tools }
 
-func (p *planTool) Info(context.Context) (*schema.ToolInfo, error) { return PlanToolInfo(), nil }
+func (p *planTool) Spec() agentcore.ToolSpec { return PlanToolSpec() }
 
-func (p *planTool) InvokableRun(ctx context.Context, args string, _ ...tool.Option) (string, error) {
+func (p *planTool) Invoke(ctx context.Context, args string) (string, error) {
 	d, err := ParseDecision(args)
 	if err != nil {
 		return toolFailure("bad_arguments", err.Error()), nil
@@ -274,9 +287,9 @@ func progressLine(d Decision) string {
 
 type exploreTool struct{ t *Tools }
 
-func (e *exploreTool) Info(context.Context) (*schema.ToolInfo, error) { return ExploreToolInfo(), nil }
+func (e *exploreTool) Spec() agentcore.ToolSpec { return ExploreToolSpec() }
 
-func (e *exploreTool) InvokableRun(ctx context.Context, args string, _ ...tool.Option) (string, error) {
+func (e *exploreTool) Invoke(ctx context.Context, args string) (string, error) {
 	var note ExploreNote
 	if err := json.Unmarshal([]byte(extractJSONObject(args)), &note); err != nil {
 		return toolFailure("bad_arguments", err.Error()), nil
@@ -322,7 +335,7 @@ func (e *exploreTool) InvokableRun(ctx context.Context, args string, _ ...tool.O
 
 type reflectTool struct{ t *Tools }
 
-func (r *reflectTool) Info(context.Context) (*schema.ToolInfo, error) { return ReflectToolInfo(), nil }
+func (r *reflectTool) Spec() agentcore.ToolSpec { return ReflectToolSpec() }
 
 // Reflection 是 reflect 的结构化输出。
 type Reflection struct {
@@ -340,7 +353,7 @@ const reflectSystem = "You are a rigorous reviewer of an agent's work in progres
 	`"next_actions":["concrete next step"],"facts":["durable fact worth remembering across sessions"]}. ` +
 	"Be concrete and brief; at most 5 items per list; facts must be verified statements, not plans."
 
-func (r *reflectTool) InvokableRun(ctx context.Context, args string, _ ...tool.Option) (string, error) {
+func (r *reflectTool) Invoke(ctx context.Context, args string) (string, error) {
 	var in struct {
 		Reason string `json:"reason"`
 	}

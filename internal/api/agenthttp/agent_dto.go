@@ -4,22 +4,27 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/internal/agentrun"
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
 
 type agentDTO struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Module        string    `json:"module"`
-	Description   string    `json:"description"`
-	SystemPrompt  string    `json:"system_prompt"`
-	ToolIDs       []string  `json:"tool_ids"`
-	ModelOverride string    `json:"model_override,omitempty"`
-	BuiltinKey    string    `json:"builtin_key,omitempty"`
-	TeamEnabled   bool      `json:"team_enabled"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Module        string   `json:"module"`
+	Description   string   `json:"description"`
+	SystemPrompt  string   `json:"system_prompt"`
+	ToolIDs       []string `json:"tool_ids"`
+	ModelOverride string   `json:"model_override,omitempty"`
+	BuiltinKey    string   `json:"builtin_key,omitempty"`
+	TeamEnabled   bool     `json:"team_enabled"`
+	// IdentityMode 是身份模式（autonomous / delegated）；Framework 是执行内核（codex-acp）。
+	IdentityMode string             `json:"identity_mode"`
+	Framework    string             `json:"framework"`
+	Guardrails   agentGuardrailsDTO `json:"guardrails"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
 }
 
 type threadDTO struct {
@@ -78,7 +83,9 @@ func toAgentDTO(a systemdb.CloudAgent) agentDTO {
 		ID: a.ID, Name: a.Name, Module: a.Module, Description: a.Description,
 		SystemPrompt: a.SystemPrompt, ToolIDs: ids, ModelOverride: a.ModelOverride,
 		BuiltinKey: a.BuiltinKey, TeamEnabled: a.TeamEnabled,
-		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		IdentityMode: a.IdentityMode, Framework: a.Framework,
+		Guardrails: toAgentGuardrailsDTO(a.Guardrails),
+		CreatedAt:  a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 }
 
@@ -156,6 +163,143 @@ func toApprovalDTO(a systemdb.AgentApproval) approvalDTO {
 type agentModelDTO struct {
 	Provider string `json:"provider"`
 	Name     string `json:"name"`
+}
+
+// —— 集群门户 / 全局运行流 / 单助手概览（fleet_handler.go 使用） ——
+
+// agentDTO 的身份与护栏字段随 ACP 运行时一起下发：身份模式决定委托令牌口径，
+// framework 标明执行内核，guardrails 是助手级护栏与并发上限。
+type agentGuardrailsDTO struct {
+	RepeatWarn     int `json:"repeat_warn"`
+	RepeatPause    int `json:"repeat_pause"`
+	MaxConcurrency int `json:"max_concurrency"`
+	IdleTimeoutS   int `json:"idle_timeout_seconds"`
+	HardTimeoutS   int `json:"hard_timeout_seconds"`
+}
+
+func toAgentGuardrailsDTO(g systemdb.AgentGuardrails) agentGuardrailsDTO {
+	return agentGuardrailsDTO{
+		RepeatWarn: g.RepeatWarn, RepeatPause: g.RepeatPause, MaxConcurrency: g.MaxConcurrency,
+		IdleTimeoutS: g.IdleTimeoutSeconds, HardTimeoutS: g.HardTimeoutSeconds,
+	}
+}
+
+// fleetStatsDTO 是窗口内的状态分布（集群 4 指标与单助手概览共用）。
+type fleetStatsDTO struct {
+	Total     int `json:"total"`
+	Running   int `json:"running"`
+	Queued    int `json:"queued"`
+	Completed int `json:"completed"`
+	Failed    int `json:"failed"`
+	Canceled  int `json:"canceled"`
+}
+
+func toFleetStatsDTO(s systemdb.AgentRunStats) fleetStatsDTO {
+	return fleetStatsDTO{Total: s.Total, Running: s.Running, Queued: s.Queued,
+		Completed: s.Completed, Failed: s.Failed, Canceled: s.Canceled}
+}
+
+// agentInsightDTO 是门户里单个助手的窗口内画像。
+type agentInsightDTO struct {
+	AgentID          string `json:"agent_id"`
+	Name             string `json:"name"`
+	Module           string `json:"module"`
+	IdentityMode     string `json:"identity_mode"`
+	Framework        string `json:"framework"`
+	Runs             int    `json:"runs"`
+	Active           int    `json:"active"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	CachedTokens     int64  `json:"cached_tokens"`
+	ReasoningTokens  int64  `json:"reasoning_tokens"`
+	TotalTokens      int64  `json:"total_tokens"`
+	AvgDurationMS    int64  `json:"avg_duration_ms"`
+}
+
+func toAgentInsightDTO(a agentrun.AgentInsight) agentInsightDTO {
+	return agentInsightDTO{
+		AgentID: a.AgentID, Name: a.Name, Module: a.Module,
+		IdentityMode: a.IdentityMode, Framework: a.Framework,
+		Runs: a.Runs, Active: a.Active,
+		PromptTokens: a.PromptTokens, CompletionTokens: a.CompletionTokens,
+		CachedTokens: a.CachedTokens, ReasoningTokens: a.ReasoningTokens,
+		TotalTokens:   a.PromptTokens + a.CompletionTokens,
+		AvgDurationMS: a.AvgDurationMS,
+	}
+}
+
+// runListItemDTO 是全局运行流的一行：比 runDTO 多来源、发起人、模型与创建时间。
+type runListItemDTO struct {
+	runDTO
+	Source       string    `json:"source"`
+	InitiatorID  string    `json:"initiator_id,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	CachedTokens int       `json:"cached_tokens"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+func toRunListItemDTO(r systemdb.AgentRun) runListItemDTO {
+	return runListItemDTO{
+		runDTO: toRunDTO(r), Source: r.Source, InitiatorID: r.InitiatorID,
+		Model: r.Model, CachedTokens: r.CachedTokens, CreatedAt: r.CreatedAt,
+	}
+}
+
+// durationBucketDTO 是耗时直方图的一个桶。
+type durationBucketDTO struct {
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+// sourceCountDTO 是来源占比的一行。
+type sourceCountDTO struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
+}
+
+// modelUsageDTO 是按模型聚合的 token 用量。
+type modelUsageDTO struct {
+	Model            string `json:"model"`
+	Runs             int    `json:"runs"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	CachedTokens     int64  `json:"cached_tokens"`
+}
+
+// agentOverviewDTO 是单助手详情页的概览。
+type agentOverviewDTO struct {
+	Agent         agentDTO            `json:"agent"`
+	Stats         fleetStatsDTO       `json:"stats"`
+	Runs          int                 `json:"runs"`
+	Tokens        int64               `json:"tokens"`
+	AvgDurationMS int64               `json:"avg_duration_ms"`
+	Durations     []durationBucketDTO `json:"durations"`
+	Sources       []sourceCountDTO    `json:"sources"`
+	Models        []modelUsageDTO     `json:"models"`
+}
+
+func toAgentOverviewDTO(o agentrun.AgentOverview) agentOverviewDTO {
+	out := agentOverviewDTO{
+		Agent: toAgentDTO(o.Agent), Stats: toFleetStatsDTO(o.Stats),
+		Runs: o.Usage.Runs, AvgDurationMS: o.Usage.AvgDurationMS,
+		Tokens:    o.Usage.PromptTokens + o.Usage.CompletionTokens,
+		Durations: make([]durationBucketDTO, 0, len(o.Durations)),
+		Sources:   make([]sourceCountDTO, 0, len(o.Sources)),
+		Models:    make([]modelUsageDTO, 0, len(o.Models)),
+	}
+	for _, b := range o.Durations {
+		out.Durations = append(out.Durations, durationBucketDTO{Label: b.Label, Count: b.Count})
+	}
+	for _, s := range o.Sources {
+		out.Sources = append(out.Sources, sourceCountDTO{Source: s.Source, Count: s.Count})
+	}
+	for _, m := range o.Models {
+		out.Models = append(out.Models, modelUsageDTO{
+			Model: m.Model, Runs: m.Runs, PromptTokens: m.PromptTokens,
+			CompletionTokens: m.CompletionTokens, CachedTokens: m.CachedTokens,
+		})
+	}
+	return out
 }
 
 func toRunDTO(r systemdb.AgentRun) runDTO {

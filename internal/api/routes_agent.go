@@ -32,6 +32,13 @@ func mountAgentRoutes(p *echo.Group, deps Dependencies, g routeGuards, bm *built
 	p.GET("/agents", ah.ListAgents, g.require(auth.DatabaseRead))
 	p.GET("/agents/models", ah.ListAgentModels, g.require(auth.DatabaseRead))
 	p.POST("/agents", ah.CreateAgent, g.require(auth.DatabaseWrite), g.writeGate)
+	// 集群门户 / 运行监控 / 单助手详情（ACP 变更新增）：只读查询挂 DatabaseRead，
+	// 一键运行沿用「低门槛 + writeGate」口径（与 POST /agent-threads/:id/runs 一致）。
+	p.GET("/agents/insights", ah.AgentInsights, g.require(auth.DatabaseRead))
+	p.GET("/agents/:agentID/overview", ah.AgentOverview, g.require(auth.DatabaseRead))
+	p.GET("/agents/:agentID/runs", ah.ListAgentRunsForAgent, g.require(auth.DatabaseRead))
+	p.POST("/agents/:agentID/runs", ah.StartAgentRun, g.require(auth.DatabaseRead), g.writeGate)
+	p.GET("/agent-runs", ah.ListAgentRuns, g.require(auth.DatabaseRead))
 	p.GET("/agents/:agentID", ah.GetAgent, g.require(auth.DatabaseRead))
 	p.PATCH("/agents/:agentID", ah.PatchAgent, g.require(auth.DatabaseWrite), g.writeGate)
 	p.DELETE("/agents/:agentID", ah.DeleteAgent, g.require(auth.DatabaseWrite), g.writeGate)
@@ -87,7 +94,12 @@ func mountAgentRoutes(p *echo.Group, deps Dependencies, g routeGuards, bm *built
 		p.PUT("/mcp/builtin/:name/state", mh.SetState, g.require(auth.DatabaseWrite), g.writeGate)
 		p.POST("/mcp/builtin/:name/test", mh.TestBuiltin, g.require(auth.DatabaseWrite))
 	}
+	// run 级 MCP（ACP 子进程回连）：只接受签发给本 run 的委托令牌，run 终态后 404。
+	if bm != nil {
+		p.POST("/agent-runs/:runID/mcp", bm.ServeRun, g.delegable(auth.DatabaseRead))
+	}
 	p.POST("/agent-runs/:runID/cancel", ah.CancelRun, g.require(auth.DatabaseWrite), g.writeGate)
 	p.POST("/agent-runs/:runID/confirmations/:callID", ah.ConfirmRun, g.require(auth.DatabaseWrite), g.writeGate)
+	p.GET("/agent-runs/:runID", ah.GetAgentRun, g.require(auth.DatabaseRead))
 	p.GET("/agent-runs/:runID/events", ah.ReplayEvents, g.require(auth.DatabaseRead))
 }

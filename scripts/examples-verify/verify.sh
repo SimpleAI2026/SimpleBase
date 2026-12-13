@@ -33,7 +33,7 @@ BFF_BASE="${SB_BFF_BASE:-28100}"
 
 # 默认顺序：community 放最后（当前平台每个项目只允许一个 kind=user 库，
 # examples-fixer 正在把 media 并入 community；先跑其它站不阻塞）。
-ALL_CASES="shop,iot-telemetry,ops-assistant,community"
+ALL_CASES="shop,iot-telemetry,ops-assistant,community,jd,wechat,x-feeds"
 ONLY="$ALL_CASES"
 SKIP_CLOUD=0
 WITH_CHANGES=0
@@ -98,10 +98,10 @@ fi
 CASES=""
 for item in ${ONLY//,/ }; do
   case "$item" in
-    shop|community|iot-telemetry|ops-assistant)
+    shop|community|iot-telemetry|ops-assistant|jd|wechat|x-feeds)
       if [ -z "$CASES" ]; then CASES="$item"; else CASES="$CASES,$item"; fi
       ;;
-    *) echo "examples-verify: 未知站点 ${item}（可选 shop,community,iot-telemetry,ops-assistant）" >&2; exit 2 ;;
+    *) echo "examples-verify: 未知站点 ${item}（可选 shop,community,iot-telemetry,ops-assistant,jd,wechat,x-feeds）" >&2; exit 2 ;;
   esac
 done
 [ -n "$CASES" ] || { echo "examples-verify: --only 为空" >&2; exit 2; }
@@ -538,6 +538,9 @@ bff_offset() { # bff_offset <case>
     shop) echo 2 ;;
     community) echo 6 ;;
     ops-assistant) echo 7 ;;
+    jd) echo 13 ;;
+    wechat) echo 14 ;;
+    x-feeds) echo 15 ;;
     *) echo 0 ;;
   esac
 }
@@ -574,7 +577,7 @@ start_bff() { # start_bff <case> <A|B> <env-file> <port>
     log "$case: BFF 端口 $port 已被占用"
     return 1
   fi
-  if [ "$case" = "shop" ]; then
+  if [ "$case" = "shop" ] || [ "$case" = "jd" ] || [ "$case" = "wechat" ] || [ "$case" = "x-feeds" ]; then
     # 必须用相对路径 + cwd=$W：Node 会把相对 argv[1] 规范成 realpath，与 import.meta.url
     # 一致；直接传绝对路径时，macOS /tmp -> /private/tmp 的符号链接会让 main.mjs 末尾的
     # `import.meta.url === new URL(file://argv[1])` 判断为 false，BFF 静默退出不监听。

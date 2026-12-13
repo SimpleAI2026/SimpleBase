@@ -49,6 +49,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/godatabase/cache"
 	"github.com/linkxzhou/SimpleBase/godatabase/ducklake"
 	"github.com/linkxzhou/SimpleBase/godatabase/filedb"
@@ -56,6 +57,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/godatabase/lease"
 	"github.com/linkxzhou/SimpleBase/godatabase/registry"
 	"github.com/linkxzhou/SimpleBase/gosandbox/image"
+	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
 	"github.com/linkxzhou/SimpleBase/internal/agentrun"
 	"github.com/linkxzhou/SimpleBase/internal/alerts"
 	"github.com/linkxzhou/SimpleBase/internal/audit"
@@ -128,7 +130,14 @@ type App struct {
 	leaseGate    *lease.Gate       // 同库并发首写串行化（perf §1.5）
 	onLostLease  func(dbID string) // 失租回调（租约获取处闭包捕获）
 
-	delegations   *auth.DelegationRegistry
+	delegations *auth.DelegationRegistry
+	// runtime 是云助手运行时（供测试替换执行器）。
+	runtime *cloudagent.Runtime
+	// agentExecutor 是测试可注入的 ACP 执行器（生产为 nil，走真实 codex-acp）。
+	agentExecutor cloudagent.Executor
+	// mcpConnector / mcpPolicy 是外部与内置 MCP 的连接器与策略（可为 nil）。
+	mcpConnector  *agentbridge.MCPConnector
+	mcpPolicy     *agentbridge.MCPPolicy
 	cronScheduler *cronjob.Scheduler
 	// agentRun 是 Agent 协作应用服务：生命周期归 App（Shutdown 第 0 步取消、第 5 步等收尾）。
 	agentRun          *agentrun.Service
@@ -284,6 +293,7 @@ func NewWithRegistry(ctx context.Context, cfg config.Config, reg prometheus.Regi
 	// 应用服务被 cron（群定时）、HTTP（run / 轮次）与关停流程共用（internal-ddd-hexagonal-implementation-plan §3.4）。
 	confirms := agentrun.NewConfirmHub()
 	h.runtime = a.cloudAgentRuntime(confirms)
+	a.runtime = h.runtime
 	a.agentRun = a.assembleAgentRun(h.runtime, confirms)
 	h.agentRun = a.agentRun
 	h.cronScheduler = a.assembleScheduler(h.functionRunner, h.runtime, h.agentRun)
@@ -559,6 +569,14 @@ func (a *App) Shutdown(ctx context.Context) error {
 				zap.String("err", err.Error()), zap.Any("active_turns", a.agentRun.ActiveTurns()))
 		}
 		cancelGrace()
+	}
+	// 残留进程告警：run 收尾超时后可能留下未 Close 的 ACP 子进程。
+	// 子进程是独立进程组（Setpgid），不会随宿主退出自动消失，需要按 pid 排查。
+	if a.runtime != nil {
+		if pids := a.runtime.ActiveAgentPIDs(); len(pids) > 0 {
+			a.logger.Warn("acp agent subprocesses not reclaimed before shutdown deadline",
+				zap.Int("count", len(pids)), zap.Ints("pids", pids))
+		}
 	}
 
 	// 停止 KV TTL 清扫器（schedulerCancel 已停其循环，此处等待退出）。

@@ -255,8 +255,6 @@ type yamlAuth struct {
 type yamlLLM struct {
 	Enabled            *bool                   `yaml:"enabled"`
 	Providers          map[string]yamlProvider `yaml:"providers"`
-	AgentToolProtocol  *string                 `yaml:"agent_tool_protocol"`
-	AgentMaxIterations *int                    `yaml:"agent_max_iterations"`
 	AgentRunTimeout    yamlDur                 `yaml:"agent_run_timeout"`
 	AgentRunTimeoutMax yamlDur                 `yaml:"agent_run_timeout_max"`
 }
@@ -268,8 +266,6 @@ type yamlAgent struct {
 	ConfirmTimeout yamlDur `yaml:"confirm_timeout"`
 	TraceLog       *bool   `yaml:"trace_log"`
 
-	ShellIsolation yamlShellIsolation `yaml:"shell_isolation"`
-
 	MCP yamlMCP `yaml:"mcp"`
 }
 
@@ -278,20 +274,6 @@ type yamlMCP struct {
 	Builtin              *bool `yaml:"builtin"`
 	AllowHTTP            *bool `yaml:"allow_http"`
 	MaxServersPerProject *int  `yaml:"max_servers_per_project"`
-}
-
-type yamlShellIsolation struct {
-	Enabled          *bool    `yaml:"enabled"`
-	Mode             *string  `yaml:"mode"`
-	WritableRoots    []string `yaml:"writable_roots"`
-	ReadOnlySubpaths []string `yaml:"read_only_subpaths"`
-	DenyRead         []string `yaml:"deny_read"`
-	MemoryMaxBytes   *int64   `yaml:"memory_max_bytes"`
-	CPUMax           *string  `yaml:"cpu_max"`
-	PidsMax          *int64   `yaml:"pids_max"`
-	Timeout          yamlDur  `yaml:"timeout"`
-	BwrapPath        *string  `yaml:"bwrap_path"`
-	HelperPath       *string  `yaml:"helper_path"`
 }
 
 type yamlProvider struct {
@@ -465,30 +447,10 @@ func applyYAMLAgent(dst *AgentConfig, y yamlAgent) {
 	if y.MCP.MaxServersPerProject != nil {
 		dst.MCP.MaxServersPerProject = *y.MCP.MaxServersPerProject
 	}
-	si := y.ShellIsolation
-	setBool(&dst.ShellIsolation.Enabled, si.Enabled)
-	setStr(&dst.ShellIsolation.Mode, si.Mode)
-	if si.WritableRoots != nil {
-		dst.ShellIsolation.WritableRoots = si.WritableRoots
-	}
-	if si.ReadOnlySubpaths != nil {
-		dst.ShellIsolation.ReadOnlySubpaths = si.ReadOnlySubpaths
-	}
-	if si.DenyRead != nil {
-		dst.ShellIsolation.DenyRead = si.DenyRead
-	}
-	setInt64(&dst.ShellIsolation.MemoryMaxBytes, si.MemoryMaxBytes)
-	setStr(&dst.ShellIsolation.CPUMax, si.CPUMax)
-	setInt64(&dst.ShellIsolation.PidsMax, si.PidsMax)
-	setDur(&dst.ShellIsolation.Timeout, si.Timeout)
-	setStr(&dst.ShellIsolation.BwrapPath, si.BwrapPath)
-	setStr(&dst.ShellIsolation.HelperPath, si.HelperPath)
 }
 
 func applyYAMLLLM(dst *LLMConfig, y yamlLLM, secrets *yamlSecretPresence) {
 	setBool(&dst.Enabled, y.Enabled)
-	setStr(&dst.AgentToolProtocol, y.AgentToolProtocol)
-	setInt(&dst.AgentMaxIterations, y.AgentMaxIterations)
 	setDur(&dst.AgentRunTimeout, y.AgentRunTimeout)
 	setDur(&dst.AgentRunTimeoutMax, y.AgentRunTimeoutMax)
 	if y.Providers == nil {

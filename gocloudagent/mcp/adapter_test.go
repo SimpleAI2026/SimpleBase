@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli, gocloudagent/cloudagent, gocloudagent/tools, internal/agentbridge 等 5 个
+//	[上游] gocloudagent/cli, gocloudagent/cloudagent, internal/agentbridge 等 5 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/mcp/adapter_test.go

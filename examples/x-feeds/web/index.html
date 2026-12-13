@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>X · 信息流示例</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d9bf0'/%3E%3Ctext x='16' y='24' font-size='20' font-family='Helvetica,Arial' font-weight='700' fill='%23fff' text-anchor='middle'%3EX%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --x-blue: #1d9bf0;
+    --x-blue-dark: #1a8cd8;
+    --bg: #fff;
+    --panel: #f7f9f9;
+    --line: #eff3f4;
+    --ink: #0f1419;
+    --ink-2: #536471;
+    --ink-3: #8b98a5;
+    --danger: #f91880;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.5; }
+  button { font: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+  textarea, input { font: inherit; }
+  img { display: block; }
+  a { color: var(--x-blue); text-decoration: none; }
+
+  .layout { display: grid; grid-template-columns: 275px minmax(0, 600px) 350px; justify-content: center; height: 100vh; overflow: hidden; }
+  .col-side { border-right: 1px solid var(--line); padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+  .col-main { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
+  .col-right { padding: 12px 16px; overflow-y: auto; }
+
+  .brand { font-size: 26px; font-weight: 800; padding: 8px 12px 12px; }
+  .navbtn { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 999px; font-size: 18px; font-weight: 500; color: var(--ink); }
+  .navbtn:hover { background: var(--panel); }
+  .navbtn.active { font-weight: 700; }
+  .postbtn { margin: 12px 0; background: var(--x-blue); color: #fff; border-radius: 999px; padding: 12px; font-size: 16px; font-weight: 700; }
+  .postbtn:hover { background: var(--x-blue-dark); }
+
+  .mainhead { position: sticky; top: 0; background: rgba(255, 255, 255, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 20px; z-index: 2; }
+  .mainhead button { flex: 1; padding: 12px 0; font-weight: 500; color: var(--ink-2); border-bottom: 3px solid transparent; }
+  .mainhead button.active { color: var(--ink); font-weight: 700; border-bottom-color: var(--x-blue); }
+  .mainhead button:hover { background: var(--panel); }
+
+  .composer { display: flex; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .composer .avatar, .post .avatar, .user-row .avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--x-blue); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; overflow: hidden; flex-shrink: 0; }
+  .composer .avatar img, .post .avatar img, .user-row .avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .composer .body { flex: 1; min-width: 0; }
+  .composer textarea { width: 100%; border: none; outline: none; resize: none; height: 56px; font-size: 17px; }
+  .composer .bar { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .composer .count { color: var(--ink-3); font-size: 13px; }
+  .composer .submit { margin-left: auto; background: var(--x-blue); color: #fff; border-radius: 999px; padding: 8px 20px; font-weight: 700; }
+  .composer .submit:disabled { opacity: .5; cursor: not-allowed; }
+
+  .feed { flex: 1; overflow-y: auto; }
+  .post { display: flex; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .post:hover { background: rgba(0, 0, 0, .03); }
+  .post .body { flex: 1; min-width: 0; }
+  .post .head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .post .head .name { font-weight: 700; }
+  .post .head .handle, .post .head .dot, .post .head .time { color: var(--ink-3); font-size: 14px; }
+  .post .text { margin: 4px 0 10px; white-space: pre-wrap; word-break: break-word; }
+  .post .replying { color: var(--ink-3); font-size: 13px; margin-bottom: 4px; }
+  .post .actions { display: flex; gap: 36px; color: var(--ink-3); font-size: 13px; max-width: 420px; }
+  .post .actions button { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 999px; }
+  .post .actions button:hover { background: var(--panel); color: var(--x-blue); }
+  .post .actions .like.on { color: var(--danger); }
+  .post .threadline { width: 44px; display: flex; justify-content: center; }
+
+  .empty { padding: 48px 20px; text-align: center; color: var(--ink-3); }
+
+  .sidebox { background: var(--panel); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; }
+  .sidebox h3 { margin: 0 0 10px; font-size: 18px; font-weight: 800; }
+  .sidebox .item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .sidebox .item:last-child { border-bottom: none; }
+  .sidebox .item .trend { color: var(--ink-3); font-size: 13px; }
+  .sidebox .item .name { font-weight: 700; }
+  .sidebox .item .meta { color: var(--ink-3); font-size: 13px; }
+  .search { width: 100%; padding: 10px 16px; border-radius: 999px; background: var(--panel); border: none; outline: none; margin-bottom: 14px; }
+
+  .user-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+  .user-row .meta { flex: 1; min-width: 0; }
+  .user-row .meta .name { font-weight: 700; }
+  .user-row .meta .handle { color: var(--ink-3); font-size: 13px; }
+  .user-row .follow { border: 1px solid var(--line); background: var(--ink); color: #fff; border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 700; }
+  .user-row .follow.on { background: var(--panel); color: var(--ink); }
+
+  .platform table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .platform th, .platform td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); color: var(--ink-2); word-break: break-all; }
+  .platform th { color: var(--ink-3); font-weight: 500; }
+  .platform .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .platform .btns button { border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 12px; background: #fff; }
+  .platform .btns button:hover { border-color: var(--x-blue); color: var(--x-blue); }
+
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: rgba(15, 20, 25, .9); color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 99; }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 1100px) { .layout { grid-template-columns: 80px minmax(0, 1fr); } .col-right { display: none; } .navbtn span { display: none; } }
+  @media (max-width: 640px) { .layout { grid-template-columns: 1fr; } .col-side { display: none; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="col-side">
+    <div class="brand">𝕏</div>
+    <button class="navbtn active" data-view="feed"><span>🏠</span><span>主页</span></button>
+    <button class="navbtn" data-view="discover"><span>🔍</span><span>探索</span></button>
+    <button class="navbtn" data-view="platform"><span>⚙️</span><span>平台能力</span></button>
+    <button class="postbtn" id="newPostBtn">发帖</button>
+  </aside>
+
+  <main class="col-main">
+    <header class="mainhead">
+      <button class="active" data-tab="following">关注</button>
+      <button data-tab="all">最新</button>
+    </header>
+    <div class="composer" id="composer">
+      <div class="avatar"><img id="myAvatar" alt=""></div>
+      <div class="body">
+        <textarea id="postInput" placeholder="有什么新鲜事？"></textarea>
+        <div class="bar">
+          <span class="count" id="postCount">0 / 280</span>
+          <button class="submit" id="postSubmit" disabled>发帖</button>
+        </div>
+      </div>
+    </div>
+    <div class="feed" id="feed"><div class="empty">加载中…</div></div>
+  </main>
+
+  <aside class="col-right">
+    <input class="search" id="searchInput" placeholder="搜索帖子、用户（回车）">
+    <div class="sidebox" id="trendBox"><h3>流行趋势</h3><div class="empty">加载中…</div></div>
+    <div class="sidebox"><h3>平台能力</h3><div class="item"><span class="trend">数据落点</span><div class="name">SQL + 集合 + KV + 对象存储</div><div class="meta">帖子、点赞、关注在表里；互动事件入集合并触发云函数审计</div></div></div>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="config.js"></script>
+<script>
+const API_BASE = (window.__SB_CONFIG__ && window.__SB_CONFIG__.apiBase) || ''
+let me = null
+let tab = 'following'
+let view = 'feed'
+let hashtag = ''
+
+async function api(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers: { 'content-type': 'application/json', ...(options.headers || {}) } })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+  return data
+}
+
+function toast(text) {
+  const el = document.getElementById('toast')
+  el.textContent = text
+  el.classList.add('show')
+  clearTimeout(toast.timer)
+  toast.timer = setTimeout(() => el.classList.remove('show'), 2000)
+}
+
+function esc(text) {
+  return String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+}
+function initials(name) { return (name || '?').slice(0, 1) }
+function avatarHtml(url, name) {
+  return `<div class="avatar">${url ? `<img src="${url}" alt="">` : initials(name)}</div>`
+}
+function fmtTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const diff = Date.now() - d.getTime()
+  if (diff < 60_000) return '现在'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h`
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+// 把 #话题 渲染成可点链接
+function renderText(text) {
+  return esc(text).replace(/#([\p{L}\p{N}_]{2,20})/gu, '<a href="#" data-tag="$1">#$1</a>')
+}
+
+function postHtml(post) {
+  const replies = post.replies_list || []
+  return `
+    <article class="post" data-id="${post.id}">
+      <div class="threadline">${avatarHtml(post.author.avatar_url, post.author.name)}</div>
+      <div class="body">
+        <div class="head"><span class="name">${esc(post.author.name)}</span><span class="handle">@${esc(post.author.handle)}</span><span class="dot">·</span><span class="time">${fmtTime(post.created_at)}</span></div>
+        ${post.reply_to ? '<div class="replying">回复了一条帖子</div>' : ''}
+        <div class="text">${renderText(post.text)}</div>
+        <div class="actions">
+          <button data-act="reply">💬 ${post.replies || 0}</button>
+          <button data-act="repost">🔁 0</button>
+          <button data-act="like" class="like ${post.liked ? 'on' : ''}">${post.liked ? '♥' : '♡'} ${post.likes || 0}</button>
+        </div>
+      </div>
+    </article>
+    ${replies.map(item => `
+    <article class="post" data-id="${item.id}" style="padding-left:32px">
+      <div class="threadline">${avatarHtml(item.author.avatar_url, item.author.name)}</div>
+      <div class="body">
+        <div class="head"><span class="name">${esc(item.author.name)}</span><span class="handle">@${esc(item.author.handle)}</span><span class="dot">·</span><span class="time">${fmtTime(item.created_at)}</span></div>
+        <div class="text">${renderText(item.text)}</div>
+        <div class="actions">
+          <button data-act="reply">💬 ${item.replies || 0}</button>
+          <button data-act="like" class="like ${item.liked ? 'on' : ''}">${item.liked ? '♥' : '♡'} ${item.likes || 0}</button>
+        </div>
+      </div>
+    </article>`).join('')}`
+}
+
+function bindPostActions(host, reload) {
+  host.querySelectorAll('[data-act="like"]').forEach(btn => {
+    btn.onclick = async event => {
+      event.stopPropagation()
+      const post = btn.closest('.post')
+      try {
+        await api(`/api/posts/${post.dataset.id}/like`, { method: 'POST' })
+        reload()
+      } catch (error) { toast(error.message) }
+    }
+  })
+  host.querySelectorAll('[data-act="reply"]').forEach(btn => {
+    btn.onclick = event => {
+      event.stopPropagation()
+      const post = btn.closest('.post')
+      const input = document.getElementById('postInput')
+      input.focus()
+      input.dataset.replyTo = post.dataset.id
+      toast('在输入框回复这条帖子')
+    }
+  })
+  host.querySelectorAll('[data-tag]').forEach(link => {
+    link.onclick = event => {
+      event.preventDefault()
+      event.stopPropagation()
+      openHashtag(link.dataset.tag)
+    }
+  })
+  host.querySelectorAll('.post').forEach(el => {
+    el.onclick = () => openPost(el.dataset.id)
+  })
+}
+
+async function loadFeed() {
+  const feed = document.getElementById('feed')
+  if (view === 'discover') return loadDiscover(feed)
+  if (hashtag) return loadHashtag(feed)
+  feed.innerHTML = '<div class="empty">加载中…</div>'
+  try {
+    const data = await api(`/api/timeline?mode=${tab}`)
+    feed.innerHTML = data.items.length ? data.items.map(postHtml).join('') : '<div class="empty">还没有帖子，发第一条吧</div>'
+    bindPostActions(feed, loadFeed)
+  } catch (error) {
+    feed.innerHTML = `<div class="empty">${esc(error.message)}</div>`
+  }
+}
+
+async function loadDiscover(feed) {
+  feed.innerHTML = '<div class="empty">加载中…</div>'
+  try {
+    const data = await api('/api/discover')
+    const topics = data.topics.length ? data.topics.map(t => `<div class="item"><span class="trend">话题</span><div class="name"><a href="#" data-tag="${esc(t.name)}">#${esc(t.name)}</a></div><div class="meta">${t.posts} 条帖子</div></div>`).join('') : '<div class="empty">暂无话题</div>'
+    feed.innerHTML = `<div class="sidebox"><h3>热门话题</h3>${topics}</div><h3 style="padding:0 16px 8px;font-size:18px;font-weight:800">热榜帖子</h3>${data.posts.length ? data.posts.map(postHtml).join('') : '<div class="empty">暂无热榜</div>'}`
+    bindPostActions(feed, loadFeed)
+  } catch (error) {
+    feed.innerHTML = `<div class="empty">${esc(error.message)}</div>`
+  }
+}
+
+async function loadHashtag(feed) {
+  feed.innerHTML = '<div class="empty">加载中…</div>'
+  try {
+    const data = await api(`/api/hashtag?name=${encodeURIComponent(hashtag)}`)
+    feed.innerHTML = `<div class="sidebox" style="border-radius:0"><h3>#${esc(data.tag)}</h3><div class="meta">${data.items.length} 条帖子</div></div>${data.items.length ? data.items.map(postHtml).join('') : '<div class="empty">这个话题还没有帖子</div>'}`
+    bindPostActions(feed, loadFeed)
+  } catch (error) {
+    feed.innerHTML = `<div class="empty">${esc(error.message)}</div>`
+  }
+}
+
+function openHashtag(tag) {
+  view = 'feed'
+  hashtag = tag
+  document.querySelectorAll('.navbtn').forEach(el => el.classList.toggle('active', el.dataset.view === 'feed'))
+  loadFeed()
+}
+
+async function openPost(id) {
+  try {
+    const post = await api(`/api/posts?id=${encodeURIComponent(id)}`)
+    if (!post) return toast('帖子不存在')
+    hashtag = ''
+    const feed = document.getElementById('feed')
+    const replies = post.replies_list || []
+    feed.innerHTML = postHtml(post) + (replies.length ? '' : '<div class="empty">还没有回复</div>')
+    bindPostActions(feed, () => openPost(id))
+    document.getElementById('feed').scrollTop = 0
+  } catch (error) {
+    toast(error.message)
+  }
+}
+
+async function loadTrends() {
+  const box = document.getElementById('trendBox')
+  try {
+    const data = await api('/api/discover')
+    box.innerHTML = `<h3>流行趋势</h3>${data.topics.length ? data.topics.slice(0, 5).map((t, i) => `<div class="item"><span class="trend">${i + 1} · 话题</span><div class="name"><a href="#" data-tag="${esc(t.name)}">#${esc(t.name)}</a></div><div class="meta">${t.posts} 条帖子</div></div>`).join('') : '<div class="empty">暂无话题</div>'}`
+    box.querySelectorAll('[data-tag]').forEach(link => { link.onclick = event => { event.preventDefault(); openHashtag(link.dataset.tag) } })
+  } catch (error) {
+    box.innerHTML = `<h3>流行趋势</h3><div class="empty">${esc(error.message)}</div>`
+  }
+}
+
+async function loadMe() {
+  try {
+    me = await api('/api/me')
+    if (me?.avatar_url) document.getElementById('myAvatar').src = me.avatar_url
+  } catch (error) {
+    // 没有登录态时保留占位头像
+  }
+}
+
+async function submitPost() {
+  const input = document.getElementById('postInput')
+  const text = input.value.trim()
+  if (!text) return
+  const button = document.getElementById('postSubmit')
+  button.disabled = true
+  try {
+    const body = { text }
+    if (input.dataset.replyTo) body.reply_to = input.dataset.replyTo
+    await api('/api/posts', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify(body) })
+    input.value = ''
+    delete input.dataset.replyTo
+    document.getElementById('postCount').textContent = '0 / 280'
+    await loadFeed()
+  } catch (error) {
+    toast(error.message)
+  } finally {
+    button.disabled = false
+    button.disabled = !input.value.trim()
+  }
+}
+
+document.getElementById('postInput').addEventListener('input', event => {
+  const count = event.target.value.length
+  document.getElementById('postCount').textContent = `${count} / 280`
+  document.getElementById('postSubmit').disabled = count === 0 || count > 280
+})
+document.getElementById('postSubmit').onclick = submitPost
+document.getElementById('newPostBtn').onclick = () => document.getElementById('postInput').focus()
+document.querySelectorAll('.mainhead button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.mainhead button').forEach(el => el.classList.remove('active'))
+    btn.classList.add('active')
+    tab = btn.dataset.tab
+    hashtag = ''
+    loadFeed()
+  }
+})
+document.querySelectorAll('.navbtn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.navbtn').forEach(el => el.classList.remove('active'))
+    btn.classList.add('active')
+    view = btn.dataset.view
+    hashtag = ''
+    const feed = document.getElementById('feed')
+    if (view === 'platform') {
+      feed.innerHTML = '<div class="sidebox"><h3>平台能力</h3><div class="empty">加载中…</div></div>'
+      api('/api/platform').then(data => {
+        const table = (title, header, rows) => `<section><h2 style="font-size:15px;margin:0 0 8px">${title}</h2>${rows.length ? `<table><thead><tr>${header.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<div class="empty">暂无数据</div>'}</section>`
+        feed.innerHTML = `<div class="sidebox platform"><h3>平台能力</h3>
+          ${table('KV 键值', ['key', 'type', 'ttl', 'value'], data.kv.map(k => [k.key, k.type, k.ttl, k.value]))}
+          ${table('对象存储', ['key', 'size'], data.objects.map(o => [o.key, o.size]))}
+          ${table('云函数', ['name', 'version', 'exports'], data.functions.map(f => [f.name, f.latest_version, (f.exports || []).join(', ')]))}
+          ${table('定时任务', ['name', 'cron', 'last'], data.cron_jobs.map(j => [j.name, j.cron_expr, j.last_run_status]))}
+          ${table('事件触发器', ['kind', 'target', 'export', 'calls'], data.triggers.map(t => [t.kind, t.target, t.func_export, t.calls]))}
+          ${table('审计轨迹', ['source', 'action', 'detail', 'at'], data.audit.items.map(a => [a.source, a.action, a.detail, a.created_at]))}
+          <section><h2 style="font-size:15px;margin:0 0 8px">演示动作</h2><div class="btns">
+            <button data-act="emit-event">写入帖子事件</button>
+            <button data-act="upload">上传对象</button>
+            <button data-act="invoke-trigger">invoke HTTP 触发器</button>
+          </div><p class="meta" style="color:#8b98a5;font-size:12px">默认关闭，启动 BFF 时设置 FEEDS_PLATFORM_WRITE=1 才可用。</p></section>
+        </div>`
+        feed.querySelectorAll('[data-act]').forEach(el => {
+          el.onclick = async () => {
+            try {
+              if (el.dataset.act === 'emit-event') await api('/api/platform/emit-event', { method: 'POST', body: JSON.stringify({ detail: '来自平台页的演示帖子事件' }) })
+              if (el.dataset.act === 'upload') await api('/api/platform/upload', { method: 'POST', body: JSON.stringify({ key: `x-feeds/demo-${Date.now()}.txt`, content: 'SimpleBase 示例对象' }) })
+              if (el.dataset.act === 'invoke-trigger') await api('/api/platform/invoke-trigger', { method: 'POST', body: '{}' })
+              toast('已执行，刷新查看审计轨迹')
+              btn.click()
+            } catch (error) { toast(error.message) }
+          }
+        })
+      }).catch(error => { feed.innerHTML = `<div class="empty">${esc(error.message)}</div>` })
+      return
+    }
+    loadFeed()
+  }
+})
+document.getElementById('searchInput').addEventListener('keydown', async event => {
+  if (event.key !== 'Enter') return
+  const q = event.target.value.trim()
+  if (!q) return
+  const feed = document.getElementById('feed')
+  feed.innerHTML = '<div class="empty">搜索中…</div>'
+  try {
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}`)
+    feed.innerHTML = `
+      ${data.users.length ? `<div class="sidebox"><h3>用户</h3>${data.users.map(user => `<div class="user-row">${avatarHtml(user.avatar_url, user.name)}<div class="meta"><div class="name">${esc(user.name)}</div><div class="handle">@${esc(user.handle)}</div></div></div>`).join('')}</div>` : ''}
+      ${data.posts.length ? data.posts.map(postHtml).join('') : '<div class="empty">没有匹配的帖子</div>'`
+    bindPostActions(feed, () => {})
+  } catch (error) {
+    feed.innerHTML = `<div class="empty">${esc(error.message)}</div>`
+  }
+})
+
+loadMe()
+loadFeed()
+loadTrends()
+</script>
+</body>
+</html>

@@ -285,9 +285,9 @@ describe('agent turn v3 stream', () => {
       // plan / plan_confirmation
       { type: 'plan', turn_id: 'turn-1', confirm_required: true, decision: {} },
       { type: 'plan_confirmation', turn_id: 'turn-1', state: 'required', edited: true, version: 4 },
-      // token：空文本不发；chunk 也走 onToken
+      // token：空文本不发；SSE v4 只有 token 帧（旧的 chunk / delta 别名已下线）
       { type: 'token', content: '' },
-      { type: 'chunk', delta: 'hi' },
+      { type: 'token', content: 'hi' },
       // tool 家族
       { type: 'tool_call_delta', name: 'sql', arguments: '{"a"', call_id: 'c1' },
       { type: 'tool_start', name: 'sql' },
@@ -320,9 +320,9 @@ describe('agent turn v3 stream', () => {
     expect(by('token')).toEqual([['hi']])
     expect(by('tool_call_delta')[0]).toEqual(['sql', '{"a"', 'c1'])
     expect(by('tool_start')[0]).toEqual(['sql', undefined])
-    expect(by('tool_call')[0]).toEqual(['sql', '{}', 'c1'])
-    expect(by('tool_progress')[0]).toEqual(['sql', 12, 'c1'])
-    expect(by('tool_result')[0]).toEqual(['sql', 'ok', 'c1', 5, true, true])
+    expect(by('tool_call')[0]).toEqual(['sql', '{}', 'c1', undefined])
+    expect(by('tool_progress')[0]).toEqual(['sql', 12, 'c1', undefined])
+    expect(by('tool_result')[0]).toEqual(['sql', 'ok', 'c1', 5, true, true, { parentCallId: undefined, diffs: [] }])
     expect(by('confirmation_required')[0]).toEqual(['c1', ['rm', 'x'], '确认？'])
     expect(by('confirmation_resolved')[0]).toEqual(['c1', true])
     expect(by('thinking')[0]).toEqual([9, '想'])

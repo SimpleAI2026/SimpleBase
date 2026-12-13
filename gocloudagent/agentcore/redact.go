@@ -7,14 +7,14 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent, gocloudagent/cli
+//	[上游] gocloudagent/acp, gocloudagent/cloudagent, gocloudagent/plan, internal/agentbridge
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/agentcore/redact.go
 //	         │
 //	         ▼
 //	[下游] 仅标准库 / 第三方
-//	[同包] messages.go, model.go, stream.go, types.go
+//	[同包] toolcall.go, toolresult.go, types.go
 //
 // 主要符号
 //
@@ -30,9 +30,8 @@ import (
 	"unicode/utf8"
 )
 
-// redact.go 从 gocloudagent/prompt.go 平移而来（planv6.0 §4.1）：
-// 脱敏与截断是「与运行时无关」的纯函数，云端与本地 CLI 共用同一份实现，
-// 避免 CLI 另写一套而漏掉某类密钥。
+// 脱敏与截断是「与运行时无关」的纯函数（planv6.0 §4.1）：云端与本地 CLI
+// 共用同一份实现，避免 CLI 另写一套而漏掉某类密钥。
 var (
 	// secretKeyCore 是敏感键名的公共片段（不含两侧引号）。
 	secretKeyCore = `(?:aws_)?(?:secret|access)[_-]?key(?:[_-]?id)?|api[_-]?key|password|credential_ref|authorization`

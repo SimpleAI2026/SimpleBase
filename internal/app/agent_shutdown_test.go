@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/internal/agentrun"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/config"
@@ -48,9 +50,21 @@ func TestAgentRunShutdownCancelsAndDrains(t *testing.T) {
 	cfg := llmTestConfig(t, map[string]config.ProviderConfig{"openai": {
 		APIKey: "test-key", BaseURL: fake.URL + "/v1", DefaultModel: "fake-model", AllowedModels: []string{"fake-model"},
 	}})
+	// 打开 ACP 运行时：能力位由配置决定；执行器随后由测试注入，避免依赖外部二进制。
+	cfg.Agent.ACP.Enabled = true
 	a := newLLMApp(t, cfg)
+	// 关停语义与执行内核无关：注入阻塞执行器，避免依赖 codex-acp 二进制。
+	entered := make(chan struct{}, 4)
+	a.SetAgentExecutor(blockingAppExecutor{entered: entered})
 	ctx := context.Background()
 
+	// ACP 运行时的模型凭据只来自项目设置（/console/models 同源）。
+	if err := a.systemStore.PutLLMSettings(ctx, systemdb.LLMSettings{
+		ProjectID: "testprj1", DefaultProvider: "openai", DefaultModel: "fake-model",
+		APIKey: "test-key", BaseURL: fake.URL + "/v1", Temperature: 0.2, MaxTokens: 512,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.systemStore.SeedDefaultCloudAgents(ctx, "testprj1"); err != nil {
 		t.Fatal(err)
 	}
@@ -67,13 +81,11 @@ func TestAgentRunShutdownCancelsAndDrains(t *testing.T) {
 	outcomes := make(chan agentrun.RunOutcome, 1)
 	go func() { outcomes <- a.agentRun.ExecuteRun(nil, d, nil) }()
 
-	// 等模型调用真正进入伪上游，再开始关停。
-	deadline := time.Now().Add(10 * time.Second)
-	for len(fake.Requests()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if len(fake.Requests()) == 0 {
-		t.Fatal("model was not called")
+	// 等执行器真正进入（等价于「模型调用已发出」），再开始关停。
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("executor was not entered")
 	}
 
 	started := time.Now()
@@ -102,4 +114,20 @@ func TestAgentRunShutdownCancelsAndDrains(t *testing.T) {
 	if _, err := a.agentRun.StartDirectRun(ctx, agentrun.DirectRunInput{ProjectID: "testprj1", Thread: thread, Content: "again"}); !errors.Is(err, agentrun.ErrStopping) {
 		t.Fatalf("StartDirectRun after shutdown = %v, want ErrStopping", err)
 	}
+}
+
+// blockingAppExecutor 进入后阻塞到 ctx 取消，用于验证 App.Shutdown 先取消在途 run。
+type blockingAppExecutor struct {
+	entered chan<- struct{}
+}
+
+func (e blockingAppExecutor) Run(ctx context.Context, _ cloudagent.ExecutorInput, _ acp.EmitFunc) (cloudagent.ExecutorResult, error) {
+	if e.entered != nil {
+		select {
+		case e.entered <- struct{}{}:
+		default:
+		}
+	}
+	<-ctx.Done()
+	return cloudagent.ExecutorResult{}, ctx.Err()
 }

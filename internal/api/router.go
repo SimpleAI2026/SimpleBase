@@ -117,6 +117,8 @@ type Dependencies struct {
 	SiteTraffic filehttp.SiteTraffic
 	// CloudAgent 是 Phase 1 单 agent + 只读工具运行时。
 	CloudAgent *cloudagent.Runtime
+	// MCPAttachers 是可注入内置 MCP 的宿主组件（连接器 / 策略）。
+	MCPAttachers []BuiltinMCPAttacher
 	// CronScheduler 是统一定时任务调度器（云函数 + Agent）；nil 时 trigger 返回 503。
 	CronScheduler *cronjob.Scheduler
 	// AgentRun 是 Agent 协作应用服务（run / 群轮次 / 审批 / 事件环 / 生命周期）：

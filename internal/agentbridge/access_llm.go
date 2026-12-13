@@ -3,8 +3,7 @@
 // 用法
 //
 //	NewCloudAgentLLM(svc llmgateway.Service) cloudagent.ChatClient  // 构造；svc 为 nil 返回 nil（LLM 未启用）
-//	(c *llmChatClient) Chat(ctx, projectID, req)  // 非流式补全
-//	(c *llmChatClient) Stream(ctx, projectID, req)  // 流式补全（TokenStream 与 DeltaStream 两种读法）
+//	(c *llmChatClient) Chat(ctx, projectID, req)  // 非流式补全（Planner / 群栅栏 / reflect 用）
 //
 // 调用架构
 //
@@ -20,10 +19,11 @@
 // 主要符号
 //
 //	type llmChatClient struct {…}
-//	type llmTokenStream struct {…}
 //	NewCloudAgentLLM(svc llmgateway.Service) cloudagent.ChatClient
 //	toGatewayRequest(req cloudagent.ChatRequest) llmgateway.Request
-//	... 另有 7 个顶层符号
+//
+// 执行内核换成 ACP 后不再有进程内模型流：Agent 轮次由 codex-acp 自己流式完成，
+// 宿主只保留 Planner / 群栅栏 / reflect 需要的非流式补全。
 //
 // 归属（internal-ddd-hexagonal-implementation-plan §4）：Agent 协作上下文作为 LLM 网关的客户，
 // 这里是客户侧防腐层，直接消费网关的 Service（不再经 HTTP 层的 LLMService 端口中转）。
@@ -95,50 +95,3 @@ func (c *llmChatClient) Chat(ctx context.Context, projectID string, req cloudage
 	}
 	return out, nil
 }
-
-func (c *llmChatClient) Stream(ctx context.Context, projectID string, req cloudagent.ChatRequest) (cloudagent.TokenStream, error) {
-	reader, err := c.svc.Stream(ctx, projectID, toGatewayRequest(req))
-	if err != nil {
-		return nil, err
-	}
-	return &llmTokenStream{r: reader}, nil
-}
-
-// llmTokenStream 适配网关的流式读取器：同时提供 DeltaStream（NextDelta）与 TokenStream（Next）两种读法。
-type llmTokenStream struct{ r llmgateway.StreamReader }
-
-func (s *llmTokenStream) NextDelta() (cloudagent.StreamDelta, error) {
-	chunk, err := s.r.Next()
-	if err != nil {
-		return cloudagent.StreamDelta{}, err
-	}
-	if chunk == nil {
-		return cloudagent.StreamDelta{}, nil
-	}
-	out := cloudagent.StreamDelta{Content: chunk.Content, Finish: chunk.Done || chunk.Type == "end"}
-	if chunk.Type == "tool_call_delta" {
-		delta := &cloudagent.ToolCallDelta{}
-		if d := chunk.ToolCallDelta; d != nil {
-			delta.Index, delta.ID, delta.Name, delta.ArgsDelta = d.Index, d.ID, d.FunctionName, d.ArgumentsDelta
-		}
-		out.ToolCall = delta
-	}
-	if chunk.Usage != nil {
-		out.Usage = &cloudagent.ChatUsage{PromptTokens: chunk.Usage.PromptTokens, CompletionTokens: chunk.Usage.CompletionTokens, ReasoningTokens: chunk.Usage.ReasoningTokens}
-	}
-	return out, nil
-}
-
-// Next 返回增量文本；流结束、`end` 帧或带 finish_reason 的帧都算完成。
-func (s *llmTokenStream) Next() (string, bool, error) {
-	chunk, err := s.r.Next()
-	if err != nil {
-		return "", true, err
-	}
-	if chunk == nil {
-		return "", false, nil
-	}
-	return chunk.Content, chunk.Done || chunk.Type == "end" || chunk.FinishReason != "", nil
-}
-
-func (s *llmTokenStream) Close() error { return s.r.Close() }

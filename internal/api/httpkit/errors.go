@@ -218,6 +218,7 @@ var SentinelErrorMappings = []struct {
 	{agentrun.ErrRunNotFound, http.StatusNotFound, "not_found", "run not found"},
 	{agentrun.ErrConfirmationNotFound, http.StatusNotFound, "not_found", "confirmation not found"},
 	{agentrun.ErrQuotaExceeded, http.StatusTooManyRequests, "quota_exceeded", "项目模型调用配额已用完"},
+	{agentrun.ErrStoreUnavailable, http.StatusServiceUnavailable, "store_unavailable", "agent store is unavailable"},
 	// planv6.7 v2：协作群领域错误。顺序按 HTTP 语义分组，具体到泛化。
 	{systemdb.ErrCollaborationUnavailable, http.StatusServiceUnavailable, "workspace_upgrade_required", "collaboration schema is not ready; run the schema bootstrap first"},
 	{agentrun.ErrWorkspaceUpgradeRequired, http.StatusServiceUnavailable, "workspace_upgrade_required", "collaboration schema is not ready; run the schema bootstrap first"},

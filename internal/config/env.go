@@ -231,10 +231,21 @@ func applyEnvAgent(cfg *Config) {
 			cfg.Agent.MCP.MaxServersPerProject = n
 		}
 	}
-	// 列表型字段只放 YAML，不做含糊的分隔符环境变量。
-	setEnvBool(&cfg.Agent.ShellIsolation.Enabled, "SIMPLEBASE_AGENT_SHELL_ISOLATION_ENABLED")
-	setEnvStr(&cfg.Agent.ShellIsolation.Mode, "SIMPLEBASE_AGENT_SHELL_ISOLATION_MODE")
-	setEnvDuration(&cfg.Agent.ShellIsolation.Timeout, "SIMPLEBASE_AGENT_SHELL_ISOLATION_TIMEOUT")
+	// ACP 运行时（唯一执行内核）。
+	setEnvBool(&cfg.Agent.ACP.Enabled, "SIMPLEBASE_AGENT_ACP_ENABLED")
+	setEnvStr(&cfg.Agent.ACP.Command, "SIMPLEBASE_AGENT_ACP_COMMAND")
+	setEnvStr(&cfg.Agent.ACP.CodexPath, "SIMPLEBASE_AGENT_ACP_CODEX_PATH")
+	setEnvStr(&cfg.Agent.ACP.LLMMode, "SIMPLEBASE_AGENT_ACP_LLM_MODE")
+	setEnvDuration(&cfg.Agent.ACP.HandshakeTimeout, "SIMPLEBASE_AGENT_ACP_HANDSHAKE_TIMEOUT")
+	setEnvDuration(&cfg.Agent.ACP.CloseGrace, "SIMPLEBASE_AGENT_ACP_CLOSE_GRACE")
+	setEnvDuration(&cfg.Agent.ACP.QueueTimeout, "SIMPLEBASE_AGENT_ACP_QUEUE_TIMEOUT")
+	setEnvStr(&cfg.Agent.ACP.SandboxMode, "SIMPLEBASE_AGENT_ACP_SANDBOX_MODE")
+	setEnvStr(&cfg.Agent.ACP.WorkspaceRoot, "SIMPLEBASE_AGENT_ACP_WORKSPACE_ROOT")
+	if v, ok := os.LookupEnv("SIMPLEBASE_AGENT_ACP_MAX_CONCURRENT_DEFAULT"); ok {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Agent.ACP.MaxConcurrentDefault = n
+		}
+	}
 }
 
 // applyEnvSandbox 映射 SIMPLEBASE_SANDBOX_* 环境变量。
@@ -265,8 +276,6 @@ func applyEnvSandbox(cfg *Config) {
 
 func applyEnvLLM(cfg *Config) {
 	setEnvBool(&cfg.LLM.Enabled, "SIMPLEBASE_LLM_ENABLED")
-	setEnvStr(&cfg.LLM.AgentToolProtocol, "SIMPLEBASE_LLM_AGENT_TOOL_PROTOCOL")
-	setEnvInt(&cfg.LLM.AgentMaxIterations, "SIMPLEBASE_LLM_AGENT_MAX_ITERATIONS")
 	setEnvDuration(&cfg.LLM.AgentRunTimeout, "SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT")
 	setEnvDuration(&cfg.LLM.AgentRunTimeoutMax, "SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT_MAX")
 	names := map[string]struct{}{}

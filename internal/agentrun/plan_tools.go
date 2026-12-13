@@ -19,7 +19,7 @@
 // 主要符号
 //
 //	type planningToolOptions struct{…}
-//	(s *Service) planningTools(ctx context.Context, projectID string, opts planningToolOptions) []tool.BaseTool
+//	(s *Service) planningTools(ctx context.Context, projectID string, opts planningToolOptions) []plan.Tool
 //	(s *Service) runPlanningTools(ctx context.Context, projectID, runID string, agent systemdb.CloudAgent, hist []...
 //	(s *Service) turnPlanningTools(ctx context.Context, projectID string, turn systemdb.AgentTurn, taskID string, ...
 //	replayPlan(msgs []systemdb.AgentMessage) (plan.Decision, bool)
@@ -33,7 +33,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/cloudwego/eino/components/tool"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
@@ -52,8 +51,8 @@ type planningToolOptions struct {
 	onDecision func(ctx context.Context, d plan.Decision)
 }
 
-// planningTools 返回绑定 MemoryStore 的 plan / explore / reflect；reflect 复用 Runtime 的模型入口。
-func (s *Service) planningTools(ctx context.Context, projectID string, opts planningToolOptions) []tool.BaseTool {
+// planningTools 返回绑定 MemoryStore 的 plan / explore / reflect；reflect 复用规划器的模型入口。
+func (s *Service) planningTools(ctx context.Context, projectID string, opts planningToolOptions) []plan.Tool {
 	memory := &plan.MemoryStore{}
 	if opts.seed != nil {
 		if d, ok := opts.seed(ctx); ok {
@@ -66,16 +65,14 @@ func (s *Service) planningTools(ctx context.Context, projectID string, opts plan
 		OnDecision:  opts.onDecision,
 		Scope:       projectID,
 		Model:       opts.model,
-	}
-	if s.runtime != nil {
-		t.LLM = s.runtime.LLM
+		LLM:         s.llm,
 	}
 	return t.All()
 }
 
 // runPlanningTools 是固定助手单聊的规划工具组：当前计划从 hist 里的 plan 工具卡片重放；
 // 决策经 run 的 Emit 以 v3 `plan` 帧下发（非流式 run 没有 Emit，只留在 MemoryStore）。
-func (s *Service) runPlanningTools(ctx context.Context, projectID, runID string, agent systemdb.CloudAgent, hist []systemdb.AgentMessage) []tool.BaseTool {
+func (s *Service) runPlanningTools(ctx context.Context, projectID, runID string, agent systemdb.CloudAgent, hist []systemdb.AgentMessage) []plan.Tool {
 	current, hasPlan := replayPlan(hist)
 	return s.planningTools(ctx, projectID, planningToolOptions{
 		seed:  func(context.Context) (plan.Decision, bool) { return current, hasPlan },
@@ -94,9 +91,27 @@ func (s *Service) runPlanningTools(ctx context.Context, projectID, runID string,
 	})
 }
 
+// runPlanningToolsForMCP 为 run 级 MCP 端点重建规划工具组：当前计划从会话历史重放，
+// 决策直接写入 run 事件环（前端 Plan 卡与断线续接都能看到）。
+func (s *Service) runPlanningToolsForMCP(ctx context.Context, projectID string, run systemdb.AgentRun, agent systemdb.CloudAgent) []plan.Tool {
+	hist, _ := s.ports.Runs.ListAgentMessages(ctx, projectID, run.ThreadID, 40)
+	current, hasPlan := replayPlan(hist)
+	return s.planningTools(ctx, projectID, planningToolOptions{
+		seed:  func(context.Context) (plan.Decision, bool) { return current, hasPlan },
+		model: agent.ModelOverride,
+		onDecision: func(_ context.Context, d plan.Decision) {
+			raw, err := json.Marshal(d)
+			if err != nil {
+				return
+			}
+			s.AppendEvent(run.ID, cloudagent.Event{Type: group.EventPlan, RunID: run.ID, AgentID: agent.ID, Decision: raw})
+		},
+	})
+}
+
 // turnPlanningTools 是群任务的规划工具组：以轮次栅栏的 Decision 打底并按群约束校验，
 // 助手因此可以在执行中 update 进度或 replan；决策写入轮次事件（前端 Plan 卡按 task 归属）。
-func (s *Service) turnPlanningTools(ctx context.Context, projectID string, turn systemdb.AgentTurn, taskID string, agent systemdb.CloudAgent, emit func(group.Event)) []tool.BaseTool {
+func (s *Service) turnPlanningTools(ctx context.Context, projectID string, turn systemdb.AgentTurn, taskID string, agent systemdb.CloudAgent, emit func(group.Event)) []plan.Tool {
 	route, err := parseGroupRoute(turn.RouteJSON)
 	seed, hasSeed := route.Decision, err == nil && route.Decision.Action != ""
 	members, _ := (&collabGroupMembers{svc: s, projectID: projectID}).Group(ctx, turn.TagID)

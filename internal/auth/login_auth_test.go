@@ -24,7 +24,7 @@
 //	(m *memUserRepo) Create(_ context.Context, u User) error
 //	(m *memUserRepo) GetByID(_ context.Context, id string) (User, error)
 //	(m *memUserRepo) GetByUsername(_ context.Context, username string) (User, error)
-//	(m *memUserRepo) List(_ context.Context, limit int, _ string) ([]User, string, error)
+//	(m *memUserRepo) List(_ context.Context, limit int, cursor string, filter UserListFilter) (UserListPage, error)
 //	(m *memUserRepo) Update(_ context.Context, u User) error
 //	(m *memUserRepo) CountByUsername(_ context.Context, username string) (int, error)
 //	... 另有 20 个顶层符号
@@ -34,6 +34,8 @@ package auth
 import (
 	"context"
 	"errors"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -89,17 +91,36 @@ func (m *memUserRepo) GetByUsername(_ context.Context, username string) (User, e
 	return m.byID[id], nil
 }
 
-func (m *memUserRepo) List(_ context.Context, limit int, _ string) ([]User, string, error) {
+func (m *memUserRepo) List(_ context.Context, limit int, cursor string, filter UserListFilter) (UserListPage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []User
+	keyword := strings.ToLower(filter.Keyword)
+	filtered := make([]User, 0, len(m.byID))
 	for _, u := range m.byID {
-		out = append(out, u)
-		if len(out) >= limit {
-			break
+		if keyword != "" && !strings.Contains(strings.ToLower(u.Username), keyword) && !strings.Contains(strings.ToLower(u.DisplayName), keyword) {
+			continue
 		}
+		if filter.Role != "" && u.Role != filter.Role {
+			continue
+		}
+		if filter.Status != "" && u.Status != filter.Status {
+			continue
+		}
+		filtered = append(filtered, u)
 	}
-	return out, "", nil
+	sort.Slice(filtered, func(i, j int) bool { return filtered[i].Username < filtered[j].Username })
+	total := int64(len(filtered))
+	start := sort.Search(len(filtered), func(i int) bool { return filtered[i].Username > cursor })
+	end := start + limit
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	page := filtered[start:end]
+	next := ""
+	if end < len(filtered) && len(page) > 0 {
+		next = page[len(page)-1].Username
+	}
+	return UserListPage{Users: page, NextCursor: next, Total: total}, nil
 }
 
 func (m *memUserRepo) Update(_ context.Context, u User) error {

@@ -237,7 +237,7 @@ func (e *CronAgentExecutor) RunAgent(ctx context.Context, j systemdb.CronJob, tr
 
 	agentRun, err := e.Store.CreateAgentRun(ctx, systemdb.AgentRun{
 		ThreadID: thread.ID, ProjectID: j.ProjectID, AgentID: agent.ID,
-		Status: systemdb.AgentRunRunning, StartedAt: now,
+		Status: systemdb.AgentRunRunning, StartedAt: now, Source: systemdb.AgentRunSourceCron,
 	})
 	if err != nil {
 		return cronjob.AgentResult{}, errors.New("create agent run failed")
@@ -260,7 +260,7 @@ func (e *CronAgentExecutor) RunAgent(ctx context.Context, j systemdb.CronJob, tr
 	res, runErr := e.Runner.StartRun(runCtx, cloudagent.RunRequest{
 		Agent: Agent(agent), ThreadID: thread.ID, RunID: agentRun.ID, UserText: j.AgentPrompt,
 		History: Messages(hist), Stream: false, Headless: true, Subject: auth.ActorScheduler,
-		Context: RunContext{ProjectID: j.ProjectID, Principal: principal, Skills: skills},
+		Context: RunContext{ProjectID: j.ProjectID, Principal: principal, Skills: skills, Headless: true, IdentityMode: agent.IdentityMode},
 	}, nil)
 	// 统一收尾（与 HTTP 触发的 run 同一套）：assistant 消息 → run 状态与用量 → 工具 span → 审计。
 	// 落库失败不改变调度器看到的运行结果（与迁移前一致），只影响 run 行的可信度。

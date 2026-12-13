@@ -120,6 +120,7 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 	run, err := s.ports.Runs.CreateAgentRun(ctx, systemdb.AgentRun{
 		ID: runID, ThreadID: turn.ThreadID, ProjectID: r.projectID, AgentID: agent.ID,
 		Status: systemdb.AgentRunRunning, StartedAt: time.Now().UTC(), InitiatorID: identity.principal.Actor(),
+		Source: systemdb.AgentRunSourceCollab,
 	})
 	if err != nil {
 		return group.TaskResult{}, err
@@ -159,7 +160,8 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 		Context: agentbridge.RunContext{
 			ProjectID: r.projectID, Principal: identity.principal,
 			Skills: agentbridge.SkillsForModule(agent.Module), Headless: identity.headless,
-			ExtraTools: extraTools,
+			IdentityMode:  agent.IdentityMode,
+			PlanningTools: extraTools,
 		},
 	}
 	runCtx := llmgateway.WithTraceMeta(ctx, runID, "agent")
@@ -211,8 +213,8 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 	_ = s.ports.Collab.AppendAgentTaskRun(context.WithoutCancel(ctx), systemdb.AgentTaskRun{
 		ProjectID: r.projectID, TaskID: in.TaskID, Attempt: task.Attempt, RunID: runID, Status: status,
 	})
-	// 子 run 以迭代上限结束：结论是阶段性的，交给栅栏按预算再规划一次接着做（fix-agent-skill-rejection-and-plan-output C1）。
-	out := group.TaskResult{Content: result.Content, RunID: runID, NeedReplan: requestsReplan(result.ToolCallsJSON) || result.Reason == "max_iterations"}
+	// 子 run 显式请求再规划时，交给栅栏重新规划一次接着做（fix-agent-skill-rejection-and-plan-output C1）。
+	out := group.TaskResult{Content: result.Content, RunID: runID, NeedReplan: requestsReplan(result.ToolCallsJSON)}
 	if errors.Is(runErr, context.Canceled) || ctx.Err() != nil {
 		out.Canceled = true
 		return out, nil

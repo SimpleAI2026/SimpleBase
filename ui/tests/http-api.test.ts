@@ -623,13 +623,15 @@ describe('httpApi', () => {
     expect(http.get.mock.calls.at(-1)?.[0]).toContain('/agent-threads/t3')
     // 协作能力探测是项目级独立路由（GET /agent-workspace-capabilities），不在 /agent-threads 下；
     // 拆分 http-api 时曾误写成 agent-threads/capabilities，整页协作控件因 404 全部退化为 protocolVersion=0。
-    http.get.mockResolvedValueOnce({ data: { protocol_version: 3, collaboration: true, max_tasks: 8, max_depth: 3,
-      max_instruction: 2000, confirm_policy: ['auto', 'always'], thread_kinds: ['chat', 'alert'] } })
+    http.get.mockResolvedValueOnce({ data: { protocol_version: 4, collaboration: true, max_tasks: 8, max_depth: 3,
+      max_instruction: 2000, confirm_policy: ['auto', 'always'], thread_kinds: ['chat', 'alert'],
+      acp_ready: true, llm_configured: true, runtime: 'codex-acp' } })
     const caps = await httpApi.agentThreads.capabilities(pid)
     expect(http.get.mock.calls.at(-1)?.[0]).toBe('/v1/projects/proj%201/agent-workspace-capabilities')
     expect(caps).toEqual({
-      protocolVersion: 3, collaboration: true, maxTasks: 8, maxDepth: 3, maxInstruction: 2000,
-      confirmPolicies: ['auto', 'always'], threadKinds: ['chat', 'alert']
+      protocolVersion: 4, collaboration: true, maxTasks: 8, maxDepth: 3, maxInstruction: 2000,
+      confirmPolicies: ['auto', 'always'], threadKinds: ['chat', 'alert'],
+      acpReady: true, llmConfigured: true, runtime: 'codex-acp'
     })
     http.patch.mockResolvedValueOnce({ data: { id: 't', title: 'new' } })
     expect((await httpApi.agentThreads.rename(pid, 't', 'new')).title).toBe('new')
@@ -886,7 +888,7 @@ describe('httpApi', () => {
           makeReader([
             'data: {"type":"run","run_id":"r1"}\n\n',
             'data: {"type":"token","content":"hi"}\n\n',
-            'data: {"type":"chunk","delta":"!"}\n\n',
+            'data: {"type":"token","content":"!"}\n\n',
             'data: {"type":"tool_call","name":"sql","arguments":"{}"}\n\n',
             'data: {"type":"tool_result","name":"sql","content":"ok"}\n\n',
             'data: {"type":"error","message":"boom"}\n\n',
@@ -1289,7 +1291,7 @@ describe('httpApi', () => {
       'data: {"type":"usage","duration_ms":"12","prompt_tokens":null,"completion_tokens":"x","tool_calls":2}\n\n',
       'data: {"type":"usage"}\n\n',
       'data: {"type":"thinking"}\n\n',
-      'data: {"type":"chunk","delta":"d"}\n\n',
+      'data: {"type":"token","content":"d"}\n\n',
       'data: {"type":"token","content":""}\n\n',
       'data: {"type":"tool_call_delta"}\n\n',
       'data: {"type":"tool_start","name":"n","call_id":""}\n\n',
@@ -1344,9 +1346,9 @@ describe('httpApi', () => {
         ['token', 'd'],
         ['delta', '', '', undefined],
         ['start', 'n', undefined],
-        ['call', 'n', '{}', undefined],
-        ['progress', '', 3, undefined],
-        ['result', '', '', undefined, 0, false, false],
+        ['call', 'n', '{}', undefined, undefined],
+        ['progress', '', 3, undefined, undefined],
+        ['result', '', '', undefined, 0, false, false, { parentCallId: undefined, diffs: [] }],
         ['confirm', '', ['1', 'null'], ''],
         ['resolved', 'c', false]
       ])
@@ -1632,8 +1634,8 @@ describe('capability gap HTTP mappings', () => {
     http.post.mockResolvedValueOnce(ok({ url: '/files/t', expires_at: 'e' }))
     expect(await httpApi.s3.createLink('p', 'a')).toEqual({ url: '/files/t', expiresAt: 'e' })
 
-    http.get.mockResolvedValueOnce(ok({ items: [{ key: '2026-01-01T00:00:00Z', count: 2 }] }))
-    expect(await httpApi.logs.stats('p', undefined, 'hour')).toEqual([{ key: '2026-01-01T00:00:00Z', count: 2 }])
+    http.get.mockResolvedValueOnce(ok({ items: [{ key: '2026-01-01T00:00:00Z', count: 2, errors: 1 }] }))
+    expect(await httpApi.logs.stats('p', undefined, 'hour')).toEqual([{ key: '2026-01-01T00:00:00Z', count: 2, errors: 1 }])
     http.get.mockResolvedValueOnce(ok(new Blob(['id'])))
     await httpApi.logs.export('p')
     expect(http.get.mock.calls.at(-1)?.[1]?.responseType).toBe('blob')
@@ -1683,7 +1685,7 @@ describe('capability gap HTTP mappings', () => {
     http.post.mockResolvedValueOnce(ok({}))
     expect(await httpApi.s3.createLink('p', 'a')).toEqual({ url: '', expiresAt: '' })
     http.get.mockResolvedValueOnce(ok({ items: [{}] }))
-    expect(await httpApi.logs.stats('p')).toEqual([{ key: '', count: 0 }])
+    expect(await httpApi.logs.stats('p')).toEqual([{ key: '', count: 0, errors: 0 }])
     // planv6.6 DC-5：llm.chat 已删除，改用仍在的 llmSettings.put 做空 payload 兜底断言。
     http.put.mockResolvedValueOnce(ok(null))
     expect(await httpApi.llmSettings.put('p', { defaultProvider: 'x' }, 'k')).toEqual({ hasApiKey: false })

@@ -224,7 +224,7 @@ const props = defineProps<{
   open: boolean
   /** 编辑目标；undefined = 新建 */
   target?: CronJobItem
-  /** 新建时预选的助手 id（AgentManager 跳转而来） */
+  /** 新建时预选的助手 id（AgentWorkspace 跳转而来） */
   presetAgentId?: string
 }>()
 

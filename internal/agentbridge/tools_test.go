@@ -33,7 +33,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/components/tool"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 )
 
@@ -69,12 +68,8 @@ func TestBuildToolsDropsUnknownAndRunsList(t *testing.T) {
 	if len(tools) != 1 {
 		t.Fatalf("want 1 tool, got %d", len(tools))
 	}
-	inv, ok := tools[0].(tool.InvokableTool)
-	if !ok {
-		t.Fatal("not invokable")
-	}
 	ctx := withRunContext(context.Background(), RunContext{ProjectID: "p1"})
-	got, err := inv.InvokableRun(ctx, `{}`)
+	got, err := tools[0].Invoke(ctx, `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +88,8 @@ func TestReadonlySQLToolRejectsWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv := tools[0].(tool.InvokableTool)
 	ctx := withRunContext(context.Background(), RunContext{ProjectID: "p1"})
-	_, err = inv.InvokableRun(ctx, `{"database_id":"d1","sql":"DELETE FROM users"}`)
+	_, err = tools[0].Invoke(ctx, `{"database_id":"d1","sql":"DELETE FROM users"}`)
 	if err == nil || !strings.Contains(err.Error(), "readonly only") {
 		t.Fatalf("expected readonly error, got %v", err)
 	}

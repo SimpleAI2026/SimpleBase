@@ -52,7 +52,7 @@ func (failingPolicy) RedactArgv(a []string) []string { return a }
 // 即使助手可写、命令看似只读，也不能放行（fail-closed）。
 func TestExecSimplebase_NilPolicyFailsClosed(t *testing.T) {
 	sb := newSkillRecorder()
-	r := &RuntimeProvider{CLI: sb, ToolProtocol: "text", APIBaseURL: "http://x", Issuer: stubIssuer{}}
+	r := &RuntimeProvider{CLI: sb, APIBaseURL: "http://x", Issuer: stubIssuer{}}
 	r.rememberToken("r1", "tok")
 	for _, writable := range []bool{true, false} {
 		req := makeAgentRequest(writable)
@@ -82,7 +82,7 @@ func TestExecSimplebase_NilPolicyFailsClosed(t *testing.T) {
 // 分类出错同样拒绝，而不是退回「确认后执行」。
 func TestExecSimplebase_PolicyErrorFailsClosed(t *testing.T) {
 	sb := newSkillRecorder()
-	r := &RuntimeProvider{CLI: sb, ToolProtocol: "text", APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: failingPolicy{}}
+	r := &RuntimeProvider{CLI: sb, APIBaseURL: "http://x", Issuer: stubIssuer{}, Policy: failingPolicy{}}
 	r.rememberToken("r1", "tok")
 	req := makeAgentRequest(true)
 	ctx := withRunContext(context.Background(), RunContext{Skills: []string{"database"}, Writable: true})
@@ -118,8 +118,12 @@ type plainLLM struct{}
 func (plainLLM) Chat(context.Context, string, cloudagent.ChatRequest) (cloudagent.ChatResponse, error) {
 	return cloudagent.ChatResponse{Content: "done"}, nil
 }
-func (plainLLM) Stream(ctx context.Context, p string, r cloudagent.ChatRequest) (cloudagent.TokenStream, error) {
-	return &onceStream{content: "done"}, nil
+
+// staticSettings 是固定返回一组项目模型设置的 SettingsReader。
+type staticSettings struct{ settings LLMSettings }
+
+func (s staticSettings) LLMSettings(context.Context, string) (LLMSettings, error) {
+	return s.settings, nil
 }
 
 // 不可写助手的委托令牌签发入口：Runtime 必须把降权后的身份交给 Issuer，
@@ -142,18 +146,21 @@ func TestStartRunReadonlyAgentIssuesStrippedPrincipal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issuer := &capturingIssuer{}
-			provider := &RuntimeProvider{SkillsCLI: true, Issuer: issuer, Policy: testPolicy{}, ToolProtocol: "text", APIBaseURL: "http://x"}
-			rt := &cloudagent.Runtime{LLM: plainLLM{}, Provider: provider, ToolProtocol: "text"}
+			provider := &RuntimeProvider{
+				SkillsCLI: true, Issuer: issuer, Policy: testPolicy{}, APIBaseURL: "http://x",
+				Settings: staticSettings{settings: LLMSettings{DefaultProvider: "openai", DefaultModel: "m", BaseURL: "https://api.example.com/v1", APIKey: "sk-x"}},
+			}
 			caller := auth.Principal{
 				UserID: "u1", TenantID: "t1", Role: auth.RoleAdmin,
 				Permissions: map[auth.Permission]struct{}{auth.DatabaseRead: {}, auth.DatabaseWrite: {}, auth.DatabaseAdmin: {}},
 			}
-			_, err := rt.StartRun(context.Background(), cloudagent.RunRequest{
+			// Prepare 是委托签发与 MCP 注入的唯一入口；ACP 子进程在 StartRun 里才拉起，
+			// 因此这里直接验证准备结果，不依赖 codex-acp 二进制。
+			if _, err := provider.Prepare(context.Background(), cloudagent.RunRequest{
 				ThreadID: "t", RunID: "r", UserText: "hi",
 				Context: RunContext{ProjectID: "p", Principal: caller},
 				Agent:   cloudagent.Agent{ID: "a", Name: "Bot", Module: ModuleGeneral, Writable: tc.writable},
-			}, nil)
-			if err != nil {
+			}, nil); err != nil {
 				t.Fatal(err)
 			}
 			if issuer.got.HasPermission(auth.DatabaseWrite) != tc.writable || issuer.got.HasPermission(auth.DatabaseAdmin) != tc.writable {

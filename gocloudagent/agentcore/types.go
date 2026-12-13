@@ -1,47 +1,42 @@
-// 文件说明：types.go — gocloudagent/agentcore 中 ErrMaxTokensExceeded、ChatMessage 等符号的实现
+// 文件说明：types.go — agentcore 的模型请求/响应类型（纯类型，无执行循环）
 //
 // 用法
 //
-//	type ChatMessage（导出类型，同包与上层均可使用）
-//	type ChatToolCall（导出类型，同包与上层均可使用）
-//	同包调用：ErrMaxTokensExceeded → model.go；ChatMessage → model.go；ChatToolCall → model.go
+//	resp, err := client.Chat(ctx, scope, agentcore.ChatRequest{Messages: msgs, Tools: specs})
 //
 // 调用架构
 //
-//	[上游] gocloudagent, gocloudagent/cli
+//	[上游] gocloudagent/plan、gocloudagent/group、internal/agentbridge
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/agentcore/types.go
-//	         │
+//	         │ 依赖
 //	         ▼
-//	[下游] 仅标准库 / 第三方
-//	[同包] messages.go, model.go, redact.go, stream.go
-//	[关键引用] ErrMaxTokensExceeded ← model.go
+//	[下游] 仅标准库
+//	[同包] toolcall.go, redact.go, toolresult.go, process.go
 //
 // 主要符号
 //
-//	var ErrMaxTokensExceeded
-//	type ChatMessage struct {…}
-//	type ChatToolCall struct {…}
-//	type ToolSpec struct {…}
-//	type ChatRequest struct {…}
-//	type ChatUsage struct {…}
-//	... 另有 6 个顶层符号
+//	type ChatMessage struct{…}
+//	type ChatToolCall struct{…}
+//	type ToolSpec struct{…}
+//	type ChatRequest struct{…}
+//	type ChatUsage struct{…}
+//	type ChatResponse struct{…}
+//	type ChatClient interface{…}
+//
+// 执行内核已换成 ACP：模型流、工具调度与多轮循环都在 codex-acp 子进程里，
+// 宿主只剩 Planner / 群栅栏这类「一次非流式补全」的调用面，因此不再有流式类型。
 
 package agentcore
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 )
 
-// ErrMaxTokensExceeded 表示模型输出被 max_tokens 截断（finish_reason='length'），
-// 内容不完整但不是调用失败。上层检测到这个错误后应追加提示而非终止整轮（planv6.1 O2）。
-var ErrMaxTokensExceeded = errors.New("output truncated: max_tokens exceeded")
-
 // ChatMessage is a gateway-shaped chat turn (no secrets).
-// ToolCalls / ToolCallID 仅在原生 function calling 协议下使用（planv4.0 cloud-agent-optimization-plan §4.3）。
+// ToolCalls / ToolCallID 仅在原生 function calling 协议下使用。
 type ChatMessage struct {
 	Role       string
 	Content    string
@@ -90,36 +85,7 @@ type ChatResponse struct {
 	Usage        ChatUsage
 }
 
-// TokenStream is a streaming completion reader.
-type TokenStream interface {
-	Next() (content string, finish bool, err error)
-	Close() error
-}
-
-// StreamDelta 是一个增量帧；Content 与 ToolCall 互斥出现。
-type StreamDelta struct {
-	Content  string
-	ToolCall *ToolCallDelta
-	Usage    *ChatUsage
-	Finish   bool
-}
-
-// ToolCallDelta 是原生工具调用的增量片段，按 Index 聚合。
-type ToolCallDelta struct {
-	Index     int
-	ID        string
-	Name      string
-	ArgsDelta string
-}
-
-// DeltaStream 是 TokenStream 的增强形态：可携带工具调用增量与用量。
-// 实现方可选；未实现时退化为 TokenStream.Next。
-type DeltaStream interface {
-	NextDelta() (StreamDelta, error)
-}
-
-// ChatClient is the LLM gateway surface used by the eino ChatModel adapter.
+// ChatClient 是宿主 LLM 网关的最小调用面（只保留非流式补全）。
 type ChatClient interface {
 	Chat(ctx context.Context, scope string, req ChatRequest) (ChatResponse, error)
-	Stream(ctx context.Context, scope string, req ChatRequest) (TokenStream, error)
 }

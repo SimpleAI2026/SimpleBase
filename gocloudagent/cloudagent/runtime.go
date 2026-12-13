@@ -1,33 +1,38 @@
-// 文件说明：runtime.go — gocloudagent/cloudagent 中 Runtime 等符号的实现
+// 文件说明：runtime.go — cloudagent 门面：一次 run 的准备、ACP 会话驱动、事件映射与收尾
 //
 // 用法
 //
-//	type Runtime struct{…}  // Runtime executes agent turns through eino ChatModelAgent.
-//	同包调用：runOutcome → runtime_events_test.go；finishRun() → runtime_events_test.go
+//	r := &cloudagent.Runtime{Provider: p, Options: RunOptions{Command: "codex-acp"}, Logger: logger}
+//	res, err := r.StartRun(ctx, req, emit)   // req 描述助手、会话、用户输入
 //
 // 调用架构
 //
-//	[上游] internal/agentbridge, internal/agentrun, internal/api, internal/app
+//	[上游] internal/agentbridge, internal/agentrun
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/cloudagent/runtime.go
 //	         │ 依赖
 //	         ▼
-//	[下游] 仅标准库 / 第三方
-//	[同包] callgate.go, callgate_test.go, confirmation.go, confirmation_test.go, errors.go 等 32 个
-//	[关键引用] Runtime ← runthread.go, runtime_history_test.go；runOutcome ← runtime_events_test.go；finishRun ← runtime_events_test.go
+//	[下游] gocloudagent/acp（唯一执行内核）、gocloudagent/agentcore
+//	[同包] ports.go, run_types.go, runclock.go, runthread.go, trace.go
 //
 // 主要符号
 //
 //	type Runtime struct{…}
-//	(r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)) (RunResult, error)
-//	(r *Runtime) prepare(ctx context.Context, req RunRequest, emit func(Event)) (RunPreparation, error)
-//	toolNameSet(ctx context.Context, tools []tool.BaseTool) map[string]bool
-//	(r *Runtime) maxIterations() int
-//	(r *Runtime) newChatModel(scope, modelName string, tr Tracer) (*agentcore.Model, *ChatUsage)
-//	newChatAgent(ctx context.Context, req RunRequest, instruction string, chatModel *agentcore.Model, tools []tool...
-//	(r *Runtime) startRunTimeout(ctx context.Context, req RunRequest, rc RunContext) (context.Context, func(), *idleClock)
-//	... 另有 3 个顶层符号
+//	type RunOptions struct{…}
+//	(r *Runtime) StartRun(ctx, req, emit) (RunResult, error)
+//	(r *Runtime) Capabilities() (bool, string)
+//	(r *Runtime) ActiveAgents() int
+//	(r *Runtime) ActiveAgentPIDs() []int
+//	(r *Runtime) prepare(ctx, req, emit) (RunPreparation, error)
+//	(r *Runtime) workRoot(runID, override) (string, func(), error)
+//	(r *Runtime) buildEnv(prep) []string
+//	type collector struct{…}
+//
+// 与旧实现的差异（一次性替换，无兼容分支）：
+//   - 执行循环不再由本包实现，全部交给 acp.Runner（codex-acp 内部完成多轮工具调用）；
+//   - 密钥只进子进程环境：本包不读、不记、不落盘；
+//   - 每 run 一个隔离工作区，结束整目录删除。
 
 package cloudagent
 
@@ -36,50 +41,99 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/compose"
-	"github.com/cloudwego/eino/schema"
 	"go.uber.org/zap"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
 
-// Runtime executes agent turns through eino ChatModelAgent.
+// ErrACPDisabled 表示本实例未启用 ACP 运行时（agent.acp.enabled=false）。
+var ErrACPDisabled = errors.New("cloud agent: acp runtime disabled")
+
+// RunOptions 是 Runtime 的静态配置（由宿主装配时提供）。
+type RunOptions struct {
+	// Command 是 ACP Agent 可执行文件（默认 codex-acp）。
+	Command string
+	// CodexPath 是注入子进程的 CODEX_PATH。
+	CodexPath string
+	// HandshakeTimeout 是 initialize 超时。
+	HandshakeTimeout time.Duration
+	// CloseGrace 是取消后强杀前的宽限。
+	CloseGrace time.Duration
+	// SandboxMode 是 Codex 沙盒档位。
+	SandboxMode string
+	// WorkspaceRoot 是每 run 工作区的父目录；空则用系统临时目录。
+	WorkspaceRoot string
+	// Wrapper 是可选的可执行包裹器（如沙盒 host）。
+	Wrapper []string
+}
+
+// Executor 是一次 run 的执行器（真实实现是 acp.Runner 的封装）。
+//
+// 抽出该端口只为可测性：关停 / 取消语义的回归用例注入阻塞桩，
+// 无需外部二进制；生产装配永远使用 ACP 实现。
+type Executor interface {
+	// Run 执行一轮，emit 收统一事件；返回正文、用量与错误。
+	Run(ctx context.Context, in ExecutorInput, emit acp.EmitFunc) (ExecutorResult, error)
+}
+
+// ExecutorInput 是执行器入参。
+type ExecutorInput struct {
+	RunID       string
+	UserText    string
+	Instruction string
+	WorkDir     string
+	// CodexHome / TmpDir 是本轮工作区的配置与临时目录（与 WorkDir 同级）。
+	CodexHome   string
+	TmpDir      string
+	Env         []string
+	Wrapper     []string
+	Endpoint    ModelEndpoint
+	MCPServers  []MCPServer
+	SandboxMode string
+	Headless    bool
+	Guardrails  GuardrailLimits
+}
+
+// ExecutorResult 是执行器结果。
+type ExecutorResult struct {
+	Content   string
+	Usage     acp.Usage
+	Framework string
+	// Model 是本轮实际使用的模型名。
+	Model string
+}
+
+// Runtime 是云助手的执行门面。
 type Runtime struct {
-	LLM           ChatClient
-	Provider      RunProvider
-	Tools         []tool.BaseTool
-	Instruction   string
-	MaxIterations int
+	Provider RunProvider
+	// Executor 为空时用 ACP 实现（acpExecutor）。
+	Executor Executor
+	Logger   Logger
+	TraceLog bool
+	// Options 是 ACP 运行时参数。
+	Options RunOptions
 	// RunTimeout 是空闲超时：连续这么久没有模型输出或工具事件才中断。
 	RunTimeout time.Duration
 	// RunTimeoutMax 是 run 的硬上限：无论有无进展，总时长到点即中断。
 	RunTimeoutMax time.Duration
-	ToolProtocol  string
-
-	MCP            MCPConnector
-	MCPPolicy      MCPPolicy
-	MCPCallTimeout time.Duration
-	Confirm        ConfirmationWaiter
-	ConfirmTimeout time.Duration
-
-	Logger   Logger
-	TraceLog bool
 
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
 	threads map[string]string
 }
 
-// StartRun executes one agent turn. emit is optional.
+// StartRun 执行一次 run。
 func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)) (RunResult, error) {
-	if r == nil || r.LLM == nil {
-		return RunResult{}, &RunError{Code: "llm_not_configured", Message: "模型服务未配置"}
+	if emit == nil {
+		emit = func(Event) {}
 	}
 	if err := r.claimThread(req.ThreadID, req.RunID); err != nil {
 		return RunResult{}, err
@@ -87,12 +141,6 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 	defer r.releaseThread(req.ThreadID, req.RunID)
 	started := time.Now()
 
-	// 超时与取消登记覆盖整个 run（含 Provider.Prepare 与 MCP 装配）：准备期卡在外部依赖上时，
-	// RunTimeout 与 CancelRun 同样生效。
-	//
-	// 清理顺序（defer 逆序）固定为：stop（取消并清除登记）→ mcpSet.Close → prep.Cleanup →
-	// releaseThread。stop 要最先运行，所以它必须在其余清理项之后才注册；而 Prepare 之前就要
-	// 有可取消的 ctx。因此用 stopOnce 先创建 ctx，并在所有清理 defer 注册完之后再 defer 它。
 	rc := RunContext{RunID: req.RunID, ThreadID: req.ThreadID, Value: req.Context, Emit: emit}
 	runCtx, stopOnce, clock := r.startRunTimeout(ctx, req, rc)
 	stopRegistered := false
@@ -110,24 +158,9 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 	if err != nil {
 		return RunResult{}, normalizeRunErr(runCtx, err)
 	}
-
-	mcpTools, mcpSet, notes, err := buildMCPTools(runCtx, mcpBuildParams{
-		Req: req, RC: rc, Connector: r.MCP, Policy: r.MCPPolicy,
-		Confirm: r.Confirm, ConfirmTimeout: r.ConfirmTimeout, CallTimeout: r.MCPCallTimeout,
-		Trace: r.trace(), Reserved: toolNameSet(runCtx, prep.Tools),
-	})
-	if mcpSet != nil {
-		defer mcpSet.Close()
-	}
-	if err != nil {
-		return RunResult{}, normalizeRunErr(runCtx, err)
-	}
-	clock.touch()
-	// 清理 defer 已全部注册：此后 stop 作为最后注册的 defer 最先执行。
 	stopRegistered = true
 	defer stopOnce()
-	prep.Tools = wrapToolErrors(append(prep.Tools, mcpTools...), clock)
-	prep.Notes = append(prep.Notes, notes...)
+
 	if len(prep.Notes) > 0 {
 		prep.Instruction += "\n\nTool status:\n- " + strings.Join(prep.Notes, "\n- ")
 	}
@@ -139,6 +172,7 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 		zap.String("agent", req.Agent.ID),
 		zap.String("module", req.Agent.Module),
 		zap.String("model", prep.Model),
+		zap.String("mode", prep.Endpoint.Mode),
 		zap.Bool("stream", req.Stream),
 		zap.Bool("headless", req.Headless),
 		zap.Int("history", len(req.History)),
@@ -148,105 +182,93 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 	tr.Payload("gocloudagent: instruction", "instruction", prep.Instruction)
 	tr.Payload("gocloudagent: user text", "text", req.UserText)
 
-	chatModel, usage := r.newChatModel(prep.ModelScope, prep.Model, tr)
-	agent, err := newChatAgent(runCtx, req, prep.Instruction, chatModel, prep.Tools, r.maxIterations())
+	work, cleanup, err := r.workRoot(req.RunID, prep.WorkRoot)
 	if err != nil {
 		return RunResult{}, normalizeRunErr(runCtx, err)
 	}
+	defer cleanup()
 
-	assistant, toolCards, calls, runErr := r.consumeEvents(runCtx, req, agent, emit, tr, prep.OnToolCall, clock)
-	if errors.Is(runErr, adk.ErrExceedMaxIterations) && runCtx.Err() == nil {
-		// 预算耗尽：模型没机会基于最后一轮工具结果作答，补一次不带工具的收尾生成。
-		clock.touch()
-		if tail, werr := r.wrapUpBudget(runCtx, req, chatModel, assistant, toolCards, tr); werr == nil && tail != "" {
-			if strings.TrimSpace(assistant) != "" {
-				assistant += "\n\n"
-			}
-			assistant += tail
-		}
+	executor := r.Executor
+	if executor == nil {
+		executor = acpExecutor{options: r.Options}
 	}
-	return finishRun(req, tr, started, runOutcome{
-		assistant: assistant, toolCards: toolCards, calls: calls, usage: *usage,
-		runErr: runErr, runCtx: runCtx, iterations: r.maxIterations(),
+	collector := newCollector(req.RunID, emit, prep.OnToolCall, clock)
+	in := ExecutorInput{
+		RunID:       req.RunID,
+		UserText:    agentcore.Truncate(req.UserText, maxUserChars),
+		Instruction: prep.Instruction,
+		WorkDir:     work,
+		CodexHome:   workspaceLayout(work).codexHome,
+		TmpDir:      workspaceLayout(work).tmpDir,
+		Env:         r.buildEnv(prep),
+		Wrapper:     r.Options.Wrapper,
+		Endpoint:    prep.Endpoint,
+		MCPServers:  prep.MCPServers,
+		SandboxMode: firstNonEmpty(prep.SandboxMode, r.Options.SandboxMode, "workspace-write"),
+		Headless:    req.Headless,
+		Guardrails:  prep.Guardrails,
+	}
+	res, promptErr := executor.Run(runCtx, in, collector.emit)
+	clock.touch()
+
+	out := runOutcome{
+		assistant: res.Content,
+		toolCards: collector.cards,
+		calls:     collector.byID,
+		usage: ChatUsage{
+			PromptTokens:     res.Usage.PromptTokens,
+			CompletionTokens: res.Usage.CompletionTokens,
+			ReasoningTokens:  res.Usage.ReasoningTokens,
+		},
+		cachedTokens: res.Usage.CachedTokens,
+		guardrailHit: collector.guardrailHit,
+		runErr:       promptErr,
+		runCtx:       runCtx,
+		framework:    res.Framework,
+		model:        firstNonEmpty(res.Model, prep.Model),
+		provider:     prep.Endpoint.Provider,
+		llmMode:      prep.Endpoint.Mode,
+	}
+	return finishRun(req, tr, started, out)
+}
+
+// acpExecutor 是 Executor 的生产实现：每次 run 一个 ACP 会话。
+type acpExecutor struct {
+	options RunOptions
+}
+
+// Run 拉起 codex-acp，驱动一轮 prompt 并回收子进程。
+func (e acpExecutor) Run(ctx context.Context, in ExecutorInput, emit acp.EmitFunc) (ExecutorResult, error) {
+	profile := acp.NewCodexProfile(acp.CodexConfig{
+		Command:        e.options.Command,
+		Model:          in.Endpoint.Model,
+		BaseURL:        in.Endpoint.BaseURL,
+		EnvKey:         in.Endpoint.EnvKey,
+		Instructions:   in.Instruction,
+		SandboxMode:    in.SandboxMode,
+		ApprovalPolicy: approvalPolicyFor(in.Headless),
+		MCPServers:     in.MCPServers,
+		WorkRoot:       in.WorkDir,
+		CodexHome:      in.CodexHome,
+		TmpDir:         in.TmpDir,
 	})
-}
-
-func (r *Runtime) prepare(ctx context.Context, req RunRequest, emit func(Event)) (RunPreparation, error) {
-	prep := RunPreparation{
-		Model: req.Agent.ModelOverride, ModelScope: req.Agent.ID,
-		Instruction: req.Agent.SystemPrompt,
-	}
-	var err error
-	if r.Provider != nil {
-		prep, err = r.Provider.Prepare(ctx, req, emit)
-	}
-	prep.Instruction = AssembleInstruction(r.Instruction, req.Instruction, prep.Instruction)
-	if prep.Model == "" {
-		prep.Model = req.Agent.ModelOverride
-	}
-	if prep.ModelScope == "" {
-		prep.ModelScope = req.Agent.ID
-	}
-	if len(r.Tools) > 0 {
-		prep.Tools = append(append([]tool.BaseTool(nil), r.Tools...), prep.Tools...)
-	}
-	return prep, err
-}
-
-func toolNameSet(ctx context.Context, tools []tool.BaseTool) map[string]bool {
-	out := make(map[string]bool, len(tools))
-	for _, t := range tools {
-		if t == nil {
-			continue
-		}
-		info, err := t.Info(ctx)
-		if err == nil && info != nil {
-			out[info.Name] = true
-		}
-	}
-	return out
-}
-
-// defaultMaxIterations 是未显式配置时的模型调用轮数预算。
-// 与宿主的 llm.agent_max_iterations 默认值（36）保持同一口径：
-// 长任务（多库排查、失败重试 + 收尾）通常在 20 轮以上。
-const defaultMaxIterations = 36
-
-func (r *Runtime) maxIterations() int {
-	if r.MaxIterations > 0 {
-		return r.MaxIterations
-	}
-	return defaultMaxIterations
-}
-
-func (r *Runtime) newChatModel(scope, modelName string, tr Tracer) (*agentcore.Model, *ChatUsage) {
-	chatModel := agentcore.NewModel(r.LLM, scope, modelName)
-	chatModel.Warn = tr.Warn
-	if r.ToolProtocol != "" {
-		chatModel.Protocol = r.ToolProtocol
-	}
-	usage := &ChatUsage{}
-	chatModel.Usage = func(u ChatUsage) {
-		usage.PromptTokens += u.PromptTokens
-		usage.CompletionTokens += u.CompletionTokens
-		usage.ReasoningTokens += u.ReasoningTokens
-	}
-	return chatModel, usage
-}
-
-func newChatAgent(ctx context.Context, req RunRequest, instruction string, chatModel *agentcore.Model, tools []tool.BaseTool, iterations int) (adk.Agent, error) {
-	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
-		Name: safeAgentName(req.Agent.Name), Description: req.Agent.Description,
-		Instruction: instruction, Model: chatModel,
-		ToolsConfig:   adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: tools}},
-		MaxIterations: iterations,
+	runner := acp.NewRunner(acp.RunnerConfig{
+		Profile:          profile,
+		WorkDir:          in.WorkDir,
+		Env:              in.Env,
+		Wrapper:          in.Wrapper,
+		HandshakeTimeout: e.options.HandshakeTimeout,
+		CloseGrace:       e.options.CloseGrace,
 	})
-	if err != nil {
-		return nil, fmt.Errorf("create chat model agent: %w", err)
+	defer runner.Close()
+	if err := runner.Start(ctx); err != nil {
+		return ExecutorResult{}, wrapACPError(err)
 	}
-	return agent, nil
+	res, err := runner.Prompt(ctx, in.UserText, emit, in.Guardrails)
+	return ExecutorResult{Content: res.Text, Usage: res.Usage, Framework: runner.Framework(), Model: in.Endpoint.Model}, err
 }
 
+// startRunTimeout 建立 run 的空闲 + 硬上限计时，并登记取消入口。
 func (r *Runtime) startRunTimeout(ctx context.Context, req RunRequest, rc RunContext) (context.Context, func(), *idleClock) {
 	idle := r.RunTimeout
 	if idle <= 0 {
@@ -275,62 +297,268 @@ func (r *Runtime) startRunTimeout(ctx context.Context, req RunRequest, rc RunCon
 	}, clock
 }
 
-func (r *Runtime) consumeEvents(runCtx context.Context, req RunRequest, agent adk.Agent, emit func(Event), tr Tracer, onToolCall func(string), clock *idleClock) (string, []map[string]any, map[string]map[string]any, error) {
-	runner := adk.NewRunner(runCtx, adk.RunnerConfig{Agent: agent, EnableStreaming: req.Stream})
-	msgs := historyToSchema(req.History)
-	msgs = append(msgs, schema.UserMessage(agentcore.Truncate(req.UserText, maxUserChars)))
-	iter := runner.Run(runCtx, msgs)
+// ActiveAgents 返回尚未回收的 ACP 子进程数（停机残留告警用）。
+func (r *Runtime) ActiveAgents() int { return acp.LiveAgents() }
 
-	var assistant strings.Builder
-	events := newToolEvents(req.RunID, emit, tr, onToolCall)
-	var runErr error
-	for {
-		event, ok := iter.Next()
-		if !ok {
-			break
-		}
-		if event == nil {
-			continue
-		}
-		clock.touch()
-		if event.Err != nil {
-			runErr = event.Err
-			break
-		}
-		if event.Output == nil || event.Output.MessageOutput == nil {
-			continue
-		}
-		mv := event.Output.MessageOutput
-		if mv.Role == schema.Tool {
-			events.result(mv)
-			continue
-		}
-		if mv.Role != schema.Assistant && mv.Role != "" {
-			continue
-		}
-		msg, err := consumeAssistant(mv, emit, &assistant)
-		if err != nil {
-			runErr = err
-			break
-		}
-		if msg == nil {
-			continue
-		}
-		events.calls(msg.ToolCalls)
+// ActiveAgentPIDs 返回尚未回收的 ACP 子进程 pid（升序）。
+func (r *Runtime) ActiveAgentPIDs() []int { return acp.LiveAgentPIDs() }
+
+// Capabilities 报告 ACP 运行时是否可用（二进制存在）。
+func (r *Runtime) Capabilities() (bool, string) {
+	if r == nil {
+		return false, "runtime not configured"
 	}
-	return assistant.String(), events.cards, events.byID, runErr
+	cmd := firstNonEmpty(r.Options.Command, "codex-acp")
+	if _, err := exec.LookPath(cmd); err != nil {
+		return false, "acp agent binary not found: " + cmd
+	}
+	return true, ""
+}
+
+func (r *Runtime) prepare(ctx context.Context, req RunRequest, emit func(Event)) (RunPreparation, error) {
+	prep := RunPreparation{
+		Model:       req.Agent.ModelOverride,
+		ModelScope:  req.Agent.ID,
+		Instruction: req.Agent.SystemPrompt,
+	}
+	var err error
+	if r.Provider != nil {
+		prep, err = r.Provider.Prepare(ctx, req, emit)
+	}
+	prep.Instruction = AssembleInstruction(req.Instruction, prep.Instruction)
+	if prep.Model == "" {
+		prep.Model = prep.Endpoint.Model
+	}
+	if prep.ModelScope == "" {
+		prep.ModelScope = req.Agent.ID
+	}
+	if err != nil {
+		return prep, err
+	}
+	// 模型出口由宿主解析；缺失时在建子进程之前就失败，不留半截 run。
+	if prep.Endpoint.BaseURL == "" {
+		return prep, &RunError{Code: "llm_not_configured", Message: "项目模型未配置"}
+	}
+	if prep.Endpoint.EnvKey == "" {
+		prep.Endpoint.EnvKey = "OPENAI_API_KEY"
+	}
+	return prep, nil
+}
+
+// runWorkspace 是本轮工作区的目录布局（design D6）：
+// <root>/work（Codex cwd，唯一可写）、<root>/codex_home（CODEX_HOME）、<root>/tmp。
+type runWorkspace struct {
+	work      string
+	codexHome string
+	tmpDir    string
+}
+
+// workspaceLayout 由 work 目录反推同级的 codex_home 与 tmp（workRoot 恒定创建 <root>/work）。
+func workspaceLayout(work string) runWorkspace {
+	root := filepath.Dir(work)
+	return runWorkspace{work: work, codexHome: filepath.Join(root, "codex_home"), tmpDir: filepath.Join(root, "tmp")}
+}
+
+// workRoot 创建本轮隔离工作区：work/（Codex cwd，唯一可写）+ codex_home/ + tmp/。
+// 三者同级，配置与临时文件不落进工作区；整目录在 run 结束时删除。
+func (r *Runtime) workRoot(runID, override string) (string, func(), error) {
+	parent := firstNonEmpty(override, r.Options.WorkspaceRoot)
+	root, err := os.MkdirTemp(parent, "simplebase-run-")
+	if err != nil {
+		return "", nil, fmt.Errorf("create run workspace: %w", err)
+	}
+	cleanup := func() {
+		if err := os.RemoveAll(root); err != nil {
+			r.warnSink(runID)("gocloudagent: remove run workspace failed", err)
+		}
+	}
+	work := filepath.Join(root, "work")
+	layout := workspaceLayout(work)
+	for _, dir := range []string{layout.work, layout.codexHome, layout.tmpDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			cleanup()
+			return "", nil, fmt.Errorf("create run workspace: %w", err)
+		}
+	}
+	return work, cleanup, nil
+}
+
+// buildEnv 按白名单重建子进程环境：只留 PATH / LANG / TZ，加模型出口与密钥。
+//
+// 显式不继承任何 SIMPLEBASE_*、AWS/S3、*_TOKEN / *_SECRET：即使宿主被注入这类
+// 变量，Agent 子进程也读不到。
+func (r *Runtime) buildEnv(prep RunPreparation) []string {
+	env := []string{"PATH=" + os.Getenv("PATH")}
+	if lang := os.Getenv("LANG"); lang != "" {
+		env = append(env, "LANG="+lang)
+	}
+	if tz := os.Getenv("TZ"); tz != "" {
+		env = append(env, "TZ="+tz)
+	}
+	env = append(env, "CODEX_PATH="+firstNonEmpty(r.Options.CodexPath, "codex"))
+	env = append(env, prep.ModelEnv...)
+	env = append(env, prep.SecretEnv...)
+	return env
+}
+
+// stderrSink 返回 stderr 行接收器：只记 warn，内容已由 acp 层脱敏。
+func (r *Runtime) stderrSink(runID string) func(string) {
+	return func(line string) {
+		r.trace().Warn("gocloudagent: agent stderr",
+			zap.String("run_id", runID), zap.String("line", agentcore.Truncate(line, 2000)))
+	}
+}
+
+func (r *Runtime) warnSink(runID string) func(string, error) {
+	return func(msg string, err error) {
+		f := []zap.Field{zap.String("run_id", runID)}
+		if err != nil {
+			f = append(f, zap.String("error", agentcore.RedactSecrets(err.Error())))
+		}
+		r.trace().Warn(msg, f...)
+	}
+}
+
+// approvalPolicyFor 决定 Codex 的审批策略：headless 无人可答，一律 never。
+func approvalPolicyFor(headless bool) string {
+	if headless {
+		return "never"
+	}
+	return "on-request"
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// wrapACPError 把 acp 的错误映射成 cloudagent 的稳定错误码。
+func wrapACPError(err error) error {
+	var ae *acp.RunError
+	if errors.As(err, &ae) {
+		switch ae.Code {
+		case "subprocess_exit":
+			return &RunError{Code: "subprocess_exit", Message: "Agent 进程异常退出", Retryable: true, Resumable: true}
+		case "queue_overflow":
+			return &RunError{Code: "queue_overflow", Message: "Agent 输出过载，本轮已中断", Retryable: true, Resumable: true}
+		case "llm_unauthorized":
+			return &RunError{Code: "llm_auth_failed", Message: "模型凭据无效或已过期"}
+		case "llm_provider_incompatible":
+			return &RunError{Code: "llm_provider_incompatible", Message: "供应商不支持 Responses API，请把 agent.acp.llm_mode 设为 gateway"}
+		}
+		return &RunError{Code: ae.Code, Message: agentcore.RedactSecrets(ae.Message), Retryable: true, Resumable: true}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if strings.Contains(err.Error(), "initialize") {
+		return &RunError{Code: "acp_handshake_failed", Message: "Agent 握手失败，请检查 codex-acp 是否可用", Retryable: true}
+	}
+	if strings.Contains(err.Error(), "start agent") {
+		return &RunError{Code: "acp_unavailable", Message: "Agent 运行时不可用"}
+	}
+	return err
+}
+
+// collector 累积一次 run 的工具卡片并转发事件。
+type collector struct {
+	runID        string
+	emitFn       func(Event)
+	onTool       func(string)
+	clock        *idleClock
+	cards        []map[string]any
+	byID         map[string]map[string]any
+	guardrailHit bool
+}
+
+func newCollector(runID string, emit func(Event), onTool func(string), clock *idleClock) *collector {
+	return &collector{runID: runID, emitFn: emit, onTool: onTool, clock: clock, byID: map[string]map[string]any{}}
+}
+
+// emit 把 ACP 事件映射成 cloudagent.Event 并下发。
+func (c *collector) emit(ev acp.Event) {
+	if c.clock != nil {
+		c.clock.touch()
+	}
+	switch ev.Type {
+	case acp.EventToken:
+		c.emitFn(Event{Type: "token", Content: ev.Content, RunID: c.runID})
+	case acp.EventThinking:
+		c.emitFn(Event{Type: "thinking", Content: ev.Content, RunID: c.runID})
+	case acp.EventToolCall:
+		if c.onTool != nil {
+			c.onTool(ev.CallID)
+		}
+		card := map[string]any{"call_id": ev.CallID, "name": ev.Name, "arguments": ev.Arguments}
+		if ev.ParentCallID != "" {
+			card["parent_call_id"] = ev.ParentCallID
+		}
+		c.cards = append(c.cards, card)
+		c.byID[ev.CallID] = card
+		c.emitFn(Event{
+			Type: "tool_call", CallID: ev.CallID, Name: ev.Name, Arguments: ev.Arguments,
+			ParentCallID: ev.ParentCallID, RunID: c.runID,
+		})
+	case acp.EventToolResult:
+		if card, ok := c.byID[ev.CallID]; ok {
+			card["content"] = ev.Content
+			card["is_error"] = ev.IsError
+		}
+		c.emitFn(Event{
+			Type: "tool_result", CallID: ev.CallID, Name: ev.Name, Content: ev.Content,
+			ParentCallID: ev.ParentCallID, IsError: ev.IsError, Truncated: ev.Truncated,
+			DurationMS: ev.DurationMS, Diffs: diffBlocks(ev.Diffs), RunID: c.runID,
+		})
+	case acp.EventToolProgress:
+		c.emitFn(Event{Type: "tool_progress", CallID: ev.CallID, Name: ev.Name,
+			ParentCallID: ev.ParentCallID, ElapsedMS: ev.ElapsedMS, RunID: c.runID})
+	case acp.EventGuardrail:
+		if ev.GuardrailKind == "pause" {
+			c.guardrailHit = true
+		}
+		c.emitFn(Event{
+			Type: "guardrail_warning", GuardrailKind: ev.GuardrailKind, GuardrailCount: ev.GuardrailCount,
+			GuardrailTool: ev.GuardrailTool, CallID: ev.CallID, Name: ev.Name, Message: ev.Message,
+			RunID: c.runID,
+		})
+	case acp.EventError:
+		c.emitFn(Event{Type: "error", Code: ev.Code, Message: agentcore.RedactSecrets(ev.Message), RunID: c.runID})
+	case acp.EventEnd:
+		c.emitFn(Event{Type: "end", Reason: ev.Reason, Code: ev.Code, RunID: c.runID})
+	}
+}
+
+func diffBlocks(in []acp.Diff) []DiffBlock {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]DiffBlock, 0, len(in))
+	for _, d := range in {
+		out = append(out, DiffBlock{Path: d.Path, Kind: d.Kind, Patch: d.Patch})
+	}
+	return out
 }
 
 type runOutcome struct {
-	assistant  string
-	toolCards  []map[string]any
-	calls      map[string]map[string]any
-	usage      ChatUsage
-	runErr     error
-	runCtx     context.Context
-	iterations int
+	assistant    string
+	toolCards    []map[string]any
+	calls        map[string]map[string]any
+	usage        ChatUsage
+	cachedTokens int
+	guardrailHit bool
+	runErr       error
+	runCtx       context.Context
+	framework    string
+	model        string
+	provider     string
+	llmMode      string
 }
 
+// finishRun 汇总结果与错误分类（顺序：护栏 → 超时 → 取消 → 其他）。
 func finishRun(req RunRequest, tr Tracer, started time.Time, out runOutcome) (RunResult, error) {
 	toolJSON := "[]"
 	if len(out.toolCards) > 0 {
@@ -338,25 +566,29 @@ func finishRun(req RunRequest, tr Tracer, started time.Time, out runOutcome) (Ru
 		toolJSON = string(body)
 	}
 	result := RunResult{
-		Content: out.assistant, ToolCallsJSON: toolJSON, DurationMS: time.Since(started).Milliseconds(),
-		PromptTokens: out.usage.PromptTokens, CompletionTokens: out.usage.CompletionTokens,
-		ReasoningTokens: out.usage.ReasoningTokens, ToolCalls: len(out.calls), Reason: "stop",
+		Content:          out.assistant,
+		ToolCallsJSON:    toolJSON,
+		DurationMS:       time.Since(started).Milliseconds(),
+		PromptTokens:     out.usage.PromptTokens,
+		CompletionTokens: out.usage.CompletionTokens,
+		ReasoningTokens:  out.usage.ReasoningTokens,
+		CachedTokens:     out.cachedTokens,
+		ToolCalls:        len(out.calls),
+		Reason:           "stop",
+		Framework:        out.framework,
+		Model:            out.model,
+		Provider:         out.provider,
+		LLMMode:          out.llmMode,
 	}
 	var err error
 	switch {
-	case errors.Is(out.runErr, adk.ErrExceedMaxIterations):
-		result.Content += fmt.Sprintf("\n\n> %s", strings.TrimSpace(WrapUpNotice(out.iterations)))
-		result.Reason = "max_iterations"
-	case errors.Is(out.runErr, agentcore.ErrMaxTokensExceeded):
-		result.Content += "\n\n⚠️ 输出被 max_tokens 截断，内容可能不完整。可尝试拆分任务或提高 token 限额。"
-		result.Reason = "length"
-	// 先判超时再判取消：空闲超时用的是 cancel cause，runCtx.Err() 也是 Canceled，
-	// 顺序反过来会把「任务运行超时」错报成「已取消」。
+	case out.guardrailHit:
+		result.Reason = "guardrail"
+		err = &RunError{Code: "guardrail_paused", Message: "连续重复调用触发护栏，本轮已中止"}
 	case runTimedOut(out.runCtx):
 		result.Reason = "timeout"
 		err = &RunError{Code: RunErrorCodeRunTimeout, Message: "任务运行超时", Retryable: true, Resumable: true}
 	case errors.Is(out.runErr, context.DeadlineExceeded):
-		// 上游模型/网络调用自身超时：结束原因仍是 timeout，错误码交给分类器（llm_timeout）。
 		result.Reason, err = "timeout", out.runErr
 	case errors.Is(out.runErr, context.Canceled) || errors.Is(out.runCtx.Err(), context.Canceled):
 		result.Reason, err = "canceled", context.Canceled

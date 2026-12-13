@@ -141,7 +141,7 @@ func TestWorkspaceCapabilities(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
 		t.Fatal(err)
 	}
-	if dto.ProtocolVersion != 3 || !dto.Collaboration {
+	if dto.ProtocolVersion != 4 || !dto.Collaboration {
 		t.Fatalf("capabilities: %+v", dto)
 	}
 	if dto.MaxTasks <= 0 || dto.MaxDepth <= 0 || len(dto.ThreadKinds) != 4 {
@@ -714,36 +714,6 @@ func TestCollabSubRunEventsReplayable(t *testing.T) {
 		if ev.RunID != tasks[0].RunID {
 			t.Fatalf("frame without run_id: %+v", ev)
 		}
-	}
-}
-
-// C1：子 run 以迭代上限结束 → 任务完成后回到栅栏再规划一次（预算 2 次），最终轮次完成。
-func TestCollabSubRunMaxIterationsTriggersReplan(t *testing.T) {
-	h, threadID, agents := newCollabEnvWithScripts(t, []fakellm.Script{
-		// 单点名走规则短路：请求 1 是任务子 run 的工具轮。
-		{Seq: 1, Steps: []fakellm.Step{
-			{ToolID: "c1", ToolName: "readonly_sql", ToolIndex: 0, ToolArgs: `{"sql":"SELECT 1"}`},
-			{FinishReason: "tool_calls"},
-		}},
-		// 收尾（不带工具）请求：给结论。
-		{Seq: 2, Steps: []fakellm.Step{{Content: "阶段性结论"}, {FinishReason: "stop"}}},
-	})
-	h.runtime.MaxIterations = 1
-	h.createTurn(t, threadID, "查一下订单表", []map[string]any{{"kind": "agent", "id": agents["database"].ID}}, "u1")
-	turn := waitCollabTurnStatus(t, h, threadID, systemdb.TurnStatusCompleted)
-	evs, _ := h.store.ListAgentTurnEvents(context.Background(), "testprj1", turn.ID, 0, 100)
-	plans := 0
-	for _, ev := range evs {
-		if ev.Kind == "plan" {
-			plans++
-		}
-	}
-	if plans != 2 {
-		t.Fatalf("sub run hitting max_iterations must trigger exactly one replan: plan frames=%d turn=%+v", plans, turn)
-	}
-	runs, _ := h.store.ListAgentRuns(context.Background(), "testprj1", threadID, 10)
-	if len(runs) != 2 {
-		t.Fatalf("expected the replanned task to run again: %d runs", len(runs))
 	}
 }
 

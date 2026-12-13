@@ -16,8 +16,8 @@ for (let i = 2; i < process.argv.length; i++) {
   else throw new Error(`Unknown option ${arg}`)
 }
 options.url = options.url.replace(/\/$/, '')
-const cases = options.only ? options.only.split(',') : ['iot-telemetry', 'shop', 'jd', 'community', 'ops-assistant']
-const allowed = new Set(['iot-telemetry', 'shop', 'jd', 'community', 'ops-assistant'])
+const cases = options.only ? options.only.split(',') : ['iot-telemetry', 'shop', 'jd', 'wechat', 'x-feeds', 'community', 'ops-assistant']
+const allowed = new Set(['iot-telemetry', 'shop', 'jd', 'wechat', 'x-feeds', 'community', 'ops-assistant'])
 if (cases.some(name => !allowed.has(name))) throw new Error('Unknown case in --only')
 if (!/^[A-Za-z0-9-]{1,3}$/.test(options.prefix)) throw new Error('Invalid --project-prefix (1-3 alphanumeric/hyphen characters)')
 const projectID = id => options.prefix === 'ex' ? id : `${options.prefix}-${id.slice(3).padEnd(7 - options.prefix.length, '0').slice(0, 7 - options.prefix.length)}`
@@ -233,7 +233,7 @@ async function keys(id, dir, dbs, configs = []) {
 }
 async function build(name) {
   if (options.skipBuild) return
-  if (name === 'shop' || name === 'iot-telemetry' || name === 'jd') {
+  if (['shop', 'iot-telemetry', 'jd', 'wechat', 'x-feeds'].includes(name)) {
     try { await readFile(join(root, '..', 'packages/js-sdk/dist/index.js')) }
     catch { await runCommand('npm', ['run', 'build'], { cwd: join(root, '..', 'packages/js-sdk'), timeout: 120_000 }) }
   }

@@ -12,26 +12,28 @@
 
 ## 业务案例
 
-五个案例各有独立项目，使用同一套 `simplebase.json` 清单驱动初始化。BFF 只监听 `127.0.0.1`；前端不携带 Key。案例目录的 `.env` 仅存运行时最小权限 Key，初始化时超管 JWT 只存在进程内存中。
+七个案例各有独立项目，使用同一套 `simplebase.json` 清单驱动初始化。BFF 只监听 `127.0.0.1`；前端不携带 Key。案例目录的 `.env` 仅存运行时最小权限 Key，初始化时超管 JWT 只存在进程内存中。
 
 | 案例 | 项目 | 页面 | 重点 |
 |---|---|---|---|
 | [`shop`](shop/README.md) | `ex-shop1` | `:8092` | JS SDK、KV 购物车、事务下单、云函数算价、商品图片 |
-| [`jd`](jd/README.md) | `ex-jd001` | `:8093` | 仿京东：搜索/秒杀/优惠券/结算抽屉、幂等下单、推荐与算价云函数、平台能力页 |
+| [`jd`](jd/README.md) | `ex-jd001` | `:8093` | 仿京东：搜索/秒杀/优惠券/结算抽屉/价格与评分筛选、幂等下单、推荐与算价云函数、品牌墙、平台能力页 |
+| [`wechat`](wechat/README.md) | `ex-wechat1` | `:8094` | 仿微信：会话/消息/未读角标、消息合规与摘要云函数、朋友圈、通讯录 |
+| [`x-feeds`](x-feeds/README.md) | `ex-feed001` | `:8095` | 仿 X：关注/最新时间线、发帖/点赞/关注、话题与热榜、时间线排序云函数 |
 | [`community`](community/README.md) | `ex-cmty1` | `:8096` | Go SDK、文档/SQL 同库双模型、附件、热榜、LLM 摘要 |
 | [`iot-telemetry`](iot-telemetry/README.md) | `ex-iot01` | `:8098` | 设备读数、5 分钟聚合、导出对象、interval/once、触发器审计 |
 | [`ops-assistant`](ops-assistant/README.md) | `ex-ops01` | `:8097` | 工单事务、只读 Key 验证、SLA 函数、附件与触发器 |
 
-五个案例都覆盖同一批平台能力，便于对照同一份清单在不同业务下的用法：
+七个案例都覆盖同一批平台能力，便于对照同一份清单在不同业务下的用法：
 
-| 能力 | 五个案例是否都有 |
+| 能力 | 七个案例是否都有 |
 |---|---|
 | 数据库（SQL 表 + 迁移） | 全部 |
-| 集合文档 | 全部（`shop_events` / `jd_events` / `posts` + `platform_events` / `device_events` / `ticket_meta` + `ops_events`） |
+| 集合文档 | 全部（`shop_events` / `jd_events` / `wechat_events` / `feed_events` / `posts` + `platform_events` / `device_events` / `ticket_meta` + `ops_events`） |
 | KV | 全部（string / hash / list / set / zset 均有覆盖） |
-| 对象存储 | 全部（`products/` / `jd/` + `jd/reviews/` / `posts/` / `exports/` / `ops/attachments/`） |
+| 对象存储 | 全部（`products/` / `jd/` + `jd/reviews/` / `wechat/avatars/` / `x-feeds/avatars/` / `posts/` / `exports/` / `ops/attachments/`） |
 | 云函数 | 全部（业务函数 + `audit` 触发器回调） |
-| 定时任务 | 全部（`shop_daily` / `jd_daily` / `community_hot` / `iot_rollup` + `iot_export_once` / `ops_sla_scan`） |
+| 定时任务 | 全部（`shop_daily` / `jd_daily` / `wechat_daily` / `feeds_daily` / `community_hot` / `iot_rollup` + `iot_export_once` / `ops_sla_scan`） |
 | 事件触发器 | 全部（record_change + object_event + http 三类） |
 | 触发器审计落库 | 全部（`audit_log` 表 + `/api/platform` + 页面展示） |
 

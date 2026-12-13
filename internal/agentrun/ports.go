@@ -38,10 +38,12 @@ package agentrun
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/linkxzhou/SimpleBase/internal/audit"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
+	"github.com/linkxzhou/SimpleBase/internal/usage"
 )
 
 // Ports 是 NewService 需要的全部外部依赖；存储端口通常由同一个 *systemdb.Store 满足。
@@ -56,6 +58,9 @@ type Ports struct {
 	// Quota 为 nil 表示不检查配额；Audit 为 nil 表示不记审计。
 	Quota Quota
 	Audit Audit
+	// Usage 为 nil 表示不记账；Traces 为 nil 表示不写合成 trace。
+	Usage  UsageRecorder
+	Traces TraceRecorder
 }
 
 // RunStore 是 run 行与会话消息的仓储。
@@ -65,6 +70,18 @@ type RunStore interface {
 	UpdateAgentRunStatus(ctx context.Context, projectID, id, status, errMsg string, started, finished *time.Time) error
 	UpdateAgentRunMetrics(ctx context.Context, projectID, id string, r systemdb.AgentRun) error
 	ListAgentRuns(ctx context.Context, projectID, threadID string, limit int) ([]systemdb.AgentRun, error)
+	// 全局运行流与集群统计（门户 / 运行监控 / 助手详情）。
+	ListAgentRunsFiltered(ctx context.Context, projectID string, f systemdb.AgentRunFilter) ([]systemdb.AgentRun, error)
+	CountAgentRunsFiltered(ctx context.Context, projectID string, f systemdb.AgentRunFilter) (int, error)
+	AgentRunStatsFor(ctx context.Context, projectID, agentID string, since time.Time) (systemdb.AgentRunStats, error)
+	AgentRunUsageByAgent(ctx context.Context, projectID string, since time.Time) ([]systemdb.AgentRunUsage, error)
+	// 单助手概览（耗时直方图 / 来源占比 / 模型用量）与实时队列。
+	AgentRunDurationBuckets(ctx context.Context, projectID, agentID string, since time.Time) ([]systemdb.AgentRunDurationBucket, error)
+	AgentRunSourceCounts(ctx context.Context, projectID, agentID string, since time.Time) ([]systemdb.AgentRunSourceCount, error)
+	AgentRunModelUsage(ctx context.Context, projectID, agentID string, since time.Time) ([]systemdb.AgentRunModelUsage, error)
+	ListActiveAgentRuns(ctx context.Context, projectID string) ([]systemdb.AgentRun, error)
+	// ListQueuedAgentRuns 列出全部项目里仍在排队的 run（启动收敛用）。
+	ListQueuedAgentRuns(ctx context.Context) ([]systemdb.AgentRun, error)
 	AppendAgentMessage(ctx context.Context, msg systemdb.AgentMessage) (systemdb.AgentMessage, error)
 	ListAgentMessages(ctx context.Context, projectID, threadID string, limit int) ([]systemdb.AgentMessage, error)
 	RecordAgentToolSpans(projectID, traceID, toolCardsJSON string) error
@@ -130,6 +147,112 @@ type GroupCronStore interface {
 	ClaimCronFire(ctx context.Context, projectID, jobID, fireKey string) (bool, error)
 	CompleteCronFire(ctx context.Context, projectID, jobID, fireKey, turnID, threadID string) error
 	UpsertAgentGroupCron(ctx context.Context, c systemdb.AgentGroupCron) (systemdb.AgentGroupCron, error)
+}
+
+// —— 集群门户 / 全局运行流 / 单助手概览的只读 DTO 与查询辅助（用例实现见 fleet.go） ——
+
+// RunQuery 是全局运行流的筛选条件；零值字段不参与过滤。
+type RunQuery struct {
+	ProjectID string
+	AgentID   string
+	Status    string
+	Source    string
+	Query     string
+	Limit     int
+	Offset    int
+}
+
+// RunPage 是一页运行记录与同条件总数。
+type RunPage struct {
+	Runs  []systemdb.AgentRun
+	Total int
+}
+
+// AgentInsight 是集群门户里单个助手的窗口内画像。
+type AgentInsight struct {
+	AgentID          string
+	Name             string
+	Module           string
+	IdentityMode     string
+	Framework        string
+	Runs             int
+	Active           int
+	PromptTokens     int64
+	CompletionTokens int64
+	CachedTokens     int64
+	ReasoningTokens  int64
+	AvgDurationMS    int64
+}
+
+// FleetInsights 是集群门户的窗口内汇总：4 个指标 + 按助手分布 + 实时队列。
+type FleetInsights struct {
+	Since       time.Time
+	Stats       systemdb.AgentRunStats
+	AgentCount  int
+	Tokens      int64
+	SuccessRate float64
+	Agents      []AgentInsight
+	Queue       []systemdb.AgentRun
+}
+
+// AgentOverview 是单助手详情页的概览数据。
+type AgentOverview struct {
+	Agent     systemdb.CloudAgent
+	Stats     systemdb.AgentRunStats
+	Usage     systemdb.AgentRunUsage
+	Durations []systemdb.AgentRunDurationBucket
+	Sources   []systemdb.AgentRunSourceCount
+	Models    []systemdb.AgentRunModelUsage
+}
+
+// runFilter 把用例入参转成仓储筛选条件（去掉首尾空白，零值不参与过滤）。
+func runFilter(q RunQuery) systemdb.AgentRunFilter {
+	return systemdb.AgentRunFilter{
+		AgentID: strings.TrimSpace(q.AgentID),
+		Status:  strings.TrimSpace(q.Status),
+		Source:  strings.TrimSpace(q.Source),
+		Query:   strings.TrimSpace(q.Query),
+		Limit:   q.Limit,
+		Offset:  q.Offset,
+	}
+}
+
+// usageIndex 按助手 ID 索引窗口内 token 汇总。
+func usageIndex(rows []systemdb.AgentRunUsage) map[string]systemdb.AgentRunUsage {
+	out := make(map[string]systemdb.AgentRunUsage, len(rows))
+	for _, u := range rows {
+		out[u.AgentID] = u
+	}
+	return out
+}
+
+// activeCountByAgent 统计实时队列里每个助手的活跃 run 数。
+func activeCountByAgent(runs []systemdb.AgentRun) map[string]int {
+	out := make(map[string]int, len(runs))
+	for _, run := range runs {
+		out[run.AgentID]++
+	}
+	return out
+}
+
+// usageFor 取指定助手的窗口内汇总（没有记录时返回零值）。
+func usageFor(rows []systemdb.AgentRunUsage, agentID string) systemdb.AgentRunUsage {
+	for _, u := range rows {
+		if u.AgentID == agentID {
+			return u
+		}
+	}
+	return systemdb.AgentRunUsage{AgentID: agentID}
+}
+
+// UsageRecorder 是 run 收尾的 token 记账；*usage.Service 满足。
+type UsageRecorder interface {
+	RecordLLM(ctx context.Context, projectID, provider, model string, u usage.LLMUsage) error
+}
+
+// TraceRecorder 写 sys_llm_traces（direct 模式的合成行）；*systemdb.Store 满足。
+type TraceRecorder interface {
+	RecordLLMTrace(t systemdb.LLMTrace)
 }
 
 // Quota 是模型调用配额检查；*usage.Service 满足。

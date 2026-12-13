@@ -303,7 +303,7 @@ func mountSystemRoutes(e *echo.Echo, v1, p *echo.Group, deps Dependencies, g rou
 	var bm *builtinMCPHandler
 	if deps.Config.Agent.MCP.Builtin {
 		bm = newBuiltinMCPHandler(e, deps)
-		attachBuiltinMCP(deps.CloudAgent, bm)
+		attachBuiltinMCP(deps.MCPAttachers, bm)
 	}
 	mountAgentRoutes(p, deps, g, bm)
 

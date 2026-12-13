@@ -5,24 +5,15 @@ package plan
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
-
-	"github.com/cloudwego/eino/components/tool"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
 
-func runTool(t *testing.T, tl tool.BaseTool, args string) string {
+func runTool(t *testing.T, tl Tool, args string) string {
 	t.Helper()
-	inv, ok := tl.(interface {
-		InvokableRun(context.Context, string, ...tool.Option) (string, error)
-	})
-	if !ok {
-		t.Fatalf("tool %T not invokable", tl)
-	}
-	out, err := inv.InvokableRun(context.Background(), args)
+	out, err := tl.Invoke(context.Background(), args)
 	if err != nil {
 		t.Fatalf("invoke: %v", err)
 	}
@@ -263,10 +254,6 @@ func (f *fakeChat) Chat(_ context.Context, _ string, _ agentcore.ChatRequest) (a
 	return agentcore.ChatResponse{Content: f.content}, nil
 }
 
-func (f *fakeChat) Stream(context.Context, string, agentcore.ChatRequest) (agentcore.TokenStream, error) {
-	return nil, errors.New("stream not supported in fake")
-}
-
 // reflect：有模型时解析结构化输出并落 facts；非法 JSON 走清单回退。
 func TestReflectToolWithModel(t *testing.T) {
 	store := &MemoryStore{}
@@ -302,9 +289,8 @@ func TestToolsAll(t *testing.T) {
 		t.Fatalf("want 3 tools, got %d", len(list))
 	}
 	for i, want := range []string{ToolPlan, ToolExplore, ToolReflect} {
-		info, err := list[i].Info(context.Background())
-		if err != nil || info.Name != want {
-			t.Fatalf("tool[%d] = %v err=%v", i, info, err)
+		if spec := list[i].Spec(); spec.Name != want || len(spec.Parameters) == 0 {
+			t.Fatalf("tool[%d] = %+v", i, spec)
 		}
 	}
 	// schema 可解析且 required 含 action。

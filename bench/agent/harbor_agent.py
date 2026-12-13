@@ -33,11 +33,20 @@ class CloudAgentInstalled(BaseInstalledAgent):
         binary = os.environ.get("GOCLOUDAGENT_BIN", "")
         if not binary or not Path(binary).is_file():
             raise RuntimeError("GOCLOUDAGENT_BIN is missing")
+        # ACP 执行内核：codex-acp 与 codex 必须随容器安装（codex 只讲 Responses API）。
+        acp = os.environ.get("GOCLOUDAGENT_ACP_BIN", "")
+        codex = os.environ.get("GOCLOUDAGENT_CODEX_BIN", "")
+        for name, path in (("GOCLOUDAGENT_ACP_BIN", acp), ("GOCLOUDAGENT_CODEX_BIN", codex)):
+            if not path or not Path(path).is_file():
+                raise RuntimeError(f"{name} is missing")
         await self.ensure_system_dependencies(environment, ("ca_certificates",))
         await self.exec_as_root(
             environment,
             "mkdir -p /usr/local/bin /logs/agent /tmp/gocloudagent-home && chmod 777 /logs/agent /tmp/gocloudagent-home",
         )
+        await environment.upload_file(acp, "/usr/local/bin/codex-acp")
+        await environment.upload_file(codex, "/usr/local/bin/codex")
+        await self.exec_as_root(environment, "chmod 755 /usr/local/bin/codex-acp /usr/local/bin/codex")
         sysroot = Path(os.environ.get("GOCLOUDAGENT_SYSROOT", ""))
         libs = [
             sysroot / name
@@ -111,9 +120,9 @@ class CloudAgentInstalled(BaseInstalledAgent):
         command = (
             "hex=$(awk '$2==\"00000000\" {print $3; exit}' /proc/net/route); "
             "gw=$(printf '%d.%d.%d.%d' \"0x${hex:6:2}\" \"0x${hex:4:2}\" \"0x${hex:2:2}\" \"0x${hex:0:2}\"); "
-            "export GOCLOUDAGENT_ENDPOINT=\"http://${gw}:${GOCLOUDAGENT_PORT}\"; "
+            "export GOCLOUDAGENT_BASE_URL=\"http://${gw}:${GOCLOUDAGENT_PORT}/v1/projects/${GOCLOUDAGENT_PROJECT_ID}/v1\"; "
             "mkdir -p \"$GOCLOUDAGENT_HOME\"; "
-            "/usr/local/bin/gocloudagent --json --yolo --cwd \"$PWD\" -p \"$(cat /tmp/task-instruction.txt)\" "
+            "/usr/local/bin/gocloudagent --json --cwd \"$PWD\" -p \"$(cat /tmp/task-instruction.txt)\" "
             "> /logs/agent/gocloudagent.ndjson 2> /logs/agent/gocloudagent.err; "
             "echo $? > /logs/agent/exit_code; "
             "exit 0"
@@ -123,9 +132,11 @@ class CloudAgentInstalled(BaseInstalledAgent):
             "GOCLOUDAGENT_TOKEN": os.environ["GOCLOUDAGENT_TOKEN"],
             "GOCLOUDAGENT_PROJECT_ID": os.environ["GOCLOUDAGENT_PROJECT_ID"],
             "GOCLOUDAGENT_MODEL": os.environ["GOCLOUDAGENT_MODEL"],
-            "GOCLOUDAGENT_MAX_ITERATIONS": os.environ.get("GOCLOUDAGENT_MAX_ITERATIONS", "40"),
             "GOCLOUDAGENT_HOME": "/tmp/gocloudagent-home",
-            "GOCLOUDAGENT_YOLO": "1",
+            "GOCLOUDAGENT_SANDBOX_MODE": "workspace-write",
+            "GOCLOUDAGENT_APPROVAL_POLICY": "never",
+            "GOCLOUDAGENT_COMMAND": "/usr/local/bin/codex-acp",
+            "GOCLOUDAGENT_CODEX_PATH": "/usr/local/bin/codex",
         }
         await self.exec_as_agent(environment, command, env=env)
         self._fill_context(context)
@@ -158,7 +169,7 @@ class CloudAgentInstalled(BaseInstalledAgent):
                     seen.add(call_id)
                 steps += 1
             if event.get("type") == "end":
-                end_reason = str(event.get("message") or "stop")[:180]
+                end_reason = str(event.get("reason") or event.get("code") or "stop")[:180]
         meta = dict(context.metadata or {})
         meta["steps"] = steps
         if end_reason:

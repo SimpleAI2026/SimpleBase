@@ -1,32 +1,25 @@
-// 文件说明：config_test.go — gocloudagent/cli 的单元测试（TestSaveConfigEnforcesSecureMode、TestLoadConfigRejectsLooseMode 等）
+// 文件说明：config_test.go — 配置读写、权限与环境覆盖的回归用例
 //
 // 用法
 //
-//	go test ./gocloudagent/cli -run 'TestSaveConfigEnforcesSecureMode|TestLoadConfigRejectsLooseMode|TestLoadConfigMissingIsNotAnError|TestMergeEnvPrecedence'
-//	同包调用：testEnv() → command_test.go, compaction_test.go
+//	go test ./cli/
 //
 // 调用架构
 //
-//	[上游] gocloudagent
-//	         │ 调用本包导出 API
+//	[上游] go test（本包测试）
 //	         ▼
 //	[本文件] gocloudagent/cli/config_test.go
-//	         │ 依赖
+//	         │
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] agent_loop.go, agent_loop_test.go, budget_test.go, client.go, client_conn_reuse_test.go 等 39 个
-//	[关键引用] testEnv ← command_test.go, compaction_test.go
+//	[同包] config.go
 //
 // 主要符号
 //
-//	testEnv(t *testing.T) []string
-//	TestSaveConfigEnforcesSecureMode(t *testing.T)
-//	TestLoadConfigRejectsLooseMode(t *testing.T)
-//	TestLoadConfigMissingIsNotAnError(t *testing.T)
-//	TestMergeEnvPrecedence(t *testing.T)
-//	TestConfigValidate(t *testing.T)
-//	TestHomeDirRespectsOverride(t *testing.T)
-//	TestOverlayConfigKeepsFileValues(t *testing.T)
+//	func TestLoadConfigReadsAndRejectsInsecurePermissions(t *testing.T)
+//	func TestMergeEnvOverridesFileConfig(t *testing.T)
+//	func TestSecretPrefersAPIKeyEnv(t *testing.T)
+//	func TestConfigValidateReportsMissingFields(t *testing.T)
 
 package cli
 
@@ -34,158 +27,97 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 )
 
-func testEnv(t *testing.T) []string {
+// writeConfig 写一份配置文件并返回其路径。
+func writeConfig(t *testing.T, env []string, body string, mode os.FileMode) string {
 	t.Helper()
-	dir := t.TempDir()
-	return []string{"HOME=" + dir, "GOCLOUDAGENT_HOME=" + filepath.Join(dir, ".gocloudagent")}
+	path := configPath(env)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("chmod config: %v", err)
+	}
+	return path
 }
 
-// 配置落在 ~/.gocloudagent/config.json，权限必须收敛到 0600。
-func TestSaveConfigEnforcesSecureMode(t *testing.T) {
+// TestLoadConfigReadsAndRejectsInsecurePermissions 覆盖配置解析与权限门禁。
+func TestLoadConfigReadsAndRejectsInsecurePermissions(t *testing.T) {
 	env := testEnv(t)
-	path, err := SaveConfig(env, Config{Endpoint: "http://127.0.0.1:8080", Token: "sk-secret-value"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := st.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("mode = %04o, want 0600", perm)
-	}
-	// 目录也必须收敛（避免同机其他用户列目录）。
-	dirInfo, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
-		t.Fatalf("dir mode = %04o, want 0700", perm)
-	}
 	cfg, err := LoadConfig(env)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("LoadConfig (missing file) = %v, want nil", err)
 	}
-	if cfg.Token != "sk-secret-value" || cfg.Endpoint != "http://127.0.0.1:8080" {
-		t.Fatalf("round trip = %+v", cfg)
+	if cfg.BaseURL != "" {
+		t.Fatalf("missing config returned %+v, want zero value", cfg)
 	}
-}
 
-// 组/其他用户可读的配置必须拒绝加载（不静默使用泄漏的凭据）。
-func TestLoadConfigRejectsLooseMode(t *testing.T) {
-	env := testEnv(t)
-	path, err := SaveConfig(env, Config{Token: "sk-x"})
+	writeConfig(t, env, `{"base_url":"https://example.invalid/v1","model":"m1","api_key_env":"MY_KEY"}`, 0o600)
+	cfg, err = LoadConfig(env)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("LoadConfig = %v", err)
 	}
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
+	if cfg.BaseURL != "https://example.invalid/v1" || cfg.Model != "m1" {
+		t.Fatalf("LoadConfig = %+v, want parsed fields", cfg)
 	}
-	_, err = LoadConfig(env)
-	if !errors.Is(err, ErrInsecureConfig) {
-		t.Fatalf("err = %v, want ErrInsecureConfig", err)
+	if cfg.EnvKey() != "MY_KEY" {
+		t.Fatalf("EnvKey = %q, want MY_KEY", cfg.EnvKey())
+	}
+
+	writeConfig(t, env, `{"base_url":"https://example.invalid/v1"}`, 0o644)
+	if _, err := LoadConfig(env); !errors.Is(err, ErrInsecureConfig) {
+		t.Fatalf("LoadConfig (0644) = %v, want ErrInsecureConfig", err)
 	}
 }
 
-func TestLoadConfigMissingIsNotAnError(t *testing.T) {
-	cfg, err := LoadConfig(testEnv(t))
-	if err != nil {
-		t.Fatal(err)
+// TestMergeEnvOverridesFileConfig 覆盖环境变量优先级。
+func TestMergeEnvOverridesFileConfig(t *testing.T) {
+	cfg := Config{BaseURL: "https://file.invalid/v1", Model: "file-model"}
+	merged := MergeEnv(cfg, []string{
+		"GOCLOUDAGENT_BASE_URL=https://env.invalid/v1",
+		"GOCLOUDAGENT_MODEL=env-model",
+	})
+	if merged.BaseURL != "https://env.invalid/v1" || merged.Model != "env-model" {
+		t.Fatalf("MergeEnv = %+v, want env values", merged)
 	}
-	if !reflect.DeepEqual(cfg, Config{}) {
-		t.Fatalf("cfg = %+v, want zero", cfg)
-	}
-}
-
-func TestMergeEnvPrecedence(t *testing.T) {
-	env := []string{
-		"GOCLOUDAGENT_ENDPOINT=http://from-gocloudagent",
-		"GOCLOUDAGENT_TOKEN=t2",
-		"GOCLOUDAGENT_MODEL=m2",
-		"GOCLOUDAGENT_YOLO=true",
-		"GOCLOUDAGENT_MAX_ITERATIONS=3",
-		"GOCLOUDAGENT_COMPACT_TRIGGER_TOKENS=99",
-		"GOCLOUDAGENT_COMPACT_KEEP_TOKENS=7",
-	}
-	cfg := MergeEnv(Config{Endpoint: "http://from-file"}, env)
-	if cfg.Endpoint != "http://from-gocloudagent" {
-		t.Fatalf("endpoint = %q", cfg.Endpoint)
-	}
-	if cfg.Token != "t2" {
-		t.Fatalf("token = %q", cfg.Token)
-	}
-	if cfg.Model != "m2" || !cfg.Yolo || cfg.MaxIterations != 3 {
-		t.Fatalf("cfg = %+v", cfg)
-	}
-	if cfg.CompactTriggerTokens != 99 || cfg.CompactKeepTokens != 7 {
-		t.Fatalf("compaction overrides = %+v", cfg)
-	}
-	if cfg.Output != "text" {
-		t.Fatalf("output default = %q, want text", cfg.Output)
+	if cfg.BaseURL != "https://file.invalid/v1" {
+		t.Fatalf("MergeEnv mutated the input config")
 	}
 }
 
-func TestConfigValidate(t *testing.T) {
-	cases := []struct {
-		name string
-		cfg  Config
-		want string
-	}{
-		{"no endpoint", Config{Token: "t"}, "endpoint"},
-		{"no token", Config{Endpoint: "e"}, "token"},
-		{"ok", Config{Endpoint: "e", Token: "t"}, ""},
+// TestSecretPrefersAPIKeyEnv 覆盖凭据来源优先级。
+func TestSecretPrefersAPIKeyEnv(t *testing.T) {
+	env := []string{"MY_KEY=from-env"}
+	cfg := Config{APIKeyEnv: "MY_KEY"}
+	if got := cfg.Secret(env); got != "from-env" {
+		t.Fatalf("Secret = %q, want from-env", got)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.cfg.Validate()
-			if tc.want == "" {
-				if err != nil {
-					t.Fatalf("unexpected err: %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want mention of %q", err, tc.want)
-			}
-		})
+	cfg.APIKey = "from-file"
+	if got := cfg.Secret(env); got != "from-file" {
+		t.Fatalf("Secret = %q, want from-file (api_key wins)", got)
+	}
+	if got := (Config{}).Secret(env); got != "" {
+		t.Fatalf("Secret = %q, want empty", got)
 	}
 }
 
-func TestHomeDirRespectsOverride(t *testing.T) {
-	if got := HomeDir([]string{"GOCLOUDAGENT_HOME=/tmp/ca"}); got != "/tmp/ca" {
-		t.Fatalf("got %q", got)
+// TestConfigValidateReportsMissingFields 覆盖启动前的配置门禁。
+func TestConfigValidateReportsMissingFields(t *testing.T) {
+	if err := (Config{}).Validate(nil); err == nil || !strings.Contains(err.Error(), "base_url") {
+		t.Fatalf("Validate = %v, want base_url error", err)
 	}
-	if got := HomeDir([]string{"HOME=/tmp/home"}); got != "/tmp/home/.gocloudagent" {
-		t.Fatalf("got %q", got)
+	cfg := Config{BaseURL: "https://example.invalid/v1"}
+	if err := cfg.Validate(nil); err == nil || !strings.Contains(err.Error(), "credential") {
+		t.Fatalf("Validate = %v, want credential error", err)
 	}
-}
-
-// overlayConfig 只覆盖显式给出的字段：Options.Config 未设的字段是零值，
-// 不能把文件里已配好的值抹成空（否则纯文件配置的用户永远被判成「未配置」）。
-func TestOverlayConfigKeepsFileValues(t *testing.T) {
-	base := Config{
-		Endpoint: "http://file", Token: "file-token",
-		Model: "file-model", Output: "json", SearchProvider: "brave",
-		SearchAPIKey: "file-key", MaxIterations: 5,
-	}
-	got := overlayConfig(base, Config{})
-	if !reflect.DeepEqual(got, base) {
-		t.Fatalf("empty override changed the base: %+v", got)
-	}
-
-	got = overlayConfig(base, Config{Endpoint: "http://flag", Yolo: true})
-	if got.Endpoint != "http://flag" {
-		t.Fatalf("endpoint = %q, want the explicit override", got.Endpoint)
-	}
-	if got.Token != base.Token || got.Model != base.Model || got.MaxIterations != 5 {
-		t.Fatalf("unset fields should survive: %+v", got)
-	}
-	if !got.Yolo {
-		t.Fatal("yolo override should apply")
+	cfg.APIKey = "sk-test-0123456789abcdef"
+	if err := cfg.Validate(nil); err != nil {
+		t.Fatalf("Validate = %v, want nil", err)
 	}
 }

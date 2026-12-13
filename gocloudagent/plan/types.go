@@ -7,7 +7,7 @@
 //   - types.go      Decision / Dispatch / Confirm / Step / Progress / Constraints / Limits
 //   - validate.go   Validate：首错返回，错误可用 errors.Is 归类
 //   - schema.go     plan / explore / reflect 工具的 JSON Schema 与参数解码
-//   - tool.go       eino 工具实现（plan / explore / reflect）
+//   - tool.go       plan / explore / reflect 工具实现（ToolSpec + Invoke）
 //   - planner.go    Planner：强制模型以 plan 工具调用输出分工（进度归约在 group 包）
 //   - store.go      Store 接口、MemoryStore、FileStore（planning-with-files 布局）
 

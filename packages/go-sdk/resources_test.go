@@ -28,7 +28,7 @@ func TestResourceDefaultsAndValidation(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/gofunctions"):
 			_, _ = io.WriteString(w, `{"id":"fn","name":"hello"}`)
 		case strings.HasSuffix(r.URL.Path, "/users"):
-			_, _ = io.WriteString(w, `{"users":[]}`)
+			_, _ = io.WriteString(w, `{"users":[],"total":2}`)
 		case strings.HasSuffix(r.URL.Path, "/audit"):
 			_, _ = io.WriteString(w, `{"operations":[],"limit":50}`)
 		default:
@@ -49,8 +49,9 @@ func TestResourceDefaultsAndValidation(t *testing.T) {
 	if _, err := c.PutSettings(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.ListUsers(ctx, 0, ""); err != nil {
-		t.Fatal(err)
+	users, err := c.ListUsers(ctx, 0, "")
+	if err != nil || users.Total != 2 {
+		t.Fatalf("users=%+v err=%v", users, err)
 	}
 	if _, err := c.ListAudit(ctx, 0); err != nil {
 		t.Fatal(err)

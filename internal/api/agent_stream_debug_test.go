@@ -27,15 +27,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 )
 
 func TestDbg16(t *testing.T) {
 	env := newSkillRouterEnv(t)
-	env.llm.reset([][]cloudagent.StreamDelta{
-		toolDeltas("c1", []string{"function", "list"}),
-		textDeltas("done"),
+	env.llm.reset([][]scriptStep{
+		toolStep("c1", []string{"function", "list"}),
+		textStep("done"),
 	})
 	thread := env.createThreadFor(t, "gofunction")
 	body, _ := json.Marshal(map[string]any{"content": "x", "stream": true})

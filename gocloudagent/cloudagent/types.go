@@ -18,8 +18,8 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] callgate.go, callgate_test.go, confirmation.go, confirmation_test.go, errors.go 等 32 个
-//	[关键引用] Agent ← mcptool_test.go, run_types.go；Message ← history.go, model_native_test.go；RunContext ← mcptool.go, mcptool_test.go
+//	[同包] run_types.go, runtime.go, confirmation.go 等同包文件
+//	[关键引用] Agent ← run_types.go；Message ← run_types.go；RunContext ← runtime.go
 //
 // 主要符号
 //

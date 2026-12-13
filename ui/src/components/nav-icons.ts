@@ -9,6 +9,8 @@ import {
   DatabaseIcon,
   FileTextIcon,
   LayoutDashboardIcon,
+  ListChecksIcon,
+  MessagesSquareIcon,
   SparklesIcon,
   Table2Icon,
   TimerIcon,
@@ -32,6 +34,14 @@ export const sidebarIcons: Record<string, Component> = {
   'cron-jobs': TimerIcon,
   sandboxes: BoxIcon,
   agents: BotIcon,
+  /** ACP 运行时：单助手详情。 */
+  'agent-detail': BotIcon,
+  /** ACP 运行时：全局运行监控。 */
+  'agent-runs': ListChecksIcon,
+  /** ACP 运行时：单 run 观测。 */
+  'agent-run-view': ActivityIcon,
+  /** ACP 运行时：会话与协作群工作台。 */
+  'agent-thread': MessagesSquareIcon,
   models: SparklesIcon,
   traces: ActivityIcon,
   logs: FileTextIcon,

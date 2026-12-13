@@ -306,6 +306,7 @@ export interface S3Link {
 export interface LogStat {
   key: string
   count: number
+  errors: number
 }
 
 export type UserRole = 'superadminl1' | 'admin' | 'user'
@@ -348,9 +349,16 @@ export interface UserItem extends AuthUser {
   projectCount: number
 }
 
+export interface UserListFilters {
+  keyword?: string
+  role?: UserRole
+  status?: UserItem['status']
+}
+
 export interface UserListResult {
   users: UserItem[]
   nextCursor: string
+  total: number
 }
 
 export interface OAuthProviderItem {

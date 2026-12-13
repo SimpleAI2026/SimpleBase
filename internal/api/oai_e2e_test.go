@@ -44,11 +44,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/components/tool/utils"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/cli"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
@@ -342,102 +337,6 @@ func TestOAIE2E_ModelsListsConfiguredModels(t *testing.T) {
 	}
 }
 
-// 验收 3：本地助手（CLI 的真实 HTTPClient + 真实 SessionRunner）打真实服务端，
-// 工具调用被识别、真实执行、结果回灌、模型据此作答。这是上一轮「调用 tool 就结束」的反例。
-func TestOAIE2E_CLIRunsNativeToolCallEndToEnd(t *testing.T) {
-	e := newOAIE2E(t, []fakellm.Script{
-		{Seq: 1, Steps: []fakellm.Step{
-			{ToolID: "call_1", ToolName: "echo"},
-			{ToolArgs: `{"text":"ping"}`},
-			{FinishReason: "tool_calls"},
-		}},
-	}, fakellm.Script{Steps: []fakellm.Step{{Content: "the echo said ping"}, {FinishReason: "stop"}}})
-
-	client := &cli.HTTPClient{Endpoint: e.srv.URL + "/v1/projects/proj-1/v1", Token: e.key}
-	if err := client.Probe(context.Background()); err != nil {
-		t.Fatalf("probe: %v", err)
-	}
-
-	var calls int
-	res, events, err := runCLIOnce(t, client, "please echo ping", &calls)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatalf("tool must really run exactly once, ran %d times", calls)
-	}
-	if res.Content != "the echo said ping" {
-		t.Fatalf("final answer=%q", res.Content)
-	}
-	var sawCall, sawResult bool
-	for _, ev := range events {
-		switch ev.Type {
-		case "tool_call":
-			sawCall = ev.Name == "echo"
-		case "tool_result":
-			sawResult = ev.Name == "echo" && !ev.IsError
-		}
-	}
-	if !sawCall || !sawResult {
-		t.Fatalf("missing tool events: %+v", events)
-	}
-	// 模型第二轮必须看到工具结果。
-	reqs := e.fake.Requests()
-	if len(reqs) != 2 {
-		t.Fatalf("upstream rounds=%d want 2", len(reqs))
-	}
-	var sawResultBack bool
-	for _, m := range reqs[1].Messages {
-		if m.Role == "tool" && m.ToolCallID == "call_1" {
-			sawResultBack = true
-		}
-	}
-	if !sawResultBack {
-		t.Fatalf("tool result not sent back to the model: %+v", reqs[1].Messages)
-	}
-	// 原生协议：首轮请求必须携带 tools，且不得出现文本协议的提示词。
-	if len(reqs[0].Tools) != 1 {
-		t.Fatalf("first round must declare native tools: %+v", reqs[0])
-	}
-	for _, m := range reqs[0].Messages {
-		if strings.Contains(m.Content.String(), "TOOL_CALL") {
-			t.Fatalf("text-protocol prompt must not be injected under native tools: %q", m.Content.String())
-		}
-	}
-}
-
-// 验收 4：上游不支持 tools → 服务端返回 tools_not_supported → CLI 的 auto 协议自动降级到文本协议，
-// 对话不中断，且降级后的请求不再携带 tools。
-func TestOAIE2E_CLIFallsBackToTextProtocol(t *testing.T) {
-	agentcore.ResetUnsupportedNativeTools()
-	t.Cleanup(agentcore.ResetUnsupportedNativeTools)
-
-	e := newOAIE2E(t, []fakellm.Script{
-		// 第 1 次（携带 tools）：上游拒绝。
-		{Seq: 1, HTTPStatus: http.StatusBadRequest, Body: `{"error":{"message":"tools unsupported"}}`},
-	}, fakellm.Script{Steps: []fakellm.Step{{Content: "plain answer"}, {FinishReason: "stop"}}})
-
-	client := &cli.HTTPClient{Endpoint: e.srv.URL + "/v1/projects/proj-1/v1", Token: e.key}
-	var calls int
-	res, _, err := runCLIOnce(t, client, "hello", &calls)
-	if err != nil {
-		t.Fatalf("conversation must survive a tools-unsupported upstream: %v", err)
-	}
-	if res.Content != "plain answer" {
-		t.Fatalf("answer=%q", res.Content)
-	}
-	reqs := e.fake.Requests()
-	if len(reqs) != 2 {
-		t.Fatalf("expected native attempt + text retry, got %d requests", len(reqs))
-	}
-	if len(reqs[0].Tools) == 0 {
-		t.Fatalf("first attempt must be native (with tools)")
-	}
-	if len(reqs[1].Tools) != 0 {
-		t.Fatalf("fallback attempt must not declare tools: %+v", reqs[1].Tools)
-	}
-}
-
 // 权限：只有 database:read 的 Key 不能调用模型；带 llm:invoke 才行。
 func TestOAIE2E_RequiresLLMInvokeOverRealRouter(t *testing.T) {
 	e := newOAIE2E(t, nil, fakellm.Script{Steps: []fakellm.Step{{Content: "x"}}})
@@ -491,29 +390,8 @@ func TestOAIE2E_StreamSurvivesWriteTimeoutOverRealRouter(t *testing.T) {
 	}
 }
 
-// runCLIOnce 用真实的 cli.SessionRunner 跑一轮：真实 HTTPClient、真实 agent 循环、
-// 真实 echo 工具（计数其执行次数）。会话文件写到临时目录，不碰用户的 ~/.gocloudagent。
-func runCLIOnce(t *testing.T, client *cli.HTTPClient, text string, calls *int) (cli.RunResult, []cli.CLIEvent, error) {
-	t.Helper()
-	env := []string{"GOCLOUDAGENT_HOME=" + t.TempDir()}
-	sess, err := cli.NewSession(env, cli.Config{Endpoint: client.Endpoint}, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	echo, err := utils.InferTool("echo", "echo back the given text",
-		func(_ context.Context, in struct {
-			Text string `json:"text"`
-		}) (string, error) {
-			*calls++
-			return `{"ok":true,"text":"` + in.Text + `"}`, nil
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var events []cli.CLIEvent
-	r := &cli.SessionRunner{Session: sess, Client: client, Tools: []tool.BaseTool{echo}}
-	res, err := r.Run(context.Background(), text, func(e cli.CLIEvent) { events = append(events, e) })
-	return res, events, err
-}
-
-var _ = cloudagent.ClassifyError
+// 说明：原先的 TestOAIE2E_CLIRunsNativeToolCallEndToEnd 与
+// TestOAIE2E_CLIFallsBackToTextProtocol 随进程内 agent loop（gocloudagent/cli）
+// 一起下线：工具调度与多轮循环已迁到 codex-acp 子进程，CLI 侧的文本协议回退
+// 不再存在。这两条用例验证的正是被删除的实现，故一并移除；服务端侧的工具
+// 透传、tools_not_supported 稳定错误与上游错误分类用例保持不变。

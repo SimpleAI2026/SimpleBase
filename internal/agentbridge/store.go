@@ -86,7 +86,10 @@ func (l *LogAccess) LevelStats(ctx context.Context, projectID string) ([]LogLeve
 }
 
 // SettingsAccess adapts sys_llm_settings to the host SettingsReader port.
-// 只转出默认模型，API Key / BaseURL 不出宿主。
+//
+// 密钥口径：这里的 APIKey / BaseURL 只用于解析本轮模型出口（modelendpoint.go）
+// 并把凭据注入 codex-acp 子进程环境（runtime_provider.go 的 SecretEnv）；
+// 不回传 API、不落日志、不进 argv / config.toml / 错误文案。
 type SettingsAccess struct{ store *systemdb.Store }
 
 // NewSettingsAccess 包装项目 LLM 设置；store 为 nil 时返回 nil。
@@ -103,5 +106,11 @@ func (s *SettingsAccess) LLMSettings(ctx context.Context, projectID string) (LLM
 	if err != nil {
 		return LLMSettings{}, err
 	}
-	return LLMSettings{ProjectID: st.ProjectID, DefaultModel: st.DefaultModel}, nil
+	return LLMSettings{
+		ProjectID:       st.ProjectID,
+		DefaultProvider: st.DefaultProvider,
+		DefaultModel:    st.DefaultModel,
+		BaseURL:         st.BaseURL,
+		APIKey:          st.APIKey,
+	}, nil
 }

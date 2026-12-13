@@ -53,6 +53,7 @@ import type {
   TrendPoint,
   UpdateUserRequest,
   UserItem,
+  UserListFilters,
   UserListResult
 } from '@/services/types/platform'
 import type {
@@ -92,16 +93,26 @@ import type {
 } from '@/services/types/data'
 import type {
   ActiveAgentRun,
+  Agent,
   AgentApprovalList,
+  AgentGuardrails,
   AgentGroupMembersInput,
   AgentHumanReplyInput,
   AgentHumanTaskList,
+  AgentIdentityGuardrailsPatch,
+  AgentIdentityMode,
+  AgentInsights,
   AgentMessage,
   AgentModelsResponse,
   AgentModuleInfo,
+  AgentOverview,
   AgentPlanConfirmationRequest,
   AgentRun,
+  AgentRunDetail,
+  AgentRunPage,
+  AgentRunQuery,
   AgentRunRequest,
+  AgentRunStartResult,
   AgentStreamHandlers,
   AgentTag,
   AgentTagInput,
@@ -146,7 +157,7 @@ export interface Api {
     initialPassword: (req: InitialPasswordRequest) => Promise<TokenPair>
   }
   users: {
-    list: (limit?: number, cursor?: string) => Promise<UserListResult>
+    list: (limit?: number, cursor?: string, filters?: UserListFilters) => Promise<UserListResult>
     create: (req: CreateUserRequest) => Promise<UserItem>
     update: (id: string, req: UpdateUserRequest) => Promise<UserItem>
   }
@@ -402,10 +413,37 @@ export interface Api {
     modules: (projectId: string) => Promise<AgentModuleInfo[]>
     list: (projectId: string) => Promise<CloudAgent[]>
     create: (projectId: string, body: Partial<CloudAgent>) => Promise<CloudAgent>
-    patch: (projectId: string, agentId: string, body: Partial<CloudAgent>) => Promise<CloudAgent>
+    /** ACP 运行时：PATCH 额外接受 identity_mode 与 guardrails。 */
+    patch: (
+      projectId: string,
+      agentId: string,
+      body: Partial<CloudAgent> & { identity_mode?: AgentIdentityMode; guardrails?: AgentGuardrails }
+    ) => Promise<CloudAgent>
     remove: (projectId: string, agentId: string) => Promise<void>
     /** 可用模型列表。 */
     models: (projectId: string) => Promise<AgentModelsResponse>
+    /** ACP 运行时：集群门户的窗口汇总（指标 + 按助手分布 + 实时队列）。 */
+    insights: (projectId: string, period?: string) => Promise<AgentInsights>
+    /** ACP 运行时：全局运行流（跨助手）。 */
+    runs: (projectId: string, params?: AgentRunQuery) => Promise<AgentRunPage>
+    /** ACP 运行时：单助手的运行列表 + 窗口内状态计数。 */
+    runsForAgent: (projectId: string, agentId: string, params?: AgentRunQuery) => Promise<AgentRunPage>
+    /** ACP 运行时：单助手概览（指标 / 耗时直方图 / 来源占比 / 模型用量）。 */
+    overview: (projectId: string, agentId: string, period?: string) => Promise<AgentOverview>
+    /** ACP 运行时：单 run 详情（run 行 + 所属会话）。 */
+    run: (projectId: string, runId: string) => Promise<AgentRunDetail>
+    /** ACP 运行时：门户一键运行（非流式）。 */
+    startRun: (
+      projectId: string,
+      agentId: string,
+      body: { content: string; stream: boolean }
+    ) => Promise<AgentRunStartResult>
+    /** ACP 运行时：更新身份模式与护栏。 */
+    updateIdentityAndGuardrails: (
+      projectId: string,
+      agentId: string,
+      patch: AgentIdentityGuardrailsPatch
+    ) => Promise<Agent>
   }
   agentThreads: {
     capabilities: (projectId: string) => Promise<AgentWorkspaceCapabilities>

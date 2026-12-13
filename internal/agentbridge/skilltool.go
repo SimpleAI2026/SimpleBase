@@ -1,4 +1,26 @@
-// 文件说明：skilltool.go — simplebase CLI 工具：命令校验、权限降权与执行
+// 文件说明：skilltool.go — simplebase CLI 工具（MCPTool）：命令校验、权限降权与执行
+//
+// 用法
+//
+//	tools, err := provider.buildSkillTools(req)   // 由 MCPTools 调用
+//	out, err := provider.ExecSimplebase(ctx, req, callID, argv, stdin)   // run 级 MCP 执行端
+//
+// 调用架构
+//
+//	[上游] internal/agentbridge/run_tools.go, internal/api（run 级 MCP 端点）
+//	         │ 调用本包导出 API
+//	         ▼
+//	[本文件] internal/agentbridge/skilltool.go
+//	         │ 依赖
+//	         ▼
+//	[下游] gocloudagent/agentcore, gocloudagent/cloudagent, internal/auth
+//	[同包] mcptool.go, runtime_provider.go, tools.go
+//
+// 主要符号
+//
+//	type simplebaseArgs struct{…}
+//	func (r *RuntimeProvider) buildSkillTools(req cloudagent.RunRequest) ([]MCPTool, error)
+//	func (r *RuntimeProvider) ExecSimplebase(ctx, req, callID, argv, stdin) (string, error)
 
 package agentbridge
 
@@ -10,9 +32,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/components/tool/utils"
-	"github.com/cloudwego/eino/compose"
 	"go.uber.org/zap"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
@@ -35,21 +54,18 @@ const stdinMaxBytes = 256 << 10
 // 这是装配错误，不是权限问题：任何情况下都不执行命令。
 const commandPolicyUnavailable = "command_policy_unavailable"
 
-func (r *RuntimeProvider) buildSkillTools(req cloudagent.RunRequest) ([]tool.BaseTool, error) {
-	sb, err := utils.InferTool("simplebase", "Run the simplebase CLI for resources loaded in this turn. Pass argv as a string array. Do not include the binary name, a shell pipeline, or any token. File content goes in the stdin field with --file -.",
+func (r *RuntimeProvider) buildSkillTools(req cloudagent.RunRequest) ([]MCPTool, error) {
+	sb := newMCPTool("simplebase", "Run the simplebase CLI for resources loaded in this turn. Pass argv as a string array. Do not include the binary name, a shell pipeline, or any token. File content goes in the stdin field with --file -.", false,
 		func(ctx context.Context, in simplebaseArgs) (string, error) {
 			return r.execSimplebase(ctx, req, in.Argv, in.Stdin)
 		})
-	if err != nil {
-		return nil, err
-	}
 	sandboxIDs := make([]string, 0, 4)
 	for _, id := range req.Agent.ToolIDs {
 		if IsSandboxTool(id) {
 			sandboxIDs = append(sandboxIDs, id)
 		}
 	}
-	out := []tool.BaseTool{sb}
+	out := []MCPTool{sb}
 	if len(sandboxIDs) > 0 {
 		extra, err := buildTools(sandboxIDs, toolDeps{DB: r.DB, Obj: r.Obj, Logs: r.Logs, Sandbox: r.Sandbox})
 		if err != nil {
@@ -61,11 +77,16 @@ func (r *RuntimeProvider) buildSkillTools(req cloudagent.RunRequest) ([]tool.Bas
 }
 
 func (r *RuntimeProvider) execSimplebase(ctx context.Context, req cloudagent.RunRequest, argv []string, stdin string) (string, error) {
+	return r.ExecSimplebase(ctx, req, ToolCallIDFrom(ctx), argv, stdin)
+}
+
+// ExecSimplebase 供 run 级 MCP 执行端调用：argv 与 stdin 的校验、策略判定、
+// 委托令牌与委托白名单全部复用同一实现，不存在第二条放行路径。
+func (r *RuntimeProvider) ExecSimplebase(ctx context.Context, req cloudagent.RunRequest, callID string, argv []string, stdin string) (string, error) {
 	rc, err := requireRun(ctx)
 	if err != nil {
 		rc, _ = hostContext(req.Context)
 	}
-	callID := compose.GetToolCallID(ctx)
 	tr := r.trace()
 	// rejected 记录被拒命令并返回统一的失败信封（planv6.0 v2 §5.3 打点）。
 	rejected := func(code, msg string) (string, error) {
@@ -76,9 +97,8 @@ func (r *RuntimeProvider) execSimplebase(ctx context.Context, req cloudagent.Run
 		)
 		return agentcore.ErrorEnvelope(code, msg), nil
 	}
-	// planv6.0 §3.4：只在增量协议下等待 tool_call 收束（最多 1s）；
-	// text 协议参数一次到位，直接跳过 gate，避免无谓延迟。
-	if callID != "" && r.ToolProtocol != "text" {
+	// ACP 下工具参数一次到位（无增量拼接），gate 仅用于与 tool_call 事件的时序对齐。
+	if callID != "" {
 		r.gate.Wait(req.RunID, callID, time.Second)
 	}
 	if ctx.Err() != nil {

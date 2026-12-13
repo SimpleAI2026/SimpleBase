@@ -9,7 +9,7 @@
 //
 // 调用架构
 //
-//	[上游] runtime.go（startRunTimeout / consumeEvents）、tools.go（errorTolerantTool）
+//	[上游] runtime.go（startRunTimeout / consumeEvents）
 //	         │ 调用本文件
 //	         ▼
 //	[本文件] gocloudagent/cloudagent/runclock.go

@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli, gocloudagent/cloudagent, gocloudagent/tools, internal/agentbridge 等 5 个
+//	[上游] gocloudagent/cli, gocloudagent/cloudagent, internal/agentbridge 等 5 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/mcp/adapter.go
@@ -60,7 +60,7 @@ func toToolInfo(t *sdkmcp.Tool) (ToolInfo, bool) {
 }
 
 // marshalSchema 序列化 inputSchema 并做上限与顶层类型校验（§3.3）。
-// 顶层必须是 object：eino 的 ParamsOneOf 只接受对象型参数。
+// 顶层必须是 object：工具参数一律按对象型 schema 交给 Agent。
 func marshalSchema(v any) ([]byte, bool) {
 	if v == nil {
 		// 无参数工具：给一个空对象 schema，避免下游 nil 分支。

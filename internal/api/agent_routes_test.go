@@ -101,6 +101,13 @@ var agentBlockRoutes = []struct{ method, path string }{
 	{http.MethodPatch, "/v1/projects/:projectID/mcp/servers/:serverID"},
 	{http.MethodDelete, "/v1/projects/:projectID/mcp/servers/:serverID"},
 	{http.MethodPost, "/v1/projects/:projectID/mcp/servers/:serverID/test"},
+	// ACP 变更：集群门户 / 运行监控 / 助手详情 / 一键运行（只读查询 + 低门槛写门禁）。
+	{http.MethodGet, "/v1/projects/:projectID/agents/insights"},
+	{http.MethodGet, "/v1/projects/:projectID/agents/:agentID/overview"},
+	{http.MethodGet, "/v1/projects/:projectID/agents/:agentID/runs"},
+	{http.MethodPost, "/v1/projects/:projectID/agents/:agentID/runs"},
+	{http.MethodGet, "/v1/projects/:projectID/agent-runs"},
+	{http.MethodGet, "/v1/projects/:projectID/agent-runs/:runID"},
 }
 
 // agentWriteOps 是 agent 块中标 DatabaseWrite 的路由。
@@ -144,6 +151,12 @@ var agentReadOps = []struct{ method, path string }{
 	{http.MethodGet, "/v1/projects/proj-1/agent-human-tasks"},
 	{http.MethodGet, "/v1/projects/proj-1/agent-workspace-capabilities"},
 	{http.MethodGet, "/v1/projects/proj-1/agent-tags"},
+	// ACP 变更：门户洞察 / 助手概览 / 运行列表 / 单次运行详情。
+	{http.MethodGet, "/v1/projects/proj-1/agents/insights"},
+	{http.MethodGet, "/v1/projects/proj-1/agents/a1/overview"},
+	{http.MethodGet, "/v1/projects/proj-1/agents/a1/runs"},
+	{http.MethodGet, "/v1/projects/proj-1/agent-runs"},
+	{http.MethodGet, "/v1/projects/proj-1/agent-runs/r1"},
 }
 
 // TestB3AgentRouteSetLocked：真实 Routes() 中 agent 路由集合

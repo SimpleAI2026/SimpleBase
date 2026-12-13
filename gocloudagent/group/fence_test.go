@@ -25,7 +25,6 @@ package group
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sync"
 	"testing"
 
@@ -48,10 +47,6 @@ func (c *countingChat) Chat(context.Context, string, agentcore.ChatRequest) (age
 		Dispatches: []plan.Dispatch{{Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Message: "work"}},
 	})
 	return agentcore.ChatResponse{ToolCalls: []agentcore.ChatToolCall{{Name: plan.ToolPlan, Arguments: string(raw)}}}, nil
-}
-
-func (c *countingChat) Stream(context.Context, string, agentcore.ChatRequest) (agentcore.TokenStream, error) {
-	return nil, fmt.Errorf("stream not implemented")
 }
 
 func (c *countingChat) count() int {

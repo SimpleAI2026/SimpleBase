@@ -224,9 +224,14 @@ watch(
 
 // 路由守卫：平台账号仍仅超管；用户页同时支持当前项目管理员。
 watch(
-  () => route.name,
-  (name) => {
-    const meta = routeMeta(name)
+  [
+    () => route.name,
+    () => authStore.isAuthenticated,
+    () => authStore.isSuper,
+    () => authStore.canManageProject
+  ],
+  () => {
+    const meta = routeMeta(route.name)
     const need = meta?.requiresRole as string | undefined
     const roleDenied = need === 'superadminl1' && authStore.isAuthenticated && !authStore.isSuper
     const projectDenied = meta?.requiresProjectAdmin === true && authStore.isAuthenticated && !authStore.canManageProject

@@ -31,8 +31,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/linkxzhou/SimpleBase/godatabase/sqlval"
+	"strings"
 	"time"
+
+	"github.com/linkxzhou/SimpleBase/godatabase/sqlval"
 )
 
 type sqlUserRepository struct {
@@ -118,39 +120,70 @@ func (r *sqlUserRepository) GetByUsername(ctx context.Context, username string) 
 	return u, err
 }
 
-func (r *sqlUserRepository) List(ctx context.Context, limit int, cursor string) ([]User, string, error) {
-	// 参数顺序与 SQL 占位符一致：cursor 在前，LIMIT 在最后。
-	var q string
-	var args []any
-	if cursor != "" {
-		q = userSelect + ` WHERE username > ? ORDER BY username ASC LIMIT ?`
-		args = []any{cursor, limit + 1}
-	} else {
-		q = userSelect + ` ORDER BY username ASC LIMIT ?`
-		args = []any{limit + 1}
+func userListWhere(filter UserListFilter) (string, []any) {
+	conditions := make([]string, 0, 3)
+	args := make([]any, 0, 4)
+	if filter.Keyword != "" {
+		keyword := strings.ToLower(filter.Keyword)
+		keyword = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(keyword)
+		pattern := "%" + keyword + "%"
+		conditions = append(conditions, `(LOWER(username) LIKE ? ESCAPE '\' OR LOWER(display_name) LIKE ? ESCAPE '\')`)
+		args = append(args, pattern, pattern)
 	}
+	if filter.Role != "" {
+		conditions = append(conditions, `role = ?`)
+		args = append(args, string(filter.Role))
+	}
+	if filter.Status != "" {
+		conditions = append(conditions, `status = ?`)
+		args = append(args, filter.Status)
+	}
+	if len(conditions) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conditions, " AND "), args
+}
+
+func (r *sqlUserRepository) List(ctx context.Context, limit int, cursor string, filter UserListFilter) (UserListPage, error) {
+	where, args := userListWhere(filter)
+	var total int64
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys_users`+where, args...).Scan(&total); err != nil {
+		return UserListPage{}, err
+	}
+
+	q := userSelect + where
+	if cursor != "" {
+		if where == "" {
+			q += ` WHERE username > ?`
+		} else {
+			q += ` AND username > ?`
+		}
+		args = append(args, cursor)
+	}
+	q += ` ORDER BY username ASC LIMIT ?`
+	args = append(args, limit+1)
 	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, "", err
+		return UserListPage{}, err
 	}
 	defer rows.Close()
 	var out []User
 	for rows.Next() {
 		u, err := scanUser(rows)
 		if err != nil {
-			return nil, "", err
+			return UserListPage{}, err
 		}
 		out = append(out, u)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, "", err
+		return UserListPage{}, err
 	}
 	next := ""
 	if len(out) > limit {
 		out = out[:limit]
 		next = out[len(out)-1].Username
 	}
-	return out, next, nil
+	return UserListPage{Users: out, NextCursor: next, Total: total}, nil
 }
 
 func (r *sqlUserRepository) Update(ctx context.Context, u User) error {

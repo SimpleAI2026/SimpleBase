@@ -1,43 +1,47 @@
-// 文件说明：runtime_provider.go — internal/agentbridge 中 RuntimeProvider 等符号的实现
+// 文件说明：runtime_provider.go — RuntimeProvider：把 SimpleBase 的资源与策略适配成一次 ACP run 的准备结果
 //
 // 用法
 //
-//	type RuntimeProvider struct{…}  // RuntimeProvider adapts SimpleBase resources to the generic agent runtime.
+//	p := &RuntimeProvider{Settings: settings, DB: db, ...}
+//	prep, err := p.Prepare(ctx, req, emit)   // cloudagent.Runtime 调用
 //
 // 调用架构
 //
-//	[上游] internal/agentrun, internal/api, internal/app
+//	[上游] internal/agentrun（经 cloudagent.Runtime）
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] internal/agentbridge/runtime_provider.go
 //	         │ 依赖
 //	         ▼
-//	[下游] 仅标准库 / 第三方
-//	[同包] access_db.go, access_llm.go, access_object.go, access_test.go, bridge_test.go 等 33 个
-//	[关键引用] RuntimeProvider ← failclosed_test.go, module_skills_test.go
+//	[下游] gocloudagent/cloudagent（RunPreparation）、internal/systemdb（经窄接口）
+//	[同包] modelendpoint.go, mcp.go, prompt.go, principal.go, skilltool.go, tools.go
 //
 // 主要符号
 //
 //	type RuntimeProvider struct{…}
-//	(p *RuntimeProvider) Prepare(ctx context.Context, req cloudagent.RunRequest, emit func(cloudagent.Event)) (clo...
-//	(p *RuntimeProvider) resolveModelName(ctx context.Context, req cloudagent.RunRequest, rc RunContext) string
-//	(p *RuntimeProvider) buildInstruction(ctx context.Context, req cloudagent.RunRequest, rc RunContext) string
-//	(p *RuntimeProvider) buildSnapshot(ctx context.Context, req cloudagent.RunRequest, rc RunContext) string
-//	(p *RuntimeProvider) trace() cloudagent.Tracer
-//	(p *RuntimeProvider) confirmTimeout() time.Duration
-//	(p *RuntimeProvider) delegationTTL() time.Duration
-//	... 另有 3 个顶层符号
+//	(p *RuntimeProvider) Prepare(ctx, req, emit) (cloudagent.RunPreparation, error)
+//	(p *RuntimeProvider) mcpServers(ctx, req, rc) ([]cloudagent.MCPServer, error)
+//	(p *RuntimeProvider) gatewayBaseURL(projectID) string
+//	(p *RuntimeProvider) buildInstruction(ctx, req, rc) string
+//	(p *RuntimeProvider) buildSnapshot(ctx, req, rc) string
+//
+// 出口与工具的分工：
+//   - 模型凭据只从项目模型设置解析（/console/models 同源），只进子进程环境；
+//   - 宿主工具不再装进进程内 Agent，改由 run 级 MCP 端点（mcptool.go）暴露，
+//     因此本文件只负责把「怎么连」告诉 ACP（MCPServers）。
 
 package agentbridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	agentskills "github.com/linkxzhou/SimpleBase/internal/agentbridge/agentskills"
 )
@@ -59,22 +63,43 @@ type RuntimeProvider struct {
 	ConfirmTimeout time.Duration
 	DelegationTTL  time.Duration
 	Policy         CommandClassifier
-	ToolProtocol   string
 	Logger         cloudagent.Logger
 	TraceLog       bool
+	// LLMMode 是 agent.acp.llm_mode：auto / direct / gateway。
+	LLMMode string
+	// MCP 是外部 MCP 连接器（可为空）。
+	MCP *MCPConnector
 
 	mu     sync.Mutex
 	tokens map[string]string
-	gate   cloudagent.ToolCallGate
+	gate   agentcore.ToolCallGate
 }
 
+// Prepare 解析本轮模型出口、注入 MCP Server 与密钥环境。
 func (p *RuntimeProvider) Prepare(ctx context.Context, req cloudagent.RunRequest, emit func(cloudagent.Event)) (cloudagent.RunPreparation, error) {
 	rc, err := hostContext(req.Context)
 	prep := cloudagent.RunPreparation{ModelScope: rc.ProjectID, Cleanup: func() {}}
 	if err != nil {
 		return prep, err
 	}
-	prep.Model = p.resolveModelName(ctx, req, rc)
+	prep.Headless = req.Headless
+
+	endpoint, err := ResolveModelEndpoint(ctx, p.Settings, ModelEndpointInput{
+		ProjectID:      rc.ProjectID,
+		AgentModel:     req.Agent.ModelOverride,
+		Mode:           p.LLMMode,
+		GatewayBaseURL: p.gatewayBaseURL(rc.ProjectID),
+	})
+	if err != nil {
+		if errors.Is(err, ErrLLMNotConfigured) {
+			return prep, &cloudagent.RunError{Code: "llm_not_configured", Message: "项目模型未配置，请先在模型设置里填写"}
+		}
+		return prep, err
+	}
+	prep.Endpoint = endpoint.ToCloudEndpoint()
+	prep.Model = endpoint.Model
+	prep.SecretEnv = endpoint.SecretEnv()
+	prep.ModelEnv = []string{"OPENAI_BASE_URL=" + endpoint.BaseURL}
 	prep.Instruction = p.buildInstruction(ctx, req, rc)
 
 	var cleanups []func()
@@ -83,43 +108,68 @@ func (p *RuntimeProvider) Prepare(ctx context.Context, req cloudagent.RunRequest
 			cleanups[i]()
 		}
 	}
-	if p.SkillsCLI {
-		if p.Issuer != nil {
-			principal := rc.Principal
-			if !req.Agent.Writable {
-				principal = stripWritePermissions(principal)
-			}
-			token, err := p.Issuer.Issue(principal, rc.ProjectID, req.RunID, p.delegationTTL())
-			if err != nil {
-				return prep, err
-			}
-			p.rememberToken(req.RunID, token)
-			cleanups = append(cleanups,
-				func() { p.forgetToken(req.RunID) },
-				func() { p.Issuer.RevokeRun(req.RunID) },
-			)
+
+	// 委托令牌：助手可写时按 principal 签发；只读助手先剥离写权限（fail-closed）。
+	if p.Issuer != nil {
+		principal := EffectivePrincipal(rc.IdentityMode, req.Agent.Writable, rc.Principal)
+		token, issErr := p.Issuer.Issue(principal, rc.ProjectID, req.RunID, p.delegationTTL())
+		if issErr != nil {
+			return prep, issErr
 		}
-		cleanups = append(cleanups, func() { p.gate.DropRun(req.RunID) })
-		prep.Tools, err = p.buildSkillTools(req)
-		prep.OnToolCall = func(callID string) { p.gate.Release(req.RunID, callID) }
-	} else {
-		prep.Tools, err = buildTools(req.Agent.ToolIDs, toolDeps{DB: p.DB, Obj: p.Obj, Logs: p.Logs, Sandbox: p.Sandbox})
+		p.rememberToken(req.RunID, token)
+		cleanups = append(cleanups,
+			func() { p.forgetToken(req.RunID) },
+			func() { p.Issuer.RevokeRun(req.RunID) },
+		)
 	}
+
+	servers, err := p.mcpServers(ctx, req, rc)
 	if err != nil {
 		return prep, err
 	}
-	prep.Tools = append(prep.Tools, rc.ExtraTools...)
+	prep.MCPServers = servers
+	prep.OnToolCall = func(callID string) { p.gate.Release(req.RunID, callID) }
+	cleanups = append(cleanups, func() { p.gate.DropRun(req.RunID) })
+	prep.SandboxMode = "workspace-write"
 	return prep, nil
 }
 
-func (p *RuntimeProvider) resolveModelName(ctx context.Context, req cloudagent.RunRequest, rc RunContext) string {
-	model := strings.TrimSpace(req.Agent.ModelOverride)
-	if model == "" && p.Settings != nil {
-		if settings, err := p.Settings.LLMSettings(ctx, rc.ProjectID); err == nil {
-			model = strings.TrimSpace(settings.DefaultModel)
+// mcpServers 返回本轮注入的 MCP Server：内置 + run 级 + 外部。
+func (p *RuntimeProvider) mcpServers(ctx context.Context, req cloudagent.RunRequest, rc RunContext) ([]cloudagent.MCPServer, error) {
+	token := p.tokenFor(req.RunID)
+	headers := []cloudagent.HTTPHeader{}
+	if token != "" {
+		headers = append(headers, cloudagent.HTTPHeader{Name: "Authorization", Value: "Bearer " + token})
+	}
+	servers := []cloudagent.MCPServer{}
+	base := strings.TrimRight(strings.TrimSpace(p.APIBaseURL), "/")
+	if base == "" {
+		return servers, nil
+	}
+	projectURL := fmt.Sprintf("%s/v1/projects/%s", base, rc.ProjectID)
+	servers = append(servers,
+		cloudagent.MCPServer{Type: "http", Name: "simplebase", URL: projectURL + "/mcp", Headers: headers},
+		cloudagent.MCPServer{Type: "http", Name: "runtime", URL: projectURL + "/agent-runs/" + req.RunID + "/mcp", Headers: headers},
+	)
+	// 外部 MCP 仅在助手显式引用时装配；SSRF 守卫与策略判定仍在宿主侧。
+	for _, id := range req.Agent.ToolIDs {
+		if !strings.HasPrefix(id, "mcp:") || p.MCP == nil {
+			continue
+		}
+		if srv, ok := p.MCP.ServerSpec(ctx, rc.ProjectID, strings.TrimPrefix(id, "mcp:")); ok {
+			servers = append(servers, srv)
 		}
 	}
-	return model
+	return servers, nil
+}
+
+// gatewayBaseURL 构造本实例的 /v1 根地址（gateway 模式用）。
+func (p *RuntimeProvider) gatewayBaseURL(projectID string) string {
+	base := strings.TrimRight(strings.TrimSpace(p.APIBaseURL), "/")
+	if base == "" || projectID == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/v1/projects/%s/v1", base, projectID)
 }
 
 func (p *RuntimeProvider) buildInstruction(ctx context.Context, req cloudagent.RunRequest, rc RunContext) string {

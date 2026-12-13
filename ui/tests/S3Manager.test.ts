@@ -385,6 +385,29 @@ describe('S3Manager (对象存储)', () => {
     expect(toast.success).toHaveBeenCalledWith('已上传 2 个文件')
   })
 
+  it('reports folder upload failure reasons and continues with valid files', async () => {
+    api.s3.upload.mockImplementation((_pid: string, key: string) =>
+      key === 'network.txt' ? Promise.reject(new Error('denied')) : Promise.resolve()
+    )
+    const { wrapper } = await mountWithApp(S3Manager, { stubs: { ...realDialogStubs, ...realAlertDialogStubs } })
+    const large = fileNamed('large.bin', 51 * 1024 * 1024)
+    Object.defineProperty(large, 'webkitRelativePath', { value: 'dist/large.bin', configurable: true })
+    await changeFolder(wrapper, [
+      large,
+      folderFile('dist/../bad.txt'),
+      folderFile('dist/network.txt'),
+      folderFile('dist/ok.txt')
+    ])
+    expect(api.s3.upload.mock.calls.map((call) => call[1])).toEqual(['network.txt', 'ok.txt'])
+    expect(toast.success).toHaveBeenCalledWith('已上传 1 个文件')
+    const message = vi.mocked(toast.error).mock.calls.map((call) => String(call[0])).find((text) => text.includes('3 个文件上传失败'))
+    expect(message).toContain('large.bin')
+    expect(message).toContain('51.0MB')
+    expect(message).toContain('50MB')
+    expect(message).toContain('../bad.txt')
+    expect(message).toContain('network.txt: denied')
+  })
+
   it('cancels an in-flight folder upload', async () => {
     const { wrapper } = await mountWithApp(S3Manager, { stubs: { ...realDialogStubs, ...realAlertDialogStubs } })
     let aborted = false

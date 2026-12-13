@@ -14,8 +14,8 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库 / 第三方
-//	[同包] callgate.go, callgate_test.go, confirmation.go, confirmation_test.go, errors.go 等 32 个
-//	[关键引用] AssembleInstruction ← runtime.go, runtime_test.go
+//	[同包] runtime.go, confirmation.go, confirmation_test.go, errors.go 等同包文件
+//	[关键引用] AssembleInstruction ← runtime.go
 //
 // 主要符号
 //

@@ -199,11 +199,10 @@ auth:
 
 # ── LLM ───────────────────────────────────────────────
 # 代码：internal/llmgateway
-# 运行时密钥以项目级「设置 → 模型」为准；此处是实例级兜底（项目未配置时使用）。
+# 运行时密钥以项目级「设置 → 模型」（sys_llm_settings）为准；此处只服务 LLM 网关出口
+# （/v1/projects/<pid>/v1/*）的实例级兜底。云助手 run 的模型与密钥只读项目级设置，不看这里。
 llm:
   enabled: true               # false = 不构造 gateway。SIMPLEBASE_LLM_ENABLED
-  agent_tool_protocol: auto   # auto | native | text。SIMPLEBASE_LLM_AGENT_TOOL_PROTOCOL
-  agent_max_iterations: 36    # 1–96；模型调用轮数上限（达到后追加一次不带工具的收尾）。SIMPLEBASE_LLM_AGENT_MAX_ITERATIONS
   agent_run_timeout: 300s     # 10s–15m；空闲超时：连续这么久没有模型输出或工具事件才中断（工具执行期间暂停计时）。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT
   agent_run_timeout_max: 30m  # 1m–2h，且 ≥ agent_run_timeout；run 的硬上限，到点无论有无进展都中断。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT_MAX
   # 支持 OpenAI 兼容网关（SiliconFlow、DeepSeek 等）：
@@ -247,35 +246,22 @@ agent:
     builtin: true               # 项目 API 封装的内置 MCP Server（/v1/projects/<pid>/mcp）。SIMPLEBASE_AGENT_MCP_BUILTIN
     allow_http: false           # 仅允许 https；显式开启才放行 http:// 端点。SIMPLEBASE_AGENT_MCP_ALLOW_HTTP
     max_servers_per_project: 10 # 单项目可配置的 Server 上限。SIMPLEBASE_AGENT_MCP_MAX_SERVERS_PER_PROJECT
-  # 本机 shell 隔离（planv6.2，代码：gosandbox/host）。默认关闭。
-  # 注意：服务端云助手的 sandbox_shell 走云沙盒（见下方 sandbox 段），不经过这里；目前只有 gocloudagent CLI 会启动本机 shell，
-  # 而 CLI 读的是 ~/.gocloudagent/config.json 的同名 shell_isolation 段，不读本文件——这一段在服务端只做解析与校验，
-  # 请把需要的字段抄进 CLI 配置。Linux 需要 bubblewrap(>=0.8.0)、内核 Landlock ABI>=3；macOS 用 /usr/bin/sandbox-exec。
-  # --yolo 只跳过确认，不会关闭隔离；隔离开启但不可用时命令不会执行（isolation_unavailable），不退回裸执行。
-  shell_isolation:
-    enabled: false              # SIMPLEBASE_AGENT_SHELL_ISOLATION_ENABLED
-    mode: workspace-write       # read-only | workspace-write | danger-full-access。SIMPLEBASE_AGENT_SHELL_ISOLATION_MODE
-                                # 默认不能上网；放开网络只有 danger-full-access（等于关闭隔离）
-    writable_roots: []          # 额外可写绝对路径，必须已存在
-    read_only_subpaths:         # 工作区内再盖成只读；省略则取默认 [.gocloudagent]
-      - .gocloudagent             # .git/hooks、.git/config 等由内置强制表另行保护，所以沙盒内可以 git commit；
-                                # 想要旧行为（整个 .git 只读）就在这里加上 .git
-    deny_read:                  # 命令里读到空内容，且文件工具同样拒绝
-                                # 条目必须是绝对路径或以 ~ 开头（不支持相对的 **/.env）
-                                # 支持 glob：* 不跨段、** 跨段、? 单字符、[abc] 字符集；无转义字符；结尾不能有 /
-                                # 示例：~/projects/**/.env 匹配该目录下任意深度的 .env、
-                                #       ~/keys/*.pem 匹配该目录下的 .pem 文件
-                                # Linux 在命令启动时展开为当下存在的文件（之后新建的匹配文件不受掩蔽）；
-                                # macOS 按正则匹配，新建文件同样被拒
-      - ~/.ssh
-      - ~/.aws
-      - ~/.config/gcloud
-    memory_max_bytes: 0         # 0 = 不限。仅当 cgroup v2 已委派或有 systemd 时才生效，否则回显 limits=unenforced
-    cpu_max: ""                 # cgroup v2 cpu.max 原文，如 "100000 100000"
-    pids_max: 0                 # 0 = 不限
-    timeout: 120s               # 0 = 沿用 shell 默认 120s。SIMPLEBASE_AGENT_SHELL_ISOLATION_TIMEOUT
-    bwrap_path: ""              # 空 = 在 PATH 上查找；必须解析为绝对路径且非 setuid
-    helper_path: ""             # 空 = 与 gocloudagent 同目录的 gosandbox-inner
+  # ACP 运行时（唯一执行内核：外部编码 Agent，默认 codex-acp）。
+  # enabled=false 只表示本实例未启用 ACP，发起 run 返回 acp_unavailable；
+  # 不存在回退到旧执行引擎的路径。模型凭据取自本页「模型设置」的项目 key。
+  acp:
+    enabled: false              # SIMPLEBASE_AGENT_ACP_ENABLED
+    command: codex-acp          # ACP Agent 可执行文件。SIMPLEBASE_AGENT_ACP_COMMAND
+    codex_path: codex           # 注入子进程的 CODEX_PATH。SIMPLEBASE_AGENT_ACP_CODEX_PATH
+    llm_mode: auto              # auto | direct | gateway。SIMPLEBASE_AGENT_ACP_LLM_MODE
+                                # auto：供应商原生支持 Responses 则直连，否则经本实例 /v1/responses 翻译
+                                # direct：强制直连供应商；gateway：强制经宿主翻译（同一项目凭据）
+    handshake_timeout: 30s      # initialize 握手超时（1s-5m）。SIMPLEBASE_AGENT_ACP_HANDSHAKE_TIMEOUT
+    close_grace: 5s             # 取消后强杀前的宽限（1s-1m）。SIMPLEBASE_AGENT_ACP_CLOSE_GRACE
+    queue_timeout: 5m           # 并发槽位排队上限（10s-1h）。SIMPLEBASE_AGENT_ACP_QUEUE_TIMEOUT
+    sandbox_mode: workspace-write  # read-only | workspace-write | danger-full-access。SIMPLEBASE_AGENT_ACP_SANDBOX_MODE
+    max_concurrent_default: 3   # 未单独配置助手时的并发 run 上限（0-32）。SIMPLEBASE_AGENT_ACP_MAX_CONCURRENT_DEFAULT
+    workspace_root: ""          # 每 run 隔离工作区父目录；空 = <storage.data_dir>/agent-runs。SIMPLEBASE_AGENT_ACP_WORKSPACE_ROOT
 
 # ── Sandbox（云沙盒）──────────────────────────────────
 # 代码：internal/sandbox（业务层）+ gosandbox/vm/local（执行后端，复用 gosandbox/host）

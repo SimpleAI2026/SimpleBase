@@ -469,10 +469,6 @@ func (c *scriptedChat) Chat(_ context.Context, _ string, _ agentcore.ChatRequest
 	return agentcore.ChatResponse{ToolCalls: []agentcore.ChatToolCall{{Name: plan.ToolPlan, Arguments: string(raw)}}}, nil
 }
 
-func (c *scriptedChat) Stream(context.Context, string, agentcore.ChatRequest) (agentcore.TokenStream, error) {
-	return nil, fmt.Errorf("stream not implemented")
-}
-
 func newScriptedPlanner(decisions ...plan.Decision) *plan.Planner {
 	return &plan.Planner{LLM: &scriptedChat{decisions: decisions}}
 }

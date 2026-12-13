@@ -13,7 +13,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] callgate.go, callgate_test.go, confirmation.go, errors.go, errors_test.go 等 32 个
+//	[同包] confirmation.go, errors.go, errors_test.go 等同包文件
 //
 // 主要符号
 //
@@ -190,13 +190,5 @@ func TestAwaitConfirmationCancelNeverReturnsNilError(t *testing.T) {
 	w = &fakeWaiter{log: &log}
 	if _, err := AwaitConfirmation(ctx, confirmReq(&log, w)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("parent canceled: err=%v", err)
-	}
-}
-
-// BUG-06：MCP 确认摘要必须先脱敏再截断，凭据不进确认事件。
-func TestMCPConfirmArgvRedactsSecrets(t *testing.T) {
-	argv := mcpConfirmArgv("srv", "tool", `{"password":"hunter2","q":"x"}`)
-	if len(argv) != 3 || strings.Contains(argv[2], "hunter2") {
-		t.Fatalf("argv=%v", argv)
 	}
 }

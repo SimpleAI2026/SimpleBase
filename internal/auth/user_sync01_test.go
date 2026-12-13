@@ -21,7 +21,7 @@
 //	(r *sync01UserRepo) Create(_ context.Context, u User) error
 //	(r *sync01UserRepo) GetByID(_ context.Context, id string) (User, error)
 //	(r *sync01UserRepo) GetByUsername(_ context.Context, uname string) (User, error)
-//	(r *sync01UserRepo) List(_ context.Context, _ int, _ string) ([]User, string, error)
+//	(r *sync01UserRepo) List(_ context.Context, limit int, cursor string, filter UserListFilter) (UserListPage, error)
 //	(r *sync01UserRepo) Update(_ context.Context, u User) error
 //	(r *sync01UserRepo) CountByUsername(_ context.Context, uname string) (int, error)
 //	(r *sync01UserRepo) SetProjectOwner(_ context.Context, _, _ string, _ time.Time) error
@@ -71,8 +71,8 @@ func (r *sync01UserRepo) GetByUsername(_ context.Context, uname string) (User, e
 	}
 	return User{}, sql.ErrNoRows
 }
-func (r *sync01UserRepo) List(_ context.Context, _ int, _ string) ([]User, string, error) {
-	return nil, "", nil
+func (r *sync01UserRepo) List(_ context.Context, _ int, _ string, _ UserListFilter) (UserListPage, error) {
+	return UserListPage{}, nil
 }
 func (r *sync01UserRepo) Update(_ context.Context, u User) error {
 	r.mu.Lock()

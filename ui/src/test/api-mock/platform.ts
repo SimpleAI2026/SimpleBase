@@ -158,7 +158,7 @@ export function applyPlatformDefaults() {
       mustChangePassword: false
     }
   })
-  platformApi.users.list.mockResolvedValue({ users: [], nextCursor: '' })
+  platformApi.users.list.mockResolvedValue({ users: [], nextCursor: '', total: 0 })
   platformApi.users.create.mockResolvedValue({
     id: 'u-new',
     username: 'alice',

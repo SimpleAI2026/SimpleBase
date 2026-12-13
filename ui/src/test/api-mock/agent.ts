@@ -16,6 +16,52 @@ function sampleTurn(): AgentTurn {
   }
 }
 
+/** 运行状态分布（mock 默认值）。 */
+function sampleStats() {
+  return { total: 0, running: 0, queued: 0, completed: 0, failed: 0, canceled: 0 }
+}
+
+/** 护栏缺省值（与后端 sys_cloud_agents.guardrails_json 一致）。 */
+function sampleGuardrails() {
+  return { repeatWarn: 4, repeatPause: 8, maxConcurrency: 3, idleTimeoutSeconds: 300, hardTimeoutSeconds: 1800 }
+}
+
+/** 助手（ACP 运行时）行：既有字段 + 身份模式 / 框架 / 护栏。 */
+function sampleAgentUi() {
+  return {
+    id: 'ag-1',
+    name: 'Database',
+    module: 'database',
+    description: '',
+    system_prompt: '',
+    tool_ids: ['list_databases'],
+    team_enabled: false,
+    created_at: 't',
+    updated_at: 't',
+    identityMode: 'autonomous' as const,
+    framework: 'codex-acp',
+    guardrails: sampleGuardrails()
+  }
+}
+
+/** 运行流的一行（mock 默认值）。 */
+function sampleRunItem() {
+  return {
+    id: 'run-1',
+    thread_id: 'th-1',
+    agent_id: 'ag-1',
+    status: 'completed',
+    duration_ms: 0,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    reasoning_tokens: 0,
+    tool_calls: 0,
+    source: 'manual' as const,
+    cachedTokens: 0,
+    createdAt: 't'
+  }
+}
+
 
 export const agentApi = {
   agents: {
@@ -25,7 +71,21 @@ export const agentApi = {
     create: vi.fn(),
     get: vi.fn(),
     patch: vi.fn(),
-    remove: vi.fn()
+    remove: vi.fn(),
+    /** ACP 运行时：集群门户的窗口汇总。 */
+    insights: vi.fn(),
+    /** ACP 运行时：全局运行流。 */
+    runs: vi.fn(),
+    /** ACP 运行时：单助手的运行列表 + 状态计数。 */
+    runsForAgent: vi.fn(),
+    /** ACP 运行时：单助手概览。 */
+    overview: vi.fn(),
+    /** ACP 运行时：单 run 详情。 */
+    run: vi.fn(),
+    /** ACP 运行时：门户一键运行（非流式）。 */
+    startRun: vi.fn(),
+    /** ACP 运行时：更新身份模式与护栏。 */
+    updateIdentityAndGuardrails: vi.fn()
   },
   agentThreads: {
     capabilities: vi.fn(),
@@ -84,13 +144,17 @@ export function applyAgentDefaults() {
   // 续接：协作会话先查最近轮次（useThreadNavigation.resumeActiveRun），固定助手会话查最近 run。
   agentApi.agentThreads.turns.mockResolvedValue([])
   agentApi.agentThreads.capabilities.mockResolvedValue({
-    protocol_version: 3,
+    // SSE v4（ACP 运行时）：协议版本固定 4；acp_ready=false 时前端必须明确提示「运行引擎不可用」。
+    protocol_version: 4,
     collaboration: true,
     max_tasks: 8,
     max_depth: 4,
     max_instruction: 2000,
     confirm_policy: ['auto', 'always', 'never'],
-    thread_kinds: ['chat']
+    thread_kinds: ['chat'],
+    acp_ready: true,
+    llm_configured: true,
+    runtime: 'codex-acp'
   })
   agentApi.agents.modules.mockResolvedValue([
     {
@@ -123,6 +187,31 @@ export function applyAgentDefaults() {
   })
   agentApi.agents.patch.mockResolvedValue({})
   agentApi.agents.remove.mockResolvedValue(undefined)
+  // ACP 运行时：集群门户 / 全局运行流 / 单助手概览的新接口。
+  agentApi.agents.insights.mockResolvedValue({
+    period: '24h',
+    stats: sampleStats(),
+    agentCount: 0,
+    tokens: 0,
+    successRate: 0,
+    agents: [],
+    queue: []
+  })
+  agentApi.agents.runs.mockResolvedValue({ runs: [], total: 0, limit: 50, offset: 0 })
+  agentApi.agents.runsForAgent.mockResolvedValue({ runs: [], total: 0, stats: sampleStats() })
+  agentApi.agents.overview.mockResolvedValue({
+    agent: sampleAgentUi(),
+    stats: sampleStats(),
+    runs: 0,
+    tokens: 0,
+    avgDurationMs: 0,
+    durations: [],
+    sources: [],
+    models: []
+  })
+  agentApi.agents.run.mockResolvedValue({ run: sampleRunItem() })
+  agentApi.agents.startRun.mockResolvedValue({ run: sampleRunItem(), agentId: 'ag-1' })
+  agentApi.agents.updateIdentityAndGuardrails.mockResolvedValue(sampleAgentUi())
   agentApi.agentTags.list.mockResolvedValue([{
     id: 'general', builtinKey: 'general', name: '通用', agentIds: [], prompts: [],
     unavailableAgentIds: [], routingPrompt: '', threadKinds: ['chat', 'alert', 'statistics', 'scheduled'], version: 0

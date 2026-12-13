@@ -44,9 +44,24 @@
             m.role === 'user' ? 'bg-muted border-transparent' : 'bg-card border-border',
           )"
         >
+          <!-- 工具调用：按 parent_call_id 组树（子代理嵌套）。 -->
           <div v-if="m.toolCalls?.length" class="mb-1.5 flex flex-col gap-1.5">
-            <AgentToolCard v-for="(t, ti) in m.toolCalls" :key="t.call_id || ti" :tool="t" />
+            <AgentToolCard
+              v-for="(node, ni) in toolTree(m)"
+              :key="node.tool.call_id || node.tool.name || ni"
+              :tool="node.tool"
+              :children="node.children"
+            />
           </div>
+          <!-- 护栏告警条：重复调用等阈值触发时的提示。 -->
+          <p
+            v-if="guardrailOf(m)"
+            class="mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/5 px-2 py-1 text-xs text-warning"
+            data-guardrail-warning
+          >
+            <AlertTriangleIcon class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{{ guardrailText(m) }}</span>
+          </p>
           <details v-if="m.thinking" class="mb-2 text-xs text-muted-foreground">
             <summary>{{ t('components.conversation.thinking') }}</summary>
             <pre class="whitespace-pre-wrap">{{ m.thinking }}</pre>
@@ -72,16 +87,12 @@
             <Button v-if="canRetry" size="xs" variant="outline" :disabled="sending" @click="$emit('retry')">{{ t('components.conversation.retry') }}</Button>
             <Button v-if="canContinue" size="xs" variant="outline" :disabled="sending" @click="$emit('continue')">{{ t('components.conversation.continue') }}</Button>
           </p>
-          <!-- 预算耗尽不是失败：已完成一部分，给「继续」而不是红色错误。 -->
-          <p
-            v-else-if="m.iterationLimited"
-            class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-            data-msg-iteration-limited
-          >
-            {{ t('error.iterationLimitedResumable') }}
-            <Button v-if="canContinue" size="xs" variant="outline" :disabled="sending" @click="$emit('continue')">{{ t('components.conversation.continue') }}</Button>
-          </p>
           <span v-if="m.canceled" class="mt-2 block text-xs text-muted-foreground">{{ t('components.conversation.canceled') }}</span>
+          <!-- 护栏终止态：因重复调用阈值暂停，运行不是普通失败。 -->
+          <p v-if="isGuardrailPaused(m)" class="mt-2 flex items-center gap-2 text-xs text-warning" data-guardrail-paused>
+            <AlertTriangleIcon class="size-3.5 shrink-0" aria-hidden="true" />
+            {{ t('components.conversation.guardrailPaused') }}
+          </p>
         </div>
       </div>
     </div>
@@ -99,7 +110,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { UserIcon } from '@lucide/vue'
+import { AlertTriangleIcon, UserIcon } from '@lucide/vue'
 import { iconForAgentModule, navKeyForAgentModule } from '@/components/nav-icons'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -108,6 +119,7 @@ import AgentMarkdown from './AgentMarkdown.vue'
 import AgentToolCard from './AgentToolCard.vue'
 import AgentConfirmCard from './AgentConfirmCard.vue'
 import type { ChatMsg } from '@/services/types'
+import { buildToolTree, toGuardrailWarning, type GuardrailWarning, type ToolNode } from '@/components/agent/agent-view'
 
 interface ConfirmationPrompt {
   message: string
@@ -149,6 +161,31 @@ defineEmits<{
 
 const { t } = useI18n()
 
+/** 工具调用组树：按 parent_call_id 把子代理调用挂到父调用下。 */
+function toolTree(message: ChatMsg): ToolNode[] {
+  return buildToolTree(message.toolCalls ?? [])
+}
+
+/** 消息上的护栏告警（guardrail_kind / guardrail_count / guardrail_tool）。 */
+function guardrailOf(message: ChatMsg): GuardrailWarning | null {
+  return toGuardrailWarning(message)
+}
+
+function guardrailText(message: ChatMsg): string {
+  const warning = guardrailOf(message)
+  if (!warning) return ''
+  return t('components.conversation.guardrailWarning', {
+    kind: warning.kind || t('components.conversation.guardrailKindDefault'),
+    count: warning.count,
+    tool: warning.tool || '-'
+  })
+}
+
+/** 护栏暂停导致的终止态（与普通失败区分）。 */
+function isGuardrailPaused(message: ChatMsg): boolean {
+  return message.errorCode === 'guardrail_paused'
+}
+
 const followKey = computed(() => {
   const list = props.messages
   const last = list[list.length - 1]
@@ -161,6 +198,6 @@ const followKey = computed(() => {
     tool.is_error,
     tool.truncated
   ].join(':')).join(',') || ''
-  return `${list.length}:${last?.content.length || 0}:${last?.thinking?.length || 0}:${tools}:${last?.error || ''}:${last?.iterationLimited}:${last?.canceled}:${props.confirmation?.message || ''}:${props.sending}`
+  return `${list.length}:${last?.content.length || 0}:${last?.thinking?.length || 0}:${tools}:${last?.error || ''}:${last?.canceled}:${props.confirmation?.message || ''}:${props.sending}`
 })
 </script>

@@ -322,8 +322,12 @@ def main() -> None:
             "GOCLOUDAGENT_PROJECT_ID": smoke.PROJECT_ID,
             "GOCLOUDAGENT_MODEL": model,
             "GOCLOUDAGENT_PORT": str(smoke.PORT),
-            "GOCLOUDAGENT_MAX_ITERATIONS": smoke.MAX_ITER,
         }
+        # ACP 执行内核随容器安装：codex-acp 与 codex（缺一个就在 install 阶段直接失败）。
+        for key in ("GOCLOUDAGENT_ACP_BIN", "GOCLOUDAGENT_CODEX_BIN"):
+            value = os.environ.get(key, "")
+            if value:
+                extra[key] = value
         started = time.monotonic()
         code = run_harbor("harbor_agent:CloudAgentInstalled", args.job_name, extra, only or None)
         print(f"gocloudagent_exit {code}", flush=True)

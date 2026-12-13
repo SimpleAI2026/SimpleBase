@@ -29,8 +29,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/cloudwego/eino/components/tool"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 )
 
@@ -43,12 +43,17 @@ type RunContext struct {
 	Principal auth.Principal
 	Skills    []string
 
-	RunID      string
-	ThreadID   string
-	Headless   bool
-	Writable   bool
-	Emit       func(cloudagent.Event)
-	ExtraTools []tool.BaseTool
+	RunID    string
+	ThreadID string
+	Headless bool
+	Writable bool
+	// IdentityMode 是助手身份模式（autonomous / delegated）；空值按 delegated 处理。
+	// 委托令牌的主体由 EffectivePrincipal 依据它裁剪。
+	IdentityMode string
+	Emit         func(cloudagent.Event)
+	// PlanningTools 是本轮的规划工具组（plan / explore / reflect），
+	// 由 run 级 MCP 端点暴露给 Agent，不再装进进程内工具列表。
+	PlanningTools []plan.Tool
 }
 
 func hostContext(value any) (RunContext, error) {

@@ -19,7 +19,6 @@
 //
 //	type blockingChat struct{…}
 //	(c *blockingChat) Chat(ctx context.Context, _ string, _ agentcore.ChatRequest) (agentcore.ChatResponse, error)
-//	(c *blockingChat) Stream(ctx context.Context, _ string, _ agentcore.ChatRequest) (agentcore.TokenStream, error...
 //	(c *blockingChat) block(ctx context.Context) error
 //	newBlockingRuntime(chat *blockingChat) *cloudagent.Runtime
 //	waitStarted(t *testing.T, chat *blockingChat)
@@ -41,6 +40,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
@@ -65,10 +65,6 @@ func (c *blockingChat) Chat(ctx context.Context, _ string, _ agentcore.ChatReque
 	return agentcore.ChatResponse{}, c.block(ctx)
 }
 
-func (c *blockingChat) Stream(ctx context.Context, _ string, _ agentcore.ChatRequest) (agentcore.TokenStream, error) {
-	return nil, c.block(ctx)
-}
-
 // block 通知「已进入模型调用」后等待 ctx 取消。
 func (c *blockingChat) block(ctx context.Context) error {
 	c.started <- struct{}{}
@@ -76,8 +72,30 @@ func (c *blockingChat) block(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// blockingExecutor 是「进入后阻塞到 ctx 取消」的执行器桩：等价于旧测试里阻塞的模型调用，
+// 但不再依赖 codex-acp 二进制。
+type blockingExecutor struct{ chat *blockingChat }
+
+func (e blockingExecutor) Run(ctx context.Context, _ cloudagent.ExecutorInput, _ acp.EmitFunc) (cloudagent.ExecutorResult, error) {
+	if err := e.chat.block(ctx); err != nil {
+		return cloudagent.ExecutorResult{}, err
+	}
+	return cloudagent.ExecutorResult{Content: "done", Framework: "codex-acp"}, nil
+}
+
+// staticProvider 返回固定的模型出口，让 run 能走到执行器（不读系统库）。
+type staticProvider struct{}
+
+func (staticProvider) Prepare(ctx context.Context, req cloudagent.RunRequest, _ func(cloudagent.Event)) (cloudagent.RunPreparation, error) {
+	return cloudagent.RunPreparation{
+		Model:       "test-model",
+		Instruction: "test",
+		Endpoint:    cloudagent.ModelEndpoint{Mode: "direct", BaseURL: "https://api.example.com/v1", Model: "test-model", EnvKey: "OPENAI_API_KEY"},
+	}, nil
+}
+
 func newBlockingRuntime(chat *blockingChat) *cloudagent.Runtime {
-	return &cloudagent.Runtime{LLM: chat, RunTimeout: time.Minute, ToolProtocol: "native"}
+	return &cloudagent.Runtime{RunTimeout: time.Minute, Provider: staticProvider{}, Executor: blockingExecutor{chat: chat}}
 }
 
 func waitStarted(t *testing.T, chat *blockingChat) {
@@ -126,7 +144,7 @@ func TestServiceShutdownCancelsStreamingRunAndWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := &blockingChat{started: make(chan struct{}, 8)}
-	s := NewServiceWithStore(Config{}, store, newBlockingRuntime(chat), nil)
+	s := NewServiceWithStore(Config{LLMConfigured: true}, store, newBlockingRuntime(chat), nil)
 	d, err := s.StartDirectRun(context.Background(), DirectRunInput{ProjectID: "testprj1", Thread: thread, Principal: auth.Principal{UserID: "u1"}, Content: "work"})
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +190,7 @@ func TestServiceSynchronousRunFollowsRequestCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := &blockingChat{started: make(chan struct{}, 8)}
-	s := NewServiceWithStore(Config{}, store, newBlockingRuntime(chat), nil)
+	s := NewServiceWithStore(Config{LLMConfigured: true}, store, newBlockingRuntime(chat), nil)
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
 	d, err := s.StartDirectRun(context.Background(), DirectRunInput{ProjectID: "testprj1", Thread: thread, Principal: auth.Principal{UserID: "u1"}, Content: "work"})
 	if err != nil {
@@ -204,7 +222,7 @@ func TestServiceShutdownCancelsRunningTurnAndWaits(t *testing.T) {
 	decision := plan.Decision{Action: plan.ActionCreate, Goal: "goal", Complexity: plan.ComplexitySimple,
 		Dispatches: []plan.Dispatch{{Ref: "d1", TargetKind: plan.TargetAgent, TargetID: general, Message: "work"}}}
 	chat := &blockingChat{started: make(chan struct{}, 8), planFirst: &decision}
-	s := NewServiceWithStore(Config{}, store, newBlockingRuntime(chat), nil)
+	s := NewServiceWithStore(Config{LLMConfigured: true}, store, newBlockingRuntime(chat), nil)
 	th, err := store.CreateAgentThreadWithWorkspace(ctx, systemdb.AgentThread{ProjectID: "testprj1", Title: "group"},
 		systemdb.AgentThreadWorkspace{TagID: systemdb.AgentTagGeneral, DispatchMode: systemdb.DispatchCollaborative, Source: systemdb.ThreadSourceWorkspace})
 	if err != nil {

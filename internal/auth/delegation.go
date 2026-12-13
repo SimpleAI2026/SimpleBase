@@ -187,6 +187,8 @@ func PrincipalFromDelegation(c JWTClaims) (Principal, error) {
 		TenantID:    c.TenantID,
 		ProjectIDs:  map[string]struct{}{c.ProjectID: {}},
 		Permissions: perms,
+		Delegated:   true,
+		RunID:       c.RunID,
 	}, nil
 }
 

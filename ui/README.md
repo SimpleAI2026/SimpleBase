@@ -56,7 +56,11 @@ yarn dev              # http://127.0.0.1:5173
 | `/console/s3` | S3Manager | 对象存储管理（上传 / 删除 / 预签名） |
 | `/console/gofunctions` | GoFunctions | 云函数（版本、激活、在线测试） |
 | `/console/cron-jobs` | CronJobs | 定时任务管理 |
-| `/console/agents` | AgentManager | 云助手（工作台第一项）：会话与定时调度 |
+| `/console/agents` | AgentFleet | 云助手集群门户（默认落地页）：窗口指标、助手卡、实时队列 |
+| `/console/agents/:agentID` | AgentDetail | 助手详情：概览 / 运行记录 / 触发器 / 护栏与并发 |
+| `/console/agents/:agentID/runs/:runID` | AgentRunView | 单 run 三栏观测（对话流 + 运行内省） |
+| `/console/agent-runs` | AgentRuns | 全局运行流（跨助手筛选与搜索） |
+| `/console/threads`、`/console/threads/:threadID` | AgentWorkspace | 会话与协作群三栏工作台 |
 | `/console/logs` | Logs | 日志查询与保留策略 |
 | `/console/users` | Users | 用户管理（`meta.requiresRole: 'superadminl1'`） |
 | `/docs`、`/docs/:module/:slug` | DocsWiki | 内嵌文档站（渲染仓库 `docs/`，DocsLayout） |

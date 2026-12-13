@@ -49,6 +49,25 @@ describe('TrendChart (echarts)', () => {
     expect(opt.xAxis.data).toEqual(['01-01', '01-02', '01-03'])
   })
 
+  it('formats ISO axis labels while preserving their original values', async () => {
+    const iso = '2026-12-10T08:00:00Z'
+    const w = mount(TrendChart, {
+      props: { points: [{ date: iso, requests: 4, errors: 1 }], mode: 'line' },
+      global: { stubs }
+    })
+    await flushPromises()
+    const opt = lastChart().setOption.mock.calls[0][0] as {
+      xAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } }
+    }
+    expect(opt.xAxis.data).toEqual([iso])
+    expect(opt.xAxis.axisLabel.formatter(iso)).toBe(new Date(iso).toLocaleString('zh-CN', {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+    }))
+    expect(opt.xAxis.axisLabel.formatter('01-01')).toBe('01-01')
+    expect(opt.xAxis.axisLabel.formatter('not-a-date')).toBe('not-a-date')
+    w.unmount()
+  })
+
   it('uses a taller canvas, capped bar width and a fading area under the request line', async () => {
     const w = mount(TrendChart, { props: { points, mode: 'bar' }, global: { stubs } })
     await flushPromises()

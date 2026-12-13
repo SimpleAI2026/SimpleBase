@@ -1,0 +1,1 @@
+[["SET","wechat:hot:stickies","[\"今晚打球吗\",\"周日下午聚餐\",\"把设计稿发我一下\"]","EX","86400"],["SETNX","wechat:online:lock","1"],["ZADD","wechat:active:conversations","100","c-group-family","80","c-group-work","60","c-peer-mom"]]

@@ -89,9 +89,9 @@ func TestAgentRunUsesProviderSavedViaSettingsAPI(t *testing.T) {
 	gw := llmgateway.NewService(resolver, nil, nil, nil)
 	provider := &agentbridge.RuntimeProvider{Settings: agentbridge.NewSettingsAccess(store)}
 	rt := &cloudagent.Runtime{
-		LLM: agentbridge.NewCloudAgentLLM(gw), Provider: provider,
-		ToolProtocol: "native",
-		RunTimeout:   30 * time.Second,
+		RunTimeout: 30 * time.Second,
+		Provider:   provider,
+		Executor:   harnessExecutor{provider: provider, fake: two},
 	}
 	e := echo.New()
 	e.HideBanner = true

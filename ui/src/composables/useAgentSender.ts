@@ -85,8 +85,6 @@ export function useAgentSender(opts: UseAgentSenderOptions) {
     if (opts.sending.value) return false
     const last = opts.chatMessages.value[opts.chatMessages.value.length - 1]
     if (last?.role !== 'assistant') return false
-    // 预算耗尽不是失败，只给「继续」；可续跑错误两个入口都给。
-    if (last.iterationLimited) return false
     if (!last.error || last.retryable === false) return false
     return opts.isCollaborativeThread.value ? collabRecoveryReady() : !!conv.failedRunId.value
   })
@@ -218,7 +216,7 @@ export function useAgentSender(opts: UseAgentSenderOptions) {
   }
 
   /**
-   * 继续：基于最后一条气泡所属的 run 续跑。预算耗尽的 run 也算可续，
+   * 继续：基于最后一条气泡所属的 run 续跑。
    * 失败气泡保留在原位（续跑不是重做，用户需要看到之前做到哪）。
    */
   function continueLast() {

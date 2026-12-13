@@ -1,20 +1,40 @@
 // 文件说明：http-api/agent.ts — `httpApi` 的云助手（助手、会话、标签、轮次、审批、MCP）部分；只在这里出现对应的 URL 与 wire → UI 转换。
 // 与 http-api.ts、其余域文件共同组成 `Api` 的唯一实现，不要在页面里直接 import 本文件。
 import { http } from '@/services/http'
-import type { AgentModuleInfo, AgentRun, ActiveAgentRun, Api } from '@/services/types'
+import type {
+  Agent,
+  AgentIdentityGuardrailsPatch,
+  AgentInsights,
+  AgentModuleInfo,
+  AgentOverview,
+  AgentRun,
+  AgentRunDetail,
+  AgentRunPage,
+  AgentRunQuery,
+  AgentRunStartResult,
+  ActiveAgentRun,
+  Api
+} from '@/services/types'
 import {
+  toAgent,
   toAgentApproval,
   toAgentHumanTask,
+  toAgentInsights,
+  toAgentOverview,
+  toAgentRunDetail,
+  toAgentRunPage,
   toAgentTag,
   toAgentTurn,
   toAgentWorkspaceCapabilities,
+  fromAgentIdentityGuardrailsPatch,
   fromAgentTagInput,
   toAgentMessage,
   toAgentThread,
   toCloudAgent,
   toMcpBuiltinServer,
   toMcpServer,
-  toMcpTestResult
+  toMcpTestResult,
+  toRun
 } from '@/services/converters/agent'
 import { attachAgentRun, attachAgentTurn, streamAgentRun, streamAgentTurn } from '@/services/agent-stream'
 import { projectPath } from '@/services/paths'
@@ -47,7 +67,22 @@ export const agentApi = {
           provider: String(m?.provider || ''),
           name: String(m?.name || '')
         }))
-      }))
+      })),
+    /** ACP 运行时：集群门户的窗口汇总（指标 + 按助手分布 + 实时队列）。 */
+    insights: (projectId, period) => fetchAgentInsights(period, projectId),
+    /** ACP 运行时：全局运行流（跨助手）。 */
+    runs: (projectId, params) => fetchAgentRuns(params, projectId),
+    /** ACP 运行时：单助手的运行列表 + 状态计数。 */
+    runsForAgent: (projectId, agentId, params) => fetchAgentRunsForAgent(agentId, params, projectId),
+    /** ACP 运行时：单助手概览。 */
+    overview: (projectId, agentId, period) => fetchAgentOverview(agentId, period, projectId),
+    /** ACP 运行时：单 run 详情。 */
+    run: (projectId, runId) => fetchAgentRun(runId, projectId),
+    /** ACP 运行时：门户一键运行（非流式）。 */
+    startRun: (projectId, agentId, body) => startAgentRun(agentId, body, projectId),
+    /** ACP 运行时：更新身份模式与护栏。 */
+    updateIdentityAndGuardrails: (projectId, agentId, patch) =>
+      updateAgentIdentityAndGuardrails(agentId, patch, projectId)
   },
 
   agentThreads: {
@@ -201,3 +236,110 @@ export const agentApi = {
         .then((r) => toMcpTestResult(r.data))
   },
 } satisfies Partial<Api>
+
+// —— ACP 运行时（codex-acp）：集群门户 / 全局运行流 / 单助手概览 ——
+//
+// 用法：页面既可经 `api.agents.*`（项目 ID 显式，见 services/api.ts），
+// 也可直接 import 本文件的命名导出（项目 ID 省略时取当前项目）。
+
+/**
+ * 解析项目 ID：显式传入优先，否则取当前项目。
+ *
+ * 服务层不静态依赖 store（stores/project → services/api → 本文件 会成环），
+ * 这里按需动态导入；与 services/http.ts 处理 401 时动态取 auth store 同源。
+ */
+async function resolveProjectId(explicit?: string): Promise<string> {
+  if (explicit && explicit.trim()) return explicit
+  const { useProjectStore } = await import('@/stores/project')
+  return useProjectStore().id
+}
+
+/** 集群门户的窗口汇总（GET /agents/insights）；period ∈ 1h|24h|7d|30d|all。 */
+export async function fetchAgentInsights(period?: string, projectId?: string): Promise<AgentInsights> {
+  const pid = await resolveProjectId(projectId)
+  return http
+    .get(projectPath(pid, 'agents', 'insights'), { params: period ? { period } : {} })
+    .then((r) => toAgentInsights(r.data))
+}
+
+/** 全局运行流（GET /agent-runs）：跨助手查看手动 / 定时 / 触发 / 协作群子任务。 */
+export async function fetchAgentRuns(params: AgentRunQuery = {}, projectId?: string): Promise<AgentRunPage> {
+  const pid = await resolveProjectId(projectId)
+  const query: Record<string, unknown> = {}
+  if (params.agentId) query.agent_id = params.agentId
+  if (params.status) query.status = params.status
+  if (params.source) query.source = params.source
+  if (params.q) query.q = params.q
+  if (params.limit !== undefined) query.limit = params.limit
+  if (params.offset !== undefined) query.offset = params.offset
+  return http.get(projectPath(pid, 'agent-runs'), { params: query }).then((r) => toAgentRunPage(r.data))
+}
+
+/** 单助手的运行列表 + 窗口内状态计数（GET /agents/:agentID/runs）。 */
+export async function fetchAgentRunsForAgent(
+  agentId: string,
+  params: { status?: string; limit?: number; offset?: number } = {},
+  projectId?: string
+): Promise<AgentRunPage> {
+  const pid = await resolveProjectId(projectId)
+  const query: Record<string, unknown> = {}
+  if (params.status) query.status = params.status
+  if (params.limit !== undefined) query.limit = params.limit
+  if (params.offset !== undefined) query.offset = params.offset
+  return http
+    .get(projectPath(pid, 'agents', agentId, 'runs'), { params: query })
+    .then((r) => toAgentRunPage(r.data))
+}
+
+/** 单助手概览（GET /agents/:agentID/overview）：指标 / 耗时直方图 / 来源占比 / 模型用量。 */
+export async function fetchAgentOverview(agentId: string, period?: string, projectId?: string): Promise<AgentOverview> {
+  const pid = await resolveProjectId(projectId)
+  return http
+    .get(projectPath(pid, 'agents', agentId, 'overview'), { params: period ? { period } : {} })
+    .then((r) => toAgentOverview(r.data))
+}
+
+/** 单 run 详情（GET /agent-runs/:runID）：run 行 + 所属会话。 */
+export async function fetchAgentRun(runId: string, projectId?: string): Promise<AgentRunDetail> {
+  const pid = await resolveProjectId(projectId)
+  return http.get(projectPath(pid, 'agent-runs', runId)).then((r) => toAgentRunDetail(r.data))
+}
+
+/**
+ * 门户一键运行（POST /agents/:agentID/runs）。
+ *
+ * stream=false 走同步等待，返回 run 与助手消息；
+ * stream=true 由后端直接返回 SSE（前端复用现有流式助手入口，本函数只用于非流式）。
+ */
+export async function startAgentRun(
+  agentId: string,
+  body: { content: string; stream: boolean },
+  projectId?: string
+): Promise<AgentRunStartResult> {
+  const pid = await resolveProjectId(projectId)
+  return http
+    .post(projectPath(pid, 'agents', agentId, 'runs'), { content: body.content, stream: body.stream })
+    .then((r) => {
+      const data = (r.data || {}) as WireRecord
+      const rawRun = data.run && typeof data.run === 'object' ? (data.run as WireRecord) : {}
+      const rawMessage = data.message && typeof data.message === 'object' ? (data.message as WireRecord) : undefined
+      const message = rawMessage ? toAgentMessage(rawMessage) : undefined
+      return {
+        run: toRun(rawRun),
+        message: message && message.id ? message : undefined,
+        agentId: String(data.agent_id ?? '')
+      }
+    })
+}
+
+/** 更新身份模式与护栏（PATCH /agents/:agentID）；只提交显式给出的字段。 */
+export async function updateAgentIdentityAndGuardrails(
+  agentId: string,
+  patch: AgentIdentityGuardrailsPatch,
+  projectId?: string
+): Promise<Agent> {
+  const pid = await resolveProjectId(projectId)
+  return http
+    .patch(projectPath(pid, 'agents', agentId), fromAgentIdentityGuardrailsPatch(patch))
+    .then((r) => toAgent(r.data))
+}

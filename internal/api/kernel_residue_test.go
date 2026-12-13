@@ -21,7 +21,7 @@ var kernelResidueFiles = []string{
 	// 健康 / 观测 / Echo 错误兜底 / 分段计时（认证子阶段）
 	"health.go", "observability_routes.go", "error.go", "stage_timing.go",
 	// 内置 MCP：经 subRequest 回到完整路由树，必须持有 Echo 实例（plan §10 既有例外）
-	"mcp_builtin.go", "mcp_builtin_admin.go", "mcp_builtin_session.go", "mcp_builtin_simplebase.go",
+	"mcp_builtin.go", "mcp_builtin_admin.go", "mcp_builtin_run.go", "mcp_builtin_session.go", "mcp_builtin_simplebase.go",
 	"mcp_dispatch.go", "mcp_handler.go", "mcp_test_connect.go",
 	// 路由依赖装配面（不含任何业务 handler 实现）
 	"backup_handler.go", "projects_handler.go",

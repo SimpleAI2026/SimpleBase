@@ -6,6 +6,7 @@ import { errorMessage } from '@/utils/format'
 import { agentRunFailureText, isResumableCode, isRetryableCode } from '@/utils/agent-errors'
 import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolProgress, applyToolResult, applyToolStart, settleToolCards } from '@/utils/tool-cards'
 import type { AgentPlanDecision, AgentRunMetrics, AgentStreamHandlers, ChatMsg, LlmStreamConnection } from '@/services/types'
+import { applyToolExtra, toGuardrailWarning, type GuardrailWarning } from '@/components/agent/agent-view'
 import { applyPlanDecision, replayPlanDecisions } from '@/utils/plan-replay'
 
 /** 运行阶段：前端必须追踪流式回调，工具期间不回落。 */
@@ -41,8 +42,8 @@ export function useAgentConversation(opts: ConversationOptions) {
    * 单助手的 plan 帧不触发整轮确认，也不暂停流。
    */
   const plan = ref<AgentPlanDecision | null>(null)
-  /** 最近一次 run 是否以迭代上限结束（界面据此提示可发送「继续」）。 */
-  const iterationLimited = ref(false)
+  /** 最近一次护栏告警（重复调用等）：界面据此显示提示条。 */
+  const guardrail = ref<GuardrailWarning | null>(null)
 
   let conn: LlmStreamConnection | null = null
   let timer: ReturnType<typeof setInterval> | null = null
@@ -51,7 +52,7 @@ export function useAgentConversation(opts: ConversationOptions) {
   const sending = computed(() => phase.value === 'thinking' || phase.value === 'streaming' || phase.value === 'tool' || phase.value === 'awaiting_confirm')
 
   /**
-   * 末条助手气泡是否可「继续」：可续跑错误或预算耗尽。
+   * 末条助手气泡是否可「继续」：可续跑错误。
    * 续跑基于这一条所属的 run（failedRunId 在实时路径赋值，历史路径由气泡自带标记）。
    */
   const canContinue = computed(() => {
@@ -88,7 +89,7 @@ export function useAgentConversation(opts: ConversationOptions) {
     lastError.value = null
     failedRunId.value = ''
     confirmation.value = null
-    iterationLimited.value = false
+    guardrail.value = null
     started = Date.now()
     timer = setInterval(() => { elapsedMs.value = Date.now() - started }, 1000)
   }
@@ -189,12 +190,14 @@ export function useAgentConversation(opts: ConversationOptions) {
         if (phase.value === 'awaiting_confirm') phase.value = 'tool'
         handlers.onConfirmationResolved?.(callId, approved)
       },
-      onToolResult: (name, content, callId, durationMs, isError, truncated) => {
+      onToolResult: (name, content, callId, durationMs, isError, truncated, extra) => {
         // 工具结果到达后保持 tool → thinking（等下一个 token），而非立即 streaming。
         phase.value = 'thinking'
         confirmation.value = null
         reply.toolCalls = applyToolResult(reply.toolCalls || [], name, { content, durationMs, isError, truncated }, callId)
-        handlers.onToolResult?.(name, content, callId, durationMs, isError, truncated)
+        // SSE v4：子代理归属（parent_call_id）与文件变更块（diffs）。
+        applyToolExtra(reply.toolCalls || [], callId, extra)
+        handlers.onToolResult?.(name, content, callId, durationMs, isError, truncated, extra)
       },
       onToolProgress: (name, elapsed, callId) => {
         // 心跳同步运行时长（长工具期间前端可见进度，不回落 thinking）。
@@ -203,6 +206,12 @@ export function useAgentConversation(opts: ConversationOptions) {
         handlers.onToolProgress?.(name, elapsed, callId)
       },
       onUsage: (value) => { metrics.value = value; handlers.onUsage?.(value) },
+      onGuardrailWarning: (event) => {
+        // 护栏告警：重复调用等阈值触发。只记最新一条，界面显示提示条。
+        const warning = toGuardrailWarning(event)
+        if (warning) guardrail.value = warning
+        handlers.onGuardrailWarning?.(event)
+      },
       onPlan: (ev) => {
         plan.value = applyPlanDecision(plan.value, ev.decision)
         handlers.onPlan?.(ev)
@@ -222,14 +231,6 @@ export function useAgentConversation(opts: ConversationOptions) {
         } else {
           phase.value = reason === 'canceled' ? 'canceled' : 'done'
           if (reason === 'canceled') reply.canceled = true
-          // 预算耗尽不是失败：气泡标 iterationLimited 并给「继续」，不画成红色错误。
-          if (reason === 'max_iterations') {
-            iterationLimited.value = true
-            reply.iterationLimited = true
-            reply.resumable = true
-            reply.retryable = true
-            reply.errorCode = 'max_iterations'
-          }
         }
         cleanup()
         handlers.onEnd?.(reason)
@@ -329,7 +330,8 @@ export function useAgentConversation(opts: ConversationOptions) {
     lastError.value = null
     failedRunId.value = ''
     confirmation.value = null
+    guardrail.value = null
   }
 
-  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, plan, iterationLimited, canContinue, start, attach, stop, clear, clearPlan, seedPlan, resolveConfirm }
+  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, plan, guardrail, canContinue, start, attach, stop, clear, clearPlan, seedPlan, resolveConfirm }
 }

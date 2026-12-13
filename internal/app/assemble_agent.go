@@ -5,9 +5,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
 	"github.com/linkxzhou/SimpleBase/internal/agentrun"
+	"github.com/linkxzhou/SimpleBase/internal/api"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/config"
 	"github.com/linkxzhou/SimpleBase/internal/dbbridge"
@@ -49,7 +51,7 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 		}
 	}
 	if a.cfg.Agent.SkillsCLI && a.logger != nil {
-		if failure := cloudagent.ValidateExecutable(cliPath); failure != "" {
+		if failure := agentcore.ValidateExecutable(cliPath); failure != "" {
 			a.logger.Warn("cloud agent CLI unavailable", zap.String("reason", failure))
 		} else {
 			a.logger.Info("cloud agent CLI ready", zap.String("path", cliPath))
@@ -70,7 +72,7 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 		DelegationTTL:  a.cfg.Agent.EffectiveDelegationTTL(),
 		Issuer:         agentbridge.NewDelegationIssuer(a.cfg.Auth.APIKeyHashSecret, reg),
 		Policy:         agentbridge.NewCommandPolicy(),
-		ToolProtocol:   a.cfg.LLM.EffectiveAgentToolProtocol(),
+		LLMMode:        a.cfg.Agent.ACP.EffectiveLLMMode(),
 		Logger:         a.logger,
 		TraceLog:       a.cfg.Agent.TraceLog,
 		Confirm:        confirms,
@@ -78,41 +80,93 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 	if a.sandboxMgr != nil && a.sandboxMgr.Available() {
 		provider.Sandbox = &sandboxAdapter{m: a.sandboxMgr}
 	}
-	rt := &cloudagent.Runtime{
-		LLM: agentbridge.NewCloudAgentLLM(a.llmSvc), Provider: provider,
-		MaxIterations: a.cfg.LLM.EffectiveAgentMaxIterations(),
-		RunTimeout:    a.cfg.LLM.EffectiveAgentRunTimeout(),
-		RunTimeoutMax: a.cfg.LLM.EffectiveAgentRunTimeoutMax(),
-		ToolProtocol:  a.cfg.LLM.EffectiveAgentToolProtocol(), ConfirmTimeout: a.cfg.Agent.EffectiveConfirmTimeout(),
-		Logger: a.logger, TraceLog: a.cfg.Agent.TraceLog, Confirm: confirms,
-	}
 	// MCP（planv6.2 §6-4）：默认关闭；关闭时不装配连接器，
-	// Agent 保存 mcp: 引用会被 api 层拒绝，run 也不会装配 MCP 工具。
-	// 内置 MCP（planv6.7 §3.6）开启时也要装配：云助手经进程内会话使用它。
-	// 此时若外部 MCP 关闭，连接器只服务内置 Server。
+	// Agent 保存 mcp: 引用会被 api 层拒绝，run 也不会注入外部 MCP。
+	// 内置 MCP（planv6.7 §3.6）开启时也要装配：云助手经 run 级 MCP 端点使用它。
 	if a.cfg.Agent.MCP.Enabled || a.cfg.Agent.MCP.Builtin {
-		rt.MCP = agentbridge.NewMCPConnector(a.systemStore, agentbridge.MCPOptions{
+		a.mcpConnector = agentbridge.NewMCPConnector(a.systemStore, agentbridge.MCPOptions{
 			AllowHTTP:       a.cfg.Agent.MCP.AllowHTTP,
 			DisableExternal: !a.cfg.Agent.MCP.Enabled,
 		})
-		rt.MCPPolicy = agentbridge.NewMCPPolicy(a.systemStore)
+		a.mcpPolicy = agentbridge.NewMCPPolicy(a.systemStore)
+		provider.MCP = a.mcpConnector
+	}
+	acpCfg := a.cfg.Agent.ACP
+	rt := &cloudagent.Runtime{
+		Provider:      provider,
+		RunTimeout:    a.cfg.LLM.EffectiveAgentRunTimeout(),
+		RunTimeoutMax: a.cfg.LLM.EffectiveAgentRunTimeoutMax(),
+		Logger:        a.logger,
+		TraceLog:      a.cfg.Agent.TraceLog,
+		Options: cloudagent.RunOptions{
+			Command:          acpCfg.EffectiveCommand(),
+			CodexPath:        acpCfg.EffectiveCodexPath(),
+			HandshakeTimeout: acpCfg.EffectiveHandshakeTimeout(),
+			CloseGrace:       acpCfg.EffectiveCloseGrace(),
+			SandboxMode:      acpCfg.EffectiveSandboxMode(),
+			WorkspaceRoot:    acpCfg.WorkspaceRoot,
+		},
+	}
+	if a.agentExecutor != nil {
+		rt.Executor = a.agentExecutor
+	}
+	if !acpCfg.Enabled || a.agentExecutor != nil {
+		return rt
+	}
+	// 启动探活：ACP 二进制缺失只告警并把能力标记为不可用，服务照常启动。
+	if ok, reason := rt.Capabilities(); !ok {
+		a.logger.Warn("cloud agent ACP runtime unavailable", zap.String("reason", reason))
 	}
 	return rt
 }
 
+// mcpAttachers 返回可注入内置 MCP 的宿主组件（未装配时返回 nil）。
+func (a *App) mcpAttachers() []api.BuiltinMCPAttacher {
+	var out []api.BuiltinMCPAttacher
+	if a.mcpConnector != nil {
+		out = append(out, a.mcpConnector)
+	}
+	if a.mcpPolicy != nil {
+		out = append(out, a.mcpPolicy)
+	}
+	return out
+}
+
 // assembleAgentRun 构造 Agent 协作应用服务：固定助手会话的 run、协作群轮次、群定时、审批与事件环。
 // 仓储经窄端口注入（*systemdb.Store 隐式满足）；配额 / 审计端口仅在对应服务存在时注入。
+// SetAgentExecutor 注入测试用执行器（仅测试装配调用；生产不设置，走真实 ACP）。
+func (a *App) SetAgentExecutor(exec cloudagent.Executor) {
+	a.agentExecutor = exec
+	if a.runtime != nil {
+		a.runtime.Executor = exec
+	}
+}
+
 func (a *App) assembleAgentRun(runtime *cloudagent.Runtime, confirms *agentrun.ConfirmHub) *agentrun.Service {
 	ports := agentrun.FromStore(a.systemStore)
 	if a.usageSvc != nil {
 		ports.Quota = a.usageSvc
+		ports.Usage = a.usageSvc
+	}
+	if a.systemStore != nil {
+		ports.Traces = a.systemStore
 	}
 	if a.auditSvc != nil {
 		ports.Audit = a.auditSvc
 	}
+	// 可用性口径：ACP 运行时开启（或注入了测试执行器）且网关服务在位。
+	// 配置下发与执行内核解耦：acp.enabled=false 时 run 直接报 acp_unavailable。
+	llmConfigured := a.llmSvc != nil && (a.cfg.Agent.ACP.Enabled || a.agentExecutor != nil)
 	return agentrun.NewService(agentrun.Config{
-		SkillsCLI: a.cfg.Agent.SkillsCLI,
-		Sandbox:   a.sandboxMgr != nil && a.sandboxMgr.Available(),
+		SkillsCLI:      a.cfg.Agent.SkillsCLI,
+		Sandbox:        a.sandboxMgr != nil && a.sandboxMgr.Available(),
+		LLMConfigured:  llmConfigured,
+		MCPConfigured:  a.mcpConnector != nil,
+		ConfirmTimeout: a.cfg.Agent.EffectiveConfirmTimeout(),
+		PlannerLLM:     agentbridge.NewCloudAgentLLM(a.llmSvc),
+
+		MaxConcurrentDefault: a.cfg.Agent.ACP.EffectiveMaxConcurrentDefault(),
+		QueueTimeout:         a.cfg.Agent.ACP.EffectiveQueueTimeout(),
 	}, ports, runtime, confirms)
 }
 

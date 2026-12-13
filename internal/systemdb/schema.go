@@ -314,7 +314,10 @@ var systemTables = []systemTable{
 			updated_at TIMESTAMP NOT NULL,
 			archived_at TIMESTAMP,
 			builtin_key VARCHAR DEFAULT '',
-			writable BIGINT DEFAULT 0
+			writable BIGINT DEFAULT 0,
+			identity_mode VARCHAR NOT NULL DEFAULT 'autonomous',
+			guardrails_json VARCHAR NOT NULL DEFAULT '{}',
+			framework VARCHAR NOT NULL DEFAULT 'codex-acp'
 		)`},
 	{name: "sys_agent_threads", ddl: `CREATE TABLE IF NOT EXISTS sys_agent_threads (
 			id VARCHAR NOT NULL,
@@ -355,7 +358,10 @@ var systemTables = []systemTable{
 			tool_calls BIGINT DEFAULT 0,
 			error_code VARCHAR DEFAULT '',
 			retry_of_run_id VARCHAR DEFAULT '',
-			initiator_id VARCHAR
+			initiator_id VARCHAR,
+			source VARCHAR NOT NULL DEFAULT 'manual',
+			cached_tokens BIGINT DEFAULT 0,
+			model VARCHAR NOT NULL DEFAULT ''
 		)`},
 	// sys_agent_approvals 是破坏性工具调用的审批队列（planv6.6）。
 	// 与 sys_agent_runs 分离：run 是执行记录，审批是「待办」，

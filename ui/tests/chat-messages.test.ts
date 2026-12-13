@@ -44,7 +44,6 @@ describe('toChatMessage 再执行标记', () => {
     const msg = toChatMessage({ ...base, error_code: 'llm_timeout', error_message: '模型响应超时' })
     expect(msg.retryable).toBe(true)
     expect(msg.resumable).toBe(true)
-    expect(msg.iterationLimited).toBe(false)
     expect(msg.error).toContain('运行失败')
   })
 
@@ -52,13 +51,6 @@ describe('toChatMessage 再执行标记', () => {
     const msg = toChatMessage({ ...base, error_code: 'llm_auth_failed', error_message: '模型服务鉴权失败' })
     expect(msg.retryable).toBe(false)
     expect(msg.resumable).toBe(false)
-  })
-
-  it('预算耗尽：只标 iterationLimited，不画成失败', () => {
-    const msg = toChatMessage({ ...base, error_code: 'max_iterations' })
-    expect(msg.iterationLimited).toBe(true)
-    expect(msg.error).toBeUndefined()
-    expect(msg.resumable).toBe(true)
   })
 })
 

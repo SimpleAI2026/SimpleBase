@@ -42,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
@@ -132,31 +133,114 @@ func writeAPI(w http.ResponseWriter, status int, code string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": code}})
 }
 
-func toolDeltas(id string, argv []string) []cloudagent.StreamDelta {
+// scriptStep 是一步脚本化输出。
+//
+// 执行内核已换成 codex-acp（子进程），进程内不再有模型流增量，因此这里用包内
+// 私有的步骤类型描述「这一轮产出什么」：文本步产出正文，工具步产出一次
+// simplebase 工具调用（参数一次到位，与 ACP 的 tool_call 事件同形）。
+type scriptStep struct {
+	// Content 是文本步的正文增量。
+	Content string
+	// ToolID / ToolName / ToolArgs 是工具步的调用参数（Arguments 是 JSON 串）。
+	ToolID   string
+	ToolName string
+	ToolArgs string
+	// Finish 表示本步结束该轮。
+	Finish bool
+}
+
+// toolStep 构造一次 simplebase 工具调用步骤（arguments 是 {"argv":[...]}）。
+func toolStep(id string, argv []string) []scriptStep {
 	raw, _ := json.Marshal(map[string]any{"argv": argv})
-	s := string(raw)
-	cut := len(s) / 2
-	return []cloudagent.StreamDelta{
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ID: id, Name: "simplebase", ArgsDelta: s[:cut]}},
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ArgsDelta: s[cut:]}},
-		{Finish: true},
-	}
+	return []scriptStep{{ToolID: id, ToolName: "simplebase", ToolArgs: string(raw), Finish: true}}
 }
 
-// toolStdinDeltas 构造带内联 stdin 的工具调用（planv6.0 D3：--file -）。
-func toolStdinDeltas(id string, argv []string, stdin string) []cloudagent.StreamDelta {
+// toolStdinStep 构造带内联 stdin 的工具调用步骤（planv6.0 D3：--file -）。
+func toolStdinStep(id string, argv []string, stdin string) []scriptStep {
 	raw, _ := json.Marshal(map[string]any{"argv": argv, "stdin": stdin})
-	s := string(raw)
-	cut := len(s) / 2
-	return []cloudagent.StreamDelta{
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ID: id, Name: "simplebase", ArgsDelta: s[:cut]}},
-		{ToolCall: &cloudagent.ToolCallDelta{Index: 0, ArgsDelta: s[cut:]}},
-		{Finish: true},
-	}
+	return []scriptStep{{ToolID: id, ToolName: "simplebase", ToolArgs: string(raw), Finish: true}}
 }
 
-func textDeltas(text string) []cloudagent.StreamDelta {
-	return []cloudagent.StreamDelta{{Content: text, Finish: true}}
+// textStep 构造一段文本输出步骤。
+func textStep(text string) []scriptStep {
+	return []scriptStep{{Content: text, Finish: true}}
+}
+
+// scriptLLM 是可脚本化的 ChatClient 假实现（路由级用例用；handler 单测的同名实现在 internal/api/agenthttp）。
+//
+// 脚本不再经由模型流流转：Chat 只是一次非流式补全（Planner / 群栅栏用），
+// 真正的多轮执行由 scriptExecutor 消费脚本步骤完成。
+type scriptLLM struct {
+	mu    sync.Mutex
+	steps [][]scriptStep
+	n     int
+}
+
+// reset 换一份新脚本并把游标归零。
+func (s *scriptLLM) reset(steps [][]scriptStep) {
+	s.mu.Lock()
+	s.steps = steps
+	s.n = 0
+	s.mu.Unlock()
+}
+
+// nextSteps 取下一轮脚本步骤；脚本用尽时返回一段收尾文本。
+func (s *scriptLLM) nextSteps() []scriptStep {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n < len(s.steps) {
+		steps := s.steps[s.n]
+		s.n++
+		return steps
+	}
+	return []scriptStep{{Content: "done", Finish: true}}
+}
+
+// Chat 实现 cloudagent.ChatClient（非流式补全）。
+func (s *scriptLLM) Chat(context.Context, string, cloudagent.ChatRequest) (cloudagent.ChatResponse, error) {
+	return cloudagent.ChatResponse{Content: "done"}, nil
+}
+
+// scriptExecutor 是测试用执行器：把 scriptLLM 的脚本步骤映射成 ACP 事件，
+// 让 SSE / 落库用例不必拉起真实 codex-acp 子进程。
+type scriptExecutor struct {
+	llm *scriptLLM
+	// exec 非空时执行脚本里的 simplebase 工具调用（委托链路 E2E 用）。
+	exec func(ctx context.Context, callID, args string) (string, bool)
+}
+
+// Run 消费脚本步骤并 emit ACP 事件：文本步出正文，工具步出 tool_call / tool_result，
+// 工具执行后继续下一轮脚本，直到脚本用尽。
+func (e scriptExecutor) Run(ctx context.Context, in cloudagent.ExecutorInput, emit acp.EmitFunc) (cloudagent.ExecutorResult, error) {
+	var content strings.Builder
+	for {
+		if err := ctx.Err(); err != nil {
+			return cloudagent.ExecutorResult{Content: content.String()}, err
+		}
+		var callID, callName, callArgs string
+		for _, step := range e.llm.nextSteps() {
+			if step.Content != "" {
+				content.WriteString(step.Content)
+				emit(acp.Event{Type: acp.EventToken, Content: step.Content})
+			}
+			if step.ToolID != "" || step.ToolName != "" {
+				callID, callName, callArgs = step.ToolID, step.ToolName, step.ToolArgs
+			}
+			if step.Finish {
+				break
+			}
+		}
+		if e.exec == nil || callName != "simplebase" || callID == "" {
+			return cloudagent.ExecutorResult{Content: content.String(), Framework: "codex-acp"}, nil
+		}
+		emit(acp.Event{Type: acp.EventToolCall, CallID: callID, Name: callName, Arguments: callArgs})
+		out, handled := e.exec(ctx, callID, callArgs)
+		if !handled {
+			return cloudagent.ExecutorResult{Content: content.String()}, fmt.Errorf("invalid scripted tool arguments for %s", callID)
+		}
+		emit(acp.Event{Type: acp.EventToolResult, CallID: callID, Name: callName,
+			Content: out, IsError: strings.Contains(out, `"ok":false`)})
+	}
 }
 
 // mustListAgents 返回某项目的全部助手（测试辅助）。
@@ -270,11 +354,6 @@ type skillData struct {
 	secret string
 }
 
-type stepDelta struct {
-	deltas []cloudagent.StreamDelta
-	i      int
-}
-
 func (d *skillData) reset() {
 	d.mu.Lock()
 	d.hits = nil
@@ -334,22 +413,6 @@ func (d *skillData) record(method, path string, status int) {
 	d.mu.Lock()
 	d.hits = append(d.hits, skillHit{method, path, status})
 	d.mu.Unlock()
-}
-
-func (s *stepDelta) NextDelta() (cloudagent.StreamDelta, error) {
-	if s.i >= len(s.deltas) {
-		return cloudagent.StreamDelta{}, io.EOF
-	}
-	d := s.deltas[s.i]
-	s.i++
-	return d, nil
-}
-func (s *stepDelta) Next() (string, bool, error) {
-	d, err := s.NextDelta()
-	if err != nil {
-		return "", true, err
-	}
-	return d.Content, d.Finish, nil
 }
 
 // openAgentStore 打开带系统 schema 的内存系统库（单连接；与 agenthttp 测试夹具同形）。
@@ -593,5 +656,3 @@ func doRequest(e *echo.Echo, method, path string, body any) *httptest.ResponseRe
 	e.ServeHTTP(rec, req)
 	return rec
 }
-
-func (s *stepDelta) Close() error { return nil }

@@ -421,7 +421,7 @@ func TestArchitectureGateRules(t *testing.T) {
 		{name: "模拟违例：领域包 import api", pkgs: pkgs("internal/catalog", "github.com/linkxzhou/SimpleBase/internal/api"), wantSub: "R1 internal/catalog → internal/api"},
 		{name: "模拟违例：agentbridge import agentrun", pkgs: pkgs("internal/agentbridge", "github.com/linkxzhou/SimpleBase/internal/agentrun"), wantSub: "R6 internal/agentbridge → internal/agentrun"},
 		{name: "模拟违例：独立模块 import 宿主", pkgs: pkgs("gocloudagent/group", "github.com/linkxzhou/SimpleBase/internal/auth"), wantSub: "R9 gocloudagent/group → internal/auth"},
-		{name: "gocloudagent 可依赖 gosandbox/host", pkgs: pkgs("gocloudagent/tools", "github.com/linkxzhou/SimpleBase/gosandbox/host", "github.com/linkxzhou/SimpleBase/gocloudagent/agentcore")},
+		{name: "gocloudagent 可依赖 gosandbox/host", pkgs: pkgs("gocloudagent/mcp", "github.com/linkxzhou/SimpleBase/gosandbox/host", "github.com/linkxzhou/SimpleBase/gocloudagent/agentcore")},
 		{name: "模拟违例：litellm import catalog", pkgs: pkgs("internal/litellm", "github.com/linkxzhou/SimpleBase/internal/catalog"), wantSub: "R7 internal/litellm → internal/catalog"},
 		{name: "模拟违例：utils import catalog", pkgs: pkgs("internal/utils/mask", "github.com/linkxzhou/SimpleBase/internal/catalog"), wantSub: "R8 internal/utils/mask → internal/catalog"},
 		{name: "模拟违例：api 直调 UpdateAgentRunStatus", pkgs: pkg2("internal/api/agent_run_handler.go", "UpdateAgentRunStatus"), wantSub: "R10 internal/api/agent_run_handler.go 调用 UpdateAgentRunStatus"},

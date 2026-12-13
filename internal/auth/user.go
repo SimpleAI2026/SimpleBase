@@ -116,12 +116,26 @@ type UpdateUserInput struct {
 	MustChangePassword *bool
 }
 
+// UserListFilter 是分页前的平台账号筛选条件。
+type UserListFilter struct {
+	Keyword string
+	Role    Role
+	Status  string
+}
+
+// UserListPage 是一页平台账号及筛选后的完整结果数。
+type UserListPage struct {
+	Users      []User
+	NextCursor string
+	Total      int64
+}
+
 // UserRepository 抽象 sys_users / sys_project_owners 持久化。
 type UserRepository interface {
 	Create(ctx context.Context, u User) error
 	GetByID(ctx context.Context, id string) (User, error)
 	GetByUsername(ctx context.Context, username string) (User, error)
-	List(ctx context.Context, limit int, cursor string) ([]User, string, error)
+	List(ctx context.Context, limit int, cursor string, filter UserListFilter) (UserListPage, error)
 	Update(ctx context.Context, u User) error
 	CountByUsername(ctx context.Context, username string) (int, error)
 
@@ -247,9 +261,10 @@ func (s *UserService) GetByUsername(ctx context.Context, username string) (User,
 	return s.repo.GetByUsername(ctx, normalizeUsername(username))
 }
 
-func (s *UserService) List(ctx context.Context, limit int, cursor string) ([]User, string, error) {
+func (s *UserService) List(ctx context.Context, limit int, cursor string, filter UserListFilter) (UserListPage, error) {
 	limit = pagelimit.Normalize(limit, 20, 100)
-	return s.repo.List(ctx, limit, cursor)
+	filter.Keyword = strings.TrimSpace(filter.Keyword)
+	return s.repo.List(ctx, limit, cursor, filter)
 }
 
 // Update 修改账号。禁止把任何人升为 superadminl1；禁止改/禁用保护账号。

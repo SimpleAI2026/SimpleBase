@@ -103,6 +103,10 @@ export interface AgentToolCallCard {
   /** 卡片阶段：generating / pending / awaiting_confirm / running / success / error / timeout / canceled / interrupted。 */
   status?: string
   argv?: string[]
+  /** SSE v4：父调用 ID；非空表示该调用来自子代理（工具卡按它缩进嵌套）。 */
+  parent_call_id?: string
+  /** SSE v4：文件变更块（该工具写入的文件与补丁）。 */
+  diffs?: AgentDiffBlock[]
 }
 
 export interface ChatMsg {
@@ -127,8 +131,6 @@ export interface ChatMsg {
   retryable?: boolean
   /** 可基于已完成的进度继续（保留历史与工具摘要）。 */
   resumable?: boolean
-  /** 预算耗尽：已完成一部分，不是失败。 */
-  iterationLimited?: boolean
 }
 
 export interface AgentMessage {
@@ -213,6 +215,12 @@ export interface AgentWorkspaceCapabilities {
   maxInstruction: number
   confirmPolicies: string[]
   threadKinds: AgentThreadKind[]
+  /** SSE 协议版本；当前运行时固定为 4（ACP）。读到非 4 必须明确报「前后端版本不匹配」。 */
+  acpReady: boolean
+  /** 项目模型出口（供应商 base_url + key）是否已配置。 */
+  llmConfigured: boolean
+  /** 执行内核标识（codex-acp）。 */
+  runtime: string
 }
 
 export interface AgentThreadCreateOptions {
@@ -652,14 +660,18 @@ export interface AgentStreamHandlers {
   onFrameContext?: (ctx: { runId?: string; agentId?: string }) => void
   onThinking?: (elapsedMs: number, content?: string) => void
   onToken?: (text: string) => void
-  onToolCall?: (name: string, args: string, callId?: string) => void
+  /** SSE v4：parentCallId 非空表示这次调用来自子代理（工具卡按它缩进嵌套）。 */
+  onToolCall?: (name: string, args: string, callId?: string, parentCallId?: string) => void
   onToolCallDelta?: (name: string, argsDelta: string, callId?: string) => void
   onToolStart?: (name: string, callId?: string) => void
   onConfirmationRequired?: (callId: string, argv: string[], message: string) => void
   onConfirmationResolved?: (callId: string, approved: boolean) => void
-  onToolResult?: (name: string, content: string, callId?: string, durationMs?: number, isError?: boolean, truncated?: boolean) => void
+  /** SSE v4：extra 带子代理归属与文件变更块（diffs）。 */
+  onToolResult?: (name: string, content: string, callId?: string, durationMs?: number, isError?: boolean, truncated?: boolean, extra?: AgentToolResultExtra) => void
   /** 工具执行心跳：长工具期间周期推送。 */
-  onToolProgress?: (name: string, elapsedMs: number, callId?: string) => void
+  onToolProgress?: (name: string, elapsedMs: number, callId?: string, parentCallId?: string) => void
+  /** SSE v4：护栏告警帧（重复调用达到阈值；kind=pause 表示已暂停）。 */
+  onGuardrailWarning?: (ev: AgentGuardrailWarning) => void
   onUsage?: (metrics: AgentRunMetrics) => void
   /** code 只在失败时出现（与 error 帧同一错误码），用于区分 run_timeout / llm_timeout。 */
   onEnd?: (reason?: string, code?: string) => void
@@ -670,4 +682,163 @@ export interface AgentStreamHandlers {
 export interface AgentModelsResponse {
   default_model: string
   models: { provider: string; name: string }[]
+}
+
+// —— ACP 运行时（codex-acp）契约：集群门户 / 全局运行流 / 单助手概览 ——
+
+/** 身份模式：自主（助手自有权限）/ 委托（助手权限 ∩ 发起人实时权限）。 */
+export type AgentIdentityMode = 'autonomous' | 'delegated'
+
+/** 运行来源：手动 / 定时 / 事件触发 / 协作群子任务。 */
+export type AgentRunSource = 'manual' | 'cron' | 'trigger' | 'collab'
+
+/** 助手级护栏与并发上限；超时为 0 表示使用实例默认。 */
+export interface AgentGuardrails {
+  /** 重复调用告警阈值。 */
+  repeatWarn: number
+  /** 重复调用暂停阈值（必须大于 repeatWarn）。 */
+  repeatPause: number
+  /** 并发上限（0-50）。 */
+  maxConcurrency: number
+  /** 空闲超时秒数（0 = 实例默认）。 */
+  idleTimeoutSeconds: number
+  /** 硬超时秒数（0 = 实例默认）。 */
+  hardTimeoutSeconds: number
+}
+
+/** 运行状态分布（集群 4 指标与单助手概览共用）。 */
+export interface AgentRunStats {
+  total: number
+  running: number
+  queued: number
+  completed: number
+  failed: number
+  canceled: number
+}
+
+/** 门户里单个助手的窗口内画像。 */
+export interface AgentInsight {
+  agentId: string
+  name: string
+  module: string
+  identityMode: AgentIdentityMode
+  framework: string
+  runs: number
+  active: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  reasoningTokens: number
+  totalTokens: number
+  avgDurationMs: number
+}
+
+/** 集群门户的窗口汇总（指标 + 按助手分布 + 实时队列）。 */
+export interface AgentInsights {
+  period: string
+  stats: AgentRunStats
+  agentCount: number
+  tokens: number
+  successRate: number
+  agents: AgentInsight[]
+  queue: RunListItem[]
+}
+
+/** 单次运行（runDTO 全字段）。 */
+export interface Run extends AgentRun {
+  started_at?: string
+  finished_at?: string
+  duration_ms: number
+  prompt_tokens: number
+  completion_tokens: number
+  reasoning_tokens: number
+  tool_calls: number
+}
+
+/** 运行流的一行：run 全字段 + 来源 / 发起人 / 模型 / 缓存 token / 创建时间。 */
+export interface RunListItem extends Run {
+  source: AgentRunSource
+  initiatorId?: string
+  model?: string
+  cachedTokens: number
+  createdAt: string
+}
+
+/** 运行列表分页（全局运行流与单助手运行记录共用）。 */
+export interface AgentRunPage {
+  runs: RunListItem[]
+  total: number
+  limit?: number
+  offset?: number
+  /** 单助手运行记录附带的窗口内状态计数。 */
+  stats?: AgentRunStats
+}
+
+/** 单助手详情页的概览：指标 + 耗时直方图 + 来源占比 + 模型用量。 */
+export interface AgentOverview {
+  agent: Agent
+  stats: AgentRunStats
+  runs: number
+  tokens: number
+  avgDurationMs: number
+  durations: { label: string; count: number }[]
+  sources: { source: string; count: number }[]
+  models: { model: string; runs: number; promptTokens: number; completionTokens: number; cachedTokens: number }[]
+}
+
+/** 单 run 详情：run 行 + 所属会话（会话不可读时省略）。 */
+export interface AgentRunDetail {
+  run: RunListItem
+  thread?: AgentThread
+}
+
+/** 云助手定义（ACP 运行时）：沿用既有字段，补身份模式 / 执行框架 / 护栏。 */
+export interface Agent extends CloudAgent {
+  identityMode: AgentIdentityMode
+  framework: string
+  guardrails: AgentGuardrails
+}
+
+/** 运行列表查询参数。 */
+export interface AgentRunQuery {
+  agentId?: string
+  status?: string
+  source?: string
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+/** 身份模式 + 护栏的局部更新（PATCH /agents/:agentID）。 */
+export interface AgentIdentityGuardrailsPatch {
+  identityMode?: AgentIdentityMode
+  guardrails?: Partial<AgentGuardrails>
+}
+
+/** 门户一键运行（非流式）的结果。 */
+export interface AgentRunStartResult {
+  run: Run
+  message?: AgentMessage
+  agentId: string
+}
+
+/** SSE v4：文件变更块。 */
+export interface AgentDiffBlock {
+  path: string
+  kind?: string
+  patch?: string
+}
+
+/** SSE v4：工具结果的扩展载荷（子代理归属 + 文件变更）。 */
+export interface AgentToolResultExtra {
+  parentCallId?: string
+  diffs: AgentDiffBlock[]
+}
+
+/** SSE v4：护栏告警帧。kind=warn 是告警，kind=pause 表示已暂停本轮。 */
+export interface AgentGuardrailWarning {
+  kind: string
+  count: number
+  tool?: string
+  message?: string
 }

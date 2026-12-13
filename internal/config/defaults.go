@@ -118,8 +118,6 @@ func defaultLLMConfig() LLMConfig {
 	return LLMConfig{
 		Enabled:            true,
 		Providers:          map[string]ProviderConfig{},
-		AgentToolProtocol:  AgentToolProtocolAuto,
-		AgentMaxIterations: defaultAgentMaxIterations,
 		AgentRunTimeout:    defaultAgentRunTimeout,
 		AgentRunTimeoutMax: defaultAgentRunTimeoutMax,
 	}
@@ -131,6 +129,17 @@ func defaultAgentConfig() AgentConfig {
 		DelegationTTL:  15 * time.Minute,
 		ConfirmTimeout: 2 * time.Minute,
 		MCP:            MCPConfig{Builtin: true},
+		ACP: ACPConfig{
+			Enabled:              false,
+			Command:              "codex-acp",
+			CodexPath:            "codex",
+			LLMMode:              ACPModeAuto,
+			HandshakeTimeout:     30 * time.Second,
+			CloseGrace:           5 * time.Second,
+			QueueTimeout:         5 * time.Minute,
+			SandboxMode:          "workspace-write",
+			MaxConcurrentDefault: 3,
+		},
 	}
 }
 

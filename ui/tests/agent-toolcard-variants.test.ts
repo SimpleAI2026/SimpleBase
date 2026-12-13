@@ -128,11 +128,6 @@ describe('ConversationView extra branches', () => {
     expect(scroller.props('followKey')).not.toBe(previousKey)
 
     previousKey = scroller.props('followKey')
-    messages[0].iterationLimited = true
-    await wrapper.setProps({ messages: [...messages] })
-    expect(scroller.props('followKey')).not.toBe(previousKey)
-
-    previousKey = scroller.props('followKey')
     messages[0].canceled = true
     await wrapper.setProps({ messages: [...messages] })
     expect(scroller.props('followKey')).not.toBe(previousKey)

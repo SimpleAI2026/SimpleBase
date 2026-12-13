@@ -35,7 +35,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/components/tool"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 )
 
@@ -108,18 +107,15 @@ func sandboxRunCtx(write bool) context.Context {
 	})
 }
 
-func sandboxToolByName(t *testing.T, tools []tool.BaseTool, name string) tool.InvokableTool {
+func sandboxToolByName(t *testing.T, tools []MCPTool, name string) MCPTool {
 	t.Helper()
 	for _, tl := range tools {
-		if it, ok := tl.(tool.InvokableTool); ok {
-			info, err := it.Info(context.Background())
-			if err == nil && info != nil && info.Name == name {
-				return it
-			}
+		if tl.Name == name {
+			return tl
 		}
 	}
 	t.Fatalf("tool %s not found", name)
-	return nil
+	return MCPTool{}
 }
 
 func TestBuildToolsSandboxNilRejected(t *testing.T) {
@@ -144,7 +140,7 @@ func TestSandboxExecTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := sandboxToolByName(t, tools, ToolSandboxExec)
-	out, err := it.InvokableRun(sandboxRunCtx(true), `{"cmd":"python","args":["-c","print(1)"]}`)
+	out, err := it.Invoke(sandboxRunCtx(true), `{"cmd":"python","args":["-c","print(1)"]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +159,7 @@ func TestSandboxExecRequiresWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := sandboxToolByName(t, tools, ToolSandboxExec)
-	_, err = it.InvokableRun(sandboxRunCtx(false), `{"cmd":"ls"}`)
+	_, err = it.Invoke(sandboxRunCtx(false), `{"cmd":"ls"}`)
 	if err == nil || !strings.Contains(err.Error(), "database:write") {
 		t.Fatalf("readonly principal must be rejected, got %v", err)
 	}
@@ -177,7 +173,7 @@ func TestSandboxShellLengthLimit(t *testing.T) {
 	}
 	it := sandboxToolByName(t, tools, ToolSandboxShell)
 	long := strings.Repeat("a", maxShellCommandBytes+1)
-	_, err = it.InvokableRun(sandboxRunCtx(true), `{"command":"`+long+`"}`)
+	_, err = it.Invoke(sandboxRunCtx(true), `{"command":"`+long+`"}`)
 	if err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("oversized command must be rejected, got %v", err)
 	}
@@ -190,7 +186,7 @@ func TestSandboxReadFileTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := sandboxToolByName(t, tools, ToolSandboxReadFile)
-	out, err := it.InvokableRun(sandboxRunCtx(true), `{"path":"/workspace/a.txt"}`)
+	out, err := it.Invoke(sandboxRunCtx(true), `{"path":"/workspace/a.txt"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +205,7 @@ func TestSandboxWriteFileTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := sandboxToolByName(t, tools, ToolSandboxWriteFile)
-	_, err = it.InvokableRun(sandboxRunCtx(true), `{"path":"/workspace/a.txt","content":"data"}`)
+	_, err = it.Invoke(sandboxRunCtx(true), `{"path":"/workspace/a.txt","content":"data"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +221,7 @@ func TestSandboxToolErrorSurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := sandboxToolByName(t, tools, ToolSandboxExec)
-	_, err = it.InvokableRun(sandboxRunCtx(true), `{"cmd":"ls"}`)
+	_, err = it.Invoke(sandboxRunCtx(true), `{"cmd":"ls"}`)
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("transport error must surface, got %v", err)
 	}
@@ -242,7 +238,7 @@ func TestSandboxThreadIDRequired(t *testing.T) {
 		ProjectID: "proj-1",
 		Principal: auth.Principal{Permissions: map[auth.Permission]struct{}{auth.DatabaseWrite: {}}},
 	})
-	_, err = it.InvokableRun(ctx, `{"cmd":"ls"}`)
+	_, err = it.Invoke(ctx, `{"cmd":"ls"}`)
 	if err == nil || !strings.Contains(err.Error(), "thread") {
 		t.Fatalf("missing thread id must be rejected, got %v", err)
 	}
