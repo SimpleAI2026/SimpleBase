@@ -53,6 +53,9 @@ cov.out
 # 子模块里 `go build` 不带 -o 时会落在包目录，产物名与包名一致
 /godatabase/godb
 /godatabase/godb-cli
+# 根目录或 tools/godb-cli 直接 go build 生成的本地二进制
+/godb-cli
+/tools/godb-cli/godb-cli
 /godatabase/main
 /gosandbox/main
 /gosandbox/main_other
@@ -73,6 +76,9 @@ ui/.yarn/
 coverage/
 playwright-report/
 test-results/
+# browser-cli-e2e 每次运行的截图/结果报告与本地状态（fixtures、tmp 上传物）
+/tests/browser-cli-e2e/report/
+/tests/browser-cli-e2e/.state/
 
 # ─── 第三方源码（只保留 README）──────────────────────
 thirdparty/*
