@@ -37,9 +37,9 @@ export SIMPLEBASE_URL=http://127.0.0.1:8080
 export SIMPLEBASE_API_KEY=...        # 控制台「设置 → 连接」签发
 export SIMPLEBASE_PROJECT_ID=myapp001
 
-simplebase dev validate --dir .      # 离线校验（不需要凭据）
-simplebase dev plan  --dir .         # 看会做什么
-simplebase dev apply --dir .         # 本地直接执行
+python3 skills/simplebase/scripts/sbdev.py validate -C .   # 离线校验（不需要凭据）
+python3 skills/simplebase/scripts/sbdev.py plan     -C .   # 看会做什么
+python3 skills/simplebase/scripts/sbdev.py apply    -C .   # 本地直接执行
 simplebase function invoke --name hello --export Hello --input '{"name":"sb"}'
 ```
 
@@ -54,9 +54,9 @@ simplebase function invoke --name hello --export Hello --input '{"name":"sb"}'
 ```bash
 set -a; . ./.env.cloud; set +a        # 云端的 URL / Key / 项目 ID
 
-simplebase dev plan  --dir .          # 把差异给团队确认
-simplebase dev apply --dir .          # 远端不带 --yes：只输出计划，退出码 3，不写入
-simplebase dev apply --dir . --yes    # 确认后执行
+python3 skills/simplebase/scripts/sbdev.py plan  -C .        # 把差异给团队确认
+python3 skills/simplebase/scripts/sbdev.py apply -C .        # 远端不带 --yes：只输出计划，退出码 3，不写入
+python3 skills/simplebase/scripts/sbdev.py apply -C . --yes  # 确认后执行
 ```
 
 重放**不会**删除云端多余的资源，不会触发定时任务，也不搬数据。种子只在显式 `--seed` 时执行，开发夹具不要对生产使用。
@@ -78,10 +78,10 @@ SIMPLEBASE_API_KEY=...               # 云端控制台签发的运行时 Key
 
 | 入口 | 说明 |
 |---|---|
-| `simplebase dev validate\|plan\|apply\|status` | 二进制自带，适合 CI。连接信息来自 flag、环境变量或 `config.json`，不读 `.env`；`validate` 与 `status` 不需要连接配置 |
-| `skills/simplebase/scripts/sbdev.py` | Claude Code skill 使用的 Python 版，行为一致，另有 `init`（生成骨架）、`doctor`（自检）并自动读取工作区 `.env` |
+| `skills/simplebase/scripts/sbdev.py` | 本地重放的唯一实现：`validate\|plan\|apply\|status`，另有 `init`（生成骨架）、`doctor`（自检）与 `site status\|deploy\|unpublish`。连接信息来自 `--env-file`、环境变量或工作区 `.env`；`validate` 与 `status` 不需要连接配置 |
+| `simplebase <resource> <action>` | 资源 CLI，重放脚本只是对它做编排，排查问题时可直接调用 |
 
-两者用同一份清单和 lock 格式，并共用 `internal/sbcli/testdata/dev` 里的 fixture 对账。
+`simplebase` CLI 不再提供 `dev` 子命令。脚本自带对账测试：`python3 -m unittest discover -s scripts -p 'test_sbdev.py'`（在 `skills/simplebase` 目录下）。
 
 ## 退出码
 
@@ -91,7 +91,6 @@ SIMPLEBASE_API_KEY=...               # 云端控制台签发的运行时 Key
 | 1 | 校验或用法错误，包括 `migration_modified` |
 | 2 | 远端错误，输出里有 `error.code` |
 | 3 | 远端 `apply` 需要 `--yes` |
-| 4 | 缺少连接配置（`validate` / `status` 不需要） |
 
 ## 常见问题
 
@@ -108,6 +107,6 @@ SIMPLEBASE_API_KEY=...               # 云端控制台签发的运行时 Key
 
 ## 参考
 
-- [CLI](https://github.com/linkxzhou/SimpleBase/blob/main/docs/cli.md)：`dev` 子命令参数与输出。
+- [CLI](https://github.com/linkxzhou/SimpleBase/blob/main/docs/cli.md)：`sbdev.py` 子命令参数与输出。
 - [云函数](/docs/automation/gofunction)、[定时任务](/docs/automation/cronjob)：函数约束与调度规则。
 - [数据库引擎与约束](/docs/data/ducklake-notes)：迁移里不能用的语法。

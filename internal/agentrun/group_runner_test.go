@@ -226,3 +226,74 @@ func TestCollabGroupRunnerRunTaskRunTimeoutCode(t *testing.T) {
 		t.Fatalf("end frame reason=%q code=%q, want timeout/run_timeout", reason, code)
 	}
 }
+
+// 提问与审批一样要透出到轮次流：run 级 question_required 映射为轮次 question 帧，
+// question_resolved 原样透出；其余 run 事件（token / tool 等）只进 run 事件环。
+func TestTurnEventTypeMapsQuestions(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{cloudagent.EventTypeQuestionRequired, group.EventQuestion},
+		{cloudagent.EventTypeQuestionResolved, group.EventQuestionResolved},
+		{group.EventConfirmationRequired, group.EventConfirmationRequired},
+		{group.EventConfirmationResolved, group.EventConfirmationResolved},
+	}
+	for _, c := range cases {
+		if got := turnEventType(c.in); got != c.want {
+			t.Fatalf("turnEventType(%q) = %q, want %q", c.in, got, c.want)
+		}
+		if !isTurnStreamEvent(c.in) {
+			t.Fatalf("isTurnStreamEvent(%q) = false, want true", c.in)
+		}
+	}
+	// 内容帧不进轮次流（它们走 run 事件二级续接）。
+	for _, typ := range []string{"token", "tool_call", "usage", "end", "thinking"} {
+		if isTurnStreamEvent(typ) {
+			t.Fatalf("isTurnStreamEvent(%q) = true, want false", typ)
+		}
+	}
+}
+
+func TestCollabLocaleRoundTripsThroughContext(t *testing.T) {
+	ctx := context.Background()
+	if got := collabLocaleFrom(ctx); got != "" {
+		t.Fatalf("empty ctx locale = %q", got)
+	}
+	if got := collabLocaleFrom(withCollabLocale(ctx, "")); got != "" {
+		t.Fatalf("empty locale must not be stored, got %q", got)
+	}
+	ctx = withCollabLocale(ctx, "en-US")
+	if got := collabLocaleFrom(context.WithoutCancel(ctx)); got != "en-US" {
+		t.Fatalf("locale lost across WithoutCancel: %q", got)
+	}
+}
+
+// 群轮次的子 run 必须带上发起人的回复语言；headless 轮次不带。
+func TestCollabGroupRunnerRunTaskCarriesLocale(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		ctx      func() context.Context
+		wantLoc  string
+		headless bool
+	}{
+		{"user locale", func() context.Context {
+			return withCollabLocale(withCollabGroupIdentity(context.Background(), auth.Principal{UserID: "u1"}, "", false), "en-US")
+		}, "en-US", false},
+		{"no locale", func() context.Context {
+			return withCollabGroupIdentity(context.Background(), auth.Principal{UserID: "u1"}, "", false)
+		}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, runner, input := setupCollabGroupRunnerTask(t, groupRunnerChat{})
+			provider := &runGuardrailsCapture{}
+			s.runtime.Provider = provider
+			if _, err := runner.RunTask(tc.ctx(), input, func(group.Event) {}); err != nil {
+				t.Fatal(err)
+			}
+			if provider.locale != tc.wantLoc {
+				t.Fatalf("sub-run Locale = %q, want %q", provider.locale, tc.wantLoc)
+			}
+		})
+	}
+}

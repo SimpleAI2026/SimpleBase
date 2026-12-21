@@ -21,22 +21,13 @@ import (
 
 const maxGroupContentChars = 2000
 
-// transientRunCodes 是「重跑可能成功」的子 run 瞬时错误码。
-// 这类失败不值得花再规划预算：模型/网络/时限的问题重规划一次还是一样，
-// 只会让界面一边显示「运行失败」一边继续派发任务，并烧掉再规划配额。
-var transientRunCodes = map[string]bool{
-	"run_timeout":        true,
-	"llm_timeout":        true,
-	"llm_rate_limited":   true,
-	"llm_upstream_error": true,
-}
+// runFailureError 把「子 run 带错误码失败」从 runOne 抛给 step：由 step 统一收尾成轮次失败。
+//
+// 任何已登记错误码（不只是瞬时码）都走这里：失败是执行层的事实，再规划改变不了它，
+// 继续派发只会一边显示「运行失败」一边烧掉预算，最后用固定文案盖掉真正的错误码。
+type runFailureError struct{ code string }
 
-func isTransientRunCode(code string) bool { return transientRunCodes[code] }
-
-// transientRunError 把「子 run 瞬时失败」从 runOne 抛给 step：由 step 统一收尾成轮次失败。
-type transientRunError struct{ code string }
-
-func (e *transientRunError) Error() string { return "group: transient run failure: " + e.code }
+func (e *runFailureError) Error() string { return "group: run failure: " + e.code }
 
 var (
 	errNeedReplan = errors.New("group: assistant requested replan")

@@ -59,6 +59,7 @@ func validateLLMAgent(l LLMConfig) []error {
 	errs.add(l.AgentRunTimeout != 0 && (l.AgentRunTimeout < 10*time.Second || l.AgentRunTimeout > 15*time.Minute), fmt.Errorf("llm.agent_run_timeout must be 10s-15m (got %s)", l.AgentRunTimeout))
 	errs.add(l.AgentRunTimeoutMax != 0 && (l.AgentRunTimeoutMax < time.Minute || l.AgentRunTimeoutMax > 2*time.Hour), fmt.Errorf("llm.agent_run_timeout_max must be 1m-2h (got %s)", l.AgentRunTimeoutMax))
 	errs.add(l.AgentRunTimeoutMax != 0 && l.AgentRunTimeout != 0 && l.AgentRunTimeoutMax < l.AgentRunTimeout, fmt.Errorf("llm.agent_run_timeout_max must be >= llm.agent_run_timeout (got %s < %s)", l.AgentRunTimeoutMax, l.AgentRunTimeout))
+	errs.add(l.ResponsesDefaultMaxTokens < 0, fmt.Errorf("llm.responses_default_max_tokens must be >= 0 (got %d)", l.ResponsesDefaultMaxTokens))
 	return errs
 }
 
@@ -66,6 +67,7 @@ func validateAgent(a AgentConfig) []error {
 	var errs validationErrors
 	errs.add(a.DelegationTTL != 0 && (a.DelegationTTL < time.Minute || a.DelegationTTL > 30*time.Minute), fmt.Errorf("agent.delegation_ttl must be 1m-30m (got %s)", a.DelegationTTL))
 	errs.add(a.ConfirmTimeout != 0 && (a.ConfirmTimeout < 10*time.Second || a.ConfirmTimeout > 10*time.Minute), fmt.Errorf("agent.confirm_timeout must be 10s-10m (got %s)", a.ConfirmTimeout))
+	errs.add(a.QuestionTimeout != 0 && (a.QuestionTimeout < time.Minute || a.QuestionTimeout > 2*time.Hour), fmt.Errorf("agent.question_timeout must be 1m-2h (got %s)", a.QuestionTimeout))
 	errs = append(errs, validateACP(a.ACP)...)
 	return errs
 }

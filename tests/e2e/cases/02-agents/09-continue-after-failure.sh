@@ -36,7 +36,7 @@ except Exception: print("")' 2>/dev/null)
 fi
 
 if [ -n "$TID" ]; then
-  cli open "$E2E_URL/console/agents?thread=$TID&tag=general" >/dev/null 2>&1
+  cli open "$E2E_URL/console/threads?thread=$TID&tag=general" >/dev/null 2>&1
   sleep 3.5
   snap >/dev/null
   # 会话正常渲染（输入框可用）；预算耗尽的助手气泡不出现「运行失败」红色文案。

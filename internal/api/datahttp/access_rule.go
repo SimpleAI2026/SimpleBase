@@ -129,16 +129,6 @@ func (h *DataHandler) expressionCondition(c echo.Context, rule collection.Access
 	return cond, true, nil
 }
 
-// endUserScope 返回终端用户主体的行级作用域：终端用户没有平台权限位，管理员标记恒为 false。
-// 第二个返回值为 false 表示当前主体不是终端用户。
-func endUserScope(c echo.Context) (string, bool) {
-	p := httpkit.PrincipalOf(c)
-	if !isEndUserPrincipal(p) {
-		return "", false
-	}
-	return auth.EndUserActor(p.UserID), true
-}
-
 // isEndUserPrincipal 判断主体是否为终端用户（由 api.EndUserDataGuard 注入）。
 // 终端用户角色为 enduser 且带 UserID；这里不 import api 包，避免循环依赖。
 func isEndUserPrincipal(p auth.Principal) bool {

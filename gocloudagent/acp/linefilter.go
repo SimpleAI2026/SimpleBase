@@ -118,6 +118,9 @@ func (f *lineFilter) readLine() (line, head []byte, err error) {
 // filter 透传、缩减或替换一行。
 func (f *lineFilter) filter(line, head []byte) []byte {
 	if head == nil && len(line) < passLineBytes {
+		if bytes.Contains(line, []byte(`"subagent_update"`)) {
+			return rewriteSubagentLine(line)
+		}
 		return line
 	}
 	if head == nil {
@@ -133,6 +136,29 @@ func (f *lineFilter) filter(line, head []byte) []byte {
 		f.warn("acp: line dropped", fmt.Errorf("%w: longer than %d bytes", errLineTooLong, f.maxLine))
 	}
 	return droppedLine(head)
+}
+
+// rewriteSubagentLine 把携带 subagent_update 的 session/update 改写为模块私有方法，
+// 避免 SDK 解码未知 sessionUpdate 变体失败，同时保证顺序与通知队列一致。
+func rewriteSubagentLine(line []byte) []byte {
+	var msg struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	var p struct {
+		Update struct {
+			SessionUpdate string `json:"sessionUpdate"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(line, &msg) != nil || msg.Method != MethodSessionUpdate ||
+		json.Unmarshal(msg.Params, &p) != nil || p.Update.SessionUpdate != UpdateSubagent {
+		return line
+	}
+	b, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": MethodSubagent, "params": msg.Params})
+	if err != nil {
+		return line
+	}
+	return append(b, '\n')
 }
 
 // droppedLine 为被丢弃的行生成替身：响应 → 错误响应；请求 → 内部错误请求；

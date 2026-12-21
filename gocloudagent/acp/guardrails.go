@@ -2,9 +2,9 @@
 //
 // 用法
 //
-//	g := newGuard(func(ev Event) { emit(ev) }, GuardLimits{Warn: 4, Pause: 8})
-//	stopped := g.observe(callID, toolName, argumentsJSON)  // 每次 tool_call 前调用
-//	if stopped { /* 中止本轮 */ }
+//	g := newGuard(GuardLimits{Warn: 4, Pause: 8})
+//	ge, stop := g.observe(toolName, argumentsJSON) // 每个 tool_call 发出前调用
+//	if stop { /* 本轮中止 */ }
 //
 // 调用架构
 //
@@ -24,7 +24,6 @@
 //	type guard struct{…}
 //	func newGuard(limits GuardLimits) *guard
 //	func (g *guard) observe(name, args string) (GuardEvent, bool)
-//	func (g *guard) reset()
 //
 // 语义：指纹 = 工具名 + 规范化入参（键排序后的 JSON）。只有「与上一次完全相同」
 // 才计数，任何不同调用立刻清零——这正是失控循环的形状，也不会误伤正常重复查询。
@@ -36,6 +35,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -45,7 +45,10 @@ const (
 	defaultGuardPause = 8
 )
 
-// GuardLimits 是护栏阈值。Pause <= 0 表示只告警不暂停。
+// GuardLimits 是护栏阈值。
+//
+// 零值（或负数）由 normalize 回填默认 4 / 8，与宿主 systemdb.AgentGuardrails
+// 的既有契约一致；Pause < Warn 时 Pause 抬到 Warn，保证先告警再暂停。
 type GuardLimits struct {
 	Warn  int
 	Pause int
@@ -87,6 +90,10 @@ func newGuard(limits GuardLimits) *guard {
 
 // observe 记录一次调用，返回触发的护栏事件与是否达到暂停阈值。
 func (g *guard) observe(name, args string) (GuardEvent, bool) {
+	// 入参尚未就绪（如 commandExecution 的 command 为空）时无法区分调用，不计数，避免误判重复。
+	if emptyCommandArgs(args) {
+		return GuardEvent{}, false
+	}
 	fp := fingerprint(name, args)
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -104,13 +111,6 @@ func (g *guard) observe(name, args string) (GuardEvent, bool) {
 		return GuardEvent{Kind: "warn", Count: g.count, Tool: name}, false
 	}
 	return GuardEvent{}, false
-}
-
-// reset 在新一轮开始时清零（run 内多轮 prompt 时使用）。
-func (g *guard) reset() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.last, g.count, g.warned = "", 0, false
 }
 
 // fingerprint 是「工具名 + 规范化入参」的 SHA-256。
@@ -153,4 +153,15 @@ func sortKeys(v any) any {
 		return t
 	}
 	return v
+}
+
+// emptyCommandArgs 报告入参是 command 为空的命令调用（工具帧先于入参到达）。
+func emptyCommandArgs(args string) bool {
+	var v struct {
+		Command *string `json:"command"`
+	}
+	if json.Unmarshal([]byte(args), &v) != nil || v.Command == nil {
+		return false
+	}
+	return strings.TrimSpace(*v.Command) == ""
 }

@@ -180,20 +180,17 @@ func (s *Store) GetAgentTagRow(ctx context.Context, projectID, id string) (Agent
 
 // agentTagNameTaken 查同项目未归档且不同 ID 的重名标签（lower 比对）。
 func (s *Store) agentTagNameTaken(ctx context.Context, projectID, id, name string) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx,
+	n, err := s.countRows(ctx,
 		`SELECT COUNT(*) FROM sys_agent_workspace_tags WHERE project_id=? AND archived_at IS NULL AND lower(name)=lower(?) AND id<>?`,
-		projectID, name, id).Scan(&n)
+		projectID, name, id)
 	return n > 0, err
 }
 
 // CreateAgentTag 创建自定义标签：锁内校验 50 上限与重名，生成 UUID 插入，version=1。
 func (s *Store) CreateAgentTag(ctx context.Context, t AgentTag) (AgentTag, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentTag{}, connErr
+	if _, err := s.conn(); err != nil {
+		return AgentTag{}, err
 	}
-
 	cfgJSON, err := marshalAgentTagConfig(t.Config)
 	if err != nil {
 		return AgentTag{}, err
@@ -203,10 +200,10 @@ func (s *Store) CreateAgentTag(ctx context.Context, t AgentTag) (AgentTag, error
 		return AgentTag{}, err
 	}
 	defer release()
-	var count int
-	if err := sqlDB.QueryRowContext(ctx,
+	count, err := s.countRows(ctx,
 		`SELECT COUNT(*) FROM sys_agent_workspace_tags WHERE project_id=? AND archived_at IS NULL AND builtin_key=''`,
-		t.ProjectID).Scan(&count); err != nil {
+		t.ProjectID)
+	if err != nil {
 		return AgentTag{}, err
 	}
 	if count >= agentTagCustomLimit {
@@ -226,13 +223,12 @@ func (s *Store) CreateAgentTag(ctx context.Context, t AgentTag) (AgentTag, error
 	t.Persisted = true
 	t.CreatedAt = now
 	t.UpdatedAt = now
-	if _, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_agent_workspace_tags(id, project_id, builtin_key, name, config_json, version, created_by, created_at, updated_at, archived_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 		t.ID, t.ProjectID, t.BuiltinKey, t.Name, cfgJSON, t.Version, t.CreatedBy, now, now); err != nil {
 		return AgentTag{}, err
 	}
-	s.notifyWrite(ctx)
 	return t, nil
 }
 
@@ -251,11 +247,9 @@ func IsReservedAgentTagID(id string) bool {
 // 无行且 expectedVersion==0 → 插入 version=1；有行且版本相等 → version+1；
 // 否则 ErrAgentTagConflict。名称固定为 key 对应的显示名。
 func (s *Store) UpsertBuiltinAgentTag(ctx context.Context, projectID, key, name string, cfg AgentTagConfig, expectedVersion int64) (AgentTag, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentTag{}, connErr
+	if _, err := s.conn(); err != nil {
+		return AgentTag{}, err
 	}
-
 	if !IsBuiltinAgentTag(key) {
 		return AgentTag{}, ErrAgentTagNotFound
 	}
@@ -268,22 +262,20 @@ func (s *Store) UpsertBuiltinAgentTag(ctx context.Context, projectID, key, name 
 		return AgentTag{}, err
 	}
 	defer release()
-	var version int64
-	err = sqlDB.QueryRowContext(ctx,
+	version, err := queryScalar[int64](ctx, s,
 		`SELECT version FROM sys_agent_workspace_tags WHERE id=? AND project_id=? AND archived_at IS NULL`,
-		key, projectID).Scan(&version)
+		key, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		if expectedVersion != 0 {
 			return AgentTag{}, ErrAgentTagConflict
 		}
 		now := time.Now().UTC()
-		if _, err := sqlDB.ExecContext(ctx,
+		if err := s.execNotify(ctx,
 			`INSERT INTO sys_agent_workspace_tags(id, project_id, builtin_key, name, config_json, version, created_by, created_at, updated_at, archived_at)
 			 VALUES(?, ?, ?, ?, ?, 1, '', ?, ?, NULL)`,
 			key, projectID, key, name, cfgJSON, now, now); err != nil {
 			return AgentTag{}, err
 		}
-		s.notifyWrite(ctx)
 		return s.GetAgentTagRow(ctx, projectID, key)
 	}
 	if err != nil {
@@ -292,26 +284,22 @@ func (s *Store) UpsertBuiltinAgentTag(ctx context.Context, projectID, key, name 
 	if version != expectedVersion {
 		return AgentTag{}, ErrAgentTagConflict
 	}
-	res, err := sqlDB.ExecContext(ctx,
+	if err := s.execAffectOne(ctx,
 		`UPDATE sys_agent_workspace_tags SET name=?, config_json=?, version=version+1, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`,
-		name, cfgJSON, time.Now().UTC(), key, projectID)
-	if err != nil {
+		name, cfgJSON, time.Now().UTC(), key, projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return AgentTag{}, ErrAgentTagNotFound
+		}
 		return AgentTag{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return AgentTag{}, ErrAgentTagNotFound
-	}
-	s.notifyWrite(ctx)
 	return s.GetAgentTagRow(ctx, projectID, key)
 }
 
 // UpdateAgentTag 更新自定义标签；RowsAffected==0 时区分 NotFound 与 Conflict。
 func (s *Store) UpdateAgentTag(ctx context.Context, projectID, id, name string, cfg AgentTagConfig, expectedVersion int64) (AgentTag, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentTag{}, connErr
+	if _, err := s.conn(); err != nil {
+		return AgentTag{}, err
 	}
-
 	cfgJSON, err := marshalAgentTagConfig(cfg)
 	if err != nil {
 		return AgentTag{}, err
@@ -330,13 +318,12 @@ func (s *Store) UpdateAgentTag(ctx context.Context, projectID, id, name string, 
 			return AgentTag{}, ErrAgentTagDuplicate
 		}
 	}
-	res, err := sqlDB.ExecContext(ctx,
+	if err := s.execAffectOne(ctx,
 		`UPDATE sys_agent_workspace_tags SET name=?, config_json=?, version=version+1, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL AND version=?`,
-		name, cfgJSON, time.Now().UTC(), id, projectID, expectedVersion)
-	if err != nil {
-		return AgentTag{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+		name, cfgJSON, time.Now().UTC(), id, projectID, expectedVersion); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return AgentTag{}, err
+		}
 		_, err := s.GetAgentTagRow(ctx, projectID, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return AgentTag{}, ErrAgentTagNotFound
@@ -346,7 +333,6 @@ func (s *Store) UpdateAgentTag(ctx context.Context, projectID, id, name string, 
 		}
 		return AgentTag{}, ErrAgentTagConflict
 	}
-	s.notifyWrite(ctx)
 	return s.GetAgentTagRow(ctx, projectID, id)
 }
 
@@ -354,37 +340,27 @@ func (s *Store) UpdateAgentTag(ctx context.Context, projectID, id, name string, 
 // 历史仍可在群下查看，只是该群不再接受新发送与新调度（候选范围不扩大）。
 // 预置标签返回 ErrAgentTagBuiltin。
 func (s *Store) ArchiveAgentTag(ctx context.Context, projectID, id string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		if IsBuiltinAgentTag(id) {
-			return ErrAgentTagBuiltin
-		}
-		res, err := sqlDB.ExecContext(ctx,
-			`UPDATE sys_agent_workspace_tags SET archived_at=?, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`,
-			time.Now().UTC(), time.Now().UTC(), id, projectID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			if _, err := s.GetAgentTagRow(ctx, projectID, id); errors.Is(err, sql.ErrNoRows) {
-				return ErrAgentTagNotFound
-			}
+	if _, err := s.conn(); err != nil {
+		return err
+	}
+	if IsBuiltinAgentTag(id) {
+		return ErrAgentTagBuiltin
+	}
+	if err := s.execAffectOne(ctx,
+		`UPDATE sys_agent_workspace_tags SET archived_at=?, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`,
+		time.Now().UTC(), time.Now().UTC(), id, projectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrAgentTagNotFound
 		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+		return err
+	}
+	return nil
 }
 
 // CreateAgentThreadWithWorkspace 在同一事务内插入会话与工作台元数据；
 // ws 为零值时不写元数据行（等价于原 CreateAgentThread 语义）。
 // 元数据行只在建会话事务内插入，这是唯一写入路径（AGC-NAV §2.1）。
 func (s *Store) CreateAgentThreadWithWorkspace(ctx context.Context, t AgentThread, ws AgentThreadWorkspace) (AgentThread, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentThread{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if t.ID == "" {
 		t.ID = uuid.NewString()
@@ -396,31 +372,28 @@ func (s *Store) CreateAgentThreadWithWorkspace(ctx context.Context, t AgentThrea
 	t.UpdatedAt = now
 	writeMeta := ws.TagID != "" || ws.DispatchMode != "" || ws.Source != ""
 	err := ducklake.RetryOnConflict(ctx, func() error {
-		tx, err := sqlDB.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sys_agent_threads(id, project_id, title, agent_id, created_by, created_at, updated_at, archived_at)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, NULL)`,
-			t.ID, t.ProjectID, t.Title, t.AgentID, t.CreatedBy, now, now); err != nil {
-			return err
-		}
-		if writeMeta {
+		_, err := execTx(ctx, s, func(ctx context.Context, tx *sql.Tx) (struct{}, error) {
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO sys_agent_thread_workspace(project_id, thread_id, tag_id, dispatch_mode, source, created_at)
-				 VALUES(?, ?, ?, ?, ?, ?)`,
-				t.ProjectID, t.ID, ws.TagID, ws.DispatchMode, ws.Source, now); err != nil {
-				return err
+				`INSERT INTO sys_agent_threads(id, project_id, title, agent_id, created_by, created_at, updated_at, archived_at)
+				 VALUES(?, ?, ?, ?, ?, ?, ?, NULL)`,
+				t.ID, t.ProjectID, t.Title, t.AgentID, t.CreatedBy, now, now); err != nil {
+				return struct{}{}, err
 			}
-		}
-		return tx.Commit()
+			if writeMeta {
+				if _, err := tx.ExecContext(ctx,
+					`INSERT INTO sys_agent_thread_workspace(project_id, thread_id, tag_id, dispatch_mode, source, created_at)
+					 VALUES(?, ?, ?, ?, ?, ?)`,
+					t.ProjectID, t.ID, ws.TagID, ws.DispatchMode, ws.Source, now); err != nil {
+					return struct{}{}, err
+				}
+			}
+			return struct{}{}, nil
+		})
+		return err
 	})
 	if err != nil {
 		return AgentThread{}, err
 	}
-	s.notifyWrite(ctx)
 	return t, nil
 }
 
@@ -442,37 +415,9 @@ func (s *Store) GetAgentThreadWorkspace(ctx context.Context, projectID, threadID
 // ListAgentThreadWorkspaces 批量读取会话元数据（列表 DTO 补字段，避免 N+1）。
 // threadIDs 为空返回空 map。
 func (s *Store) ListAgentThreadWorkspaces(ctx context.Context, projectID string, threadIDs []string) (map[string]AgentThreadWorkspace, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	out := make(map[string]AgentThreadWorkspace, len(threadIDs))
-	if len(threadIDs) == 0 {
-		return out, nil
-	}
-	placeholders := make([]string, len(threadIDs))
-	args := make([]any, 0, len(threadIDs)+1)
-	args = append(args, projectID)
-	for i, id := range threadIDs {
-		placeholders[i] = "?"
-		args = append(args, id)
-	}
-	query := `SELECT project_id, thread_id, tag_id, dispatch_mode, source FROM sys_agent_thread_workspace
-		 WHERE project_id=? AND thread_id IN (` + strings.Join(placeholders, ", ") + `)`
-	rows, err := sqlDB.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var ws AgentThreadWorkspace
-		if err := rows.Scan(&ws.ProjectID, &ws.ThreadID, &ws.TagID, &ws.DispatchMode, &ws.Source); err != nil {
-			return nil, err
-		}
-		if _, dup := out[ws.ThreadID]; !dup {
-			out[ws.ThreadID] = ws
-		}
-	}
-	return out, rows.Err()
+	return queryIndexMap(ctx, s, scanAgentThreadWorkspace,
+		func(ws AgentThreadWorkspace) string { return ws.ThreadID },
+		`SELECT project_id, thread_id, tag_id, dispatch_mode, source FROM sys_agent_thread_workspace
+		 WHERE project_id=? AND thread_id IN `,
+		projectID, threadIDs)
 }

@@ -25,7 +25,8 @@
 //	type runEventHub struct {…}
 //	(s *Service) AppendEvent(runID string, ev cloudagent.Event) int64
 //	(s *Service) ReplayRunEvents(runID string, after int64) (...)
-//	... 另有 16 个顶层符号
+//	(s *Service) setRunObserver / clearRunObserver / emitRunMCPEvent
+//	... 另有 15 个顶层符号
 //
 // 归属（internal-ddd-hexagonal-implementation-plan §3.1）：事件环是 run 的长期状态，归应用服务所有；
 // HTTP 只是订阅者并把帧编码成 SSE。帧格式、ID 分配、2 分钟 drop / 总量淘汰 / 空闲 TTL 兜底原样保留。
@@ -232,6 +233,40 @@ func (s *RunSubscription) Close() {
 // AppendEvent 追加一帧并广播，返回帧 ID。事件 ID 分配、事件环写入必须在调用方的输出锁内完成。
 func (s *Service) AppendEvent(runID string, ev cloudagent.Event) int64 {
 	return s.events.append(runID, ev)
+}
+
+// setRunObserver 登记 run 的实时事件观察者（ExecuteRun 的流式写出链）。
+// 观察者写帧时自己会落事件环，emitRunMCPEvent 因此不再重复追加。
+func (s *Service) setRunObserver(runID string, fn func(cloudagent.Event)) {
+	if s == nil || runID == "" || fn == nil {
+		return
+	}
+	s.runObservers.Store(runID, fn)
+}
+
+// clearRunObserver 在 run 收尾时摘掉观察者，避免闭包持有已结束 run 的 SSE 写入器。
+func (s *Service) clearRunObserver(runID string) {
+	if s == nil || runID == "" {
+		return
+	}
+	s.runObservers.Delete(runID)
+}
+
+// emitRunMCPEvent 把 run 级 MCP 工具（如 ask_user）产生的事件送回该 run 的实时流。
+//
+// 工具是在 MCP 端点的独立请求里执行的，不持有流式 run 的写出闭包；有观察者时
+// （run 正被某条 SSE 流消费）复用它，否则只落事件环，由断线续传方按既有规则读取。
+func (s *Service) emitRunMCPEvent(runID string, ev cloudagent.Event) {
+	if s == nil || runID == "" {
+		return
+	}
+	if v, ok := s.runObservers.Load(runID); ok {
+		if fn, _ := v.(func(cloudagent.Event)); fn != nil {
+			fn(ev)
+			return
+		}
+	}
+	s.AppendEvent(runID, ev)
 }
 
 // ReplayRunEvents 返回 id>after 的帧。gap 表示 after 已早于环的起点（或条目已不存在）；

@@ -107,6 +107,21 @@ describe('useAgentConversation', () => {
     expect(conv.phase.value).toBe('tool')
   })
 
+  it('keeps backend retryable / resumable flags on the failed bubble and records run id', () => {
+    const { conv, messages } = makeConv()
+    let handlers: Record<string, (...args: unknown[]) => void> = {}
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h as Record<string, (...args: unknown[]) => void>
+      return { close: vi.fn() }
+    })
+    conv.start({ content: '你好', mentions: [{ agent_id: 'a1' }] }, {})
+    handlers.onRun?.('run-r')
+    handlers.onError?.(Object.assign(new Error('x'), { code: 'llm_upstream_error', retryable: false, resumable: false }))
+    expect(messages[1].runId).toBe('run-r')
+    expect(messages[1].retryable).toBe(false)
+    expect(messages[1].resumable).toBe(false)
+  })
+
   it('maps error to user text and records failedRunId for retry (BUG-03)', () => {
     const { conv, messages } = makeConv()
     let handlers: Record<string, (...args: unknown[]) => void> = {}
@@ -167,6 +182,58 @@ describe('useAgentConversation', () => {
     await conv.resolveConfirm(false)
     expect(api.agentThreads.confirm).toHaveBeenLastCalledWith('p1', 'run-1', 'call-1', false)
     expect(conv.confirmation.value).toBeNull()
+  })
+
+  it('tracks a pending question and submits the answer on the same run', async () => {
+    const { conv } = makeConv()
+    let handlers: Parameters<typeof api.agentThreads.streamRun>[3]
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h
+      return { close: vi.fn() }
+    })
+    conv.start({ content: '做个商城', mentions: [] }, {})
+    handlers!.onRun?.('run-7')
+    handlers!.onQuestionRequired?.({
+      callId: 'q-1',
+      title: '风格确认',
+      body: '选哪种风格？',
+      options: [{ id: 'jd', label: '京东风格' }],
+      allowFreeText: false
+    })
+    expect(conv.phase.value).toBe('awaiting_answer')
+    expect(conv.question.value?.callId).toBe('q-1')
+    expect(conv.sending.value).toBe(true)
+    expect(conv.statusText.value).toBeTruthy()
+
+    await conv.resolveQuestion({ action: 'submit', optionId: 'jd' })
+    expect(api.agentThreads.answerQuestion).toHaveBeenCalledWith('p1', 'run-7', 'q-1', {
+      action: 'submit',
+      optionId: 'jd'
+    })
+    expect(conv.question.value).toBeNull()
+    expect(conv.phase.value).toBe('thinking')
+  })
+
+  it('keeps the question card after a failed submit so the user can retry', async () => {
+    const { conv } = makeConv()
+    let handlers: Parameters<typeof api.agentThreads.streamRun>[3]
+    api.agentThreads.streamRun.mockImplementation((_p, _t, _r, h) => {
+      handlers = h
+      return { close: vi.fn() }
+    })
+    api.agentThreads.answerQuestion.mockRejectedValueOnce(new Error('answer-offline'))
+    conv.start({ content: '做个商城', mentions: [] }, {})
+    handlers!.onRun?.('run-8')
+    handlers!.onQuestionRequired?.({ callId: 'q-2', title: '', body: '补充参数', options: [], allowFreeText: true })
+    await conv.resolveQuestion({ action: 'submit', answer: 'prod' })
+    expect(toast.error).toHaveBeenCalledWith('answer-offline')
+    expect(conv.question.value?.callId).toBe('q-2')
+    expect(conv.phase.value).toBe('awaiting_answer')
+
+    // 收到 question_resolved 后卡片消失，阶段回到推进态。
+    handlers!.onQuestionResolved?.({ callId: 'q-2', resolved: true, answer: 'prod', reason: '' })
+    expect(conv.question.value).toBeNull()
+    expect(conv.phase.value).toBe('thinking')
   })
 
   it('warns when canceling a run fails instead of silently claiming it stopped', async () => {

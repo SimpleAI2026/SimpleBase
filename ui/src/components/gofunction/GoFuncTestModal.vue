@@ -135,6 +135,7 @@ import { api } from '../../services/api'
 import type { GoFuncTestResult, GoFunctionItem, GoFuncVersionSummary } from '../../services/types'
 import { useProjectStore } from '../../stores/project'
 import { formatJson } from '../../utils/format'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   open: boolean
@@ -245,7 +246,7 @@ async function send() {
     return
   }
   sending.value = true
-  try {
+  await runAction(async () => {
     result.value = await api.gofunctions.test(
       projectStore.id,
       props.record.name,
@@ -253,11 +254,8 @@ async function send() {
       selectedFn.value,
       payload
     )
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.goFuncTest.testFailed')))
-  } finally {
+  }, t('components.goFuncTest.testFailed'))
     sending.value = false
-  }
 }
 
 watch(

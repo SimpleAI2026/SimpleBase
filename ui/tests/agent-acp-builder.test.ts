@@ -62,6 +62,9 @@ const agentView: AgentView = {
   name: 'SQL 分析助手',
   module: 'database',
   description: '只读查询',
+  systemPrompt: '只读查询',
+  toolIds: ['list_databases'],
+  modelOverride: '',
   identityMode: 'delegated',
   framework: 'codex-acp',
   guardrails,
@@ -215,9 +218,9 @@ describe('useAgentBuilder 编辑模式与工具勾选', () => {
     expect(builder.availableTools.value).toEqual(['list_databases', 'run_sql'])
 
     builder.toggleTool('run_sql')
-    expect(builder.form.toolIds).toEqual(['run_sql'])
+    expect(builder.form.toolIds).toEqual(['list_databases', 'run_sql'])
     builder.toggleTool('run_sql')
-    expect(builder.form.toolIds).toEqual([])
+    expect(builder.form.toolIds).toEqual(['list_databases'])
 
     builder.setGuardrails({ repeatWarn: 6 })
     expect(builder.form.guardrails.repeatWarn).toBe(6)
@@ -237,15 +240,49 @@ describe('useAgentBuilder 编辑模式与工具勾选', () => {
       useAgentBuilder({ projectId: () => 'p1', modules: () => modules, models: () => [], agent: () => agentView })
     )!
     builder.open()
+    builder.form.name = '新名字'
 
     expect(await builder.submit()).toBe('ag-1')
-    expect(api.agents.patch).toHaveBeenCalledWith('p1', 'ag-1', expect.objectContaining({ name: 'SQL 分析助手' }))
+    expect(api.agents.patch).toHaveBeenCalledWith('p1', 'ag-1', expect.objectContaining({ name: '新名字' }))
+    // 只提交改名，系统提示词/描述/工具/模型覆盖不能被空值或默认值覆盖。
+    expect(api.agents.patch.mock.calls[0][2]).toEqual({ name: '新名字' })
 
     api.agents.patch.mockRejectedValue(new Error('保存失败'))
     expect(await builder.submit()).toBeNull()
     expect(builder.error.value).toBe('保存失败')
     expect(builder.saving.value).toBe(false)
 
+    scope.stop()
+  })
+
+  it('未修改字段不提交，系统提示词与描述分离', async () => {
+    const richAgent: AgentView = {
+      ...agentView,
+      description: '卡片上展示的描述',
+      systemPrompt: '负责人设与工具边界的真实提示词',
+      toolIds: ['list_databases', 'mcp:search:run'],
+      modelOverride: 'gpt-5.3-codex'
+    }
+    const scope = effectScope()
+    const builder = scope.run(() =>
+      useAgentBuilder({ projectId: () => 'p1', modules: () => modules, models: () => [], agent: () => richAgent })
+    )!
+    builder.open()
+    expect(builder.form.instruction).toBe('负责人设与工具边界的真实提示词')
+    expect(builder.form.toolIds).toEqual(['list_databases', 'mcp:search:run'])
+    expect(builder.form.model).toBe('gpt-5.3-codex')
+
+    expect(await builder.submit()).toBe('ag-1')
+    expect(api.agents.patch).not.toHaveBeenCalled()
+    expect(api.agents.updateIdentityAndGuardrails).not.toHaveBeenCalled()
+
+    builder.form.guardrails = { ...builder.form.guardrails, repeatWarn: 7 }
+    api.agents.updateIdentityAndGuardrails.mockResolvedValue(agentRow)
+    expect(await builder.submit()).toBe('ag-1')
+    expect(api.agents.patch).not.toHaveBeenCalled()
+    expect(api.agents.updateIdentityAndGuardrails).toHaveBeenCalledWith('p1', 'ag-1', expect.objectContaining({
+      guardrails: expect.objectContaining({ repeatWarn: 7 })
+    }))
     scope.stop()
   })
 
@@ -381,6 +418,35 @@ describe('AgentBuilderModal 向导', () => {
 
     expect(dialogTitle()).toContain('配置助手')
     expect((inDialog().find('#sb-builder-name').element as HTMLInputElement).value).toBe('SQL 分析助手')
+
+    wrapper.unmount()
+  })
+
+  it('新建模式：选择模块且未自定义名称时从通用映射表自动填充默认名称，自定义后不再覆盖', async () => {
+    const wrapper = await mountDialog(AgentBuilderModal, {
+      props: {
+        open: true,
+        projectId: 'p1',
+        modules: [...modules, { id: 'custom', name: '自定义模块', description: '', default_tools: [], team_supported: false }],
+        models: ['gpt-5.3-codex']
+      },
+      global: { stubs: modalStubs() }
+    })
+
+    await inDialog().findAll('select')[0].setValue('database')
+    await nextTick()
+    expect((inDialog().find('#sb-builder-name').element as HTMLInputElement).value).toBe('数据库助手')
+
+    // 未手动修改前再次切换模块会随映射表更新默认名
+    await inDialog().findAll('select')[0].setValue('custom')
+    await nextTick()
+    expect((inDialog().find('#sb-builder-name').element as HTMLInputElement).value).toBe('自定义模块')
+
+    // 手动输入自定义名后再选模块不会覆盖
+    await inDialog().find('#sb-builder-name').setValue('我的助手')
+    await inDialog().findAll('select')[0].setValue('database')
+    await nextTick()
+    expect((inDialog().find('#sb-builder-name').element as HTMLInputElement).value).toBe('我的助手')
 
     wrapper.unmount()
   })

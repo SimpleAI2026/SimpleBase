@@ -2,8 +2,6 @@ package llmhttp
 
 import (
 	"context"
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -14,15 +12,22 @@ import (
 
 // LLMHandler 依赖 httpkit.LLMService、httpkit.UsageService、httpkit.AuditService。
 type LLMHandler struct {
-	svc   httpkit.LLMService
-	usage httpkit.UsageService
-	audit httpkit.AuditService
-	store *systemdb.Store
+	svc                       httpkit.LLMService
+	usage                     httpkit.UsageService
+	audit                     httpkit.AuditService
+	store                     *systemdb.Store
+	responsesDefaultMaxTokens int
 }
 
-// NewLLMHandler 构造 OpenAI 兼容出口的 handler；svc 为 nil 时路由不挂载（调用方保证）。usage / audit 可为 nil。
-func NewLLMHandler(svc httpkit.LLMService, usage httpkit.UsageService, audit httpkit.AuditService, store *systemdb.Store) *LLMHandler {
-	return &LLMHandler{svc: svc, usage: usage, audit: audit, store: store}
+// NewLLMHandler 构造 OpenAI 兼容出口的 handler；svc 为 nil 时路由不挂载（调用方保证）。
+// usage / audit 可为 nil；可选的 responsesDefaultMaxTokens 是 /v1/responses 未指定
+// max_output_tokens 时的回填值（0 表示不回填），chat 路径始终不读取该值。
+func NewLLMHandler(svc httpkit.LLMService, usage httpkit.UsageService, audit httpkit.AuditService, store *systemdb.Store, responsesDefaultMaxTokens ...int) *LLMHandler {
+	h := &LLMHandler{svc: svc, usage: usage, audit: audit, store: store}
+	if len(responsesDefaultMaxTokens) > 0 {
+		h.responsesDefaultMaxTokens = responsesDefaultMaxTokens[0]
+	}
+	return h
 }
 
 // ChatCompletions 处理 POST .../v1/chat/completions。
@@ -83,47 +88,16 @@ func (h *LLMHandler) stream(c echo.Context, projectID string, req oaiChatRequest
 	}
 	defer reader.Close()
 
-	c.Response().Header().Set(echo.HeaderContentType, "text/event-stream")
-	c.Response().Header().Set(echo.HeaderCacheControl, "no-cache")
-	c.Response().Header().Set("X-Accel-Buffering", "no")
-	c.Response().WriteHeader(http.StatusOK)
+	writeSSEHeaders(c)
 
 	includeUsage := req.StreamOptions != nil && req.StreamOptions.IncludeUsage
 	w := newOAIStreamWriter(c, req.Model, includeUsage)
 
-	finishReason := ""
-	for {
-		chunk, rerr := reader.Next()
-		if rerr != nil {
-			// io.EOF 是正常结束；其他错误发生在已写出响应头之后，只能终止流。
-			// 不发明错误帧（会破坏严格客户端的解析），客户端凭缺失 [DONE] 判定异常。
-			if !errors.Is(rerr, io.EOF) {
-				return nil
-			}
-			break
-		}
-		if chunk == nil {
-			continue
-		}
-		if chunk.Usage != nil {
-			w.setUsage(*chunk.Usage)
-		}
-		switch chunk.Type {
-		case "content":
-			if err := w.content(chunk.Content); err != nil {
-				return nil // 客户端断开
-			}
-		case "tool_call_delta":
-			if err := w.toolCall(chunk.ToolCallIndex, chunk.ToolCallID, chunk.ToolCallName, chunk.ToolCallArgs); err != nil {
-				return nil
-			}
-		}
-		if chunk.FinishReason != "" {
-			finishReason = chunk.FinishReason
-		}
-		if chunk.Done {
-			break
-		}
+	// io.EOF 是正常结束；其他错误发生在已写出响应头之后，只能终止流。
+	// 不发明错误帧（会破坏严格客户端的解析），客户端凭缺失 [DONE] 判定异常。
+	finishReason, ok := pumpLLMStream(reader, w, func(error) {})
+	if !ok {
+		return nil
 	}
 	if err := w.finish(finishReason); err != nil {
 		return nil

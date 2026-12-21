@@ -11,7 +11,8 @@ import { computed, ref } from 'vue'
 import { api } from '@/services/api'
 import type { Agent, AgentGuardrails, AgentIdentityMode, AgentOverview, RunListItem } from '@/services/types/agent'
 import { useLoadState } from './useLoadState'
-import { capabilityFlags, toRunView, type CapabilityFlags, type RunView } from '@/components/agent/agent-view'
+import { toRunView, type RunView } from '@/components/agent/agent-view'
+import { useAgentCapabilities } from './useAgentCapabilities'
 
 export interface UseAgentDetailOptions {
   projectId: () => string
@@ -35,42 +36,23 @@ export function useAgentDetail(opts: UseAgentDetailOptions) {
   const runsPage = ref(1)
   const runsPageSize = 10
   const runsStatus = ref('')
-  const capabilities = ref<CapabilityFlags | null>(null)
+  // 能力状态三态化：探测失败只表示「未知」，不再写成 acpReady=false 冒充「引擎不可用」。
+  const capsState = useAgentCapabilities({ projectId: opts.projectId })
+  const capabilities = capsState.caps
   const saving = ref(false)
   const overviewState = useLoadState({ fallback: 'pages.agentDetail.loadFailed' })
   const runsState = useLoadState({ fallback: 'pages.agentDetail.loadRunsFailed' })
 
   /** 前后端协议版本必须一致（当前 SSE v4）。 */
-  const versionMismatch = computed(() => {
-    const caps = capabilities.value
-    if (!caps || caps.protocolVersion <= 0) return false
-    return caps.protocolVersion !== 4
-  })
+  const versionMismatch = capsState.versionMismatch
 
-  /** 引擎不可用（ACP 探活失败）。 */
-  const engineUnavailable = computed(() => {
-    const caps = capabilities.value
-    if (!caps) return false
-    return caps.acpReady === false
-  })
+  /** 引擎不可用：只在探测成功且确认不可用时为真。 */
+  const engineUnavailable = capsState.engineUnavailable
 
-  const modelConfigured = computed(() => capabilities.value?.llmConfigured !== false)
+  const modelConfigured = capsState.modelConfigured
 
   async function loadCapabilities(): Promise<void> {
-    const projectId = opts.projectId()
-    if (!projectId) return
-    try {
-      const caps = await api.agentThreads.capabilities(projectId)
-      capabilities.value = capabilityFlags(caps)
-    } catch {
-      // 能力接口失败：按「引擎不可用」处理（fail-closed）。
-      capabilities.value = {
-        protocolVersion: 0,
-        acpReady: false,
-        llmConfigured: false,
-        runtime: ''
-      }
-    }
+    await capsState.reload()
   }
 
   async function loadOverview(): Promise<void> {
@@ -131,6 +113,7 @@ export function useAgentDetail(opts: UseAgentDetailOptions) {
     runsPageSize,
     runsStatus,
     capabilities,
+    capsState,
     saving,
     overviewState,
     runsState,

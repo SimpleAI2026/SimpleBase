@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -230,18 +231,7 @@ func newOAIResponse(resp httpkit.LLMResponse) oaiChatResponse {
 			Function: oaiCallFunction{Name: tc.Name, Arguments: tc.Arguments},
 		})
 	}
-	usage := oaiUsage{
-		PromptTokens:     resp.Usage.PromptTokens,
-		CompletionTokens: resp.Usage.CompletionTokens,
-		TotalTokens:      resp.Usage.TotalTokens,
-	}
-	if usage.TotalTokens == 0 {
-		// 上游未回填总数时按分段求和，避免客户端看到全 0。
-		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	}
-	if resp.Usage.ReasoningTokens > 0 {
-		usage.CompletionTokensDetails = &oaiCompletionDetails{ReasoningTokens: resp.Usage.ReasoningTokens}
-	}
+	usage := oaiTokenUsage(resp.Usage)
 	return oaiChatResponse{
 		ID:      randomID("chatcmpl", "-"),
 		Object:  oaiObjectChatCompletion,
@@ -271,15 +261,20 @@ func normalizeFinishReason(reason string, toolCalls int) string {
 	}
 }
 
+// normalizedTotal 返回总 token 数：上游未回填总数时按分段求和，避免客户端看到全 0。
+func normalizedTotal(prompt, completion, total int) int {
+	if total != 0 {
+		return total
+	}
+	return prompt + completion
+}
+
 // oaiTokenUsage 把网关用量转成兼容形状，供流式尾帧使用。
 func oaiTokenUsage(u httpkit.LLMTokenUsage) oaiUsage {
 	out := oaiUsage{
 		PromptTokens:     u.PromptTokens,
 		CompletionTokens: u.CompletionTokens,
-		TotalTokens:      u.TotalTokens,
-	}
-	if out.TotalTokens == 0 {
-		out.TotalTokens = out.PromptTokens + out.CompletionTokens
+		TotalTokens:      normalizedTotal(u.PromptTokens, u.CompletionTokens, u.TotalTokens),
 	}
 	if u.ReasoningTokens > 0 {
 		out.CompletionTokensDetails = &oaiCompletionDetails{ReasoningTokens: u.ReasoningTokens}
@@ -408,8 +403,11 @@ func isToolsUnsupported(err error) bool {
 	if !errors.As(err, &le) || (le.StatusCode != http.StatusBadRequest && le.StatusCode != http.StatusUnprocessableEntity) {
 		return false
 	}
+	// 必须是「不支持」语义才算：校验类 400 常常带 tool_calls / function 字段名
+	// （如 DeepSeek 的 Invalid assistant message: content, tool_calls or ...），
+	// 只按关键字匹配会误判成模型不支持工具调用。
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "tool") || strings.Contains(msg, "function")
+	return strings.Contains(msg, "support") && (strings.Contains(msg, "tool") || strings.Contains(msg, "function"))
 }
 
 // writeOAILLMError 把 LLM 侧错误映射成可安全展示的 OpenAI 错误信封。
@@ -489,13 +487,99 @@ type oaiDeltaFunc struct {
 	Arguments string `json:"arguments,omitempty"`
 }
 
+// sseFrameWriter 是 chat / Responses 两个流式协议共用的 SSE 帧发射器：逐帧写入并 Flush。
+type sseFrameWriter struct {
+	c       echo.Context
+	flusher http.Flusher
+}
+
+func newSSEFrameWriter(c echo.Context) sseFrameWriter {
+	flusher, _ := c.Response().Writer.(http.Flusher)
+	return sseFrameWriter{c: c, flusher: flusher}
+}
+
+// raw 写一帧并立即 Flush；编码失败（几乎不可能：payload 是已构造好的结构或字面量）不写入半帧。
+func (w sseFrameWriter) raw(frame string) error {
+	if _, err := w.c.Response().Write([]byte(frame)); err != nil {
+		return err
+	}
+	if w.flusher != nil {
+		w.flusher.Flush()
+	}
+	return nil
+}
+
+// data 写一帧 chat 协议的 `data: <payload>\n\n`。
+func (w sseFrameWriter) data(payload string) error {
+	return w.raw("data: " + payload + "\n\n")
+}
+
+// event 写一帧 Responses 协议的 `event: <typ>\ndata: <json>\n\n`。
+func (w sseFrameWriter) event(typ string, payload any) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return w.raw("event: " + typ + "\ndata: " + string(data) + "\n\n")
+}
+
+// writeSSEHeaders 写出 SSE 响应头（chat 与 Responses 流共用）。
+func writeSSEHeaders(c echo.Context) {
+	c.Response().Header().Set(echo.HeaderContentType, "text/event-stream")
+	c.Response().Header().Set(echo.HeaderCacheControl, "no-cache")
+	c.Response().Header().Set("X-Accel-Buffering", "no")
+	c.Response().WriteHeader(http.StatusOK)
+}
+
+// streamSink 是 chat / Responses 流式写出器的共同入口。
+type streamSink interface {
+	setUsage(httpkit.LLMTokenUsage)
+	content(delta string) error
+	toolCall(index int, id, name, argsDelta string) error
+}
+
+// pumpLLMStream 消费上游流并分发正文 / 工具调用分片；ok=false 时调用方直接结束响应。
+func pumpLLMStream(reader httpkit.LLMStreamReader, sink streamSink, onErr func(error)) (finishReason string, ok bool) {
+	for {
+		chunk, rerr := reader.Next()
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				return finishReason, true
+			}
+			onErr(rerr)
+			return "", false
+		}
+		if chunk == nil {
+			continue
+		}
+		if chunk.Usage != nil {
+			sink.setUsage(*chunk.Usage)
+		}
+		var werr error
+		switch chunk.Type {
+		case "content":
+			werr = sink.content(chunk.Content)
+		case "tool_call_delta":
+			werr = sink.toolCall(chunk.ToolCallIndex, chunk.ToolCallID, chunk.ToolCallName, chunk.ToolCallArgs)
+		}
+		if werr != nil {
+			return "", false
+		}
+		if chunk.FinishReason != "" {
+			finishReason = chunk.FinishReason
+		}
+		if chunk.Done {
+			return finishReason, true
+		}
+	}
+}
+
 // oaiStreamWriter 逐帧写 OpenAI SSE，并在需要时输出 usage 尾帧与 [DONE]。
 //
 // 逐帧 Flush，不聚合缓冲，保持低延迟；流中不插入任何非标准帧——
 // 保活只能靠 SSE 注释行（本次未使用）。
 type oaiStreamWriter struct {
-	c       echo.Context
-	flusher http.Flusher
+	sseFrameWriter
 	id      string
 	model   string
 	created int64
@@ -513,14 +597,12 @@ type oaiStreamWriter struct {
 }
 
 func newOAIStreamWriter(c echo.Context, model string, includeUsage bool) *oaiStreamWriter {
-	flusher, _ := c.Response().Writer.(http.Flusher)
 	return &oaiStreamWriter{
-		c:            c,
-		flusher:      flusher,
-		id:           randomID("chatcmpl", "-"),
-		model:        model,
-		created:      time.Now().Unix(),
-		includeUsage: includeUsage,
+		sseFrameWriter: newSSEFrameWriter(c),
+		id:             randomID("chatcmpl", "-"),
+		model:          model,
+		created:        time.Now().Unix(),
+		includeUsage:   includeUsage,
 	}
 }
 
@@ -618,7 +700,7 @@ func (w *oaiStreamWriter) done() error {
 		return nil
 	}
 	w.doneSent = true
-	return w.raw(SSEDone)
+	return w.data(SSEDone)
 }
 
 func (w *oaiStreamWriter) write(chunk *oaiChunk) error {
@@ -626,17 +708,5 @@ func (w *oaiStreamWriter) write(chunk *oaiChunk) error {
 	if err != nil {
 		return err
 	}
-	return w.raw(string(data))
-}
-
-// raw 写一帧 `data: <payload>\n\n` 并立即 Flush。
-// 编码失败（几乎不可能：payload 是已构造好的结构或字面量）不写入半帧。
-func (w *oaiStreamWriter) raw(payload string) error {
-	if _, err := w.c.Response().Write([]byte("data: " + payload + "\n\n")); err != nil {
-		return err
-	}
-	if w.flusher != nil {
-		w.flusher.Flush()
-	}
-	return nil
+	return w.data(string(data))
 }

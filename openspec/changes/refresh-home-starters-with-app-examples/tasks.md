@@ -43,7 +43,9 @@
 ## 6. 验证
 
 - [x] 6.1 `openspec validate refresh-home-starters-with-app-examples --strict`
-- [ ] 6.2 前端 `yarn typecheck && yarn test && yarn build`
+- [x] 6.2 前端 `yarn typecheck && yarn test && yarn build`
 - [x] 6.3 本地实例 `./examples/init.sh --only jd,wechat,x-feeds`
 - [x] 6.4 技能重放：复制到临时目录，`sbdev.py validate / plan / apply` 三站通过
-- [ ] 6.5 `scripts/examples-verify/verify.sh --only jd,wechat,x-feeds`
+- [x] 6.5 `scripts/examples-verify/verify.sh --only jd,wechat,x-feeds`
+  > 6.2 / 6.5 的前端与示例冒烟已由 `fix-cloud-agent-console-integration` 任务 7.10 / 7.11 接管，完成后回到本变更勾选。
+  > 2026-12-15 接管执行通过：先修复 examples-verify 的首次登录强制改密与新版示例 BFF 端口适配，`jd/wechat/x-feeds` 三站 A/B 全流程 PASS（fail=0、partial=0）。

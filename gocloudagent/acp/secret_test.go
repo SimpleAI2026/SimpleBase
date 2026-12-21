@@ -105,3 +105,8 @@ func TestCancelClosesSubprocess(t *testing.T) {
 		t.Fatal("subprocess was not reaped")
 	}
 }
+
+// wait 等待进程退出。调用方必须先读完 stdout，或先 kill。
+func (p *proc) wait() error {
+	return <-p.waited
+}

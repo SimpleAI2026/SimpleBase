@@ -1,5 +1,5 @@
 import { flushPromises } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ApiPreview from '@/pages/ApiPreview.vue'
 import { useProjectStore } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
@@ -178,6 +178,83 @@ describe('ApiPreview', () => {
       enabled: true, client_id: '<GOOGLE_CLIENT_ID>', client_secret: 'actual-secret'
     })
     expect(wrapper.text()).not.toContain('actual-secret')
+  })
+
+  describe('调用示例复制', () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>()
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+
+    function snippetButton(wrapper: Awaited<ReturnType<typeof mountWithApp>>['wrapper'], label: string) {
+      return wrapper.get<HTMLButtonElement>(`button[data-copy-snippet="${label}"]`)
+    }
+
+    beforeEach(async () => {
+      writeText.mockReset()
+      writeText.mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      const { toast } = await import('vue-sonner')
+      vi.mocked(toast.success).mockClear()
+      vi.mocked(toast.error).mockClear()
+    })
+
+    afterEach(async () => {
+      // toast 是全局 mock，调用记录会跨用例保留；execCommand 覆盖也要还原，避免影响后面的用例
+      const { toast } = await import('vue-sonner')
+      vi.mocked(toast.success).mockClear()
+      vi.mocked(toast.error).mockClear()
+      if (originalExecCommand) Object.defineProperty(document, 'execCommand', originalExecCommand)
+      else Reflect.deleteProperty(document, 'execCommand')
+    })
+
+    it('每段示例都有可见文字「复制」的按钮，且可被无障碍名称「复制」定位', async () => {
+      const { wrapper } = await mountWithApp(ApiPreview, { stubs, attachTo: document.body })
+      await flushPromises()
+      const buttons = wrapper.findAll('button[data-copy-snippet]')
+      expect(buttons.map((b) => b.attributes('data-copy-snippet'))).toEqual(['cURL', 'JavaScript', 'Go'])
+      for (const button of buttons) {
+        expect(button.text()).toBe('复制')
+        expect(button.attributes('aria-label')).toBeUndefined()
+      }
+    })
+
+    it('复制的是已代入路径参数（含编码）的示例原文，并提示成功', async () => {
+      const { wrapper } = await mountWithApp(ApiPreview, { stubs, attachTo: document.body })
+      await flushPromises()
+      await wrapper.findAll('button').find((button) => button.text().includes('POST'))!.trigger('click')
+      await wrapper.get('input[placeholder="projectID"]').setValue('a b/x')
+      await wrapper.get('textarea').setValue('{"name":"Ada"}')
+      await flushPromises()
+
+      await snippetButton(wrapper, 'cURL').trigger('click')
+      await flushPromises()
+      const copied = writeText.mock.calls[0][0]
+      expect(copied).toContain('curl -X POST "$SIMPLEBASE_URL/v1/projects/a%20b%2Fx/documents"')
+      expect(copied).toContain('$SIMPLEBASE_TOKEN')
+      expect(copied).not.toContain('{projectID}')
+      // 复制内容与页面上展示的示例一致
+      expect(wrapper.text()).toContain(copied.split('\n')[0])
+      const { toast } = await import('vue-sonner')
+      expect(toast.success).toHaveBeenCalledWith('已复制 cURL 示例')
+
+      await snippetButton(wrapper, 'Go').trigger('click')
+      await flushPromises()
+      expect(writeText.mock.calls[1][0]).toContain('http.NewRequest("POST", os.Getenv("SIMPLEBASE_URL")+"/v1/projects/a%20b%2Fx/documents"')
+      expect(toast.success).toHaveBeenLastCalledWith('已复制 Go 示例')
+    })
+
+    it('Clipboard API 与 execCommand 都不可用时提示复制失败', async () => {
+      writeText.mockRejectedValue(new Error('denied'))
+      const exec = vi.fn(() => false)
+      Object.defineProperty(document, 'execCommand', { value: exec, configurable: true })
+      const { wrapper } = await mountWithApp(ApiPreview, { stubs, attachTo: document.body })
+      await flushPromises()
+      await snippetButton(wrapper, 'JavaScript').trigger('click')
+      await flushPromises()
+      const { toast } = await import('vue-sonner')
+      expect(exec).toHaveBeenCalledWith('copy')
+      expect(toast.error).toHaveBeenCalledWith('复制失败')
+      expect(toast.success).not.toHaveBeenCalled()
+    })
   })
 
   describe('参数下拉（x-sb-source）', () => {

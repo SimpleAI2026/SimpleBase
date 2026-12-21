@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/key.go
@@ -51,11 +51,8 @@ func scanKeyMeta(row *sql.Row) (KeyMeta, error) {
 	var m KeyMeta
 	var typ int16
 	err := row.Scan(&m.Key, &typ, &m.Version, &m.Etime, &m.Mtime, &m.Len)
-	if errors.Is(err, sql.ErrNoRows) {
-		return KeyMeta{}, ErrNotFound
-	}
 	if err != nil {
-		return KeyMeta{}, fmt.Errorf("kv: get key meta: %w", err)
+		return KeyMeta{}, err
 	}
 	m.Type = TypeID(typ)
 	return m, nil
@@ -63,19 +60,17 @@ func scanKeyMeta(row *sql.Row) (KeyMeta, error) {
 
 // getMeta 读取 key 元数据；过期或不存在返回 ErrNotFound。
 func (r *KeyRepo) getMeta(ctx context.Context, key string) (KeyMeta, error) {
-	return scanKeyMeta(r.t.tx.QueryRowContext(ctx,
+	return queryScalar(ctx, r.t.tx, "get key meta",
 		`SELECT "key", "type", version, etime, mtime, len FROM __sb_kv_keys
 		 WHERE "key" = ? AND (etime IS NULL OR etime > ?)`,
-		key, r.t.nowMs(),
-	))
+		scanKeyMeta, key, r.t.nowMs())
 }
 
 // getMetaAny 读取 key 元数据（含已过期的）；不存在返回 ErrNotFound。
 func (r *KeyRepo) getMetaAny(ctx context.Context, key string) (KeyMeta, error) {
-	return scanKeyMeta(r.t.tx.QueryRowContext(ctx,
+	return queryScalar(ctx, r.t.tx, "get key meta",
 		`SELECT "key", "type", version, etime, mtime, len FROM __sb_kv_keys WHERE "key" = ?`,
-		key,
-	))
+		scanKeyMeta, key)
 }
 
 // guardWrite 写前类型守卫（所有写路径第一步）：
@@ -120,26 +115,20 @@ func (r *KeyRepo) getMetaOf(ctx context.Context, key string, want TypeID) (KeyMe
 
 // insertKey 插入新 key 元数据行（version=1）。initialLen 仅集合类型有意义。
 func (r *KeyRepo) insertKey(ctx context.Context, key string, typ TypeID, etime *int64, initialLen *int64) error {
-	_, err := r.t.tx.ExecContext(ctx,
+	_, err := execCheckAffected(ctx, r.t.tx, "insert key",
 		`INSERT INTO __sb_kv_keys ("key", "type", version, etime, mtime, len) VALUES (?, ?, 1, ?, ?, ?)`,
 		key, int16(typ), etime, r.t.nowMs(), initialLen)
-	if err != nil {
-		return fmt.Errorf("kv: insert key: %w", err)
-	}
-	return nil
+	return err
 }
 
 // touchAfterWrite 元素写后维护元数据（触发器的应用层替代）：
 // version+1、mtime 更新、len += lenDelta（lenDelta 可为 0/负）。
 func (r *KeyRepo) touchAfterWrite(ctx context.Context, key string, lenDelta int64) error {
-	_, err := r.t.tx.ExecContext(ctx,
+	_, err := execCheckAffected(ctx, r.t.tx, "touch key meta",
 		`UPDATE __sb_kv_keys SET version = version + 1, mtime = ?, len = COALESCE(len, 0) + ?
 		 WHERE "key" = ?`,
 		r.t.nowMs(), lenDelta, key)
-	if err != nil {
-		return fmt.Errorf("kv: touch key meta: %w", err)
-	}
-	return nil
+	return err
 }
 
 func (r *KeyRepo) writeCollectionMeta(ctx context.Context, key string, typ TypeID, exists bool, lenDelta int64) error {
@@ -155,13 +144,13 @@ func (r *KeyRepo) deleteCascade(ctx context.Context, key string, typ TypeID) err
 	if err != nil {
 		return err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "delete key data",
 		fmt.Sprintf(`DELETE FROM %s WHERE "key" = ?`, table), key); err != nil {
-		return fmt.Errorf("kv: delete key data: %w", err)
+		return err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "delete key meta",
 		`DELETE FROM __sb_kv_keys WHERE "key" = ?`, key); err != nil {
-		return fmt.Errorf("kv: delete key meta: %w", err)
+		return err
 	}
 	return nil
 }
@@ -175,9 +164,9 @@ func (r *KeyRepo) deleteIfEmpty(ctx context.Context, key string) (bool, error) {
 	if m.Len == nil || *m.Len > 0 {
 		return false, nil
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "delete empty key",
 		`DELETE FROM __sb_kv_keys WHERE "key" = ?`, key); err != nil {
-		return false, fmt.Errorf("kv: delete empty key: %w", err)
+		return false, err
 	}
 	return true, nil
 }
@@ -205,13 +194,12 @@ func (r *KeyRepo) deleteCollectionMembers(ctx context.Context, key string, typ T
 	args := make([]any, 0, len(members)+1)
 	args = append(args, key)
 	args = append(args, members...)
-	res, err := r.t.tx.ExecContext(ctx,
+	aff, err := execCheckAffected(ctx, r.t.tx, opName,
 		fmt.Sprintf(`DELETE FROM %s WHERE "key" = ? AND %s IN (%s)`, table, col, placeholders(len(members))),
 		args...)
 	if err != nil {
-		return 0, fmt.Errorf("kv: %s: %w", opName, err)
+		return 0, err
 	}
-	aff, _ := res.RowsAffected()
 	if aff > 0 {
 		if err := r.afterCollectionDelete(ctx, key, -aff); err != nil {
 			return 0, err
@@ -262,15 +250,10 @@ func (r *KeyRepo) Count(ctx context.Context, pattern string) (int64, error) {
 	if pattern == "" {
 		pattern = "*"
 	}
-	var n int64
-	err := r.t.tx.QueryRowContext(ctx,
+	return queryScalar(ctx, r.t.tx, "count keys",
 		`SELECT count(*) FROM __sb_kv_keys
 		 WHERE "key" GLOB ? AND (etime IS NULL OR etime > ?)`,
-		pattern, r.t.nowMs()).Scan(&n)
-	if err != nil {
-		return 0, fmt.Errorf("kv: count keys: %w", err)
-	}
-	return n, nil
+		scanOne[int64], pattern, r.t.nowMs())
 }
 
 // Exists 返回给出的 key 中实际存在（且未过期）的个数，最多为 len(keys)。
@@ -390,13 +373,12 @@ func (r *KeyRepo) ExpireAt(ctx context.Context, key string, atMs int64) (bool, e
 		}
 		return true, nil
 	}
-	res, err := r.t.tx.ExecContext(ctx,
+	affected, err := execCheckAffected(ctx, r.t.tx, "expire key",
 		`UPDATE __sb_kv_keys SET etime = ?, version = version + 1, mtime = ? WHERE "key" = ?`,
 		atMs, r.t.nowMs(), key)
 	if err != nil {
-		return false, fmt.Errorf("kv: expire key: %w", err)
+		return false, err
 	}
-	affected, _ := res.RowsAffected()
 	return affected > 0, nil
 }
 
@@ -405,14 +387,13 @@ func (r *KeyRepo) Persist(ctx context.Context, key string) (bool, error) {
 	if _, err := r.getMeta(ctx, key); err != nil {
 		return false, err
 	}
-	res, err := r.t.tx.ExecContext(ctx,
+	affected, err := execCheckAffected(ctx, r.t.tx, "persist key",
 		`UPDATE __sb_kv_keys SET etime = NULL, version = version + 1, mtime = ?
 		 WHERE "key" = ? AND etime IS NOT NULL`,
 		r.t.nowMs(), key)
 	if err != nil {
-		return false, fmt.Errorf("kv: persist key: %w", err)
+		return false, err
 	}
-	affected, _ := res.RowsAffected()
 	return affected > 0, nil
 }
 
@@ -456,14 +437,14 @@ func (r *KeyRepo) rename(ctx context.Context, oldKey, newKey string, notExists b
 	if err != nil {
 		return err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "rename key data",
 		fmt.Sprintf(`UPDATE %s SET "key" = ? WHERE "key" = ?`, table), newKey, oldKey); err != nil {
-		return fmt.Errorf("kv: rename key data: %w", err)
+		return err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "rename key meta",
 		`UPDATE __sb_kv_keys SET "key" = ?, version = version + 1, mtime = ? WHERE "key" = ?`,
 		newKey, r.t.nowMs(), oldKey); err != nil {
-		return fmt.Errorf("kv: rename key meta: %w", err)
+		return err
 	}
 	return nil
 }

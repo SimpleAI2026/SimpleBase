@@ -34,6 +34,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -171,4 +172,50 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 		l.w.Write(keep)
 	}
 	return len(p), nil
+}
+
+// EnvValue 从 KEY=VALUE 列表中读取最后一个同名键的值。
+func EnvValue(env []string, key string) (string, bool) {
+	prefix := key + "="
+	for i := len(env) - 1; i >= 0; i-- {
+		if strings.HasPrefix(env[i], prefix) {
+			return strings.TrimPrefix(env[i], prefix), true
+		}
+	}
+	return "", false
+}
+
+// WriteFileAtomic 通过临时文件 + Chmod + Rename 原子落盘，并保证父目录至少 0700。
+func WriteFileAtomic(path, tmpPattern string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if tmpPattern == "" {
+		tmpPattern = "." + filepath.Base(path) + ".*"
+	}
+	tmp, err := os.CreateTemp(dir, tmpPattern)
+	if err != nil {
+		return err
+	}
+	cleanup := func(e error) error {
+		_ = os.Remove(tmp.Name())
+		return e
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return cleanup(err)
+	}
+	if err := tmp.Close(); err != nil {
+		return cleanup(err)
+	}
+	if perm != 0 {
+		if err := os.Chmod(tmp.Name(), perm); err != nil {
+			return cleanup(err)
+		}
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return cleanup(err)
+	}
+	return nil
 }

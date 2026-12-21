@@ -1,7 +1,6 @@
 // 文件说明：http-api/data.ts — `httpApi` 的数据面（数据库、SQL、集合文档、KV）部分；只在这里出现对应的 URL 与 wire → UI 转换。
 // 与 http-api.ts、其余域文件共同组成 `Api` 的唯一实现，不要在页面里直接 import 本文件。
-import { http } from '@/services/http'
-import type { CreateDatabaseInput, ViewDryRunResult, CollectionImportResult, ExternalDataSourceInput } from '@/services/types'
+import type { CreateDatabaseInput, DbRow, ViewDryRunResult, CollectionImportResult, ExternalDataSourceInput, S3Object } from '@/services/types'
 import { toS3FolderMeta, toS3PublicResult, toS3SiteInfo } from '@/services/converters/platform'
 import {
   toCollectionAccessRule,
@@ -25,71 +24,58 @@ import {
   toSqlPayload
 } from '@/services/converters/data'
 import { dataCollectionsPath, databaseResourcePath, kvPath, projectPath } from '@/services/paths'
-import { listOf } from '@/services/wire'
+import { isTrue, listOf, num, str, type WireRecord } from '@/services/wire'
+import { del, done, get, patch, post, put } from '@/services/http-api/request'
 import type { Api } from '@/services/types'
 
 
 export const dataApi = {
   databases: {
     list: (projectId) =>
-      http
-        .get(projectPath(projectId, 'databases'), { params: { limit: 200 } })
-        .then((r) => listOf(r.data?.databases, toDatabaseItem)),
+      get(projectPath(projectId, 'databases'), { params: { limit: 200 } })
+        .then((d) => listOf(d?.databases, (raw: WireRecord) => toDatabaseItem(raw))),
     create: (projectId, input: CreateDatabaseInput) =>
-      http
-        .post(projectPath(projectId, 'databases'), {
-          name: input.name,
-          data_model: input.dataModel,
-          init_sql: input.initSql
-        })
-        .then((r) => toDatabaseItem(r.data)),
+      post(projectPath(projectId, 'databases'), {
+        name: input.name,
+        data_model: input.dataModel,
+        init_sql: input.initSql
+      }).then((d) => toDatabaseItem(d ?? {})),
     remove: (projectId, databaseId) =>
-      http
-        .delete(projectPath(projectId, 'databases', databaseId))
-        .then(() => undefined),
+      done(del(projectPath(projectId, 'databases', databaseId))),
     schema: (projectId, databaseId) =>
-      http
-        .get(databaseResourcePath(projectId, databaseId, '/schema'))
-        .then((r) => toDatabaseSchema(r.data)),
+      get(databaseResourcePath(projectId, databaseId, '/schema'))
+        .then((d) => toDatabaseSchema(d)),
     tableRows: (projectId, databaseId, table, query) =>
-      http
-        .get(projectPath(projectId, 'databases', databaseId, 'schema', 'tables', table, 'rows'), {
-          // filter 为空时不带该键，请求与改造前逐字一致。
-          params: { limit: query.limit, offset: query.offset, ...(query.filter ? { filter: query.filter } : {}) }
-        })
-        .then((r) => toSchemaTableRows(r.data)),
+      get(projectPath(projectId, 'databases', databaseId, 'schema', 'tables', table, 'rows'), {
+        // filter 为空时不带该键，请求与改造前逐字一致。
+        params: { limit: query.limit, offset: query.offset, ...(query.filter ? { filter: query.filter } : {}) }
+      }).then((d) => toSchemaTableRows(d)),
     aggregateTable: (projectId, databaseId, table, query) =>
-      http
-        .get(projectPath(projectId, 'databases', databaseId, 'schema', 'tables', table, 'aggregate'), {
-          params: toAggregateParams(query)
-        })
-        .then((r) => toAggregateResult(r.data)),
+      get(projectPath(projectId, 'databases', databaseId, 'schema', 'tables', table, 'aggregate'), {
+        params: toAggregateParams(query)
+      }).then((d) => toAggregateResult(d)),
     createTable: (projectId, databaseId, table) =>
-      http
-        .post(databaseResourcePath(projectId, databaseId, '/schema/tables'), {
-          name: table.name,
-          columns: table.columns.map((column) => ({
-            name: column.name,
-            type: column.type,
-            nullable: column.nullable
-          }))
-        })
-        .then((r) => toSchemaTable(r.data)),
-    addColumn: (projectId, databaseId, column) =>
-      http
-        .post(databaseResourcePath(projectId, databaseId, '/schema/columns'), {
-          table: column.table,
+      post(databaseResourcePath(projectId, databaseId, '/schema/tables'), {
+        name: table.name,
+        columns: table.columns.map((column) => ({
           name: column.name,
           type: column.type,
           nullable: column.nullable
-        })
-        .then((r) => toSchemaColumn(r.data))
+        }))
+      }).then((d) => toSchemaTable(d)),
+    addColumn: (projectId, databaseId, column) =>
+      post(databaseResourcePath(projectId, databaseId, '/schema/columns'), {
+        table: column.table,
+        name: column.name,
+        type: column.type,
+        nullable: column.nullable
+      }).then((d) => toSchemaColumn(d))
   },
 
   dataSources: {
-    list: (projectId) => http.get(projectPath(projectId, 'data-sources'))
-      .then((r) => listOf(r.data?.items, toExternalDataSource)),
-    attach: (projectId, input: ExternalDataSourceInput) => http.post(projectPath(projectId, 'data-sources'), {
+    list: (projectId) => get(projectPath(projectId, 'data-sources'))
+      .then((d) => listOf(d?.items, (raw: WireRecord) => toExternalDataSource(raw))),
+    attach: (projectId, input: ExternalDataSourceInput) => post(projectPath(projectId, 'data-sources'), {
       kind: input.kind,
       host: input.host,
       port: input.port,
@@ -98,8 +84,8 @@ export const dataApi = {
       password: input.password || undefined,
       credential_ref: input.credentialRef || undefined,
       read_only: input.readOnly
-    }).then((r) => toExternalDataSource(r.data)),
-    probe: (projectId, input: ExternalDataSourceInput) => http.post(projectPath(projectId, 'data-sources', 'probe'), {
+    }).then((d) => toExternalDataSource(d ?? {})),
+    probe: (projectId, input: ExternalDataSourceInput) => post(projectPath(projectId, 'data-sources', 'probe'), {
       kind: input.kind,
       host: input.host,
       port: input.port,
@@ -108,236 +94,197 @@ export const dataApi = {
       password: input.password || undefined,
       credential_ref: input.credentialRef || undefined,
       read_only: input.readOnly
-    }).then((r) => listOf<unknown, string>(r.data?.databases, (name) => String(name ?? ''))),
-    remove: (projectId, id) => http.delete(projectPath(projectId, 'data-sources', id)).then(() => undefined),
-    metadata: (projectId, id) => http.get(projectPath(projectId, 'data-sources', id, 'schema'))
-      .then((r) => toExternalDataSourceTables(r.data))
+    }).then((d) => listOf<unknown, string>(d?.databases, (name) => String(name ?? ''))),
+    remove: (projectId, id) => done(del(projectPath(projectId, 'data-sources', id))),
+    metadata: (projectId, id) => get(projectPath(projectId, 'data-sources', id, 'schema'))
+      .then((d) => toExternalDataSourceTables(d))
   },
 
   sql: {
     query: (projectId, databaseId, req) =>
-      http
-        .post(projectPath(projectId, 'databases', databaseId, 'query'), toSqlPayload(req))
-        .then((r) => toQueryResult(r.data)),
+      post(projectPath(projectId, 'databases', databaseId, 'query'), toSqlPayload(req))
+        .then((d) => toQueryResult(d ?? {})),
     execute: (projectId, databaseId, req) =>
-      http
-        .post(projectPath(projectId, 'databases', databaseId, 'execute'), toSqlPayload(req))
-        .then((r) => toExecuteResult(r.data)),
+      post(projectPath(projectId, 'databases', databaseId, 'execute'), toSqlPayload(req))
+        .then((d) => toExecuteResult(d ?? {})),
     batch: (projectId, databaseId, req) =>
-      http
-        .post(projectPath(projectId, 'databases', databaseId, 'batch'), {
-          statements: req.statements.map(toSqlPayload),
-          transactional: req.transactional
-        })
-        .then((r) => toBatchResult(r.data))
+      post(projectPath(projectId, 'databases', databaseId, 'batch'), {
+        statements: req.statements.map(toSqlPayload),
+        transactional: req.transactional
+      }).then((d) => toBatchResult(d ?? {}))
   },
 
   db: {
     collections: (projectId, databaseId) =>
-      http.get(dataCollectionsPath(projectId, databaseId)).then((r) =>
-        listOf(r.data?.collections)
+      get(dataCollectionsPath(projectId, databaseId)).then((d) =>
+        listOf(d?.collections)
       ),
     createCollection: (projectId, databaseId, name) =>
-      http.post(dataCollectionsPath(projectId, databaseId), { name }).then(() => undefined),
+      done(post(dataCollectionsPath(projectId, databaseId), { name })),
     rows: (projectId, databaseId, collection, query) =>
-      http
-        .get(dataCollectionsPath(projectId, databaseId, collection), { params: query })
-        .then((r) => (listOf(r.data?.rows))),
+      get(dataCollectionsPath(projectId, databaseId, collection), { params: query })
+        .then((d) => listOf<DbRow>(d?.rows)),
     insert: (projectId, databaseId, collection, payload) =>
-      http
-        .post(dataCollectionsPath(projectId, databaseId, collection) + '/documents', payload)
-        .then((r) => r.data),
+      post<DbRow>(dataCollectionsPath(projectId, databaseId, collection) + '/documents', payload),
     update: (projectId, databaseId, collection, id, payload) =>
-      http
-        .put(
-          dataCollectionsPath(projectId, databaseId, collection) +
-            '/documents/' +
-            encodeURIComponent(id),
-          payload
-        )
-        .then((r) => r.data),
+      put<DbRow>(
+        dataCollectionsPath(projectId, databaseId, collection) +
+          '/documents/' +
+          encodeURIComponent(id),
+        payload
+      ),
     remove: (projectId, databaseId, collection, id) =>
-      http
-        .delete(
-          dataCollectionsPath(projectId, databaseId, collection) +
-            '/documents/' +
-            encodeURIComponent(id)
-        )
-        .then(() => undefined),
+      done(del(
+        dataCollectionsPath(projectId, databaseId, collection) +
+          '/documents/' +
+          encodeURIComponent(id)
+      )),
     collectionItems: (projectId, databaseId) =>
-      http.get(dataCollectionsPath(projectId, databaseId)).then((r) =>
-        listOf(r.data?.items, toCollectionInfo)
+      get(dataCollectionsPath(projectId, databaseId)).then((d) =>
+        listOf(d?.items, (raw: WireRecord) => toCollectionInfo(raw))
       ),
     exportCollection: (projectId, databaseId, collection, format, query) =>
-      http.get(dataCollectionsPath(projectId, databaseId, collection) + '/export', {
+      get<Blob>(dataCollectionsPath(projectId, databaseId, collection) + '/export', {
         params: { ...query, format }, responseType: 'blob'
-      }).then((r) => r.data as Blob),
+      }),
     importCollection: (projectId, databaseId, collection, file, format, dryRun = false) =>
-      http.post(dataCollectionsPath(projectId, databaseId, collection) + '/import', file, {
+      post(dataCollectionsPath(projectId, databaseId, collection) + '/import', file, {
         params: { dry_run: dryRun ? 1 : undefined },
         headers: { 'Content-Type': format === 'csv' ? 'text/csv' : 'application/x-ndjson' }
-      }).then((r): CollectionImportResult => ({
-        dryRun: r.data?.dry_run === true,
-        scanned: Number(r.data?.scanned ?? 0),
-        imported: Number(r.data?.imported ?? 0)
+      }).then((d): CollectionImportResult => ({
+        dryRun: isTrue(d, 'dry_run'),
+        scanned: num(d, 'scanned'),
+        imported: num(d, 'imported')
       })),
     dryRunView: (projectId, databaseId, name, query) =>
-      http.post(dataCollectionsPath(projectId, databaseId) + '/meta/dry-run-view', { name, query })
-        .then((r): ViewDryRunResult => ({
-          columns: listOf(r.data?.columns, String),
-          fields: Array.isArray(r.data?.fields) ? r.data.fields.map((field: unknown) => toCollectionSchema({ fields: [field] }).fields[0]) : [],
-          items: listOf(r.data?.items, toDocumentItem),
-          scanned: Number(r.data?.scanned ?? 0)
+      post(dataCollectionsPath(projectId, databaseId) + '/meta/dry-run-view', { name, query })
+        .then((d): ViewDryRunResult => ({
+          columns: listOf(d?.columns, String),
+          fields: Array.isArray(d?.fields) ? d.fields.map((field: unknown) => toCollectionSchema({ fields: [field] }).fields[0]) : [],
+          items: listOf(d?.items, (raw: unknown) => toDocumentItem(raw)),
+          scanned: num(d, 'scanned')
         })),
     documents: (projectId, databaseId, collection, query) =>
-      http
-        .get(dataCollectionsPath(projectId, databaseId, collection), { params: query })
-        .then((r) => toDocumentPage(r.data)),
+      get(dataCollectionsPath(projectId, databaseId, collection), { params: query })
+        .then((d) => toDocumentPage(d)),
     vectorSearch: (projectId, databaseId, collection, input) =>
-      http.post(dataCollectionsPath(projectId, databaseId, collection) + '/vector-search', {
+      post(dataCollectionsPath(projectId, databaseId, collection) + '/vector-search', {
         field: input.field,
         vector: input.vector,
         metric: input.metric || 'cosine',
         top_k: input.topK,
         include_vector: input.includeVector
-      }).then((r) => ({ items: listOf(r.data?.items), metric: String(r.data?.metric ?? 'cosine') })),
+      }).then((d) => ({ items: listOf(d?.items), metric: str(d, 'metric', 'cosine') })),
     document: (projectId, databaseId, collection, id) =>
-      http
-        .get(
-          dataCollectionsPath(projectId, databaseId, collection) + '/documents/' + encodeURIComponent(id)
-        )
-        .then((r) => toDocumentItem(r.data)),
+      get(
+        dataCollectionsPath(projectId, databaseId, collection) + '/documents/' + encodeURIComponent(id)
+      ).then((d) => toDocumentItem(d)),
     aggregate: (projectId, databaseId, collection, query) =>
-      http
-        .get(dataCollectionsPath(projectId, databaseId, collection) + '/aggregate', {
-          params: toAggregateParams(query)
-        })
-        .then((r) => toAggregateResult(r.data)),
+      get(dataCollectionsPath(projectId, databaseId, collection) + '/aggregate', {
+        params: toAggregateParams(query)
+      }).then((d) => toAggregateResult(d)),
     patch: (projectId, databaseId, collection, id, payload) =>
-      http
-        .patch(
-          dataCollectionsPath(projectId, databaseId, collection) + '/documents/' + encodeURIComponent(id),
-          payload
-        )
-        .then((r) => r.data),
+      patch<DbRow>(
+        dataCollectionsPath(projectId, databaseId, collection) + '/documents/' + encodeURIComponent(id),
+        payload
+      ),
     batch: (projectId, databaseId, collection, documents) =>
-      http
-        .post(dataCollectionsPath(projectId, databaseId, collection) + '/documents/batch', { documents })
-        .then((r) => listOf(r.data?.items, toDocumentItem)),
+      post(dataCollectionsPath(projectId, databaseId, collection) + '/documents/batch', { documents })
+        .then((d) => listOf(d?.items, (raw: unknown) => toDocumentItem(raw))),
     truncate: (projectId, databaseId, collection) =>
-      http.delete(dataCollectionsPath(projectId, databaseId, collection)).then(() => undefined),
+      done(del(dataCollectionsPath(projectId, databaseId, collection))),
     getCollectionSchema: (projectId, databaseId, collection) =>
-      http
-        .get(dataCollectionsPath(projectId, databaseId, collection) + '/meta')
-        .then((r) => toCollectionSchema(r.data)),
+      get(dataCollectionsPath(projectId, databaseId, collection) + '/meta')
+        .then((d) => toCollectionSchema(d)),
     putCollectionSchema: (projectId, databaseId, schema, dryRun = false) =>
-      http
-        .put(
-          dataCollectionsPath(projectId, databaseId, schema.name) + '/meta',
-          {
-            name: schema.name,
-            schema_mode: schema.schemaMode || 'json',
-            view_query: schema.viewQuery,
-            fields: schema.fields.map((field) => ({
-              ...field,
-              options: {
-                min: field.options.min,
-                max: field.options.max,
-                pattern: field.options.pattern,
-                values: field.options.values,
-                max_select: field.options.maxSelect,
-                max_size: field.options.maxSize,
-                only_int: field.options.onlyInt,
-                except_domains: field.options.exceptDomains,
-                only_domains: field.options.onlyDomains,
-                dimensions: field.options.dimensions
-              }
-            }))
-          },
-          { params: { dry_run: dryRun ? 1 : undefined } }
-        )
-        .then((r) => Array.isArray(r.data?.invalid) ? toSchemaDryRun(r.data) : toCollectionSchema(r.data)),
+      put(
+        dataCollectionsPath(projectId, databaseId, schema.name) + '/meta',
+        {
+          name: schema.name,
+          schema_mode: schema.schemaMode || 'json',
+          view_query: schema.viewQuery,
+          fields: schema.fields.map((field) => ({
+            ...field,
+            options: {
+              min: field.options.min,
+              max: field.options.max,
+              pattern: field.options.pattern,
+              values: field.options.values,
+              max_select: field.options.maxSelect,
+              max_size: field.options.maxSize,
+              only_int: field.options.onlyInt,
+              except_domains: field.options.exceptDomains,
+              only_domains: field.options.onlyDomains,
+              dimensions: field.options.dimensions
+            }
+          }))
+        },
+        { params: { dry_run: dryRun ? 1 : undefined } }
+      ).then((d) => Array.isArray(d?.invalid) ? toSchemaDryRun(d) : toCollectionSchema(d)),
     deleteCollectionSchema: (projectId, databaseId, collection) =>
-      http.delete(dataCollectionsPath(projectId, databaseId, collection) + '/meta').then(() => undefined),
+      done(del(dataCollectionsPath(projectId, databaseId, collection) + '/meta')),
     getCollectionAccess: (projectId, databaseId, collection) =>
-      http
-        .get(dataCollectionsPath(projectId, databaseId, collection) + '/access')
-        .then((r) => toCollectionAccessRule(r.data)),
+      get(dataCollectionsPath(projectId, databaseId, collection) + '/access')
+        .then((d) => toCollectionAccessRule(d)),
     putCollectionAccess: (projectId, databaseId, collection, rule) =>
-      http
-        .put(dataCollectionsPath(projectId, databaseId, collection) + '/access', {
-          mode: rule.mode,
-          owner_field: rule.ownerField,
-          rules: rule.rules
-        })
-        .then((r) => toCollectionAccessRule(r.data)),
+      put(dataCollectionsPath(projectId, databaseId, collection) + '/access', {
+        mode: rule.mode,
+        owner_field: rule.ownerField,
+        rules: rule.rules
+      }).then((d) => toCollectionAccessRule(d)),
     deleteCollectionAccess: (projectId, databaseId, collection) =>
-      http
-        .delete(dataCollectionsPath(projectId, databaseId, collection) + '/access')
-        .then((r) => toCollectionAccessRule(r.data))
+      del(dataCollectionsPath(projectId, databaseId, collection) + '/access')
+        .then((d) => toCollectionAccessRule(d))
   },
 
   kv: {
     /** 项目级单端点：读/结构命令 type=cmd，按类型写入 type=String 等 */
     exec: (projectId, body) =>
-      http.post(kvPath(projectId), body).then((r) => r.data),
+      post(kvPath(projectId), body),
     /** 顺序执行多条命令（非事务）；任一失败即停止 */
     execBatch: (projectId, bodies) =>
-      Promise.all(bodies.map((b) => http.post(kvPath(projectId), b).then((r) => r.data)))
+      Promise.all(bodies.map((b) => post(kvPath(projectId), b)))
   },
 
   s3: {
     list: (projectId, prefix) =>
-      http
-        .get(projectPath(projectId, 's3', 'objects'), {
-          params: { prefix }
-        })
-        .then((r) => listOf(r.data)),
+      get(projectPath(projectId, 's3', 'objects'), {
+        params: { prefix }
+      }).then((d) => listOf<S3Object>(d)),
     listDetailed: (projectId, prefix) =>
-      http
-        .get(projectPath(projectId, 's3', 'objects'), { params: { prefix, delimiter: '/' } })
-        .then((r) => ({
-          folders: listOf(r.data?.folders),
-          objects: listOf(r.data?.objects),
-          folderMeta: listOf(r.data?.folderMeta, toS3FolderMeta),
-          ...(r.data?.site ? { site: toS3SiteInfo(r.data.site) } : {})
+      get(projectPath(projectId, 's3', 'objects'), { params: { prefix, delimiter: '/' } })
+        .then((d) => ({
+          folders: listOf(d?.folders),
+          objects: listOf(d?.objects),
+          folderMeta: listOf(d?.folderMeta, (raw: WireRecord) => toS3FolderMeta(raw)),
+          ...(d?.site ? { site: toS3SiteInfo(d.site) } : {})
         })),
     getSite: (projectId) =>
-      http.get(projectPath(projectId, 's3', 'site')).then((r) => toS3SiteInfo(r.data)),
+      get(projectPath(projectId, 's3', 'site')).then((d) => toS3SiteInfo(d)),
     setPublic: (projectId, key, kind, isPublic) =>
-      http
-        .put(projectPath(projectId, 's3', 'public'), { key, kind, public: isPublic })
-        .then((r) => toS3PublicResult(r.data)),
+      put(projectPath(projectId, 's3', 'public'), { key, kind, public: isPublic })
+        .then((d) => toS3PublicResult(d)),
     presign: (projectId, key) =>
-      http
-        .get(projectPath(projectId, 's3', 'presign'), { params: { key } })
-        .then((r) => r.data),
+      get<{ url: string }>(projectPath(projectId, 's3', 'presign'), { params: { key } }),
     download: (projectId, key) =>
-      http
-        .get(projectPath(projectId, 's3', 'objects', 'content'), { params: { key }, responseType: 'blob' })
-        .then((r) => r.data as Blob),
+      get<Blob>(projectPath(projectId, 's3', 'objects', 'content'), { params: { key }, responseType: 'blob' }),
     createLink: (projectId, key, ttlSeconds = 900) =>
-      http
-        .post(projectPath(projectId, 's3', 'link'), { key, ttl_seconds: ttlSeconds })
-        .then((r) => ({ url: String(r.data?.url ?? ''), expiresAt: String(r.data?.expires_at ?? '') })),
+      post(projectPath(projectId, 's3', 'link'), { key, ttl_seconds: ttlSeconds })
+        .then((d) => ({ url: str(d, 'url'), expiresAt: str(d, 'expires_at') })),
     remove: (projectId, key) =>
-      http
-        .delete(projectPath(projectId, 's3', 'objects'), { params: { key } })
-        .then(() => undefined),
+      done(del(projectPath(projectId, 's3', 'objects'), { params: { key } })),
     upload: (projectId, key, file, onProgress, signal) => {
       const fd = new FormData()
       fd.append('key', key)
       fd.append('file', file)
-      return http
-        .post(projectPath(projectId, 's3', 'objects'), fd, {
-          // 实例默认 15s，50MB 上传会先被掐断。
-          timeout: 0,
-          signal,
-          onUploadProgress: (e) => {
-            if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100))
-          }
-        })
-        .then((r) => r.data)
+      return post<S3Object>(projectPath(projectId, 's3', 'objects'), fd, {
+        // 实例默认 15s，50MB 上传会先被掐断。
+        timeout: 0,
+        signal,
+        onUploadProgress: (e) => {
+          if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100))
+        }
+      })
     }
   },
 } satisfies Partial<Api>

@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"github.com/linkxzhou/SimpleBase/godatabase/sqlval"
 	"strings"
+	"sync"
 	"time"
 
 	pagelimit "github.com/linkxzhou/SimpleBase/godatabase/limit"
@@ -47,6 +48,12 @@ const databaseSelectList = `id, tenant_id, project_id, name, kind, status, stora
 type sqlRepository struct {
 	db         *sql.DB
 	afterWrite func(context.Context)
+	projCache  sync.Map
+}
+
+type projCacheEntry struct {
+	p   Project
+	exp time.Time
 }
 
 // NewSQLRepository 构造 Repository。db 必须已应用系统迁移。
@@ -95,6 +102,19 @@ func (r *sqlRepository) CreateProject(ctx context.Context, p Project) error {
 }
 
 func (r *sqlRepository) GetProject(ctx context.Context, projectID string) (Project, error) {
+	if v, ok := r.projCache.Load(projectID); ok {
+		if e := v.(projCacheEntry); time.Now().Before(e.exp) {
+			return e.p, nil
+		}
+	}
+	p, err := r.getProject(ctx, projectID)
+	if err == nil {
+		r.projCache.Store(projectID, projCacheEntry{p: p, exp: time.Now().Add(5 * time.Second)})
+	}
+	return p, err
+}
+
+func (r *sqlRepository) getProject(ctx context.Context, projectID string) (Project, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT p.id, p.tenant_id, p.name, p.database_path, p.created_at, pp.project_id IS NOT NULL
 		 FROM sys_projects p
@@ -108,25 +128,12 @@ func (r *sqlRepository) GetProject(ctx context.Context, projectID string) (Proje
 }
 
 func (r *sqlRepository) ListProjectsByTenant(ctx context.Context, tenantID string) ([]Project, error) {
-	rows, err := r.db.QueryContext(ctx,
+	return catalogQueryList(ctx, r.db, scanProject,
 		`SELECT p.id, p.tenant_id, p.name, p.database_path, p.created_at, pp.project_id IS NOT NULL
 		 FROM sys_projects p
 		 LEFT JOIN sys_personal_projects pp ON pp.project_id = p.id
 		 WHERE p.tenant_id = ? ORDER BY p.created_at ASC, p.id ASC`,
 		tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Project, 0)
-	for rows.Next() {
-		p, err := scanProject(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
 }
 
 func (r *sqlRepository) CreateDatabase(ctx context.Context, d Database) error {
@@ -229,26 +236,10 @@ func (r *sqlRepository) ListDatabasesByStatuses(ctx context.Context, statuses []
 		placeholders[i] = "?"
 		args[i] = string(st)
 	}
-	rows, err := r.db.QueryContext(ctx,
+	return catalogQueryList(ctx, r.db, scanDatabase,
 		`SELECT `+databaseSelectList+`
 		 FROM sys_databases WHERE deleted_at IS NULL AND status IN (`+strings.Join(placeholders, ",")+`)
 		 ORDER BY created_at ASC, id ASC`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Database
-	for rows.Next() {
-		d, err := scanDatabase(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (r *sqlRepository) listDatabasesWhere(ctx context.Context, projectID string, kindWhere string, kindArgs []any, page Page) ([]Database, string, error) {
@@ -433,23 +424,10 @@ func (r *sqlRepository) UpsertProviderConfig(ctx context.Context, cfg LLMProvide
 }
 
 func (r *sqlRepository) ListEnabledProviders(ctx context.Context, projectID string) ([]LLMProviderConfig, error) {
-	rows, err := r.db.QueryContext(ctx,
+	return catalogQueryList(ctx, r.db, scanProvider,
 		`SELECT id, project_id, provider, credential_ref, enabled, allowed_models_json, default_model, created_at, updated_at
 		 FROM sys_llm_provider_configs WHERE project_id = ? AND enabled = 1`,
 		projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]LLMProviderConfig, 0)
-	for rows.Next() {
-		c, err := scanProvider(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
 }
 
 func scanProvider(s scanner) (LLMProviderConfig, error) {
@@ -744,19 +722,27 @@ func (r *sqlRepository) ListOperations(ctx context.Context, projectID, databaseI
 	}
 	q += " ORDER BY created_at DESC LIMIT ?"
 	args = append(args, int64(limit))
-	rows, err := r.db.QueryContext(ctx, q, args...)
+	return catalogQueryList(ctx, r.db, func(s scanner) (Operation, error) {
+		var op Operation
+		err := s.Scan(&op.ID, &op.DatabaseID, &op.ProjectID, &op.PrincipalID,
+			&op.Kind, &op.RequestID, &op.Status, &op.CreatedAt)
+		return op, err
+	}, q, args...)
+}
+
+func catalogQueryList[T any](ctx context.Context, db *sql.DB, scan func(scanner) (T, error), query string, args ...any) ([]T, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Operation
+	out := make([]T, 0)
 	for rows.Next() {
-		var op Operation
-		if err := rows.Scan(&op.ID, &op.DatabaseID, &op.ProjectID, &op.PrincipalID,
-			&op.Kind, &op.RequestID, &op.Status, &op.CreatedAt); err != nil {
+		item, err := scan(rows)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, op)
+		out = append(out, item)
 	}
 	return out, rows.Err()
 }

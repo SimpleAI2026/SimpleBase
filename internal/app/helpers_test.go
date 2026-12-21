@@ -156,7 +156,7 @@ func TestDuckLakeOptionsAndFactories(t *testing.T) {
 	if sys.Syncer == nil || sys.CacheDir == "" {
 		t.Fatal("system factory")
 	}
-	if a.cloudAgentRuntime(nil) != nil {
+	if a.cloudAgentRuntime(nil, nil) != nil {
 		t.Fatal("no system store")
 	}
 }
@@ -231,7 +231,7 @@ func TestCloudAgentRuntimeWithStore(t *testing.T) {
 		defer cancel()
 		_ = a.Shutdown(ctx)
 	})
-	if a.cloudAgentRuntime(nil) == nil {
+	if a.cloudAgentRuntime(nil, nil) == nil {
 		t.Fatal("runtime")
 	}
 	if a.fileStore == nil {

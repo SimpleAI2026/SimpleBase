@@ -283,3 +283,103 @@ func kvBoolInt(b bool) int {
 
 // nowMs 统一毫秒时钟（与 kv 包一致）。
 func nowMs() int64 { return time.Now().UnixMilli() }
+
+// kvBytesReply 把单 key 字节查询结果转为 string，kv.ErrNotFound 返回 nil。
+func kvBytesReply(v []byte, err error) (any, error) {
+	if errors.Is(err, kv.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return string(v), nil
+}
+
+// kvOptBytesReply 把多值查询结果（含 nil 槽位）转为 []any（元素为 string 或 nil）。
+func kvOptBytesReply(vals [][]byte, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, len(vals))
+	for i, v := range vals {
+		if v != nil {
+			out[i] = string(v)
+		}
+	}
+	return out, nil
+}
+
+// kvKey1Spec 构造「固定 1 个 key 参数」的只读/写命令 spec。
+func kvKey1Spec(writable bool, empty any, fn func(ctx context.Context, tx *kv.Tx, key string) (any, error)) kvCmdSpec {
+	spec := kvCmdSpec{
+		writable: writable,
+		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
+			if err := kvNeedArgs(argv, 1); err != nil {
+				return nil, err
+			}
+			key := argv[0]
+			return func(ctx context.Context, tx *kv.Tx) (any, error) { return fn(ctx, tx, key) }, nil
+		},
+	}
+	if !writable {
+		spec.empty = func(context.Context) (any, error) { return empty, nil }
+	}
+	return spec
+}
+
+// kvKey2Spec 构造「固定 2 个参数 (key, arg)」的只读/写命令 spec。
+func kvKey2Spec(writable bool, empty any, fn func(ctx context.Context, tx *kv.Tx, a, b string) (any, error)) kvCmdSpec {
+	spec := kvCmdSpec{
+		writable: writable,
+		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
+			if err := kvNeedArgs(argv, 2); err != nil {
+				return nil, err
+			}
+			a, b := argv[0], argv[1]
+			return func(ctx context.Context, tx *kv.Tx) (any, error) { return fn(ctx, tx, a, b) }, nil
+		},
+	}
+	if !writable {
+		spec.empty = func(context.Context) (any, error) { return empty, nil }
+	}
+	return spec
+}
+
+// kvKeyTailSpec 构造「key + 至少 1 个尾参数」的命令 spec。
+func kvKeyTailSpec(writable bool, empty any, fn func(ctx context.Context, tx *kv.Tx, key string, rest []string) (any, error)) kvCmdSpec {
+	spec := kvCmdSpec{
+		writable: writable,
+		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
+			if err := kvNeedAtLeast(argv, 2); err != nil {
+				return nil, err
+			}
+			key := argv[0]
+			rest := append([]string(nil), argv[1:]...)
+			return func(ctx context.Context, tx *kv.Tx) (any, error) { return fn(ctx, tx, key, rest) }, nil
+		},
+	}
+	if !writable {
+		spec.empty = func(context.Context) (any, error) { return empty, nil }
+	}
+	return spec
+}
+
+// kvKeyLenSpec 构造返回集合/哈希/列表/有序集合元素个数的只读命令 spec（HLEN / LLEN / SCARD / ZCARD）。
+func kvKeyLenSpec(wantType kv.TypeID) kvCmdSpec {
+	return kvKey1Spec(false, 0, func(ctx context.Context, tx *kv.Tx, key string) (any, error) {
+		m, err := tx.Key().Get(ctx, key)
+		if errors.Is(err, kv.ErrNotFound) {
+			return 0, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if m.Type != wantType {
+			return nil, kv.ErrKeyType
+		}
+		if m.Len == nil {
+			return 0, nil
+		}
+		return *m.Len, nil
+	})
+}

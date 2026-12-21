@@ -56,24 +56,32 @@ type apiKeyListResponse struct {
 	Keys []apiKeyResponse `json:"keys"`
 }
 
-// Create: POST /v1/projects/:projectID/api-keys
-// body { "permissions": ["database:read", ...] } → 201 { id, permissions, secret }
-func (h *APIKeysHandler) Create(c echo.Context) error {
+// requireScope 校验主体、项目归属；requireIssue=true 时要求登录态 user/super 或持 ProjectAdmin 的 Key，admin 只读角色拒绝。
+func (h *APIKeysHandler) requireScope(c echo.Context, requireIssue bool) (auth.Principal, httpkit.ProjectContext, string, error) {
 	rid := httpkit.RequestID(c)
 	p, ok := httpkit.PrincipalFromContext(c.Request().Context())
 	if !ok {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusUnauthorized, "unauthenticated", "login required", rid))
+		return auth.Principal{}, httpkit.ProjectContext{}, rid, httpkit.NewAPIError(http.StatusUnauthorized, "unauthenticated", "login required", rid)
 	}
 	project, err := httpkit.RequireProject(c)
 	if err != nil {
-		return httpkit.WriteError(c, err)
+		return auth.Principal{}, httpkit.ProjectContext{}, rid, err
 	}
 	if !p.CanAccessProject(project.ID) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "cross_project_denied", "cross project access denied", rid))
+		return auth.Principal{}, httpkit.ProjectContext{}, rid, httpkit.NewAPIError(http.StatusForbidden, "cross_project_denied", "cross project access denied", rid)
 	}
-	// 登录态 user/super 或持 ProjectAdmin 的 Key 才能签发；admin 只读角色拒绝。
-	if !h.canIssue(p) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "forbidden", "permission denied", rid))
+	if requireIssue && !h.canIssue(p) {
+		return auth.Principal{}, httpkit.ProjectContext{}, rid, httpkit.NewAPIError(http.StatusForbidden, "forbidden", "permission denied", rid)
+	}
+	return p, project, rid, nil
+}
+
+// Create: POST /v1/projects/:projectID/api-keys
+// body { "permissions": ["database:read", ...] } → 201 { id, permissions, secret }
+func (h *APIKeysHandler) Create(c echo.Context) error {
+	p, project, rid, err := h.requireScope(c, true)
+	if err != nil {
+		return httpkit.WriteError(c, err)
 	}
 
 	var req createAPIKeyRequest
@@ -129,17 +137,9 @@ func (h *APIKeysHandler) Create(c echo.Context) error {
 
 // List: GET /v1/projects/:projectID/api-keys → { keys: [...] }（无明文）
 func (h *APIKeysHandler) List(c echo.Context) error {
-	rid := httpkit.RequestID(c)
-	p, ok := httpkit.PrincipalFromContext(c.Request().Context())
-	if !ok {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusUnauthorized, "unauthenticated", "login required", rid))
-	}
-	project, err := httpkit.RequireProject(c)
+	_, project, _, err := h.requireScope(c, false)
 	if err != nil {
 		return httpkit.WriteError(c, err)
-	}
-	if !p.CanAccessProject(project.ID) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "cross_project_denied", "cross project access denied", rid))
 	}
 	rows, err := h.db.QueryContext(c.Request().Context(),
 		`SELECT id, permissions, created_at, revoked_at FROM sys_api_keys WHERE project_id = ? ORDER BY created_at DESC`,
@@ -178,20 +178,9 @@ func (h *APIKeysHandler) List(c echo.Context) error {
 
 // Delete: DELETE /v1/projects/:projectID/api-keys/:keyID（吊销）
 func (h *APIKeysHandler) Delete(c echo.Context) error {
-	rid := httpkit.RequestID(c)
-	p, ok := httpkit.PrincipalFromContext(c.Request().Context())
-	if !ok {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusUnauthorized, "unauthenticated", "login required", rid))
-	}
-	project, err := httpkit.RequireProject(c)
+	_, project, rid, err := h.requireScope(c, true)
 	if err != nil {
 		return httpkit.WriteError(c, err)
-	}
-	if !p.CanAccessProject(project.ID) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "cross_project_denied", "cross project access denied", rid))
-	}
-	if !h.canIssue(p) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "forbidden", "permission denied", rid))
 	}
 	keyID := c.Param("keyID")
 	if keyID == "" {

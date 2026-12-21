@@ -8,8 +8,9 @@
 //
 //	NewRouter（router.go）
 //	  → mountV1Routes：建 routeGuards 与 /v1、/v1/projects/:projectID 两个 group，按序调用
-//	      mountAuthRoutes → mountProjectRoutes → mountDatabaseRoutes → mountBackupRealtimeRoutes
-//	      → mountKVRoutes → mountLLMRoutes → mountUsageAuditRoutes → mountS3Routes → mountSystemRoutes
+//	      mountAuthRoutes → mountProjectListRoutes → mountDatabaseRoutes → mountOAuth2AdminRoutes
+//	      → mountDataSourceRoutes → mountBackupRealtimeRoutes → mountKVRoutes → mountLLMRoutes
+//	      → mountUsageAuditRoutes → mountS3Routes → mountSystemRoutes
 //	  mountSystemRoutes 内再调 mountAgentRoutes / mountGoFunctionAndCronRoutes（见 routes_agent.go、routes_function.go）
 //
 //	注册顺序即 echo 路由匹配与 buildOpenAPI(e.Routes()) 的输出顺序，调整前先跑路由清单对比。
@@ -25,6 +26,7 @@ package api
 import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
+	"github.com/linkxzhou/SimpleBase/internal/api/backuphttp"
 	"github.com/linkxzhou/SimpleBase/internal/api/datahttp"
 	"github.com/linkxzhou/SimpleBase/internal/api/filehttp"
 	"github.com/linkxzhou/SimpleBase/internal/api/iamhttp"
@@ -215,6 +217,15 @@ func mountBackupRealtimeRoutes(p *echo.Group, deps Dependencies, g routeGuards) 
 		p.GET("/backups/:id/download", bh.Download, g.require(auth.ProjectAdmin))
 		p.DELETE("/backups/:id", bh.Delete, g.require(auth.ProjectAdmin), g.writeGate)
 		p.POST("/backups/:id/restore", bh.Restore, g.require(auth.ProjectAdmin), g.writeGate)
+	} else {
+		// 备份未启用：路径照挂，统一答 503 backup_disabled，而不是路由缺失的裸 404。
+		// 仍先过项目管理员鉴权（无权者得 403，不泄露开关状态）；不放 writeGate，503 先于只读判断且无副作用。
+		off := backuphttp.DisabledHandler
+		p.GET("/backups", off, g.require(auth.ProjectAdmin))
+		p.POST("/backups", off, g.require(auth.ProjectAdmin))
+		p.GET("/backups/:id/download", off, g.require(auth.ProjectAdmin))
+		p.DELETE("/backups/:id", off, g.require(auth.ProjectAdmin))
+		p.POST("/backups/:id/restore", off, g.require(auth.ProjectAdmin))
 	}
 	if deps.RealtimeHandler != nil {
 		rh := deps.RealtimeHandler
@@ -244,10 +255,13 @@ func mountKVRoutes(p *echo.Group, deps Dependencies, g routeGuards) {
 // 三个内置角色与 API Key 签发白名单均已包含它，因此是语义对齐而非权限收紧。
 func mountLLMRoutes(p *echo.Group, deps Dependencies, g routeGuards) {
 	if deps.LLM != nil {
-		lh := llmhttp.NewLLMHandler(deps.LLM, deps.Usage, deps.Audit, deps.System)
+		lh := llmhttp.NewLLMHandler(deps.LLM, deps.Usage, deps.Audit, deps.System, deps.Config.LLM.ResponsesDefaultMaxTokens)
 		oa := p.Group("/v1")
 		oa.POST("/chat/completions", lh.ChatCompletions, g.require(auth.LLMInvoke))
-		oa.POST("/responses", lh.Responses, g.require(auth.LLMInvoke))
+		// /responses 必须可委托：agent.acp.llm_mode=gateway 时 codex 子进程用本 run 的
+		// 委托令牌访问这个出口做 Responses→Chat 翻译（见 agentbridge/modelendpoint.go）。
+		// 其余模型出口仍只对终端用户 / API Key 开放。
+		oa.POST("/responses", lh.Responses, g.delegable(auth.LLMInvoke))
 		oa.POST("/embeddings", lh.Embeddings, g.require(auth.LLMInvoke))
 		oa.GET("/models", lh.ListModels, g.require(auth.LLMInvoke))
 	}

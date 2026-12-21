@@ -137,10 +137,21 @@ func (h *DataHandler) Aggregate(c echo.Context) error {
 		return validationAPIError(c, err)
 	}
 
+	return executeAggregateQuery(c, ctx, lease, scanMax, query, true)
+}
+
+func executeAggregateQuery(
+	c echo.Context,
+	ctx context.Context,
+	lease SQLLease,
+	scanMax int,
+	query collectionquery.AggregateQuery,
+	missingAsEmpty bool,
+) error {
 	// 先数一遍：超过扫描上限就拒绝，提示调用方缩小时间范围（不静默截断聚合基数）。
 	count, err := lease.Query(ctx, godatabase.Statement{SQL: query.CountSQL, Args: query.CountArgs}, 1)
 	if err != nil {
-		if isMissingRelation(err) {
+		if missingAsEmpty && isMissingRelation(err) {
 			return c.JSON(http.StatusOK, emptyAggregate(query, c))
 		}
 		return httpkit.WriteError(c, err)
@@ -156,7 +167,7 @@ func (h *DataHandler) Aggregate(c echo.Context) error {
 	// 聚合结果行数 ≤ limit+1，普通查询上限同样取 limit+1，多出的一行用来判断 truncated。
 	result, err := lease.Query(ctx, godatabase.Statement{SQL: query.SQL, Args: query.Args}, query.Limit+1)
 	if err != nil {
-		if isMissingRelation(err) {
+		if missingAsEmpty && isMissingRelation(err) {
 			return c.JSON(http.StatusOK, emptyAggregate(query, c))
 		}
 		return httpkit.WriteError(c, err)

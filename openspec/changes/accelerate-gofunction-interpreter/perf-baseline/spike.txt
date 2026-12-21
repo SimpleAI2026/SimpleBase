@@ -1,0 +1,36 @@
+# 任务 3.2 spike 门禁度量：对照冻结基线 perf-baseline/*.txt
+# 命令：python3 gofunction/bench/compare.py --base <基线 4 个文件> --new spike/<4 个文件> --gate spike
+# 环境见 spike/env.txt；同机、同口径（bench/run_baseline.sh）
+
+benchmark              tier     base ns/op      new ns/op   speedup   allocs0   allocs1
+NativeFib22            -             37981          39264     0.97x         0         0
+NativeJSON             -               143            140     1.02x         3         3
+NativeText             -             15598          16977     0.92x       258       258
+RunJSONFib22           -           7019737        1821425     3.85x        32        26
+ScriptFib22            -           7219210        1800786     4.01x        21        15
+ScriptJSON             -             58629          60279     0.97x      1621      1421
+ScriptText             -            161494         156057     1.03x      4259      3809
+ExecArithLoop          A            148423          20462     7.25x      1829        15
+ExecCall100            A             17961           4219     4.26x        25        15
+ExecFloatLoop          A            284835          81980     3.47x     10007      2015
+ExecGcdLoop            A            193983          21889     8.86x      1212        13
+ExecNestedLoop         A            216788          34396     6.30x      2769        15
+ExecClosure100         B             44752          37142     1.20x       647       647
+ExecFib18              B           1001362         266265     3.76x         7        13
+ExecMethod100          B             33104          22153     1.49x       629       634
+ExecExternal100        C             34923          16153     2.16x       608       314
+ExecMap100             C             33323          17529     1.90x       330       242
+ExecSlice100           C             98124          75379     1.30x      2438      2428
+ExecString100          C             35485          23772     1.49x       705       711
+BuildProgram           D             26926          28262     0.95x       623       658
+RunJSONCacheHit        D             19360          12080     1.60x       377       367
+RunJSONCacheMiss       D             55038          51682     1.06x      1138      1155
+
+ExecArithLoop 7.25x（spike 要求 >= 8.0x），allocs/op 15.0（要求 <= 16）
+ExecFib18 3.76x（spike 要求 >= 2.5x），allocs/op 13.0（要求 <= 16）
+噪声警告：BuildProgram 基线 极差 12.6% > 10%
+噪声警告：ExecMap100 新 极差 25.9% > 10%
+噪声警告：RunJSONCacheMiss 基线 极差 15.3% > 10%
+
+FAIL：ExecArithLoop 7.25x < spike 要求 8.0x
+门禁 spike：FAIL

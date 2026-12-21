@@ -17,17 +17,7 @@
     <div class="flex flex-wrap gap-2 border-b p-3 text-sm">
       <div class="flex items-center gap-2">
         <span>{{ t('pages.approvals.filterStatus') }}</span>
-        <Select :model-value="statusFilter" @update:model-value="(v) => (statusFilter = String(v))">
-          <SelectTrigger class="h-8 w-36" :aria-label="t('pages.approvals.filterStatusAria')">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem :value="FILTER_ALL">{{ t('common.all') }}</SelectItem>
-            <SelectItem v-for="s in APPROVAL_STATUSES" :key="s" :value="s">
-              {{ t(`pages.approvals.status.${s}`) }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+        <SelectField v-model="statusFilter" bare class="h-8 w-36" :aria-label="t('pages.approvals.filterStatusAria')" :options="statusOptions" />
       </div>
     </div>
 
@@ -130,7 +120,6 @@ import { api } from '@/services/api'
 import type { AgentApproval, AgentApprovalStatus } from '@/services/types'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
-import { errorMessage, formatTime } from '@/utils/format'
 import { useLoadState } from '@/composables/useLoadState'
 import { usePagination } from '@/composables/usePagination'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
@@ -139,8 +128,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { runAction } from '@/utils/action'
+import { formatTime } from '@/utils/format'
 
 const { t } = useI18n()
 const project = useProjectStore()
@@ -155,6 +146,10 @@ const FILTER_ALL = '__all__'
 const records = ref<AgentApproval[]>([])
 const pendingCount = ref(0)
 const statusFilter = ref<string>(FILTER_ALL)
+const statusOptions = computed(() => [
+  { value: FILTER_ALL, label: t('common.all') },
+  ...APPROVAL_STATUSES.map((s) => ({ value: s, label: t(`pages.approvals.status.${s}`) }))
+])
 const resolving = ref(new Set<string>())
 let listRequest = 0
 
@@ -194,15 +189,12 @@ function load() {
 async function resolve(item: AgentApproval, approve: boolean) {
   if (!auth.canWrite || resolving.value.has(item.id)) return
   resolving.value.add(item.id)
-  try {
+  await runAction(async () => {
     await api.agentApprovals.resolve(projectId.value, item.run_id, item.call_id, approve)
     toast.success(t(approve ? 'pages.approvals.approvedToast' : 'pages.approvals.deniedToast'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.approvals.resolveFailed')))
-  } finally {
+  }, t('pages.approvals.resolveFailed'))
     resolving.value.delete(item.id)
-  }
 }
 
 watch(statusFilter, () => {

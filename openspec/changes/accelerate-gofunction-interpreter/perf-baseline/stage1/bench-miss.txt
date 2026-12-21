@@ -1,0 +1,14 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/linkxzhou/SimpleBase/gofunction/bench
+cpu: Apple M4 Pro
+BenchmarkRunJSONCacheMiss-14    	   10000	     54728 ns/op	   61166 B/op	    1153 allocs/op
+BenchmarkRunJSONCacheMiss-14    	   10000	     56750 ns/op	   60363 B/op	    1153 allocs/op
+BenchmarkRunJSONCacheMiss-14    	   10000	     51862 ns/op	   60341 B/op	    1153 allocs/op
+BenchmarkRunJSONCacheMiss-14    	   10000	     54763 ns/op	   60080 B/op	    1153 allocs/op
+BenchmarkRunJSONCacheMiss-14    	   10000	     51933 ns/op	   60049 B/op	    1153 allocs/op
+BenchmarkRunJSONCacheMiss-14    	   10000	     52658 ns/op	   60518 B/op	    1153 allocs/op
+BenchmarkRunJSONCacheMiss-14    	   10000	     52053 ns/op	   60119 B/op	    1153 allocs/op
+BenchmarkRunJSONCacheMiss-14    	   10000	     54211 ns/op	   60028 B/op	    1153 allocs/op
+PASS
+ok  	github.com/linkxzhou/SimpleBase/gofunction/bench	4.972s

@@ -9,7 +9,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, godatabase/ducklake, internal/agentbridge, internal/api
+//	[上游] tools/godb-cli, godatabase/ducklake, internal/agentbridge, internal/api
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/sqlguard/classifier.go
@@ -455,13 +455,23 @@ func skipLineComment(s string, i int) int {
 
 func skipBlockComment(s string, i int) int {
 	i += 2
-	for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
-		i++
+	depth := 1
+	for i < len(s) {
+		switch {
+		case i+1 < len(s) && s[i] == '/' && s[i+1] == '*':
+			depth++
+			i += 2
+		case i+1 < len(s) && s[i] == '*' && s[i+1] == '/':
+			depth--
+			i += 2
+			if depth == 0 {
+				return i
+			}
+		default:
+			i++
+		}
 	}
-	if i+1 < len(s) {
-		i += 2
-	}
-	return i
+	return len(s)
 }
 
 func skipQuotedIdent(s string, i int) int {

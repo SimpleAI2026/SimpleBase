@@ -24,7 +24,7 @@ except Exception: print("")' 2>/dev/null)
 fi
 [ -n "$TID" ] && _step "thread-created" 1 "$TID" || _step "thread-created" 0 "造会话失败"
 if [ -n "$TID" ]; then
-  cli open "$E2E_URL/console/agents?thread=$TID&tag=general" >/dev/null 2>&1
+  cli open "$E2E_URL/console/threads?thread=$TID&tag=general" >/dev/null 2>&1
   sleep 3.5
 fi
 snap >/dev/null

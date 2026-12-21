@@ -9,7 +9,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/app, internal/backup
+//	[上游] tools/godb-cli, internal/app, internal/backup
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/filedb/remote.go
@@ -54,8 +54,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/linkxzhou/SimpleBase/godatabase"
-	"github.com/linkxzhou/SimpleBase/godatabase/atomicfile"
 	"github.com/linkxzhou/SimpleBase/godatabase/blob"
+	"github.com/linkxzhou/SimpleBase/godatabase/internal/syncx"
 	"github.com/linkxzhou/SimpleBase/godatabase/sqlx"
 )
 
@@ -103,12 +103,13 @@ type projectState struct {
 
 // FileSyncer 把项目数据库文件以不可变快照 + manifest 链持久化到对象存储。
 type FileSyncer struct {
-	blobs     blob.Store
-	keys      blob.KeyBuilder
-	interval  time.Duration
-	keep      int
-	logger    godatabase.Logger
-	stateRoot string
+	blobs       blob.Store
+	keys        blob.KeyBuilder
+	interval    time.Duration
+	keep        int
+	logger      godatabase.Logger
+	stateRoot   string
+	writerEpoch int64
 
 	mu       sync.Mutex
 	projects map[string]*projectState
@@ -131,16 +132,17 @@ func NewFileSyncer(blobs blob.Store, keys blob.KeyBuilder, cacheDir string, inte
 		keep = 10
 	}
 	return &FileSyncer{
-		blobs:      blobs,
-		keys:       keys,
-		interval:   interval,
-		keep:       keep,
-		logger:     logger,
-		stateRoot:  filepath.Join(cacheDir, "projects"),
-		projects:   map[string]*projectState{},
-		flushLocks: map[string]*sync.Mutex{},
-		stopCh:     make(chan struct{}),
-		doneCh:     make(chan struct{}),
+		blobs:       blobs,
+		keys:        keys,
+		interval:    interval,
+		keep:        keep,
+		logger:      logger,
+		stateRoot:   filepath.Join(cacheDir, "projects"),
+		writerEpoch: syncx.RandomWriterEpoch(),
+		projects:    map[string]*projectState{},
+		flushLocks:  map[string]*sync.Mutex{},
+		stopCh:      make(chan struct{}),
+		doneCh:      make(chan struct{}),
 	}
 }
 
@@ -156,21 +158,7 @@ func (s *FileSyncer) Start(ctx context.Context) {
 	}
 	s.started = true
 	s.mu.Unlock()
-	go func() {
-		defer close(s.doneCh)
-		ticker := time.NewTicker(s.interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-s.stopCh:
-				return
-			case <-ticker.C:
-				s.flushDirty(ctx)
-			}
-		}
-	}()
+	go syncx.RunPeriodic(ctx, s.interval, s.stopCh, s.doneCh, s.flushDirty)
 }
 
 // Close 停止后台循环；不再发起新的 PUT。
@@ -211,7 +199,7 @@ func (s *FileSyncer) CloseNoFlush(projectID string) {
 	})
 }
 
-// SetWriterEpoch 记录租约 epoch，用于快照键与 manifest。
+// SetWriterEpoch 记录租约 epoch，用于快照键与 manifest；非正数保留进程随机默认值。
 func (s *FileSyncer) SetWriterEpoch(projectID string, epoch int64) {
 	s.updateProject(projectID, func(state *projectState) {
 		if epoch > state.epoch {
@@ -376,7 +364,7 @@ func (s *FileSyncer) Flush(ctx context.Context, projectID string) error {
 		return nil
 	}
 	if epoch <= 0 {
-		epoch = 1
+		epoch = s.writerEpoch
 	}
 	seq := last + 1
 	snapshotPath, digest, err := s.snapshot(ctx, state, projectID, seq, epoch)
@@ -618,26 +606,19 @@ func (s *FileSyncer) localStatePath(projectID string) string {
 }
 
 func (s *FileSyncer) readLocalState(projectID string) (*localState, error) {
-	data, err := os.ReadFile(s.localStatePath(projectID))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
 	var st localState
-	if err := json.Unmarshal(data, &st); err != nil {
+	ok, err := syncx.ReadJSONFile(s.localStatePath(projectID), &st)
+	if err != nil {
 		return nil, fmt.Errorf("filedb: decode local state: %w", err)
+	}
+	if !ok {
+		return nil, nil
 	}
 	return &st, nil
 }
 
 func (s *FileSyncer) writeLocalState(projectID string, st localState) error {
-	data, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	return atomicfile.WriteEnsureDir(s.localStatePath(projectID), data, 0o644)
+	return syncx.WriteJSONAtomic(s.localStatePath(projectID), st)
 }
 
 func (s *FileSyncer) prune(ctx context.Context, projectID string, latest int64) error {

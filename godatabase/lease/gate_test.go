@@ -77,8 +77,8 @@ func TestGateSerializesSameKey(t *testing.T) {
 		if got := atomic.LoadInt32(&execCount); got != 1 {
 			t.Fatalf("execCount = %d, want 1（同 key 只允许一次执行）", got)
 		}
-		if !g.g.InFlight("db-1") {
-			t.Fatal("leader left inflight before release")
+		if err := g.TryDo("db-1", func() error { return nil }); !errors.Is(err, ErrAcquiring) {
+			t.Fatalf("leader left inflight before release: TryDo = %v", err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

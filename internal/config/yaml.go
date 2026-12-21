@@ -26,13 +26,15 @@
 //	type yamlBackup struct {…}
 //	type yamlStorage struct {…}
 //	type yamlHTTP struct {…}
-//	setYAMLSecret(dst *string, src *string, present *bool)
-//	... 另有 31 个顶层符号
+//	applyYAML(cfg *Config, yc yamlConfig) (yamlSecretPresence, error)
+//	applyYAMLValue(dst, src reflect.Value, secrets *yamlSecretPresence)
+//	... 另有 29 个顶层符号
 
 package config
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -50,6 +52,29 @@ type yamlSecretPresence struct {
 	metricsToken     bool
 	bootstrapPWD     bool
 	apiKeySecretRing bool
+}
+
+// flag 按 secret tag 名返回对应 presence 标记指针。
+func (s *yamlSecretPresence) flag(name string) *bool {
+	switch name {
+	case "s3Access":
+		return &s.s3Access
+	case "s3Secret":
+		return &s.s3Secret
+	case "auth":
+		return &s.auth
+	case "llmKeys":
+		return &s.llmKeys
+	case "sessionSecret":
+		return &s.sessionSecret
+	case "metricsToken":
+		return &s.metricsToken
+	case "bootstrapPWD":
+		return &s.bootstrapPWD
+	case "apiKeySecretRing":
+		return &s.apiKeySecretRing
+	}
+	return nil
 }
 
 func rejectYAMLSecrets(s yamlSecretPresence) error {
@@ -239,34 +264,37 @@ type yamlS3 struct {
 	Region         *string `yaml:"region"`
 	Bucket         *string `yaml:"bucket"`
 	Prefix         *string `yaml:"prefix"`
-	AccessKey      *string `yaml:"access_key"`
-	SecretKey      *string `yaml:"secret_key"`
+	AccessKey      *string `yaml:"access_key" secret:"s3Access"`
+	SecretKey      *string `yaml:"secret_key" secret:"s3Secret"`
 	KMSKeyID       *string `yaml:"kms_key_id"`
 	ForcePathStyle *bool   `yaml:"force_path_style"`
 }
 
 type yamlAuth struct {
-	APIKeyHashSecret  *string `yaml:"api_key_hash_secret"`
-	SessionSecret     *string `yaml:"session_secret"`
-	APIKeyHashSecrets *string `yaml:"api_key_hash_secrets"`
-	BootstrapPassword *string `yaml:"bootstrap_password"`
+	APIKeyHashSecret  *string `yaml:"api_key_hash_secret" secret:"auth"`
+	SessionSecret     *string `yaml:"session_secret" secret:"sessionSecret"`
+	APIKeyHashSecrets *string `yaml:"api_key_hash_secrets" secret:"apiKeySecretRing"`
+	BootstrapPassword *string `yaml:"bootstrap_password" secret:"bootstrapPWD"`
 }
 
 type yamlLLM struct {
-	Enabled            *bool                   `yaml:"enabled"`
-	Providers          map[string]yamlProvider `yaml:"providers"`
-	AgentRunTimeout    yamlDur                 `yaml:"agent_run_timeout"`
-	AgentRunTimeoutMax yamlDur                 `yaml:"agent_run_timeout_max"`
+	Enabled                   *bool                   `yaml:"enabled"`
+	Providers                 map[string]yamlProvider `yaml:"providers"`
+	AgentRunTimeout           yamlDur                 `yaml:"agent_run_timeout"`
+	AgentRunTimeoutMax        yamlDur                 `yaml:"agent_run_timeout_max"`
+	ResponsesDefaultMaxTokens *int                    `yaml:"responses_default_max_tokens"`
 }
 
 type yamlAgent struct {
-	SkillsCLI      *bool   `yaml:"skills_cli"`
-	CLIPath        *string `yaml:"cli_path"`
-	DelegationTTL  yamlDur `yaml:"delegation_ttl"`
-	ConfirmTimeout yamlDur `yaml:"confirm_timeout"`
-	TraceLog       *bool   `yaml:"trace_log"`
+	SkillsCLI       *bool   `yaml:"skills_cli"`
+	CLIPath         *string `yaml:"cli_path"`
+	DelegationTTL   yamlDur `yaml:"delegation_ttl"`
+	ConfirmTimeout  yamlDur `yaml:"confirm_timeout"`
+	QuestionTimeout yamlDur `yaml:"question_timeout"`
+	TraceLog        *bool   `yaml:"trace_log"`
 
 	MCP yamlMCP `yaml:"mcp"`
+	ACP yamlACP `yaml:"acp"`
 }
 
 type yamlMCP struct {
@@ -276,8 +304,21 @@ type yamlMCP struct {
 	MaxServersPerProject *int  `yaml:"max_servers_per_project"`
 }
 
+type yamlACP struct {
+	Enabled              *bool   `yaml:"enabled"`
+	Command              *string `yaml:"command"`
+	CodexPath            *string `yaml:"codex_path"`
+	LLMMode              *string `yaml:"llm_mode"`
+	HandshakeTimeout     yamlDur `yaml:"handshake_timeout"`
+	CloseGrace           yamlDur `yaml:"close_grace"`
+	QueueTimeout         yamlDur `yaml:"queue_timeout"`
+	SandboxMode          *string `yaml:"sandbox_mode"`
+	MaxConcurrentDefault *int    `yaml:"max_concurrent_default"`
+	WorkspaceRoot        *string `yaml:"workspace_root"`
+}
+
 type yamlProvider struct {
-	APIKey        *string  `yaml:"api_key"`
+	APIKey        *string  `yaml:"api_key" secret:"llmKeys"`
 	BaseURL       *string  `yaml:"base_url"`
 	DefaultModel  *string  `yaml:"default_model"`
 	AllowedModels []string `yaml:"allowed_models"`
@@ -343,7 +384,7 @@ type yamlObservability struct {
 	PerfStageTiming *bool   `yaml:"perf_stage_timing"`
 	MetricsAddress  *string `yaml:"metrics_address"`
 	PProf           *bool   `yaml:"pprof"`
-	MetricsToken    *string `yaml:"metrics_token"`
+	MetricsToken    *string `yaml:"metrics_token" secret:"metricsToken"`
 }
 
 type yamlSystemDatabase struct {
@@ -386,317 +427,146 @@ func unmarshalYAML(data []byte) (yamlConfig, error) {
 	return yc, nil
 }
 
+// applyYAML 把声明式 YAML 树按 yaml tag 通用映射到 cfg：
+// 指针字段非 nil 才覆盖、yamlDur 需 set 标记、切片按值拷贝、密钥字段标记 presence，
+// 供 rejectYAMLSecrets 在加载尾部拒绝。
 func applyYAML(cfg *Config, yc yamlConfig) (yamlSecretPresence, error) {
 	var secrets yamlSecretPresence
-	applyYAMLHTTP(&cfg.HTTP, yc.HTTP)
-
-	applyYAMLInstance(&cfg.Instance, yc.Instance)
-	applyYAMLStorage(&cfg.Storage, yc.Storage)
-	applyYAMLDatabase(&cfg.Database, yc.Database)
-	applyYAMLS3(&cfg.S3, yc.S3, &secrets)
-	applyYAMLAuth(&cfg.Auth, yc.Auth, &secrets)
-
-	applyYAMLAgent(&cfg.Agent, yc.Agent)
-	applyYAMLLLM(&cfg.LLM, yc.LLM, &secrets)
-
-	applyYAMLLimits(&cfg.Limits, yc.Limits)
-
-	applyYAMLSandbox(&cfg.Sandbox, yc.Sandbox)
-
-	applyYAMLObservability(&cfg.Observability, yc.Observability, &secrets)
-
-	setStr(&cfg.SystemDatabase.Name, yc.SystemDatabase.Name)
-	setDur(&cfg.SystemDatabase.MetricsFlushInterval, yc.SystemDatabase.MetricsFlushInterval)
-	setDur(&cfg.SystemDatabase.LogFlushInterval, yc.SystemDatabase.LogFlushInterval)
-	setInt(&cfg.SystemDatabase.LogKeepDays, yc.SystemDatabase.LogKeepDays)
-	setBool(&cfg.Backup.Enabled, yc.Backup.Enabled)
-	setStr(&cfg.Backup.Dir, yc.Backup.Dir)
-	setBool(&cfg.Backup.UploadToS3, yc.Backup.UploadToS3)
-	setStr(&cfg.Backup.Schedule, yc.Backup.Schedule)
-	setInt(&cfg.Backup.KeepLast, yc.Backup.KeepLast)
-	setInt(&cfg.Backup.KeepDays, yc.Backup.KeepDays)
-	setInt(&cfg.Backup.MaxPerProject, yc.Backup.MaxPerProject)
-	setDur(&cfg.Backup.SnapshotTimeout, yc.Backup.SnapshotTimeout)
-	setStr(&cfg.Backup.MissedPolicy, yc.Backup.MissedPolicy)
-	setBool(&cfg.Sites.Subdomain, yc.Sites.Subdomain)
-	setStr(&cfg.Sites.PathPrefix, yc.Sites.PathPrefix)
-	setStr(&cfg.Sites.PublicBaseURL, yc.Sites.PublicBaseURL)
-	setStr(&cfg.Sites.BaseDomain, yc.Sites.BaseDomain)
-	setStr(&cfg.Sites.URLScheme, yc.Sites.URLScheme)
-	setInt(&cfg.Sites.URLPort, yc.Sites.URLPort)
-	setStr(&cfg.Sites.IndexDocument, yc.Sites.IndexDocument)
-	setStr(&cfg.Sites.NotFoundDocument, yc.Sites.NotFoundDocument)
-	setDur(&cfg.Sites.CacheTTL, yc.Sites.CacheTTL)
-	setStr(&cfg.Sites.CSP, yc.Sites.CSP)
-	if yc.Files.AllowedMIME != nil {
-		cfg.Files.AllowedMIME = append([]string(nil), yc.Files.AllowedMIME...)
+	applyYAMLValue(reflect.ValueOf(cfg).Elem(), reflect.ValueOf(yc), &secrets)
+	// catalog_sync.debounce_ms 是 debounce 的兼容别名，仅在 debounce 未设置时生效。
+	if !yc.Database.DuckLake.CatalogSync.Debounce.set {
+		if ms := yc.Database.DuckLake.CatalogSync.DebounceMS; ms != nil {
+			cfg.Database.DuckLake.CatalogSync.Debounce = time.Duration(*ms) * time.Millisecond
+		}
 	}
-
 	return secrets, nil
 }
 
-func applyYAMLAgent(dst *AgentConfig, y yamlAgent) {
-	setBool(&dst.SkillsCLI, y.SkillsCLI)
-	setStr(&dst.CLIPath, y.CLIPath)
-	setDur(&dst.DelegationTTL, y.DelegationTTL)
-	setDur(&dst.ConfirmTimeout, y.ConfirmTimeout)
-	setBool(&dst.TraceLog, y.TraceLog)
-	setBool(&dst.MCP.Enabled, y.MCP.Enabled)
-	setBool(&dst.MCP.Builtin, y.MCP.Builtin)
-	setBool(&dst.MCP.AllowHTTP, y.MCP.AllowHTTP)
-	if y.MCP.MaxServersPerProject != nil {
-		dst.MCP.MaxServersPerProject = *y.MCP.MaxServersPerProject
-	}
-}
+var yamlDurType = reflect.TypeOf(yamlDur{})
 
-func applyYAMLLLM(dst *LLMConfig, y yamlLLM, secrets *yamlSecretPresence) {
-	setBool(&dst.Enabled, y.Enabled)
-	setDur(&dst.AgentRunTimeout, y.AgentRunTimeout)
-	setDur(&dst.AgentRunTimeoutMax, y.AgentRunTimeoutMax)
-	if y.Providers == nil {
+// applyYAMLValue 按类型递归映射：yamlDur→Duration、指针非 nil 覆盖、
+// 结构体按 yaml tag 对齐、map/slice 按值重建、标量直接赋值。
+func applyYAMLValue(dst, src reflect.Value, secrets *yamlSecretPresence) {
+	if !src.IsValid() || !dst.IsValid() {
 		return
 	}
-	if dst.Providers == nil {
-		dst.Providers = map[string]ProviderConfig{}
-	}
-	for name, yp := range y.Providers {
-		p := dst.Providers[name]
-		setYAMLSecret(&p.APIKey, yp.APIKey, &secrets.llmKeys)
-		setStr(&p.BaseURL, yp.BaseURL)
-		setStr(&p.DefaultModel, yp.DefaultModel)
-		if yp.AllowedModels != nil {
-			p.AllowedModels = append([]string(nil), yp.AllowedModels...)
+	if src.Type() == yamlDurType {
+		if d, ok := src.Interface().(yamlDur); ok && d.set && dst.CanSet() {
+			dst.SetInt(int64(d.d))
 		}
-		setDur(&p.Timeout, yp.Timeout)
-		if p.Timeout == 0 {
-			p.Timeout = 60 * time.Second
+		return
+	}
+	if src.Kind() == reflect.Pointer {
+		if !src.IsNil() {
+			applyYAMLValue(dst, src.Elem(), secrets)
 		}
-		dst.Providers[name] = p
+		return
 	}
-}
-
-func applyYAMLInstance(dst *InstanceConfig, y yamlInstance) {
-	setStr(&dst.ID, y.ID)
-	setBool(&dst.Writable, y.Writable)
-	setStr(&dst.Profile, y.Profile)
-	setBool(&dst.Lease.Enabled, y.Lease.Enabled)
-	setDur(&dst.Lease.TTL, y.Lease.TTL)
-	setDur(&dst.Lease.RenewInterval, y.Lease.RenewInterval)
-	setDur(&dst.Lease.Grace, y.Lease.Grace)
-	setStr(&dst.Lease.OnLost, y.Lease.OnLost)
-}
-
-func applyYAMLStorage(dst *StorageConfig, y yamlStorage) {
-	setStr(&dst.Database, y.Database)
-	setStr(&dst.Files, y.Files)
-	setStr(&dst.DataDir, y.DataDir)
-}
-
-func applyYAMLDatabase(dst *DatabaseConfig, y yamlDatabase) {
-	setStr(&dst.Engine, y.Engine)
-	setStr(&dst.CacheDir, y.CacheDir)
-	setInt64(&dst.CacheMaxBytes, y.CacheMaxBytes)
-	setInt(&dst.CacheMaxDatabases, y.CacheMaxDatabases)
-	setDur(&dst.IdleTimeout, y.IdleTimeout)
-	setInt(&dst.MaxOpen, y.MaxOpen)
-	applyYAMLDuckLake(&dst.DuckLake, y.DuckLake)
-}
-
-func applyYAMLAuth(dst *AuthConfig, y yamlAuth, secrets *yamlSecretPresence) {
-	setYAMLSecret(&dst.APIKeyHashSecret, y.APIKeyHashSecret, &secrets.auth)
-	setYAMLSecret(&dst.SessionSecret, y.SessionSecret, &secrets.sessionSecret)
-	setYAMLSecret(&dst.APIKeyHashSecrets, y.APIKeyHashSecrets, &secrets.apiKeySecretRing)
-	setYAMLSecret(&dst.BootstrapPassword, y.BootstrapPassword, &secrets.bootstrapPWD)
-}
-
-// applyYAMLHTTP 把 YAML 的 HTTP/CORS 域应用到 cfg；切片按值拷贝。
-func applyYAMLHTTP(dst *HTTPConfig, y yamlHTTP) {
-	setStr(&dst.Address, y.Address)
-	setDur(&dst.ReadTimeout, y.ReadTimeout)
-	setDur(&dst.WriteTimeout, y.WriteTimeout)
-	setDur(&dst.IdleTimeout, y.IdleTimeout)
-	setDur(&dst.ShutdownTimeout, y.ShutdownTimeout)
-	setBool(&dst.Gzip, y.Gzip)
-	setStr(&dst.PublicURL, y.PublicURL)
-	setStr(&dst.SecurityHeaders.CSP, y.SecurityHeaders.CSP)
-	setInt(&dst.SecurityHeaders.HSTSMaxAge, y.SecurityHeaders.HSTSMaxAge)
-	setBool(&dst.SecurityHeaders.HSTSIncludeSubdomains, y.SecurityHeaders.HSTSIncludeSubdoms)
-	setBool(&dst.CORS.Enabled, y.CORS.Enabled)
-	setBool(&dst.CORS.AllowCredentials, y.CORS.AllowCredentials)
-	setInt(&dst.CORS.MaxAge, y.CORS.MaxAge)
-	if y.TrustedProxies != nil {
-		dst.TrustedProxies = append([]string(nil), y.TrustedProxies...)
-	}
-	if y.CORS.AllowedOrigins != nil {
-		dst.CORS.AllowedOrigins = append([]string(nil), y.CORS.AllowedOrigins...)
-	}
-	if y.CORS.AllowedMethods != nil {
-		dst.CORS.AllowedMethods = append([]string(nil), y.CORS.AllowedMethods...)
-	}
-	if y.CORS.AllowedHeaders != nil {
-		dst.CORS.AllowedHeaders = append([]string(nil), y.CORS.AllowedHeaders...)
-	}
-	if y.CORS.ExposedHeaders != nil {
-		dst.CORS.ExposedHeaders = append([]string(nil), y.CORS.ExposedHeaders...)
-	}
-}
-
-// applyYAMLLimits 把 YAML 的 Limits/RateLimit 域应用到 cfg；规则列表整体替换。
-func applyYAMLLimits(dst *LimitsConfig, y yamlLimits) {
-	setInt64(&dst.MaxRequestBytes, y.MaxRequestBytes)
-	setInt(&dst.MaxQueryRows, y.MaxQueryRows)
-	setDur(&dst.QueryTimeout, y.QueryTimeout)
-	setInt(&dst.MaxConcurrentQueries, y.MaxConcurrentQueries)
-	setInt(&dst.MaxBatchStatements, y.MaxBatchStatements)
-	setInt(&dst.MaxSQLBytes, y.MaxSQLBytes)
-	setInt(&dst.MaxConcurrentGoRuns, y.MaxConcurrentGoRuns)
-	setInt(&dst.MaxFilterScanRows, y.MaxFilterScanRows)
-	setInt64(&dst.MaxImportBytes, y.MaxImportBytes)
-	setInt(&dst.RealtimeMaxConns, y.RealtimeMaxConns)
-	setBool(&dst.RateLimit.Enabled, y.RateLimit.Enabled)
-	setInt(&dst.RateLimit.Burst, y.RateLimit.Burst)
-	setBool(&dst.RateLimit.ExemptSSE, y.RateLimit.ExemptSSE)
-	setInt(&dst.RateLimit.MaxBuckets, y.RateLimit.MaxBuckets)
-	setBool(&dst.RateLimit.API.Enabled, y.RateLimit.API.Enabled)
-	setInt(&dst.RateLimit.API.DefaultPerSecond, y.RateLimit.API.DefaultPerSecond)
-	setInt(&dst.RateLimit.API.DefaultPerMinute, y.RateLimit.API.DefaultPerMinute)
-	if y.RateLimit.Rules != nil {
-		dst.RateLimit.Rules = make([]RateLimitRule, 0, len(y.RateLimit.Rules))
-		for _, rule := range y.RateLimit.Rules {
-			item := RateLimitRule{Max: 0, Window: 0}
-			setStr(&item.Match, rule.Match)
-			setInt(&item.Max, rule.Max)
-			setDur(&item.Window, rule.Window)
-			setStr(&item.Key, rule.Key)
-			dst.RateLimit.Rules = append(dst.RateLimit.Rules, item)
+	switch src.Kind() {
+	case reflect.Struct:
+		if dst.Kind() != reflect.Struct {
+			return
+		}
+		t := src.Type()
+		for i := 0; i < t.NumField(); i++ {
+			sf := t.Field(i)
+			tag := sf.Tag.Get("yaml")
+			if tag == "" || tag == "-" {
+				continue
+			}
+			df, ok := yamlDestField(dst, tag)
+			if !ok {
+				continue // 兼容别名（如 debounce_ms）由 applyYAML 收尾处理
+			}
+			if name := sf.Tag.Get("secret"); name != "" {
+				applyYAMLSecret(df, src.Field(i), secrets.flag(name))
+				continue
+			}
+			applyYAMLValue(df, src.Field(i), secrets)
+		}
+	case reflect.Map:
+		applyYAMLMap(dst, src, secrets)
+	case reflect.Slice:
+		applyYAMLSlice(dst, src, secrets)
+	default:
+		if dst.CanSet() && src.Type().AssignableTo(dst.Type()) {
+			dst.Set(src)
 		}
 	}
 }
 
-// applyYAMLSandbox 把 YAML 的 Sandbox 域应用到 cfg；镜像列表按值拷贝。
-func applyYAMLSandbox(dst *SandboxConfig, y yamlSandbox) {
-	setBool(&dst.Enabled, y.Enabled)
-	setStr(&dst.Image, y.Image)
-	setInt(&dst.CPUs, y.CPUs)
-	setInt(&dst.MemoryMiB, y.MemoryMiB)
-	setDur(&dst.MaxDuration, y.MaxDuration)
-	setDur(&dst.IdleTimeout, y.IdleTimeout)
-	setDur(&dst.ExecTimeout, y.ExecTimeout)
-	setInt(&dst.MaxOutputBytes, y.MaxOutputBytes)
-	setInt(&dst.MaxFileBytes, y.MaxFileBytes)
-	setStr(&dst.Network, y.Network)
-	setStr(&dst.Workdir, y.Workdir)
-	setStr(&dst.Backend, y.Backend)
-	if y.Images != nil {
-		dst.Images = append([]string(nil), y.Images...)
-	}
-	setDur(&dst.ExecTimeoutMax, y.ExecTimeoutMax)
-	setInt(&dst.MaxPerProject, y.MaxPerProject)
-	setDur(&dst.ReapInterval, y.ReapInterval)
-	setStr(&dst.Root, y.Root)
-	setInt64(&dst.PidsMax, y.PidsMax)
-	setStr(&dst.BwrapPath, y.BwrapPath)
-	setStr(&dst.HelperPath, y.HelperPath)
-	setBool(&dst.Terminal.Enabled, y.Terminal.Enabled)
-	setInt(&dst.Terminal.MaxSessionsPerSandbox, y.Terminal.MaxSessionsPerSandbox)
-	setDur(&dst.Terminal.IdleTimeout, y.Terminal.IdleTimeout)
-	setStr(&dst.SSH.Listen, y.SSH.Listen)
-	setStr(&dst.SSH.HostKeyPath, y.SSH.HostKeyPath)
-	setStr(&dst.E2B.DefaultTemplate, y.E2B.DefaultTemplate)
-	setStr(&dst.E2B.EnvdVersion, y.E2B.EnvdVersion)
-}
-
-// applyYAMLObservability 把 YAML 的 Observability 域应用到 cfg。
-func applyYAMLObservability(dst *ObservabilityConfig, y yamlObservability, secrets *yamlSecretPresence) {
-	setStr(&dst.LogLevel, y.LogLevel)
-	setStr(&dst.LogFormat, y.LogFormat)
-	setStr(&dst.LogOutput, y.LogOutput)
-	setStr(&dst.MetricsPath, y.MetricsPath)
-	setBool(&dst.PerfStageTiming, y.PerfStageTiming)
-	setStr(&dst.MetricsAddress, y.MetricsAddress)
-	setBool(&dst.PProf, y.PProf)
-	setYAMLSecret(&dst.MetricsToken, y.MetricsToken, &secrets.metricsToken)
-}
-
-// applyYAMLS3 把 YAML 的 S3 域应用到 cfg；非空密钥同时标记 secrets presence，
-// 供 rejectYAMLSecrets 在加载尾部拒绝。
-func applyYAMLS3(dst *S3Config, y yamlS3, secrets *yamlSecretPresence) {
-	setStr(&dst.Endpoint, y.Endpoint)
-	setStr(&dst.Region, y.Region)
-	setStr(&dst.Bucket, y.Bucket)
-	setStr(&dst.Prefix, y.Prefix)
-	setYAMLSecret(&dst.AccessKey, y.AccessKey, &secrets.s3Access)
-	setYAMLSecret(&dst.SecretKey, y.SecretKey, &secrets.s3Secret)
-	setStr(&dst.KMSKeyID, y.KMSKeyID)
-	setBool(&dst.ForcePathStyle, y.ForcePathStyle)
-}
-
-func applyYAMLDuckLake(dst *DuckLakeConfig, y yamlDuckLake) {
-	setStr(&dst.CatalogEngine, y.CatalogEngine)
-	setStr(&dst.MemoryLimit, y.MemoryLimit)
-	setInt(&dst.Threads, y.Threads)
-	setStr(&dst.ExtensionDir, y.ExtensionDir)
-	setInt(&dst.DataInliningRowLimit, y.DataInliningRowLimit)
-	setStr(&dst.ParquetCompression, y.ParquetCompression)
-	setStr(&dst.TargetFileSize, y.TargetFileSize)
-	setBool(&dst.RequireCommitMessage, y.RequireCommitMessage)
-	setStr(&dst.CatalogSync.Mode, y.CatalogSync.Mode)
-	if y.CatalogSync.Debounce.set {
-		dst.CatalogSync.Debounce = y.CatalogSync.Debounce.d
-	} else if y.CatalogSync.DebounceMS != nil {
-		dst.CatalogSync.Debounce = time.Duration(*y.CatalogSync.DebounceMS) * time.Millisecond
-	}
-	setDur(&dst.CatalogSync.Interval, y.CatalogSync.Interval)
-	setDur(&dst.CatalogSync.MaxLag, y.CatalogSync.MaxLag)
-	setInt(&dst.CatalogSync.KeepVersions, y.CatalogSync.KeepVersions)
-	setDur(&dst.Maintenance.CheckpointInterval, y.Maintenance.CheckpointInterval)
-	setDur(&dst.Maintenance.ExpireOlderThan, y.Maintenance.ExpireOlderThan)
-	setDur(&dst.Maintenance.DeleteOlderThan, y.Maintenance.DeleteOlderThan)
-	setFloat64(&dst.Maintenance.RewriteDeleteThreshold, y.Maintenance.RewriteDeleteThreshold)
-}
-
-// setYAMLSecret 应用密钥值并记录非空 presence，供加载尾部统一拒绝。
-func setYAMLSecret(dst *string, src *string, present *bool) {
-	if src != nil {
-		*dst = *src
-		if *src != "" {
-			*present = true
+// yamlDestField 按 yaml tag 在目标结构体中定位字段。
+func yamlDestField(dst reflect.Value, tag string) (reflect.Value, bool) {
+	t := dst.Type()
+	for i := 0; i < t.NumField(); i++ {
+		if t.Field(i).Tag.Get("yaml") == tag {
+			return dst.Field(i), true
 		}
 	}
+	return reflect.Value{}, false
 }
 
-func setStr(dst *string, src *string) {
-	if src != nil {
-		*dst = *src
+// applyYAMLSecret 应用密钥值并记录非空 presence，供加载尾部统一拒绝。
+func applyYAMLSecret(dst, src reflect.Value, present *bool) {
+	if src.Kind() == reflect.Pointer {
+		if src.IsNil() {
+			return
+		}
+		src = src.Elem()
+	}
+	if !dst.CanSet() || dst.Kind() != reflect.String || src.Kind() != reflect.String {
+		return
+	}
+	dst.SetString(src.String())
+	if src.String() != "" && present != nil {
+		*present = true
 	}
 }
 
-func setBool(dst *bool, src *bool) {
-	if src != nil {
-		*dst = *src
+// applyYAMLMap 逐项合并 map[string]<struct>：保留目标已有值，未命中键创建零值。
+func applyYAMLMap(dst, src reflect.Value, secrets *yamlSecretPresence) {
+	if src.IsNil() || dst.Kind() != reflect.Map || dst.Type().Key().Kind() != reflect.String ||
+		dst.Type().Elem().Kind() != reflect.Struct {
+		return
+	}
+	if dst.IsNil() {
+		dst.Set(reflect.MakeMap(dst.Type()))
+	}
+	providerType := reflect.TypeOf(ProviderConfig{})
+	for _, k := range src.MapKeys() {
+		entry := reflect.New(dst.Type().Elem()).Elem()
+		if existing := dst.MapIndex(k); existing.IsValid() {
+			entry.Set(existing)
+		}
+		applyYAMLValue(entry, src.MapIndex(k), secrets)
+		if dst.Type().Elem() == providerType {
+			// 供应商未配置 timeout 时默认 60s（与旧 applyYAMLLLM 一致）。
+			if f := entry.FieldByName("Timeout"); f.IsValid() && f.Int() == 0 {
+				f.SetInt(int64(60 * time.Second))
+			}
+		}
+		dst.SetMapIndex(k, entry)
 	}
 }
 
-func setInt(dst *int, src *int) {
-	if src != nil {
-		*dst = *src
+// applyYAMLSlice 切片按值重建：字符串切片空输入落为 nil，结构体切片逐项映射。
+func applyYAMLSlice(dst, src reflect.Value, secrets *yamlSecretPresence) {
+	if src.IsNil() || dst.Kind() != reflect.Slice {
+		return
 	}
-}
-
-func setInt64(dst *int64, src *int64) {
-	if src != nil {
-		*dst = *src
+	if src.Type().Elem().Kind() == reflect.String {
+		if src.Len() == 0 {
+			dst.Set(reflect.Zero(dst.Type()))
+			return
+		}
+		out := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
+		reflect.Copy(out, src)
+		dst.Set(out)
+		return
 	}
-}
-
-func setFloat64(dst *float64, src *float64) {
-	if src != nil {
-		*dst = *src
+	out := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
+	for i := 0; i < src.Len(); i++ {
+		applyYAMLValue(out.Index(i), src.Index(i), secrets)
 	}
-}
-
-func setDur(dst *time.Duration, src yamlDur) {
-	if src.set {
-		*dst = src.d
-	}
+	dst.Set(out)
 }

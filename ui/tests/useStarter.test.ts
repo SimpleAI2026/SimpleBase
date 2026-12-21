@@ -21,7 +21,8 @@ function launcherHarness(opts: { loggedIn: boolean; canCreate?: boolean } = { lo
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: { template: '<div />' } },
-      { path: '/console/agents', name: 'agents', component: { template: '<div />' } }
+      { path: '/console/agents', name: 'agents', component: { template: '<div />' } },
+      { path: '/console/threads', name: 'agent-threads', component: { template: '<div />' } }
     ]
   })
   const auth = useAuthStore()
@@ -47,7 +48,7 @@ describe('useStarterLaunch：一键建项目', () => {
     resetApiMocks()
     sessionStorage.clear()
   })
-  it('建项目成功：生成 DNS 安全 ID，选中项目并跳转 agents?starter=', async () => {
+  it('建项目成功：生成 DNS 安全 ID，选中项目并跳转工作台 starter=', async () => {
     api.projects.create.mockResolvedValue({ id: 'ab12cd34', name: '看板', createdAt: 't' })
     api.projects.list.mockResolvedValue([])
     const { launcher, router } = launcherHarness()
@@ -57,7 +58,7 @@ describe('useStarterLaunch：一键建项目', () => {
     expect(arg.id).toMatch(/^[a-z0-9]{8}$/)
     expect(arg).toMatchObject({ name: '看板', engine: 'sqlite' })
     expect(useProjectStore().id).toBe('ab12cd34')
-    expect(router.currentRoute.value.name).toBe('agents')
+    expect(router.currentRoute.value.name).toBe('agent-threads')
     expect(router.currentRoute.value.query.starter).toBe('jd')
   })
 
@@ -80,7 +81,7 @@ describe('useStarterLaunch：一键建项目', () => {
     expect(await launcher.launch('jd', { name: 'n', engine: 'duckdb' })).toBe(false)
     expect(api.projects.create).toHaveBeenCalledTimes(MAX_ID_RETRIES + 1)
     expect(err).toHaveBeenCalled()
-    expect(router.currentRoute.value.name).not.toBe('agents')
+    expect(router.currentRoute.value.name).not.toBe('agent-threads')
   })
 
   it('非 409 错误不重试（权限 / 配额 / 校验）', async () => {

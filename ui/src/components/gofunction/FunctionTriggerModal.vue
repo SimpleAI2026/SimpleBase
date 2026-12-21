@@ -1,7 +1,7 @@
 <template>
   <SbModal
     :open="open"
-    :title="t('components.functionTriggerModal.title')"
+    :title="isEdit ? t('components.functionTriggerModal.titleEdit') : t('components.functionTriggerModal.title')"
     :max-width="720"
     :confirm-loading="saving"
     :ok-text="t('common.save')"
@@ -11,59 +11,25 @@
   >
     <FieldGroup>
       <div class="grid gap-5 md:grid-cols-2">
-        <Field>
-          <FieldLabel id="trigger-kind-label">{{ t('components.functionTriggerModal.kind') }}</FieldLabel>
-          <Select :model-value="form.kind" @update:model-value="selectKind">
-            <SelectTrigger aria-labelledby="trigger-kind-label"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="record_change">record_change</SelectItem>
-              <SelectItem value="object_event">object_event</SelectItem>
-              <SelectItem value="http">http</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field v-if="form.kind !== 'http'">
-          <FieldLabel for="trigger-target">{{ t('components.functionTriggerModal.target') }}</FieldLabel>
-          <Input id="trigger-target" v-model="form.target" placeholder="tasks, images/ or *" />
-          <FieldDescription>{{ t('components.functionTriggerModal.targetHint') }}</FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel for="trigger-events">{{ t('components.functionTriggerModal.events') }}</FieldLabel>
-          <Input id="trigger-events" v-model="eventsText" placeholder="create,update,delete or *" />
-        </Field>
+        <SelectField id="trigger-kind" :label="t('components.functionTriggerModal.kind')" :model-value="form.kind" :disabled="isEdit" @update:model-value="selectKind" :options="kindOptions" />
+        <TextField v-if="form.kind !== 'http'" :label="t('components.functionTriggerModal.target')" :hint="t('components.functionTriggerModal.targetHint')" id="trigger-target" v-model="form.target" placeholder="tasks, images/ or *" />
+        <TextField :label="t('components.functionTriggerModal.events')" id="trigger-events" v-model="eventsText" placeholder="create,update,delete or *" />
         <Field>
           <FieldLabel id="trigger-function-label">{{ t('components.functionTriggerModal.function') }}</FieldLabel>
           <SbBlockSkeleton v-if="pending && functions.length === 0" variant="lines" :count="2" />
-          <Select v-else :model-value="form.funcFile || undefined" @update:model-value="selectFunction">
-            <SelectTrigger aria-labelledby="trigger-function-label" :disabled="Boolean(loadError)">
-              <SelectValue :placeholder="t('components.functionTriggerModal.selectFunction')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="fn in availableFunctions" :key="fn.id" :value="fn.name">{{ fn.file }}</SelectItem>
-            </SelectContent>
-          </Select>
-          <FieldDescription v-if="!pending && !loadError && functions.length > 0 && availableFunctions.length === 0">
+          <SelectField v-else bare :model-value="form.funcFile || undefined" @update:model-value="selectFunction" aria-labelledby="trigger-function-label" :disabled="Boolean(loadError)" :placeholder="t('components.functionTriggerModal.selectFunction')" :options="functionOptions" />
+          <FieldDescription v-if="staleFunction">
+            {{ t('components.functionTriggerModal.reselectFunction', { name: trigger?.funcFile }) }}
+          </FieldDescription>
+          <FieldDescription v-else-if="!pending && !loadError && functions.length > 0 && availableFunctions.length === 0">
             {{ t('components.functionTriggerModal.noPublished') }}
           </FieldDescription>
           <FieldDescription v-else-if="!pending && !loadError && functions.length === 0">
             {{ t('components.functionTriggerModal.noFunctions') }}
           </FieldDescription>
         </Field>
-        <Field>
-          <FieldLabel id="trigger-export-label">{{ t('components.functionTriggerModal.export') }}</FieldLabel>
-          <Select v-model="form.funcExport">
-            <SelectTrigger aria-labelledby="trigger-export-label" :disabled="!form.funcFile">
-              <SelectValue :placeholder="t('components.functionTriggerModal.selectExport')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="name in currentExports" :key="name" :value="name">{{ name }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field class="md:col-span-2">
-          <FieldLabel for="trigger-filter">{{ t('components.functionTriggerModal.filter') }}</FieldLabel>
-          <Input id="trigger-filter" v-model="form.filter" placeholder='status="open"' />
-        </Field>
+        <SelectField id="trigger-export" :label="t('components.functionTriggerModal.export')" v-model="form.funcExport" :disabled="!form.funcFile" :placeholder="t('components.functionTriggerModal.selectExport')" :options="exportOptions" />
+        <TextField :label="t('components.functionTriggerModal.filter')" field-class="md:col-span-2" id="trigger-filter" v-model="form.filter" placeholder='status="open"' />
       </div>
 
       <SbAsyncRegion
@@ -85,6 +51,8 @@
 </template>
 
 <script setup lang="ts">
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -95,13 +63,13 @@ import SbModal from '../modal/SbModal.vue'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import SbBlockSkeleton from '@/components/SbBlockSkeleton.vue'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
 const props = defineProps<{
   open: boolean
   projectId: string
+  /** 传入则为编辑模式：预填该触发器、类型不可改、保存走 PATCH；省略 / null 为创建。 */
+  trigger?: FunctionTrigger | null
 }>()
 const emit = defineEmits<{
   'update:open': [value: boolean]
@@ -109,6 +77,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const isEdit = computed(() => Boolean(props.trigger))
 const functions = ref<GoFunctionItem[]>([])
 const pending = ref(false)
 const loadError = ref('')
@@ -127,6 +96,13 @@ const form = reactive<FunctionTriggerInput>({
 let functionsRequest = 0
 
 const availableFunctions = computed(() => functions.value.filter((fn) => fn.published && fn.activeVersion > 0))
+const kindOptions = [
+  { value: 'record_change', label: 'record_change' },
+  { value: 'object_event', label: 'object_event' },
+  { value: 'http', label: 'http' }
+]
+const functionOptions = computed(() => availableFunctions.value.map((fn) => ({ value: fn.name, label: fn.file })))
+const exportOptions = computed(() => currentExports.value.map((name) => ({ value: name, label: name })))
 const currentExports = computed(() => functions.value.find((fn) => fn.name === form.funcFile)?.exports || [])
 const canSave = computed(() => {
   if (pending.value || loadError.value || saving.value) return false
@@ -135,6 +111,11 @@ const canSave = computed(() => {
   if (!form.funcFile || !form.funcExport) return false
   return availableFunctions.value.some((fn) => fn.name === form.funcFile)
 })
+
+// 编辑时原绑定的云函数已删除 / 未发布：函数列表已加载成功、表单里的函数已被清空，提示用户重选。
+const staleFunction = computed(
+  () => isEdit.value && !pending.value && !loadError.value && !form.funcFile && functions.value.length > 0 && Boolean(props.trigger?.funcFile)
+)
 
 function resetForm() {
   form.kind = 'record_change'
@@ -146,6 +127,17 @@ function resetForm() {
   form.enabled = true
   eventsText.value = '*'
   formError.value = ''
+}
+/** 编辑模式：用被编辑触发器的当前配置预填表单。 */
+function fillForm(item: FunctionTrigger) {
+  form.kind = item.kind
+  form.target = item.target
+  form.events = [...item.events]
+  form.funcFile = item.funcFile
+  form.funcExport = item.funcExport
+  form.filter = item.filter || ''
+  form.enabled = item.enabled
+  eventsText.value = item.events.join(',')
 }
 function selectKind(kind: FunctionTrigger['kind']) {
   form.kind = kind
@@ -170,16 +162,20 @@ async function loadFunctions() {
     functions.value = list
     const available = list.filter((fn) => fn.published && fn.activeVersion > 0)
     if (!available.some((fn) => fn.name === form.funcFile)) {
-      form.funcFile = available[0]?.name || ''
-      form.funcExport = available[0]?.exports[0] || ''
+      // 创建：默认选第一个可用函数。编辑：原函数已不可用时清空，要求用户显式重选，不静默换成别的函数。
+      form.funcFile = isEdit.value ? '' : available[0]?.name || ''
+      form.funcExport = isEdit.value ? '' : available[0]?.exports[0] || ''
     } else if (!currentExports.value.includes(form.funcExport)) {
-      form.funcExport = currentExports.value[0] || ''
+      form.funcExport = isEdit.value ? '' : currentExports.value[0] || ''
     }
   } catch (error) {
     if (request !== functionsRequest || currentProject !== props.projectId) return
     functions.value = []
-    form.funcFile = ''
-    form.funcExport = ''
+    // 编辑时保留原绑定：加载失败不代表函数不可用，重试成功后仍应是原函数（失败期间 canSave 为 false）。
+    if (!isEdit.value) {
+      form.funcFile = ''
+      form.funcExport = ''
+    }
     loadError.value = errorMessage(error, t('components.functionTriggerModal.loadFunctionsFailed'))
   } finally {
     if (request === functionsRequest) pending.value = false
@@ -202,9 +198,13 @@ async function save() {
     }
     form.events = payload.events
     form.target = payload.target
-    await api.triggers.create(currentProject, payload)
+    if (props.trigger) {
+      await api.triggers.patch(currentProject, props.trigger.id, payload)
+    } else {
+      await api.triggers.create(currentProject, payload)
+    }
     if (currentProject !== props.projectId) return
-    toast.success(t('components.functionTriggerModal.saved'))
+    toast.success(t(isEdit.value ? 'components.functionTriggerModal.savedEdit' : 'components.functionTriggerModal.saved'))
     emit('saved')
     emit('update:open', false)
   } catch (error) {
@@ -215,11 +215,13 @@ async function save() {
 }
 
 watch(
-  () => [props.open, props.projectId],
+  // 只跟踪被编辑对象的 id：父页刷新列表换了同一条的新对象时，不应冲掉用户正在填的内容
+  () => [props.open, props.projectId, props.trigger?.id],
   ([open]) => {
     functionsRequest++
     if (!open) return
     resetForm()
+    if (props.trigger) fillForm(props.trigger)
     functions.value = []
     loadError.value = ''
     void loadFunctions()

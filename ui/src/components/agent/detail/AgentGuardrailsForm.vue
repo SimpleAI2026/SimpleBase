@@ -8,44 +8,10 @@
       </CardDescription>
     </CardHeader>
     <CardContent class="flex flex-col gap-5 pt-4">
-      <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium" for="sb-identity-mode">{{ t('pages.agentDetail.identityMode') }}</label>
-        <Select :model-value="identityMode" :disabled="disabled" @update:model-value="onIdentity">
-          <SelectTrigger id="sb-identity-mode" class="w-full sm:w-56" size="sm">
-            <SelectValue :placeholder="t('pages.agentDetail.identityMode')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="autonomous">{{ t('pages.agentFleet.identityAutonomous') }}</SelectItem>
-            <SelectItem value="delegated">{{ t('pages.agentFleet.identityDelegated') }}</SelectItem>
-          </SelectContent>
-        </Select>
-        <p class="text-xs text-muted-foreground">{{ t('pages.agentDetail.identityHint') }}</p>
-      </div>
+      <SelectField :label="t('pages.agentDetail.identityMode')" :hint="t('pages.agentDetail.identityHint')" :model-value="identityMode" :disabled="disabled" @update:model-value="onIdentity" id="sb-identity-mode" class="w-full sm:w-56" size="sm" :placeholder="t('pages.agentDetail.identityMode')" :options="identityOptions" />
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-guardrail-warn">{{ t('pages.agentDetail.repeatWarn') }}</label>
-          <Input id="sb-guardrail-warn" type="number" min="1" :model-value="local.repeatWarn" :disabled="disabled" @update:model-value="setNumber('repeatWarn', $event)" />
-        </div>
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-guardrail-pause">{{ t('pages.agentDetail.repeatPause') }}</label>
-          <Input id="sb-guardrail-pause" type="number" min="1" :model-value="local.repeatPause" :disabled="disabled" @update:model-value="setNumber('repeatPause', $event)" />
-          <p class="text-xs text-muted-foreground">{{ t('pages.agentDetail.repeatPauseHint') }}</p>
-        </div>
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-guardrail-concurrency">{{ t('pages.agentDetail.maxConcurrency') }}</label>
-          <Input id="sb-guardrail-concurrency" type="number" min="1" :model-value="local.maxConcurrency" :disabled="disabled" @update:model-value="setNumber('maxConcurrency', $event)" />
-          <p class="text-xs text-muted-foreground">{{ t('pages.agentDetail.maxConcurrencyHint') }}</p>
-        </div>
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-guardrail-idle">{{ t('pages.agentDetail.idleTimeout') }}</label>
-          <Input id="sb-guardrail-idle" type="number" min="1" :model-value="local.idleTimeoutSeconds" :disabled="disabled" @update:model-value="setNumber('idleTimeoutSeconds', $event)" />
-          <p class="text-xs text-muted-foreground">{{ t('pages.agentDetail.timeoutHint') }}</p>
-        </div>
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-guardrail-hard">{{ t('pages.agentDetail.hardTimeout') }}</label>
-          <Input id="sb-guardrail-hard" type="number" min="1" :model-value="local.hardTimeoutSeconds" :disabled="disabled" @update:model-value="setNumber('hardTimeoutSeconds', $event)" />
-        </div>
+        <TextField v-for="f in numberFields" :key="f.key" :id="f.id" type="number" min="1" :label="f.label" :hint="f.hint" :model-value="local[f.key]" :disabled="disabled" @update:model-value="setNumber(f.key, $event)" />
       </div>
 
       <div class="flex flex-wrap items-center gap-3">
@@ -66,12 +32,12 @@
  * 只改身份模式与护栏（updateAgentIdentityAndGuardrails），其余助手配置在向导里改。
  * 委托型身份的权限取「助手权限 ∩ 发起人实时权限」，这里只展示语义说明。
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import type { AgentGuardrails, AgentIdentityMode } from '@/services/types/agent'
 
@@ -94,6 +60,17 @@ const { t } = useI18n()
 
 const local = reactive<AgentGuardrails>({ ...props.guardrails })
 const localIdentity = ref<AgentIdentityMode>(props.identityMode)
+const identityOptions = computed(() => [
+  { value: 'autonomous', label: t('pages.agentFleet.identityAutonomous') },
+  { value: 'delegated', label: t('pages.agentFleet.identityDelegated') }
+])
+const numberFields = computed(() => [
+  { key: 'repeatWarn' as const, id: 'sb-guardrail-warn', label: t('pages.agentDetail.repeatWarn'), hint: '' },
+  { key: 'repeatPause' as const, id: 'sb-guardrail-pause', label: t('pages.agentDetail.repeatPause'), hint: t('pages.agentDetail.repeatPauseHint') },
+  { key: 'maxConcurrency' as const, id: 'sb-guardrail-concurrency', label: t('pages.agentDetail.maxConcurrency'), hint: t('pages.agentDetail.maxConcurrencyHint') },
+  { key: 'idleTimeoutSeconds' as const, id: 'sb-guardrail-idle', label: t('pages.agentDetail.idleTimeout'), hint: t('pages.agentDetail.timeoutHint') },
+  { key: 'hardTimeoutSeconds' as const, id: 'sb-guardrail-hard', label: t('pages.agentDetail.hardTimeout'), hint: '' }
+])
 
 watch(
   () => props.guardrails,

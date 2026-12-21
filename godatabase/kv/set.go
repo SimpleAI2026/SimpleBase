@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/set.go
@@ -135,18 +135,15 @@ func (r *SetRepo) Pop(ctx context.Context, key string) ([]byte, error) {
 	if _, err := kr.getMetaOf(ctx, key, TypeSet); err != nil {
 		return nil, err
 	}
-	var elem []byte
-	err := r.t.tx.QueryRowContext(ctx,
-		`SELECT elem FROM __sb_kv_sets WHERE "key" = ? ORDER BY random() LIMIT 1`, key).Scan(&elem)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+	elem, err := queryScalar(ctx, r.t.tx, "set pop pick",
+		`SELECT elem FROM __sb_kv_sets WHERE "key" = ? ORDER BY random() LIMIT 1`,
+		scanOne[[]byte], key)
 	if err != nil {
-		return nil, fmt.Errorf("kv: set pop pick: %w", err)
+		return nil, err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "set pop delete",
 		`DELETE FROM __sb_kv_sets WHERE "key" = ? AND elem = ?`, key, elem); err != nil {
-		return nil, fmt.Errorf("kv: set pop delete: %w", err)
+		return nil, err
 	}
 	if err := kr.afterCollectionDelete(ctx, key, -1); err != nil {
 		return nil, err
@@ -185,98 +182,115 @@ func placeholders(n int) string {
 	return strings.Repeat("?,", n-1) + "?"
 }
 
+// setOp 是集合运算类型（SUNION / SINTER / SDIFF）。
+type setOp int
+
+const (
+	setUnion setOp = iota
+	setInter
+	setDiff
+)
+
 // Union 并集（SUNION）。
 func (r *SetRepo) Union(ctx context.Context, keys ...string) ([][]byte, error) {
-	valid, err := r.validSetKeys(ctx, keys)
-	if err != nil || len(valid) == 0 {
-		return nil, err
-	}
-	args := anyValues(valid)
-	query := fmt.Sprintf(`SELECT DISTINCT elem FROM __sb_kv_sets WHERE "key" IN (%s) ORDER BY elem`,
-		placeholders(len(valid)))
-	return queryRows(ctx, r.t.tx, query, "set union", 16, args, scanElem)
+	return r.combine(ctx, setUnion, keys)
 }
 
 // Inter 交集（SINTER）。
 func (r *SetRepo) Inter(ctx context.Context, keys ...string) ([][]byte, error) {
+	return r.combine(ctx, setInter, keys)
+}
+
+// Diff 差集（SDIFF：第一个 key 减去其余并集）。
+func (r *SetRepo) Diff(ctx context.Context, keys ...string) ([][]byte, error) {
+	return r.combine(ctx, setDiff, keys)
+}
+
+// combine 是 SUNION / SINTER / SDIFF 的共用核心：校验输入 key 类型，
+// 按运算类型构造并执行对应的集合查询。
+func (r *SetRepo) combine(ctx context.Context, op setOp, keys []string) ([][]byte, error) {
 	if len(keys) == 0 {
 		return nil, nil
+	}
+	// B19：SDIFF a a = ∅（第一个 key 也出现在减数中时差集为空）。
+	// validSetKeys 会去重导致减数中的 first 被折叠，旧实现误返回整个 first。
+	if op == setDiff {
+		first := keys[0]
+		for _, k := range keys[1:] {
+			if k == first {
+				return nil, nil
+			}
+		}
 	}
 	uniq := dedupeStrings(keys)
 	valid, err := r.validSetKeys(ctx, uniq)
 	if err != nil {
 		return nil, err
 	}
-	// 任一输入 key 不存在/已过期（空集）→ 交集为空
-	if len(valid) < len(uniq) {
-		return nil, nil
-	}
-	args := append(anyValues(valid), len(valid))
-	query := fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" IN (%s)
-		 GROUP BY elem HAVING count(DISTINCT "key") = ? ORDER BY elem`,
-		placeholders(len(valid)))
-	return queryRows(ctx, r.t.tx, query, "set inter", 16, args, scanElem)
-}
-
-// Diff 差集（SDIFF：第一个 key 减去其余并集）。
-func (r *SetRepo) Diff(ctx context.Context, keys ...string) ([][]byte, error) {
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	// B19：SDIFF a a = ∅（第一个 key 也出现在减数中时差集为空）。
-	// validSetKeys 会去重导致减数中的 first 被折叠，旧实现误返回整个 first。
-	first := keys[0]
-	for _, k := range keys[1:] {
-		if k == first {
+	switch op {
+	case setUnion:
+		if len(valid) == 0 {
 			return nil, nil
 		}
-	}
-	valid, err := r.validSetKeys(ctx, keys)
-	if err != nil {
-		return nil, err
-	}
-	// 第一个 key 必须在有效集合里（否则结果为空）
-	inValid := false
-	for _, k := range valid {
-		if k == first {
-			inValid = true
-			break
+		args := anyValues(valid)
+		query := fmt.Sprintf(`SELECT DISTINCT elem FROM __sb_kv_sets WHERE "key" IN (%s) ORDER BY elem`,
+			placeholders(len(valid)))
+		return queryRows(ctx, r.t.tx, query, "set union", 16, args, scanElem)
+	case setInter:
+		// 任一输入 key 不存在/已过期（空集）→ 交集为空
+		if len(valid) < len(uniq) {
+			return nil, nil
 		}
-	}
-	if !inValid {
-		return nil, nil
-	}
-	if len(valid) == 1 {
-		return r.membersOf(ctx, first)
-	}
-	rest := make([]string, 0, len(valid)-1)
-	for _, k := range valid {
-		if k != first {
-			rest = append(rest, k)
+		args := append(anyValues(valid), len(valid))
+		query := fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" IN (%s)
+		 GROUP BY elem HAVING count(DISTINCT "key") = ? ORDER BY elem`,
+			placeholders(len(valid)))
+		return queryRows(ctx, r.t.tx, query, "set inter", 16, args, scanElem)
+	default:
+		// 第一个 key 必须在有效集合里（否则结果为空）
+		first := keys[0]
+		inValid := false
+		for _, k := range valid {
+			if k == first {
+				inValid = true
+				break
+			}
 		}
-	}
-	args := append([]any{first}, anyValues(rest)...)
-	query := fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" = ?
+		if !inValid {
+			return nil, nil
+		}
+		if len(valid) == 1 {
+			return r.membersOf(ctx, first)
+		}
+		rest := make([]string, 0, len(valid)-1)
+		for _, k := range valid {
+			if k != first {
+				rest = append(rest, k)
+			}
+		}
+		args := append([]any{first}, anyValues(rest)...)
+		query := fmt.Sprintf(`SELECT elem FROM __sb_kv_sets WHERE "key" = ?
 		 AND elem NOT IN (SELECT elem FROM __sb_kv_sets WHERE "key" IN (%s))
 		 ORDER BY elem`, placeholders(len(rest)))
-	return queryRows(ctx, r.t.tx, query, "set diff", 16, args, scanElem)
+		return queryRows(ctx, r.t.tx, query, "set diff", 16, args, scanElem)
+	}
 }
 
 // UnionStore / InterStore / DiffStore：运算结果写入 dest（覆盖写），返回元素数。
 func (r *SetRepo) UnionStore(ctx context.Context, dest string, keys ...string) (int, error) {
-	return r.storeResult(ctx, dest, func() ([][]byte, error) { return r.Union(ctx, keys...) })
+	return r.storeResult(ctx, dest, setUnion, keys)
 }
 
 func (r *SetRepo) InterStore(ctx context.Context, dest string, keys ...string) (int, error) {
-	return r.storeResult(ctx, dest, func() ([][]byte, error) { return r.Inter(ctx, keys...) })
+	return r.storeResult(ctx, dest, setInter, keys)
 }
 
 func (r *SetRepo) DiffStore(ctx context.Context, dest string, keys ...string) (int, error) {
-	return r.storeResult(ctx, dest, func() ([][]byte, error) { return r.Diff(ctx, keys...) })
+	return r.storeResult(ctx, dest, setDiff, keys)
 }
 
-func (r *SetRepo) storeResult(ctx context.Context, dest string, compute func() ([][]byte, error)) (int, error) {
-	elems, err := compute()
+func (r *SetRepo) storeResult(ctx context.Context, dest string, op setOp, keys []string) (int, error) {
+	elems, err := r.combine(ctx, op, keys)
 	if err != nil {
 		return 0, err
 	}
@@ -293,9 +307,9 @@ func (r *SetRepo) storeResult(ctx context.Context, dest string, compute func() (
 		return 0, nil // 空结果不落 key（Redis 语义：STORE 空结果删除 dest）
 	}
 	for _, e := range elems {
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "set store insert",
 			`INSERT INTO __sb_kv_sets ("key", elem) VALUES (?, ?)`, dest, e); err != nil {
-			return 0, fmt.Errorf("kv: set store insert: %w", err)
+			return 0, err
 		}
 	}
 	l := int64(len(elems))

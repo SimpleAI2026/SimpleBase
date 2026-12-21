@@ -43,7 +43,7 @@ func NewSQLDataSourceRepository(db *sql.DB, notify func(ctx context.Context)) *S
 
 const dataSourceColumns = `id, project_id, kind, host, port, database_name, username, credential_ref, read_only, status, created_at, updated_at`
 
-func scanDataSource(scanner interface{ Scan(dest ...any) error }) (datasource.DataSource, error) {
+func scanDataSource(scanner rowScanner) (datasource.DataSource, error) {
 	var ds datasource.DataSource
 	var readOnly int64
 	err := scanner.Scan(&ds.ID, &ds.ProjectID, &ds.Kind, &ds.Host, &ds.Port, &ds.Database, &ds.Username, &ds.CredentialRef, &readOnly, &ds.Status, &ds.CreatedAt, &ds.UpdatedAt)
@@ -56,21 +56,9 @@ func scanDataSource(scanner interface{ Scan(dest ...any) error }) (datasource.Da
 
 // List 列出项目的外部数据源，并在服务端解析拨号凭据。
 func (r *SQLDataSourceRepository) List(ctx context.Context, projectID string) ([]datasource.DataSource, error) {
-	rows, err := r.db.QueryContext(ctx,
+	out, err := queryListDB(ctx, r.db, scanDataSource,
 		`SELECT `+dataSourceColumns+` FROM sys_project_data_sources WHERE project_id = ? ORDER BY created_at`, projectID)
 	if err != nil {
-		return nil, err
-	}
-	var out []datasource.DataSource
-	for rows.Next() {
-		ds, err := scanDataSource(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		out = append(out, ds)
-	}
-	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	for i := range out {
@@ -80,17 +68,17 @@ func (r *SQLDataSourceRepository) List(ctx context.Context, projectID string) ([
 		}
 		out[i].Password = secret
 	}
+	if len(out) == 0 {
+		return nil, nil
+	}
 	return out, nil
 }
 
 // Get 按 id 读取外部数据源并解析拨号凭据。
 func (r *SQLDataSourceRepository) Get(ctx context.Context, projectID, id string) (datasource.DataSource, error) {
-	row := r.db.QueryRowContext(ctx,
+	ds, err := queryOneDB(ctx, r.db, scanDataSource,
 		`SELECT `+dataSourceColumns+` FROM sys_project_data_sources WHERE project_id = ? AND id = ?`, projectID, id)
-	ds, err := scanDataSource(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return datasource.DataSource{}, datasource.ErrNotFound
-	}
+	ds, err = mapNoRows(ds, err, datasource.DataSource{}, datasource.ErrNotFound)
 	if err != nil {
 		return datasource.DataSource{}, err
 	}
@@ -175,12 +163,9 @@ func (r *SQLDataSourceRepository) ResolveCredential(ctx context.Context, project
 	if ref == "" {
 		return "", datasource.ErrMissingSecret
 	}
-	var secret string
-	err := r.db.QueryRowContext(ctx,
-		`SELECT secret FROM sys_project_data_source_credentials WHERE project_id = ? AND credential_ref = ?`, projectID, ref).Scan(&secret)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", datasource.ErrMissingSecret
-	}
+	secret, err := queryScalarDB[string](ctx, r.db,
+		`SELECT secret FROM sys_project_data_source_credentials WHERE project_id = ? AND credential_ref = ?`, projectID, ref)
+	secret, err = mapNoRows(secret, err, "", datasource.ErrMissingSecret)
 	if err != nil {
 		return "", err
 	}

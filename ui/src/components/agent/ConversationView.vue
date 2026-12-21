@@ -72,7 +72,7 @@
                role/aria-label 由容器承担（§1.3 选项 a）：Spinner 已移除，不能没有
                加载语义；prefers-reduced-motion 下三点静止但仍可见（sb-dot-pulse 单独兜底）。 -->
           <span
-            v-if="sending && !confirmation && i === messages.length - 1 && m.role === 'assistant'"
+            v-if="sending && !confirmation && !question && i === messages.length - 1 && m.role === 'assistant'"
             data-typing-dots
             role="status"
             :aria-label="t('common.loading')"
@@ -104,6 +104,15 @@
       @confirm="$emit('confirm')"
       @deny="$emit('deny')"
     />
+    <AgentQuestionCard
+      v-if="question"
+      :key="question.callId"
+      class="mt-1"
+      :question="question"
+      data-agent-question
+      @submit="$emit('answer', $event)"
+      @decline="$emit('decline')"
+    />
   </MessageScroller>
 </template>
 
@@ -118,7 +127,8 @@ import MessageScroller from './MessageScroller.vue'
 import AgentMarkdown from './AgentMarkdown.vue'
 import AgentToolCard from './AgentToolCard.vue'
 import AgentConfirmCard from './AgentConfirmCard.vue'
-import type { ChatMsg } from '@/services/types'
+import AgentQuestionCard from './AgentQuestionCard.vue'
+import type { AgentQuestionEvent, ChatMsg } from '@/services/types'
 import { buildToolTree, toGuardrailWarning, type GuardrailWarning, type ToolNode } from '@/components/agent/agent-view'
 
 interface ConfirmationPrompt {
@@ -137,6 +147,8 @@ interface Props {
   historyLoading?: boolean
   resetKey?: string | number
   confirmation?: ConfirmationPrompt | null
+  /** 待回答的提问（run 停下等人，不判失败）。 */
+  question?: AgentQuestionEvent | null
   /** agentId → 显示名（已归档助手不在此表时显示中性占位）。 */
   agentNames?: Record<string, string>
   /** 群轮次里 taskId → Plan 给该助手的指令（气泡上方「来自 Plan」引用的悬停全文）。 */
@@ -149,6 +161,7 @@ const props = withDefaults(defineProps<Props>(), {
   canContinue: false,
   historyLoading: false,
   confirmation: null,
+  question: null,
   agentNames: () => ({}),
   planInstructions: () => ({})
 })
@@ -157,6 +170,10 @@ defineEmits<{
   (e: 'continue'): void
   (e: 'confirm'): void
   (e: 'deny'): void
+  /** 提交提问的答案（选项 id 或自由文本）。 */
+  (e: 'answer', payload: { optionId?: string; answer?: string }): void
+  /** 无法处理该提问。 */
+  (e: 'decline'): void
 }>()
 
 const { t } = useI18n()
@@ -198,6 +215,6 @@ const followKey = computed(() => {
     tool.is_error,
     tool.truncated
   ].join(':')).join(',') || ''
-  return `${list.length}:${last?.content.length || 0}:${last?.thinking?.length || 0}:${tools}:${last?.error || ''}:${last?.canceled}:${props.confirmation?.message || ''}:${props.sending}`
+  return `${list.length}:${last?.content.length || 0}:${last?.thinking?.length || 0}:${tools}:${last?.error || ''}:${last?.canceled}:${props.confirmation?.message || ''}:${props.question?.callId || ''}:${props.sending}`
 })
 </script>

@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, godatabase/kv, internal/agentbridge, internal/api 等 7 个
+//	[上游] tools/godb-cli, godatabase/kv, internal/agentbridge, internal/api 等 7 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/registry/registry.go

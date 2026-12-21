@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/zset.go
@@ -65,23 +65,23 @@ func (r *ZSetRepo) Add(ctx context.Context, key string, items ...ZSetItem) (int,
 	}
 	added := 0
 	for _, it := range uniq {
-		var cur float64
-		err := r.t.tx.QueryRowContext(ctx,
-			`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`, key, it.Elem).Scan(&cur)
+		cur, err := queryScalar(ctx, r.t.tx, "zset add check",
+			`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`,
+			scanOne[float64], key, it.Elem)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			if _, err := r.t.tx.ExecContext(ctx,
+		case errors.Is(err, ErrNotFound):
+			if _, err := execCheckAffected(ctx, r.t.tx, "zset add insert",
 				`INSERT INTO __sb_kv_zsets ("key", elem, score) VALUES (?, ?, ?)`, key, it.Elem, it.Score); err != nil {
-				return 0, fmt.Errorf("kv: zset add insert: %w", err)
+				return 0, err
 			}
 			added++
 		case err != nil:
-			return 0, fmt.Errorf("kv: zset add check: %w", err)
+			return 0, err
 		default:
 			if cur != it.Score {
-				if _, err := r.t.tx.ExecContext(ctx,
+				if _, err := execCheckAffected(ctx, r.t.tx, "zset add update",
 					`UPDATE __sb_kv_zsets SET score = ? WHERE "key" = ? AND elem = ?`, it.Score, key, it.Elem); err != nil {
-					return 0, fmt.Errorf("kv: zset add update: %w", err)
+					return 0, err
 				}
 			}
 		}
@@ -106,16 +106,9 @@ func (r *ZSetRepo) Score(ctx context.Context, key string, elem []byte) (float64,
 	if _, err := r.t.Key().getMetaOf(ctx, key, TypeZSet); err != nil {
 		return 0, err
 	}
-	var score float64
-	err := r.t.tx.QueryRowContext(ctx,
-		`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`, key, elem).Scan(&score)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
-	}
-	if err != nil {
-		return 0, fmt.Errorf("kv: zset score: %w", err)
-	}
-	return score, nil
+	return queryScalar(ctx, r.t.tx, "zset score",
+		`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`,
+		scanOne[float64], key, elem)
 }
 
 // Rank 返回成员排名（0 起，升序）与分数；不存在返回 ErrNotFound。
@@ -123,21 +116,18 @@ func (r *ZSetRepo) Rank(ctx context.Context, key string, elem []byte) (int64, fl
 	if _, err := r.t.Key().getMetaOf(ctx, key, TypeZSet); err != nil {
 		return 0, 0, err
 	}
-	var score float64
-	err := r.t.tx.QueryRowContext(ctx,
-		`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`, key, elem).Scan(&score)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, ErrNotFound
-	}
+	score, err := queryScalar(ctx, r.t.tx, "zset rank score",
+		`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`,
+		scanOne[float64], key, elem)
 	if err != nil {
-		return 0, 0, fmt.Errorf("kv: zset rank score: %w", err)
+		return 0, 0, err
 	}
-	var rank int64
-	err = r.t.tx.QueryRowContext(ctx,
+	rank, err := queryScalar(ctx, r.t.tx, "zset rank count",
 		`SELECT count(*) FROM __sb_kv_zsets WHERE "key" = ?
-		 AND (score < ? OR (score = ? AND elem < ?))`, key, score, score, elem).Scan(&rank)
+		 AND (score < ? OR (score = ? AND elem < ?))`,
+		scanOne[int64], key, score, score, elem)
 	if err != nil {
-		return 0, 0, fmt.Errorf("kv: zset rank count: %w", err)
+		return 0, 0, err
 	}
 	return rank, score, nil
 }
@@ -193,37 +183,34 @@ func (r *ZSetRepo) Incr(ctx context.Context, key string, elem []byte, delta floa
 	if err != nil {
 		return 0, err
 	}
-	var next float64
+	next := delta
 	memberExists := false
 	if exists {
-		var cur float64
-		err := r.t.tx.QueryRowContext(ctx,
-			`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`, key, elem).Scan(&cur)
+		cur, err := queryScalar(ctx, r.t.tx, "zset incr check",
+			`SELECT score FROM __sb_kv_zsets WHERE "key" = ? AND elem = ?`,
+			scanOne[float64], key, elem)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			next = delta
+		case errors.Is(err, ErrNotFound):
 		case err != nil:
-			return 0, fmt.Errorf("kv: zset incr check: %w", err)
+			return 0, err
 		default:
 			memberExists = true
 			next = cur + delta
 		}
-	} else {
-		next = delta
 	}
 	if memberExists {
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "zset incr update",
 			`UPDATE __sb_kv_zsets SET score = ? WHERE "key" = ? AND elem = ?`, next, key, elem); err != nil {
-			return 0, fmt.Errorf("kv: zset incr update: %w", err)
+			return 0, err
 		}
 		if err := kr.touchAfterWrite(ctx, key, 0); err != nil {
 			return 0, err
 		}
 		return next, nil
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "zset incr insert",
 		`INSERT INTO __sb_kv_zsets ("key", elem, score) VALUES (?, ?, ?)`, key, elem, next); err != nil {
-		return 0, fmt.Errorf("kv: zset incr insert: %w", err)
+		return 0, err
 	}
 	if err := kr.writeCollectionMeta(ctx, key, TypeZSet, exists, 1); err != nil {
 		return 0, err
@@ -238,14 +225,9 @@ func (r *ZSetRepo) CountByScore(ctx context.Context, key string, min, max float6
 	} else if err != nil {
 		return 0, err
 	}
-	var n int64
-	err := r.t.tx.QueryRowContext(ctx,
+	return queryScalar(ctx, r.t.tx, "zset count",
 		`SELECT count(*) FROM __sb_kv_zsets WHERE "key" = ? AND score >= ? AND score <= ?`,
-		key, min, max).Scan(&n)
-	if err != nil {
-		return 0, fmt.Errorf("kv: zset count: %w", err)
-	}
-	return n, nil
+		scanOne[int64], key, min, max)
 }
 
 func scanZItem(rows *sql.Rows) (ZSetItem, error) {

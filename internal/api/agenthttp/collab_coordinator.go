@@ -49,6 +49,7 @@ func (h *CloudAgentHandler) CreateTurn(c echo.Context) error {
 		turnID, err := h.svc.SubmitTurn(c.Request().Context(), agentrun.TurnInput{
 			ProjectID: pc.ID, Thread: thread, Principal: principal,
 			Content: content, Mentions: mentions, IdempotencyKey: body.IdempotencyKey,
+			Locale: httpkit.RequestLocale(c),
 		})
 		if err != nil {
 			return httpkit.WriteError(c, err)

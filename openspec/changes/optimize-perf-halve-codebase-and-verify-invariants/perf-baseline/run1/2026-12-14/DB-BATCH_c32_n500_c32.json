@@ -1,0 +1,38 @@
+{
+  "case": "DB-BATCH",
+  "scenario": "c32_n500",
+  "endpoint": "sql.batch",
+  "concurrency": 32,
+  "samples": 4320,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "1.62662875s",
+  "rps": 2655.799610083124,
+  "latency_ms": {
+    "p50": 10.357125,
+    "p90": 18.405167,
+    "p95": 22.166584,
+    "p99": 30.095375,
+    "max": 42.65225,
+    "mean": 11.497782719675923
+  },
+  "stage_share_percent": {
+    "acquire": 0.01,
+    "auth": 0.06,
+    "catalog_lookup": 68.91,
+    "db_conn_queue": 100.99,
+    "decode_validate": 0.32,
+    "project_resolve": 0.01,
+    "semaphore": 0,
+    "total": 46660.98,
+    "unattributed": 0.33,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

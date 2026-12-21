@@ -22,69 +22,13 @@
       </Alert>
 
       <FieldGroup>
-        <Field>
-          <FieldLabel for="storage-database">{{ t('components.storage.databaseMode') }}</FieldLabel>
-          <Select v-model="database" :disabled="!canEdit || sourceOf('database') === 'env'">
-            <SelectTrigger id="storage-database" class="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="local">{{ t('components.storage.modeLocal') }}</SelectItem>
-              <SelectItem value="s3">{{ t('components.storage.modeS3') }}</SelectItem>
-            </SelectContent>
-          </Select>
-          <FieldDescription>
-            {{ sourceOf('database') === 'env' ? t('components.storage.lockedByEnv') : t('components.storage.databaseHint') }}
-          </FieldDescription>
-        </Field>
+        <SelectField v-for="item in modeFields" :key="item.key" :id="item.id" v-model="item.model.value" :label="t(item.labelKey)" :hint="sourceOf(item.key) === 'env' ? t('components.storage.lockedByEnv') : t(item.hintKey)" :disabled="!canEdit || sourceOf(item.key) === 'env'" class="w-full" :options="modeOptions" />
 
-        <Field>
-          <FieldLabel for="storage-files">{{ t('components.storage.filesMode') }}</FieldLabel>
-          <Select v-model="files" :disabled="!canEdit || sourceOf('files') === 'env'">
-            <SelectTrigger id="storage-files" class="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="local">{{ t('components.storage.modeLocal') }}</SelectItem>
-              <SelectItem value="s3">{{ t('components.storage.modeS3') }}</SelectItem>
-            </SelectContent>
-          </Select>
-          <FieldDescription>
-            {{ sourceOf('files') === 'env' ? t('components.storage.lockedByEnv') : t('components.storage.filesHint') }}
-          </FieldDescription>
-        </Field>
+        <TextField id="storage-data-dir" v-model="dataDir" :label="t('components.storage.dataDir')" :hint="sourceOf('data_dir') === 'env' ? t('components.storage.lockedByEnv') : t('components.storage.dataDirHint')" type="text" class="font-mono" :disabled="!canEdit || sourceOf('data_dir') === 'env'" />
 
-        <Field>
-          <FieldLabel for="storage-data-dir">{{ t('components.storage.dataDir') }}</FieldLabel>
-          <Input
-            id="storage-data-dir"
-            v-model="dataDir"
-            type="text"
-            class="font-mono"
-            :disabled="!canEdit || sourceOf('data_dir') === 'env'"
-          />
-          <FieldDescription>
-            {{ sourceOf('data_dir') === 'env' ? t('components.storage.lockedByEnv') : t('components.storage.dataDirHint') }}
-          </FieldDescription>
-        </Field>
+        <TextField :label="t('components.storage.cacheDir')" :hint="t('components.storage.cacheDirHint')" id="storage-cache-dir" :model-value="settings.cache_dir" type="text" readonly class="font-mono" />
 
-        <Field>
-          <FieldLabel for="storage-cache-dir">{{ t('components.storage.cacheDir') }}</FieldLabel>
-          <Input id="storage-cache-dir" :model-value="settings.cache_dir" type="text" readonly class="font-mono" />
-          <FieldDescription>{{ t('components.storage.cacheDirHint') }}</FieldDescription>
-        </Field>
-
-        <Field v-if="settings.bucket">
-          <FieldLabel for="storage-bucket">{{ t('components.storage.bucket') }}</FieldLabel>
-          <Input
-            id="storage-bucket"
-            :model-value="`${settings.bucket}/${settings.prefix}`"
-            type="text"
-            readonly
-            class="font-mono"
-          />
-          <FieldDescription>{{ t('components.storage.bucketHint') }}</FieldDescription>
-        </Field>
+        <TextField v-if="settings.bucket" id="storage-bucket" :model-value="`${settings.bucket}/${settings.prefix}`" :label="t('components.storage.bucket')" :hint="t('components.storage.bucketHint')" type="text" readonly class="font-mono" />
       </FieldGroup>
 
       <div v-if="canEdit" class="flex flex-wrap gap-2">
@@ -115,6 +59,7 @@
 </template>
 
 <script setup lang="ts">
+import TextField from '@/components/TextField.vue'
 import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -122,9 +67,8 @@ import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { FieldGroup } from '@/components/ui/field'
+import SelectField from '@/components/SelectField.vue'
 import ConfirmAction from '../ConfirmAction.vue'
 import { useAuthStore } from '../../stores/auth'
 import { api, type StorageSettings } from '../../services/api'
@@ -141,6 +85,16 @@ const settings = ref<StorageSettings | null>(null)
 const database = ref('local')
 const files = ref('local')
 const dataDir = ref('')
+
+const modeOptions = computed(() => [
+  { value: 'local', label: t('components.storage.modeLocal') },
+  { value: 's3', label: t('components.storage.modeS3') }
+])
+
+const modeFields = [
+  { key: 'database', id: 'storage-database', labelKey: 'components.storage.databaseMode', hintKey: 'components.storage.databaseHint', model: database },
+  { key: 'files', id: 'storage-files', labelKey: 'components.storage.filesMode', hintKey: 'components.storage.filesHint', model: files }
+] as const
 
 /** 仅超级管理员可改（与后端 PUT /v1/system/storage 一致）。 */
 const canEdit = computed(() => Boolean(authStore.user && authStore.isSuper))

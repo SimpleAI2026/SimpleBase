@@ -173,7 +173,7 @@ func TestDataListCollections_HidesInternalAndNonDocumentTables(t *testing.T) {
 			{
 				Columns: []string{"table_name", "has_id", "has_data", "has_created_at", "has_updated_at"},
 				Rows: [][]any{
-					// dev apply 的记账表：名字不合法且不是文档形，两条规则都应挡住。
+					// sbdev apply 的记账表：名字不合法且不是文档形，两条规则都应挡住。
 					{"_migrations", int64(0), int64(0), int64(0), int64(0)},
 					// __ 前缀内部表（KV）不向用户暴露。
 					{"__sb_kv_strings", int64(1), int64(1), int64(1), int64(1)},

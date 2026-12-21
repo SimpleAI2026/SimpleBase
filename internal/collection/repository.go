@@ -55,6 +55,31 @@ type cacheEntry struct {
 	expires time.Time
 }
 
+const (
+	// missTTL 是「集合不存在」结果的缓存时长：文档读写热路径上，对没有登记 schema 的集合
+	// 否则每次请求都要打一次系统库；取短值，把跨实例建表后的可见延迟压在 5 秒内。
+	missTTL = 5 * time.Second
+	// maxCachedSchemas 限制缓存条目数：集合名来自请求路径，不设上限会被随机名撑大内存。
+	maxCachedSchemas = 1024
+)
+
+// storeMissLocked 记录一次未命中；缓存已满时先清掉过期项，仍满则不记（退化为不缓存，行为不变）。
+// 调用方必须持有 r.mu。
+func (r *Repository) storeMissLocked(key string) {
+	now := r.now()
+	if len(r.cache) >= maxCachedSchemas {
+		for k, e := range r.cache {
+			if !now.Before(e.expires) {
+				delete(r.cache, k)
+			}
+		}
+		if len(r.cache) >= maxCachedSchemas {
+			return
+		}
+	}
+	r.cache[key] = cacheEntry{expires: now.Add(missTTL)}
+}
+
 func NewRepository(db *sql.DB, notify func(context.Context)) *Repository {
 	return &Repository{db: db, notify: notify, cache: map[string]cacheEntry{}, now: time.Now}
 }
@@ -64,6 +89,9 @@ func (r *Repository) Get(ctx context.Context, projectID, name string) (*Collecti
 	r.mu.Lock()
 	if entry, ok := r.cache[key]; ok && r.now().Before(entry.expires) {
 		r.mu.Unlock()
+		if entry.schema == nil {
+			return nil, ErrNotFound
+		}
 		return cloneSchema(entry.schema), nil
 	}
 	r.mu.Unlock()
@@ -74,6 +102,9 @@ func (r *Repository) Get(ctx context.Context, projectID, name string) (*Collecti
 	var mode, status string
 	err := r.db.QueryRowContext(ctx, `SELECT id, project_id, name, schema_mode, view_query, status, created_at, updated_at FROM sys_collections WHERE project_id = ? AND name = ? AND status = 'active'`, projectID, name).Scan(&schema.ID, &schema.ProjectID, &schema.Name, &mode, &schema.ViewQuery, &status, &schema.CreatedAt, &schema.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		r.mu.Lock()
+		r.storeMissLocked(key)
+		r.mu.Unlock()
 		return nil, ErrNotFound
 	}
 	if err != nil {

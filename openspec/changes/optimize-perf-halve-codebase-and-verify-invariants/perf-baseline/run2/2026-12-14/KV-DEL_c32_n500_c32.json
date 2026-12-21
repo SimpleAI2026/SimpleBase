@@ -1,0 +1,37 @@
+{
+  "case": "KV-DEL",
+  "scenario": "c32_n500",
+  "endpoint": "kv.del",
+  "concurrency": 32,
+  "samples": 2912,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "2.334336042s",
+  "rps": 1247.4639244763887,
+  "latency_ms": {
+    "p50": 25.38175,
+    "p90": 26.281333,
+    "p95": 26.696667,
+    "p99": 30.717625,
+    "max": 41.474667,
+    "mean": 25.52802575274728
+  },
+  "stage_share_percent": {
+    "acquire": 0,
+    "auth": 0.02,
+    "catalog_lookup": 14.93,
+    "db_commit": 0.84,
+    "db_exec": 87.03,
+    "on_write": 0,
+    "project_resolve": 0,
+    "total": 73558.65,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 2,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

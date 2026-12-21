@@ -23,7 +23,7 @@
 //	CommandReadOnly(resource, action string) bool
 //	CommandReadOnlyWithArgv(argv []string) bool
 //	... 另有 91 个顶层符号
-//	idAction / idResult / sqlCommand / devCommand（单 ID 动作与薄包装命令的公共适配）
+//	idAction / idResult / noArgsResult / itemsResult / sqlCommand（单 ID、无参查询与薄包装命令的公共适配）
 
 package sbcli
 
@@ -54,7 +54,6 @@ type commandFunc func(ctx context.Context, c *gosdk.Client, cfg loadedConfig, ar
 //
 // 带子动作的命令（function versions / log retention）在表内按写处理，
 // 由 CommandReadOnlyWithArgv 按第三段细分。
-// dev plan/validate/status 只读，但读取宿主工作区文件；助手模式下命令自身拒绝（file_not_allowed）。
 type commandSpec struct {
 	fn       commandFunc
 	readOnly bool
@@ -81,15 +80,15 @@ var commandSpecs = map[string]commandSpec{
 	"document get":          {cmdDocumentGet, true},
 	"document import":       {cmdDocumentImport, false},
 	"document export":       {cmdDocumentExport, true},
-	"document insert":       {cmdDocumentInsert, false},
-	"document update":       {cmdDocumentUpdate, false},
-	"document patch":        {cmdDocumentPatch, false},
+	"document insert":       {docWriteCommand("insert"), false},
+	"document update":       {docWriteCommand("update"), false},
+	"document patch":        {docWriteCommand("patch"), false},
 	"document batch":        {cmdDocumentBatch, false},
 	"document delete":       {cmdDocumentDelete, false},
-	"backup list":           {cmdBackupList, true},
-	"backup create":         {cmdBackupCreate, false},
-	"backup restore":        {cmdBackupRestore, false},
-	"backup delete":         {cmdBackupDelete, false},
+	"backup list":           {itemsResult((*gosdk.Client).ListBackups), true},
+	"backup create":         {noArgsResult((*gosdk.Client).CreateBackup), false},
+	"backup restore":        {idAction("id", (*gosdk.Client).RestoreBackup), false},
+	"backup delete":         {idAction("id", (*gosdk.Client).DeleteBackup), false},
 	"migrate status":        {cmdMigrateStatus, true},
 	"migrate plan":          {cmdMigratePlan, true},
 	"kv exec":               {cmdKV, false},
@@ -97,12 +96,12 @@ var commandSpecs = map[string]commandSpec{
 	"object upload":         {cmdObjectUpload, false},
 	"object delete":         {idResult("key", (*gosdk.Client).DeleteObject), false},
 	"object presign":        {cmdObjectPresign, true},
-	"site status":           {cmdSiteStatus, true},
+	"site status":           {noArgsResult((*gosdk.Client).GetSite), true},
 	"site publish":          {cmdSitePublish, false},
-	"site enable":           {cmdSiteEnable, false},
-	"site disable":          {cmdSiteDisable, false},
+	"site enable":           {siteCommand(true), false},
+	"site disable":          {siteCommand(false), false},
 	"object public":         {cmdObjectPublic, false},
-	"function list":         {cmdFunctionList, true},
+	"function list":         {noArgsResult((*gosdk.Client).ListFunctions), true},
 	"function get":          {idResult("name", (*gosdk.Client).GetFunction), true},
 	"function create":       {cmdFunctionCreate, false},
 	"function update":       {cmdFunctionUpdate, false},
@@ -111,16 +110,16 @@ var commandSpecs = map[string]commandSpec{
 	"function test":         {cmdFunctionTest, true},
 	"function invoke":       {cmdFunctionInvoke, false},
 	"function activate":     {cmdFunctionActivate, false},
-	"cron list":             {cmdCronList, true},
+	"cron list":             {noArgsResult((*gosdk.Client).ListCronJobs), true},
 	"cron get":              {idResult("id", (*gosdk.Client).GetCronJob), true},
 	"cron create":           {cmdCronCreate, false},
 	"cron update":           {cmdCronUpdate, false},
 	"cron delete":           {idAction("id", (*gosdk.Client).DeleteCronJob), false},
 	"cron runs":             {idResult("id", (*gosdk.Client).ListCronRuns), true},
 	"cron trigger":          {idResult("id", (*gosdk.Client).TriggerCronJob), false},
-	"sandbox capabilities":  {cmdSandboxCaps, true},
+	"sandbox capabilities":  {noArgsResult((*gosdk.Client).SandboxCapabilities), true},
 	"sandbox list":          {cmdSandboxList, true},
-	"sandbox get":           {cmdSandboxGet, true},
+	"sandbox get":           {idResult("id", (*gosdk.Client).GetSandbox), true},
 	"sandbox create":        {cmdSandboxCreate, false},
 	"sandbox delete":        {idAction("id", (*gosdk.Client).DeleteSandbox), false},
 	"sandbox connect":       {cmdSandboxConnect, false},
@@ -134,19 +133,15 @@ var commandSpecs = map[string]commandSpec{
 	"user update":           {cmdUserUpdate, false},
 	"user disable":          {cmdUserDisable, false},
 	"user delete":           {idAction("id", (*gosdk.Client).DeleteUser), false},
-	"project list":          {cmdProjectList, true},
+	"project list":          {noArgsResult((*gosdk.Client).ListProjects), true},
 	"project create":        {cmdProjectCreate, false},
-	"apikey list":           {cmdAPIKeyList, true},
+	"apikey list":           {noArgsResult((*gosdk.Client).ListAPIKeys), true},
 	"apikey create":         {cmdAPIKeyCreate, false},
 	"apikey revoke":         {idAction("id", (*gosdk.Client).RevokeAPIKey), false},
-	"settings get":          {cmdSettingsGet, true},
+	"settings get":          {noArgsResult((*gosdk.Client).GetSettings), true},
 	"settings set":          {cmdSettingsSet, false},
-	"quota get":             {cmdQuotaGet, true},
+	"quota get":             {noArgsResult((*gosdk.Client).GetQuota), true},
 	"audit list":            {cmdAuditList, true},
-	"dev plan":              {devCommand("plan", false), true},
-	"dev apply":             {devCommand("apply", true), false},
-	"dev validate":          {cmdDevValidate, true},
-	"dev status":            {cmdDevStatus, true},
 	"function versions":     {cmdFunctionVersions, false},
 }
 
@@ -353,6 +348,22 @@ func resultOf(v any) any {
 		return decodeRaw(raw)
 	}
 	return v
+}
+
+// noArgsResult 把无参数 SDK 查询方法包成命令；结果经 resultOf 统一解码 json.RawMessage。
+func noArgsResult[T any](fn func(*gosdk.Client, context.Context) (T, error)) commandFunc {
+	return func(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
+		v, err := fn(c, ctx)
+		return resultOf(any(v)), err
+	}
+}
+
+// itemsResult 把返回列表的 SDK 方法包成 `{"items": [...]}` 形状的命令。
+func itemsResult[T any](fn func(*gosdk.Client, context.Context) ([]T, error)) commandFunc {
+	return func(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
+		items, err := fn(c, ctx)
+		return map[string]any{"items": items}, err
+	}
 }
 
 // log retention is two actions under one resource word pair: handled here.

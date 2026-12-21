@@ -20,7 +20,7 @@
 //
 // 主要符号
 //
-//	const DurabilityCommittedLocal / DurabilitySyncedS3
+//	const DurabilityCommittedLocal
 //	type boundDB struct{…}
 //	type CatalogSyncer struct{…}
 //	NewCatalogSyncer(store blob.Store, remote RemoteStorage, cacheDir string, opts CatalogSyncOptions, engine stri...
@@ -39,7 +39,6 @@ import (
 // Durability 级别（§4.4）：写 API 返回的持久化承诺。
 const (
 	DurabilityCommittedLocal = "committed_local"
-	DurabilitySyncedS3       = "synced_s3"
 )
 
 // boundDB 是打开中的库连接，供 Sync 做 COPY FROM DATABASE。

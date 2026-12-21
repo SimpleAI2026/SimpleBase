@@ -100,13 +100,6 @@ func runIndexAddr(fr *frame, instr *ssa.IndexAddr) step {
 	return stepNext
 }
 
-func runIndex(fr *frame, instr *ssa.Index) step {
-	x := containerValue(fr.get(instr.X))
-	idx := int(fr.get(instr.Index).Int())
-	fr.set(instr, value.RValue{Value: x.Index(idx)})
-	return stepNext
-}
-
 // reflectFieldIndex 将 SSA 的字段索引映射到包含未导出字段的宿主结构体。
 func reflectFieldIndex(typ types.Type, idx int) int {
 	rt := importer.GetExternalType(typ)
@@ -118,12 +111,6 @@ func reflectFieldIndex(typ types.Type, idx int) int {
 		return field.Index[0]
 	}
 	panic(fmt.Sprintf("host field %s not found on %s", name, rt))
-}
-
-func runField(fr *frame, instr *ssa.Field) step {
-	x := fr.get(instr.X)
-	fr.set(instr, x.Field(reflectFieldIndex(instr.X.Type(), instr.Field)))
-	return stepNext
 }
 
 func runFieldAddr(fr *frame, instr *ssa.FieldAddr) step {
@@ -320,21 +307,6 @@ func runRange(fr *frame, instr *ssa.Range) step {
 	return stepNext
 }
 
-func runNext(fr *frame, instr *ssa.Next) step {
-	fr.set(instr, fr.get(instr.Iter).(*value.MapIter).Next())
-	return stepNext
-}
-
-func runChangeType(fr *frame, instr *ssa.ChangeType) step {
-	fr.set(instr, fr.get(instr.X))
-	return stepNext
-}
-
-func runChangeInterface(fr *frame, instr *ssa.ChangeInterface) step {
-	fr.set(instr, fr.get(instr.X))
-	return stepNext
-}
-
 func runMakeClosure(fr *frame, instr *ssa.MakeClosure) step {
 	closure := fr.makeFunc(instr.Fn.(*ssa.Function), instr.Bindings)
 	fr.set(instr, closure)
@@ -363,11 +335,16 @@ func runSend(fr *frame, instr *ssa.Send) step {
 }
 
 func runTypeAssert(fr *frame, instr *ssa.TypeAssert) step {
+	return typeAssertTo(fr, instr, typeChange(instr.AssertedType))
+}
+
+// typeAssertTo 是 runTypeAssert 的主体，目标 reflect 类型由调用方给出：
+// 编译路径用站点缓存（siteType），避免每次执行都重新 typeChange（含 types.TypeString）。
+func typeAssertTo(fr *frame, instr *ssa.TypeAssert, destType reflect.Type) step {
 	v := fr.get(instr.X)
 	for v.IsValid() && v.Kind() == reflect.Interface {
 		v = v.Elem()
 	}
-	destType := typeChange(instr.AssertedType)
 
 	var assignable bool
 	if !v.IsValid() || v.Kind() == reflect.Invalid {

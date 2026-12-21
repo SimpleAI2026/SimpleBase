@@ -2,7 +2,7 @@
 //
 // 用法
 //
-//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout / DefaultTerminateDuration
+//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout
 //	const CodeUnavailable / CodeTimeout / CodeToolError / CodeInputRequired / CodePolicyUnavailable / CodeWriteNotAllowed / CodeConfirmationDenied / CodeConfirmationUnavailable  // 稳定错误码：与 skillFail 的信封同形，前端与模型都按 code 分支
 //
 // 调用架构
@@ -18,7 +18,7 @@
 //
 // 主要符号
 //
-//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout / DefaultTerminateDuration
+//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout
 //	const CodeUnavailable / CodeTimeout / CodeToolError / CodeInputRequired / CodePolicyUnavailable / CodeWriteNotAllowed / CodeConfirmationDenied / CodeConfirmationUnavailable
 
 // Package mcp 是 gocloudagent 的 MCP 客户端封装（planv6.2 §3.1）。
@@ -55,8 +55,6 @@ const (
 	DefaultCallTimeout = 60 * time.Second
 	// MaxCallTimeout 是 Server 级可配超时的上限（§3.4）。
 	MaxCallTimeout = 300 * time.Second
-	// DefaultTerminateDuration 是 stdio 子进程的优雅退出窗口（§3.1.1）。
-	DefaultTerminateDuration = 3 * time.Second
 )
 
 // 稳定错误码：与 skillFail 的信封同形，前端与模型都按 code 分支。

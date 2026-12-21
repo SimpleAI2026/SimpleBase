@@ -15,6 +15,8 @@ export function cmdArg(body: KvExecBody, i: number): string | undefined {
 }
 
 async function emptyKvExec(_pid: string, body: KvExecBody): Promise<unknown> {
+  // 类型化 String 写入：后端成功返回 "OK"（仅 nx / xx 条件不满足时才是 null）
+  if (body.type === 'String') return 'OK'
   const argvs = cmdArgs(body)
     switch (argvs[0]?.toUpperCase()) {
       case 'SCAN':
@@ -25,6 +27,7 @@ async function emptyKvExec(_pid: string, body: KvExecBody): Promise<unknown> {
       case 'TTL':
         return -2
       case 'DBSIZE':
+      case 'EXISTS':
         return 0
       case 'HLEN':
       case 'LLEN':

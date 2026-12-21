@@ -39,6 +39,8 @@ describe('api-mock 分域组装', () => {
     expect(await api.kv.exec('p', { type: 'cmd', argvs: ['SCAN', '0'] })).toEqual(['0', []])
     expect(await api.kv.exec('p', { type: 'cmd', argvs: ['TTL', 'k'] })).toBe(-2)
     expect(await api.kv.execBatch('p', [{ type: 'cmd', argvs: ['DBSIZE'] }])).toEqual([0])
+    expect(await api.kv.exec('p', { type: 'cmd', argvs: ['EXISTS', 'k'] })).toBe(0)
+    expect(await api.kv.exec('p', { type: 'String', args: { key: 'k', value: '1' } })).toBe('OK')
     expect(cmdArgs({ type: 'cmd', argvs: ['A'] })).toEqual(['A'])
     const typed: KvExecBody = { type: 'String', args: { key: 'k', value: '1' } }
     expect(cmdArg(typed, 0)).toBeUndefined()

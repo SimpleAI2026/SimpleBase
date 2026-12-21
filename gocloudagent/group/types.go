@@ -59,7 +59,11 @@ const (
 	EventHuman                = "human"
 	EventConfirmationRequired = "confirmation_required"
 	EventConfirmationResolved = "confirmation_resolved"
-	EventEnd                  = "end"
+	// EventQuestion / EventQuestionResolved 是子 run 的用户提问帧（与 run 级事件同形）。
+	// 等待回答期间轮次既不失败也不消耗再规划预算，回答后同一个 run 继续。
+	EventQuestion         = "question"
+	EventQuestionResolved = "question_resolved"
+	EventEnd              = "end"
 )
 
 // 确认状态（plan_confirmation 帧）。
@@ -95,10 +99,11 @@ type Policy struct {
 	Confirm plan.ConfirmPolicy
 	// FallbackAgent 是模型不可用时的兜底助手；空表示无兜底。
 	FallbackAgent string
-	// MaxReplans 是每轮最大再规划次数；0 取 2，负数关闭。
+	// MaxReplans 是每轮最大再规划次数；0 取默认 4（见 defaultMaxReplans），负数关闭。
+	//
+	// 预算只服务计划级缺陷（助手显式 replan、计划不可执行、依赖失败且存在可行新计划）；
+	// 子 run 带错误码的失败直接判轮次失败，不消耗预算。
 	MaxReplans int
-	// Concurrency 是无依赖任务的并发数；0 取 1（§13.13：默认关闭并发）。
-	Concurrency int
 	// NeedSummary 默认值由决策 need_summary 决定；这里只做覆盖（空字符串跟随决策）。
 }
 

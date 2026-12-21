@@ -28,55 +28,23 @@ var kvZSetCommands = map[string]kvCmdSpec{
 			return func(ctx context.Context, tx *kv.Tx) (any, error) { return tx.ZSet().Add(ctx, key, items...) }, nil
 		},
 	},
-	"ZREM": {
-		writable: true,
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedAtLeast(argv, 2); err != nil {
-				return nil, err
-			}
-			key := argv[0]
-			elems := toBytes(argv[1:])
-			return func(ctx context.Context, tx *kv.Tx) (any, error) { return tx.ZSet().Delete(ctx, key, elems...) }, nil
-		},
-	},
-	"ZSCORE": {
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedArgs(argv, 2); err != nil {
-				return nil, err
-			}
-			key, elem := argv[0], argv[1]
-			return func(ctx context.Context, tx *kv.Tx) (any, error) {
-				s, err := tx.ZSet().Score(ctx, key, []byte(elem))
-				if errors.Is(err, kv.ErrNotFound) {
-					return nil, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				return s, nil
-			}, nil
-		},
-		empty: func(ctx context.Context) (any, error) { return nil, nil },
-	},
-	"ZRANK": {
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedArgs(argv, 2); err != nil {
-				return nil, err
-			}
-			key, elem := argv[0], argv[1]
-			return func(ctx context.Context, tx *kv.Tx) (any, error) {
-				rank, _, err := tx.ZSet().Rank(ctx, key, []byte(elem))
-				if errors.Is(err, kv.ErrNotFound) {
-					return nil, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				return rank, nil
-			}, nil
-		},
-		empty: func(ctx context.Context) (any, error) { return nil, nil },
-	},
+	"ZREM": kvKeyTailSpec(true, nil, func(ctx context.Context, tx *kv.Tx, key string, elems []string) (any, error) {
+		return tx.ZSet().Delete(ctx, key, toBytes(elems)...)
+	}),
+	"ZSCORE": kvKey2Spec(false, nil, func(ctx context.Context, tx *kv.Tx, key, elem string) (any, error) {
+		s, err := tx.ZSet().Score(ctx, key, []byte(elem))
+		if errors.Is(err, kv.ErrNotFound) {
+			return nil, nil
+		}
+		return s, err
+	}),
+	"ZRANK": kvKey2Spec(false, nil, func(ctx context.Context, tx *kv.Tx, key, elem string) (any, error) {
+		rank, _, err := tx.ZSet().Rank(ctx, key, []byte(elem))
+		if errors.Is(err, kv.ErrNotFound) {
+			return nil, nil
+		}
+		return rank, err
+	}),
 	"ZRANGE": {
 		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
 			if len(argv) < 3 {
@@ -195,29 +163,5 @@ var kvZSetCommands = map[string]kvCmdSpec{
 		},
 		empty: func(ctx context.Context) (any, error) { return 0, nil },
 	},
-	"ZCARD": {
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedArgs(argv, 1); err != nil {
-				return nil, err
-			}
-			key := argv[0]
-			return func(ctx context.Context, tx *kv.Tx) (any, error) {
-				m, err := tx.Key().Get(ctx, key)
-				if errors.Is(err, kv.ErrNotFound) {
-					return 0, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				if m.Type != kv.TypeZSet {
-					return nil, kv.ErrKeyType
-				}
-				if m.Len == nil {
-					return 0, nil
-				}
-				return *m.Len, nil
-			}, nil
-		},
-		empty: func(ctx context.Context) (any, error) { return 0, nil },
-	},
+	"ZCARD": kvKeyLenSpec(kv.TypeZSet),
 }

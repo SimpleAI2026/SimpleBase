@@ -38,9 +38,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
+	"github.com/linkxzhou/SimpleBase/internal/agentbridge"
 	"github.com/linkxzhou/SimpleBase/internal/audit"
+	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 
 	_ "github.com/uglyer/go-sqlite3"
@@ -117,6 +120,77 @@ func TestAgentRunMetricsAuditOmitsConversation(t *testing.T) {
 	row, err := store.GetAgentRun(context.Background(), "testprj1", run.ID)
 	if err != nil || row.DurationMS != 500 || row.CompletionTokens != 3 || row.ToolCalls != 1 || row.Status != systemdb.AgentRunCompleted {
 		t.Fatalf("run=%+v err=%v", row, err)
+	}
+}
+
+// runGuardrailsCapture 把一次 run 的 RunContext 护栏阈值留下来，验证助手配置确实进入运行时。
+type runGuardrailsCapture struct {
+	got    cloudagent.GuardrailLimits
+	locale string
+}
+
+func (p *runGuardrailsCapture) Prepare(_ context.Context, req cloudagent.RunRequest, _ func(cloudagent.Event)) (cloudagent.RunPreparation, error) {
+	rc, ok := req.Context.(agentbridge.RunContext)
+	if !ok {
+		return cloudagent.RunPreparation{}, errors.New("missing agentbridge run context")
+	}
+	p.got = rc.Guardrails
+	p.locale = rc.Locale
+	return cloudagent.RunPreparation{
+		Model: "test-model", Instruction: "test",
+		Endpoint: cloudagent.ModelEndpoint{
+			Mode: "direct", BaseURL: "https://api.example.com/v1", Model: "test-model", EnvKey: "OPENAI_API_KEY",
+		},
+	}, nil
+}
+
+func TestRunContextInjectsAgentGuardrails(t *testing.T) {
+	store := openAgentStore(t)
+	agentID := seedProject(t, store)
+	for _, tc := range []struct {
+		name                string
+		warn, pause         int
+		wantWarn, wantPause int
+	}{
+		{"configured thresholds", 2, 3, 2, 3},
+		{"zero keeps defaults", 0, 0, 0, 0},
+		{"negative clamps to zero", -2, -5, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			agent, err := store.GetCloudAgent(ctx, "testprj1", agentID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent.Guardrails = systemdb.AgentGuardrails{RepeatWarn: tc.warn, RepeatPause: tc.pause}
+			if _, err := store.UpdateCloudAgent(ctx, agent); err != nil {
+				t.Fatal(err)
+			}
+			thread, err := store.CreateAgentThread(ctx, systemdb.AgentThread{
+				ProjectID: "testprj1", Title: "guardrails", AgentID: agentID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider := &runGuardrailsCapture{}
+			rt := &cloudagent.Runtime{
+				RunTimeout: time.Minute, Provider: provider,
+				Executor: chatExecutor{chat: groupRunnerChat{}},
+			}
+			s := NewServiceWithStore(Config{LLMConfigured: true}, store, rt, nil)
+			d, err := s.StartDirectRun(ctx, DirectRunInput{
+				ProjectID: "testprj1", Thread: thread, Principal: auth.Principal{UserID: "u1"}, Content: "work",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := s.ExecuteRun(nil, d, nil); out.RunErr != nil || out.PersistErr != nil {
+				t.Fatalf("run outcome = %+v", out)
+			}
+			if want := (cloudagent.GuardrailLimits{Warn: tc.wantWarn, Pause: tc.wantPause}); provider.got != want {
+				t.Fatalf("run guardrails = %+v, want %+v", provider.got, want)
+			}
+		})
 	}
 }
 
@@ -311,5 +385,39 @@ func TestStartDirectRunRejectsBothFlags(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+// 调用方语言必须原样（已归一）进入 RunContext，供提示词组装；未声明时为空。
+func TestRunContextCarriesLocale(t *testing.T) {
+	store := openAgentStore(t)
+	agentID := seedProject(t, store)
+	for _, tc := range []struct{ name, in, want string }{
+		{"zh", "zh-CN", "zh-CN"},
+		{"en", "en-US", "en-US"},
+		{"unknown stays empty", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			thread, err := store.CreateAgentThread(ctx, systemdb.AgentThread{ProjectID: "testprj1", Title: "locale", AgentID: agentID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider := &runGuardrailsCapture{}
+			rt := &cloudagent.Runtime{RunTimeout: time.Minute, Provider: provider, Executor: chatExecutor{chat: groupRunnerChat{}}}
+			s := NewServiceWithStore(Config{LLMConfigured: true}, store, rt, nil)
+			d, err := s.StartDirectRun(ctx, DirectRunInput{
+				ProjectID: "testprj1", Thread: thread, Principal: auth.Principal{UserID: "u1"}, Content: "work", Locale: tc.in,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := s.ExecuteRun(nil, d, nil); out.RunErr != nil || out.PersistErr != nil {
+				t.Fatalf("run outcome = %+v", out)
+			}
+			if provider.locale != tc.want {
+				t.Fatalf("RunContext.Locale = %q, want %q", provider.locale, tc.want)
+			}
+		})
 	}
 }

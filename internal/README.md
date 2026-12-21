@@ -36,7 +36,7 @@
 - `agentbridge`：SimpleBase 宿主 Agent 业务与独立模块 `gocloudagent` 的适配（`RuntimeProvider`、模型端点解析与密钥契约、双身份模式、run 级 MCP 装配、工具、模块目录、命令授权、委托签发、`InProcessCLI`、agent 定时任务）。`agentskills/simplebase/` 是 `go:embed` 的技能文档。
 - `agentrun`：Agent 协作上下文的应用服务。固定助手会话的 run（创建 / 执行 / 收尾 / 取消 / 审批放行）、协作群轮次（提交 / 订阅 / 动作）、群定时（实现 `agentbridge.GroupCronRunner`）、run 事件环与确认表、规划工具装配、工作台标签解析都在这里；它是群聊引擎的宿主适配（`group_store.go` / `group_runner.go` / `group_engine.go` 实现 `gocloudagent/group` 的 Store / Runner / Members 端口）。生命周期归 `app`：`BeginShutdown` 取消在途 run / 轮次，`Wait` 等收尾落库；仓储经消费方窄接口注入，不认识 HTTP。
 - `llmgateway`：provider 配置、Chat / Stream、CredentialRef；密钥禁止从环境变量自动发现。
-- `sbcli`：`simplebase` 命令行（含 `dev plan/apply`）与命令只读判定 `CommandReadOnly`。
+- `sbcli`：`simplebase` 资源命令行与命令只读判定 `CommandReadOnly`（工作区重放由 `skills/simplebase/scripts/sbdev.py` 承担）。
 
 ### 治理与观测
 

@@ -292,9 +292,10 @@ func NewWithRegistry(ctx context.Context, cfg config.Config, reg prometheus.Regi
 	// Agent 协作：确认表先于运行时构造并注入（router 不再回写 Runtime.Confirm）；
 	// 应用服务被 cron（群定时）、HTTP（run / 轮次）与关停流程共用（internal-ddd-hexagonal-implementation-plan §3.4）。
 	confirms := agentrun.NewConfirmHub()
-	h.runtime = a.cloudAgentRuntime(confirms)
+	questions := agentrun.NewQuestionHub()
+	h.runtime = a.cloudAgentRuntime(confirms, questions)
 	a.runtime = h.runtime
-	a.agentRun = a.assembleAgentRun(h.runtime, confirms)
+	a.agentRun = a.assembleAgentRun(h.runtime, confirms, questions)
 	h.agentRun = a.agentRun
 	h.cronScheduler = a.assembleScheduler(h.functionRunner, h.runtime, h.agentRun)
 	a.step("cron scheduler started",

@@ -43,7 +43,6 @@ package systemdb
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
@@ -83,11 +82,6 @@ const mcpServerColumns = `id, project_id, name, transport, url, headers_json, ti
 
 // CreateMCPServer 写入一个 Server 配置。
 func (s *Store) CreateMCPServer(ctx context.Context, m MCPServer) (MCPServer, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return MCPServer{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if m.ID == "" {
 		m.ID = uuid.NewString()
@@ -110,14 +104,12 @@ func (s *Store) CreateMCPServer(ctx context.Context, m MCPServer) (MCPServer, er
 	if m.Enabled {
 		enabled = 1
 	}
-	_, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_mcp_servers(id, project_id, name, transport, url, headers_json, timeout_s, enabled, tools_policy_json, created_at, updated_at, archived_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-		m.ID, m.ProjectID, m.Name, m.Transport, m.URL, m.HeadersJSON, int64(m.TimeoutS), enabled, m.ToolsPolicyJSON, now, now)
-	if err != nil {
+		m.ID, m.ProjectID, m.Name, m.Transport, m.URL, m.HeadersJSON, int64(m.TimeoutS), enabled, m.ToolsPolicyJSON, now, now); err != nil {
 		return MCPServer{}, err
 	}
-	s.notifyWrite(ctx)
 	return m, nil
 }
 
@@ -144,28 +136,18 @@ func (s *Store) GetMCPServerByName(ctx context.Context, projectID, name string) 
 
 // UpdateMCPServer 更新可变字段。
 func (s *Store) UpdateMCPServer(ctx context.Context, m MCPServer) (MCPServer, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return MCPServer{}, connErr
-	}
-
 	now := time.Now().UTC()
 	m.UpdatedAt = now
 	enabled := int64(0)
 	if m.Enabled {
 		enabled = 1
 	}
-	res, err := sqlDB.ExecContext(ctx,
+	if err := s.execAffectOne(ctx,
 		`UPDATE sys_mcp_servers SET name=?, transport=?, url=?, headers_json=?, timeout_s=?, enabled=?, tools_policy_json=?, updated_at=?
 		 WHERE id=? AND project_id=? AND archived_at IS NULL`,
-		m.Name, m.Transport, m.URL, m.HeadersJSON, int64(m.TimeoutS), enabled, m.ToolsPolicyJSON, now, m.ID, m.ProjectID)
-	if err != nil {
+		m.Name, m.Transport, m.URL, m.HeadersJSON, int64(m.TimeoutS), enabled, m.ToolsPolicyJSON, now, m.ID, m.ProjectID); err != nil {
 		return MCPServer{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return MCPServer{}, sql.ErrNoRows
-	}
-	s.notifyWrite(ctx)
 	return m, nil
 }
 

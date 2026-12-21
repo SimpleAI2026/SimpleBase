@@ -205,7 +205,7 @@ func TestNewRouter_CrossProjectDeniedBeforeHandlers(t *testing.T) {
 			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "cross_project_denied") {
+			if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "database_not_found") {
 				t.Fatalf("%s %s: status=%d body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
 			}
 		})
@@ -378,11 +378,11 @@ func TestProjectContextMiddlewareAuthorization(t *testing.T) {
 	}{
 		{"missing principal", auth.Principal{}, "own", "ten", 401},
 		{"user own", auth.Principal{Role: auth.RoleUser, TenantID: "ten", ProjectIDs: principal.ProjectIDs, Permissions: principal.Permissions}, "own", "ten", 200},
-		{"user other with admin bit", auth.Principal{Role: auth.RoleUser, TenantID: "ten", ProjectIDs: principal.ProjectIDs, Permissions: principal.Permissions}, "other", "ten", 403},
+		{"user other with admin bit", auth.Principal{Role: auth.RoleUser, TenantID: "ten", ProjectIDs: principal.ProjectIDs, Permissions: principal.Permissions}, "other", "ten", 404},
 		{"admin key other", principal, "other", "ten", 200},
 		{"admin key system", principal, catalog.ReservedSystemProjectID, "ten", 200},
-		{"ordinary key system", auth.Principal{TenantID: "ten", ProjectIDs: principal.ProjectIDs}, catalog.ReservedSystemProjectID, "ten", 403},
-		{"cross tenant admin", principal, "other", "foreign", 403},
+		{"ordinary key system", auth.Principal{TenantID: "ten", ProjectIDs: principal.ProjectIDs}, catalog.ReservedSystemProjectID, "ten", 404},
+		{"cross tenant admin", principal, "other", "foreign", 404},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

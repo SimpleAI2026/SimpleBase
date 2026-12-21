@@ -18,30 +18,11 @@
       <template #toolbar>
         <div class="flex flex-col gap-1">
           <span class="text-xs text-muted-foreground">{{ t('pages.users.filterRole') }}</span>
-          <Select v-model="roleFilter">
-            <SelectTrigger class="w-32" size="sm">
-              <SelectValue :placeholder="t('common.all')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{{ t('common.all') }}</SelectItem>
-              <SelectItem value="superadminl1">{{ t('components.userMenu.roleSuper') }}</SelectItem>
-              <SelectItem value="admin">{{ t('components.userMenu.roleAdmin') }}</SelectItem>
-              <SelectItem value="user">{{ t('pages.users.roleUser') }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField v-model="roleFilter" class="w-32" size="sm" :placeholder="t('common.all')" :options="roleOptions" />
         </div>
         <div class="flex flex-col gap-1">
           <span class="text-xs text-muted-foreground">{{ t('pages.users.filterStatus') }}</span>
-          <Select v-model="statusFilter">
-            <SelectTrigger class="w-28" size="sm">
-              <SelectValue :placeholder="t('common.all')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{{ t('common.all') }}</SelectItem>
-              <SelectItem value="active">{{ t('common.enabledState') }}</SelectItem>
-              <SelectItem value="disabled">{{ t('common.disabledState') }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField v-model="statusFilter" class="w-28" size="sm" :placeholder="t('common.all')" :options="statusOptions" />
         </div>
         <div class="flex min-w-55 flex-1 flex-col gap-1 sm:max-w-80">
           <span class="text-xs text-muted-foreground">{{ t('pages.users.filterSearch') }}</span>
@@ -125,7 +106,6 @@
   </PageContainer>
 </template>
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -133,13 +113,7 @@ import { PlusIcon, XIcon } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import {
   Table,
   TableCell,
@@ -163,6 +137,7 @@ import { BOOTSTRAP_USERNAME, useAuthStore } from '@/stores/auth'
 import { useProjectStore } from '@/stores/project'
 import { useLoadState } from '@/composables/useLoadState'
 import { formatTime } from '@/utils/format'
+import { runAction } from '@/utils/action'
 
 const auth = useAuthStore()
 const projectStore = useProjectStore()
@@ -191,6 +166,17 @@ const cursors = ref<string[]>([''])
 const nextCursor = ref('')
 const roleFilter = ref<'all' | UserRole>('all')
 const statusFilter = ref<'all' | UserItem['status']>('all')
+const roleOptions = computed(() => [
+  { value: 'all', label: t('common.all') },
+  { value: 'superadminl1', label: t('components.userMenu.roleSuper') },
+  { value: 'admin', label: t('components.userMenu.roleAdmin') },
+  { value: 'user', label: t('pages.users.roleUser') }
+])
+const statusOptions = computed(() => [
+  { value: 'all', label: t('common.all') },
+  { value: 'active', label: t('common.enabledState') },
+  { value: 'disabled', label: t('common.disabledState') }
+])
 const formOpen = ref(false)
 const editing = ref<UserItem | null>(null)
 
@@ -257,13 +243,11 @@ function openEdit(u: UserItem) {
 }
 
 async function toggleStatus(u: UserItem) {
-  try {
+  await runAction(async () => {
     await api.users.update(u.id, { status: u.status === 'active' ? 'disabled' : 'active' })
     toast.success(u.status === 'active' ? t('pages.users.disabledToast') : t('pages.users.enabledToast'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.users.failedToast')))
-  }
+  }, t('pages.users.failedToast'))
 }
 
 function onSaved() {

@@ -1,5 +1,7 @@
 # Tasks
 
+> 过期提示：本清单中的 `AgentManager.vue`、`gocloudagent/cloudagent/modules.go`、`starter_template` 与 `starter_stage` 已不在当前实现中（创建会话请求只接受 `source`），当前首页流程是创建协作会话并发送一次种子提示词。本变更不实施遗留的旧 `starter_template` 约定、分阶段自动推进与交付卡片；仅 `4.2` 的旧文档纠偏由 `fix-cloud-agent-console-integration` 处理。
+
 ## 1. 服务端阶段契约
 
 - [ ] 1.1 `starter_template` 白名单校验（目标通用助手、`database:admin`、可写、skills CLI、非系统项目），拒绝返回 `starter_not_allowed`

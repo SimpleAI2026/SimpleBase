@@ -67,46 +67,34 @@ func (s *Store) ListProjectRateLimitRules(ctx context.Context, projectID string)
 
 // UpsertRateLimitRule 写入或替换一条规则。系统库不支持主键，唯一性由单事务内先删后插保证。
 func (s *Store) UpsertRateLimitRule(ctx context.Context, rule RateLimitRule) (RateLimitRule, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return RateLimitRule{}, connErr
-	}
-	tx, err := sqlDB.BeginTx(ctx, nil)
-	if err != nil {
-		return RateLimitRule{}, err
-	}
-	defer tx.Rollback()
-
-	now := time.Now().UTC()
-	// 保留首次创建时间：已存在则读取，不存在取当前时间。
-	var createdAt time.Time
-	err = tx.QueryRowContext(ctx,
-		`SELECT created_at FROM sys_rate_limit_rules WHERE project_id = ? AND method = ? AND path = ?`,
-		rule.ProjectID, rule.Method, rule.Path).Scan(&createdAt)
-	if err != nil && err != sql.ErrNoRows {
-		return RateLimitRule{}, err
-	}
-	if err == sql.ErrNoRows {
-		createdAt = now
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM sys_rate_limit_rules WHERE project_id = ? AND method = ? AND path = ?`,
-		rule.ProjectID, rule.Method, rule.Path); err != nil {
-		return RateLimitRule{}, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sys_rate_limit_rules(project_id, method, path, per_second, per_minute, updated_by, created_at, updated_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		rule.ProjectID, rule.Method, rule.Path, int64(rule.PerSecond), int64(rule.PerMinute), rule.UpdatedBy, createdAt, now); err != nil {
-		return RateLimitRule{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return RateLimitRule{}, err
-	}
-	rule.CreatedAt = createdAt
-	rule.UpdatedAt = now
-	s.notifyWrite(ctx)
-	return rule, nil
+	return execTx(ctx, s, func(ctx context.Context, tx *sql.Tx) (RateLimitRule, error) {
+		now := time.Now().UTC()
+		// 保留首次创建时间：已存在则读取，不存在取当前时间。
+		var createdAt time.Time
+		err := tx.QueryRowContext(ctx,
+			`SELECT created_at FROM sys_rate_limit_rules WHERE project_id = ? AND method = ? AND path = ?`,
+			rule.ProjectID, rule.Method, rule.Path).Scan(&createdAt)
+		if err != nil && err != sql.ErrNoRows {
+			return RateLimitRule{}, err
+		}
+		if err == sql.ErrNoRows {
+			createdAt = now
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM sys_rate_limit_rules WHERE project_id = ? AND method = ? AND path = ?`,
+			rule.ProjectID, rule.Method, rule.Path); err != nil {
+			return RateLimitRule{}, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sys_rate_limit_rules(project_id, method, path, per_second, per_minute, updated_by, created_at, updated_at)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+			rule.ProjectID, rule.Method, rule.Path, int64(rule.PerSecond), int64(rule.PerMinute), rule.UpdatedBy, createdAt, now); err != nil {
+			return RateLimitRule{}, err
+		}
+		rule.CreatedAt = createdAt
+		rule.UpdatedAt = now
+		return rule, nil
+	})
 }
 
 // DeleteRateLimitRule 删除规则；不存在时幂等返回 nil。

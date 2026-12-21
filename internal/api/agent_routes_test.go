@@ -86,6 +86,7 @@ var agentBlockRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/v1/projects/:projectID/agent-runs/active"},
 	{http.MethodPost, "/v1/projects/:projectID/agent-runs/:runID/cancel"},
 	{http.MethodPost, "/v1/projects/:projectID/agent-runs/:runID/confirmations/:callID"},
+	{http.MethodPost, "/v1/projects/:projectID/agent-runs/:runID/questions/:callID"},
 	{http.MethodGet, "/v1/projects/:projectID/agent-runs/:runID/events"},
 	{http.MethodGet, "/v1/projects/:projectID/agent-approvals"},
 	// planv6.7 AGC-NAV / v2：群（标签）与成员、输入入口。
@@ -120,6 +121,7 @@ var agentWriteOps = []struct{ method, path string }{
 	{http.MethodDelete, "/v1/projects/proj-1/agent-threads/t1"},
 	{http.MethodPost, "/v1/projects/proj-1/agent-runs/r1/cancel"},
 	{http.MethodPost, "/v1/projects/proj-1/agent-runs/r1/confirmations/c1"},
+	{http.MethodPost, "/v1/projects/proj-1/agent-runs/r1/questions/c1"},
 	// planv6.7 v2：轮次动作（取消 / 重试任务 / 恢复）是破坏性操作，标 DatabaseWrite。
 	{http.MethodPost, "/v1/projects/proj-1/agent-turns/tn1/actions"},
 	// 整份 Plan 的批准 / 编辑 / 拒绝会直接放行任务执行。

@@ -37,7 +37,7 @@
 | 事件触发器 | 全部（record_change + object_event + http 三类） |
 | 触发器审计落库 | 全部（`audit_log` 表 + `/api/platform` + 页面展示） |
 
-触发器只存在于系统库、不进 `dev apply`，由 `examples/lib/init/run.mjs` 按
+触发器只存在于系统库、不进 `sbdev.py apply`，由 `examples/lib/init/run.mjs` 按
 （kind, target, func_file, func_export）幂等同步，并写出 `.simplebase/triggers.json` 快照供 BFF 展示
 （管理面要求 `project:admin`，运行时 Key 读不到）。
 
@@ -47,10 +47,10 @@
   [--only shop,jd] [--project-prefix ex] [--skip-build] [--reset-data] [--dry-run]
 ```
 
-初始化脚本把库、迁移、集合、云函数和定时任务交给 `simplebase dev apply`（需要先 `./build.sh` 生成根目录 `simplebase`，或用 `SIMPLEBASE_BIN` 指定）；项目创建、Key 签发、KV / 对象 / 助手种子和冒烟仍由脚本完成。`trigger_once` 有副作用，不进入 `dev apply`，由脚本在任务首次创建时触发一次。同一套机制见[本地开发、云端重放](../docs/getting-started/local-cloud-collab.md)。
+初始化脚本把库、迁移、集合、云函数和定时任务交给 `skills/simplebase/scripts/sbdev.py apply`（需要先 `./build.sh` 生成根目录 `simplebase`，或用 `SIMPLEBASE_BIN` 指定；`sbdev.py` 路径可用 `SBDEV_PY` 覆盖）；项目创建、Key 签发、KV / 对象 / 助手种子和冒烟仍由脚本完成。`trigger_once` 有副作用，不进入重放，由脚本在任务首次创建时触发一次。同一套机制见[本地开发、云端重放](../docs/getting-started/local-cloud-collab.md)。
 
 默认种子超管 `simplebase2026`，密码可通过 `SIMPLEBASE_ADMIN_PASSWORD` 覆盖。每次执行签发新运行时 Key 并吊销 `.env` 记录的旧 Key（旧 Key 来自其他实例、在目标实例上已不存在时跳过，不中断初始化）；勿将 `.env`、JWT 或 Key 提交仓库。控制台打开 `http://127.0.0.1:5173/?project=ex-shop1`，其他项目以 ID 替换；各案例 README 有可直接核验的数据表、KV、对象和任务清单。
 
 恢复手段：`./build.sh reset -y` **会清掉同一实例上的所有项目和本地数据**；随后 `./build.sh dev`、`./examples/init.sh` 重新创建。远程 S3 数据不随本地 reset 删除；谨慎操作。
 
-平台缺口 2026-11-06 逐条复核（对照 [`close-legacy-backlog` D1](../openspec/changes/close-legacy-backlog/tasks.md)）：G0（项目归属校验）、G3（KV 读命令权限）、G9（迁移工具，已由 `simplebase dev` 的 up-only 迁移补位）、G14（Realtime / 订阅已实现）不再构成限制；G5 已按该文档决策改为超管登录 + 每次初始化轮换运行时 Key。仍适用：G0b、G1、G2、G4、G6、G7、G8、G10、G11、G12、G13、G15、G16（各案例 README 的「限制」一节只引用这些编号）。
+平台缺口 2026-11-06 逐条复核（对照 [`close-legacy-backlog` D1](../openspec/changes/close-legacy-backlog/tasks.md)）：G0（项目归属校验）、G3（KV 读命令权限）、G9（迁移工具，已由 `sbdev.py apply` 的 up-only 迁移补位）、G14（Realtime / 订阅已实现）不再构成限制；G5 已按该文档决策改为超管登录 + 每次初始化轮换运行时 Key。仍适用：G0b、G1、G2、G4、G6、G7、G8、G10、G11、G12、G13、G15、G16（各案例 README 的「限制」一节只引用这些编号）。

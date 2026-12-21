@@ -31,13 +31,11 @@
 package ducklake
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/linkxzhou/SimpleBase/godatabase/atomicfile"
+	"github.com/linkxzhou/SimpleBase/godatabase/internal/syncx"
 )
 
 // LocalState 是本地 catalog 副本的水位文件（multi-instance-consistency-plan §4.3）。
@@ -73,12 +71,9 @@ func SaveLocalState(cacheDir, databaseID string, st LocalState) error {
 }
 
 func readLocalStateAt(path string) (LocalState, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return LocalState{}, false
-	}
 	var st LocalState
-	if err := json.Unmarshal(data, &st); err != nil {
+	ok, err := syncx.ReadJSONFile(path, &st)
+	if err != nil || !ok {
 		return LocalState{}, false
 	}
 	return st, true
@@ -86,15 +81,8 @@ func readLocalStateAt(path string) (LocalState, bool) {
 
 // saveLocalStateAt 原子写入水位文件（tmp + rename）。
 func saveLocalStateAt(path string, st LocalState) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("ducklake: local-state dir: %w", err)
-	}
 	st.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	body, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(path, body, 0o644); err != nil {
+	if err := syncx.WriteJSONAtomic(path, st); err != nil {
 		return fmt.Errorf("ducklake: write local-state: %w", err)
 	}
 	return nil

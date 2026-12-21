@@ -11,7 +11,6 @@ import {
   LayoutDashboardIcon,
   ListChecksIcon,
   MessagesSquareIcon,
-  SparklesIcon,
   Table2Icon,
   TimerIcon,
   UsersIcon,
@@ -42,8 +41,6 @@ export const sidebarIcons: Record<string, Component> = {
   'agent-run-view': ActivityIcon,
   /** ACP 运行时：会话与协作群工作台。 */
   'agent-thread': MessagesSquareIcon,
-  models: SparklesIcon,
-  traces: ActivityIcon,
   logs: FileTextIcon,
   users: UsersIcon
 }

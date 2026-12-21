@@ -188,4 +188,5 @@ curl -sS -X POST "$BASE/v1/projects/$PROJECT/databases/$DATABASE/execute" \
 | `/query` 报只读限制 | 在 `/query` 里发了 `INSERT` / `CREATE` | 写语句改用 `/execute` 或 `/batch` |
 | 提示不允许的语句 | 使用了 `ATTACH`、`COPY`、`SET`、`PRAGMA`、`CALL` 等管理语句，或多条语句 | 一次只发一条语句；管理类能力不对用户开放 |
 | 写入返回 503 `writer_unavailable` | 当前实例不是可写实例 | 确认连接的是写实例，参见[部署与故障处理](/docs/ops/deployment) |
+| 写入返回 409 `write_conflict` | 多个请求同时改同一行，服务端已自动重放仍冲突（非事务批处理不重放，已成功的语句不回滚） | 稍后重试，或把对同一行的并发写串行化 |
 | 对系统库写入被拒绝 | 系统库只允许 `SELECT` | 业务数据请建在普通项目的用户库里 |

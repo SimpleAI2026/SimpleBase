@@ -1,0 +1,180 @@
+diff --git a/internal/collection/access_expr.go b/internal/collection/access_expr.go
+--- a/internal/collection/access_expr.go
++++ b/internal/collection/access_expr.go
+@@ -2,7 +2,6 @@
+ //
+ // 用法
+ //
+-//	exprs, err := collection.ParseAccessExpressions(rawJSON) // 解析 {list,view,create,update,delete}
+ //	collection.ValidateAccessExpression(`owner_id = @request.auth.id`, collection.AccessOpList)
+ //	exprs.UsesSubject(op) // 该操作的表达式是否引用 @request.auth.*（构成行级限制）
+ //
+@@ -19,11 +18,10 @@
+ // 主要符号
+ //
+ //	type AccessOp / type AccessRuleExpressions
+-//	ParseAccessExpressions / ValidateAccessExpression / SortedOps / UsesSubject
++//	ValidateAccessExpression / SortedOps / UsesSubject
+ package collection
+ 
+ import (
+-	"encoding/json"
+ 	"fmt"
+ 	"regexp"
+ 	"strings"
+@@ -53,30 +51,6 @@
+ // AccessRuleExpressions 是按操作的表达式规则；省略的操作回退 owner 模式或项目权限。
+ type AccessRuleExpressions map[AccessOp]string
+ 
+-// ParseAccessExpressions 解析表达式规则 JSON（形如 {"list":"...","view":"..."}）。
+-// 空串、空对象与 null 视为无表达式。
+-func ParseAccessExpressions(raw string) (AccessRuleExpressions, error) {
+-	raw = strings.TrimSpace(raw)
+-	if raw == "" || raw == "null" {
+-		return nil, nil
+-	}
+-	var exprs AccessRuleExpressions
+-	if err := json.Unmarshal([]byte(raw), &exprs); err != nil {
+-		return nil, fmt.Errorf("%w: %v", ErrAccessRuleInvalid, err)
+-	}
+-	for op, expr := range exprs {
+-		switch op {
+-		case AccessOpList, AccessOpView, AccessOpCreate, AccessOpUpdate, AccessOpDelete:
+-		default:
+-			return nil, fmt.Errorf("%w: unknown operation %q", ErrAccessRuleInvalid, op)
+-		}
+-		if err := ValidateAccessExpression(expr, op); err != nil {
+-			return nil, err
+-		}
+-	}
+-	return exprs, nil
+-}
+-
+ // SortedOps 返回已声明表达式的操作（固定顺序）。
+ func (e AccessRuleExpressions) SortedOps() []AccessOp {
+ 	out := make([]AccessOp, 0, len(e))
+@@ -166,38 +140,3 @@
+ 
+ // Present 表示主体是否可解析。
+ func (s AccessSubject) Present() bool { return s.ID != "" || s.Role != "" }
+-
+-// OwnerExpression 返回 owner 模式等价的表达式（控制台只读预览用）。
+-// ownerField 取集合配置值；create / update / delete 在 owner_read 下不附加行级限制。
+-func OwnerExpression(mode AccessMode, ownerField string, op AccessOp) (string, bool) {
+-	if ownerField == "" {
+-		ownerField = DefaultOwnerField
+-	}
+-	switch mode {
+-	case AccessOwnerWrite:
+-		return ownerField + " = @request.auth.id", true
+-	case AccessOwnerRead:
+-		if op == AccessOpList || op == AccessOpView {
+-			return ownerField + " = @request.auth.id", true
+-		}
+-		return "", false
+-	default:
+-		return "", false
+-	}
+-}
+-
+-// SortedExpressionOps 返回全部操作的等价表达式映射（固定顺序；Restricted=false 表示不附加限制）。
+-type OwnerExpressionPreview struct {
+-	Op         AccessOp
+-	Expression string
+-	Restricted bool
+-}
+-
+-func SortedExpressionOps(mode AccessMode, ownerField string) []OwnerExpressionPreview {
+-	out := make([]OwnerExpressionPreview, 0, len(AccessOps))
+-	for _, op := range AccessOps {
+-		expr, ok := OwnerExpression(mode, ownerField, op)
+-		out = append(out, OwnerExpressionPreview{Op: op, Expression: expr, Restricted: ok})
+-	}
+-	return out
+-}
+diff --git a/internal/collection/access_expr_test.go b/internal/collection/access_expr_test.go
+--- a/internal/collection/access_expr_test.go
++++ b/internal/collection/access_expr_test.go
+@@ -61,22 +61,3 @@
+ 		t.Fatalf("owner must be preserved: %+v", doc)
+ 	}
+ }
+-
+-func TestOwnerExpressionPreview(t *testing.T) {
+-	write := SortedExpressionOps(AccessOwnerWrite, "account_id")
+-	if len(write) != len(AccessOps) {
+-		t.Fatalf("preview must cover all operations: %+v", write)
+-	}
+-	for _, item := range write {
+-		if !item.Restricted || item.Expression != "account_id = @request.auth.id" {
+-			t.Fatalf("unexpected owner_write preview: %+v", item)
+-		}
+-	}
+-	read := SortedExpressionOps(AccessOwnerRead, "owner_id")
+-	for _, item := range read {
+-		want := item.Op == AccessOpList || item.Op == AccessOpView
+-		if item.Restricted != want {
+-			t.Fatalf("unexpected owner_read preview: %+v", item)
+-		}
+-	}
+-}
+diff --git a/internal/datasource/datasource.go b/internal/datasource/datasource.go
+--- a/internal/datasource/datasource.go
++++ b/internal/datasource/datasource.go
+@@ -192,6 +192,3 @@
+ 	}
+ 	return true
+ }
+-
+-// AllowAllHosts 是测试或显式信任内网时使用的放行策略。
+-func AllowAllHosts(net.IP) bool { return true }
+diff --git a/internal/datasource/guard.go b/internal/datasource/guard.go
+--- a/internal/datasource/guard.go
++++ b/internal/datasource/guard.go
+@@ -17,7 +17,7 @@
+ // 主要符号
+ //
+ //	Intent / IntentReadOnly / IntentWrite
+-//	ValidateSQL / DenyListFor
++//	ValidateSQL
+ package datasource
+ 
+ import (
+@@ -57,11 +57,6 @@
+ 	},
+ }
+ 
+-// DenyListFor 返回方言的拒绝片段（测试与控制台提示用）。
+-func DenyListFor(kind Kind) []string {
+-	return append([]string(nil), denyList[kind]...)
+-}
+-
+ // ValidateSQL 对外部数据源执行 SQL 前做方言级校验：
+ //
+ //   - 先走通用 sqlguard（只读 / 写意图、危险关键字、多语句）；
+@@ -86,13 +81,3 @@
+ 	}
+ 	return nil
+ }
+-
+-// IsReadOnlyIntent 判断 SQL 是否为只读意图（首关键字分类）。
+-func IsReadOnlyIntent(statement string) bool {
+-	kw := sqlguard.FirstKeyword(statement)
+-	switch kw {
+-	case "SELECT", "WITH", "EXPLAIN", "DESCRIBE", "DESC", "SHOW":
+-		return true
+-	}
+-	return false
+-}
+diff --git a/internal/datasource/service.go b/internal/datasource/service.go
+--- a/internal/datasource/service.go
++++ b/internal/datasource/service.go
+@@ -72,7 +72,7 @@
+ 	}
+ }
+ 
+-// WithHostPolicy 替换出网地址策略（放行内网时使用 AllowAllHosts）。
++// WithHostPolicy 替换出网地址策略（放行内网时传入恒真的策略函数）。
+ func (s *Service) WithHostPolicy(policy HostPolicy) *Service {
+ 	if policy != nil {
+ 		s.policy = policy

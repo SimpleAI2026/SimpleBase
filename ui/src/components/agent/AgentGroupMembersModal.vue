@@ -56,10 +56,7 @@
 
     <!-- 新建助手并加入。 -->
     <FieldGroup v-else>
-      <Field>
-        <FieldLabel for="group-new-agent-name">{{ t('components.agentGroupMembers.agentName') }}</FieldLabel>
-        <Input id="group-new-agent-name" v-model="newName" :placeholder="t('components.agentGroupMembers.agentNamePlaceholder')" data-group-new-name />
-      </Field>
+      <TextField id="group-new-agent-name" v-model="newName" :label="t('components.agentGroupMembers.agentName')" :placeholder="t('components.agentGroupMembers.agentNamePlaceholder')" data-group-new-name />
       <Field>
         <FieldLabel>{{ t('components.agentGroupMembers.agentModule') }}</FieldLabel>
         <div class="flex flex-wrap gap-1">
@@ -75,10 +72,7 @@
           >{{ m.name }}</button>
         </div>
       </Field>
-      <Field>
-        <FieldLabel for="group-new-agent-desc">{{ t('components.agentGroupMembers.agentDesc') }}</FieldLabel>
-        <Input id="group-new-agent-desc" v-model="newDescription" :placeholder="t('components.agentGroupMembers.agentDescPlaceholder')" data-group-new-desc />
-      </Field>
+      <TextField id="group-new-agent-desc" v-model="newDescription" :label="t('components.agentGroupMembers.agentDesc')" :placeholder="t('components.agentGroupMembers.agentDescPlaceholder')" data-group-new-desc />
     </FieldGroup>
   </SbModal>
 </template>
@@ -93,10 +87,12 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import TextField from '@/components/TextField.vue'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import SbModal from '@/components/modal/SbModal.vue'
 import { iconForAgentModule } from '@/components/nav-icons'
+import { i18n, type LocaleCode } from '@/locales'
+import { defaultAgentName } from '@/utils/agent-names'
 import type { AgentGroupMembersInput, AgentModuleInfo, MentionAgentLike } from '@/services/types'
 
 type Mode = 'existing' | 'create'
@@ -132,6 +128,7 @@ const selected = ref<string[]>([])
 const newName = ref('')
 const newModule = ref('database')
 const newDescription = ref('')
+const lastAutoName = ref('')
 
 watch(
   () => [props.open, props.initialMode] as const,
@@ -140,6 +137,7 @@ watch(
     mode.value = initial ?? 'existing'
     selected.value = []
     newName.value = ''
+    lastAutoName.value = ''
     newDescription.value = ''
     // 模块默认取第一个可用项（沙盒未启用时不选中）。
     const first = props.modules.find((m) => !(m.id === 'sandbox' && m.sandbox_available !== true))
@@ -162,10 +160,15 @@ function toggle(id: string) {
 
 function pickModule(id: string) {
   newModule.value = id
-  // 名称留空时按模块预填，减少一次输入。
-  if (!newName.value.trim()) {
-    const m = props.modules.find((item) => item.id === id)
-    if (m) newName.value = m.name
+  // 名称留空或仍是上一次自动填充值时，从通用映射表取统一默认名。
+  if (!newName.value.trim() || newName.value === lastAutoName.value) {
+    const mapped = defaultAgentName(id, i18n.global.locale.value as LocaleCode)
+    const fallback = props.modules.find((item) => item.id === id)?.name ?? ''
+    const next = mapped && mapped !== id ? mapped : fallback || mapped
+    if (next) {
+      newName.value = next
+      lastAutoName.value = next
+    }
   }
 }
 

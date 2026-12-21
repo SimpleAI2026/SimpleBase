@@ -9,6 +9,7 @@ import { api, resetApiMocks } from '@/test/api-mock'
 import { clickText, installJsdomPolyfills, mountWithApp, openPopover, popoverEl, realPopoverStubs, sampleAgent } from '@/test/helpers'
 import AgentWorkspace from '@/pages/AgentWorkspace.vue'
 import type { AgentPlanDecision, AgentStreamHandlers, AgentTurn, ChatMsg } from '@/services/types'
+import { readLastThread } from '@/utils/recent-thread'
 
 const generalTag = {
   id: 'general', builtinKey: 'general', name: '通用', agentIds: ['ag-1', 'general', 'database', 'kv', 's3'], prompts: [],
@@ -922,6 +923,7 @@ describe('AgentWorkspace (云助手)', () => {
     await flushPromises()
     const vm = wrapper.vm as Record<string, any>
     expect(vm.threadId).toBe('th-2')
+    expect(readLastThread('testprj1')).toBe('th-2')
     await vm.selectThread('th-1')
     await flushPromises()
     expect(router.currentRoute.value.query.thread).toBe('th-1')
@@ -929,6 +931,43 @@ describe('AgentWorkspace (云助手)', () => {
     expect(api.agentThreads.rename).toHaveBeenCalledWith(expect.anything(), 'th-1', '新标题')
     await vm.removeThread('th-1')
     expect(api.agentThreads.remove).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('恢复 ?tag= 对应群和群内会话', async () => {
+    const alertTag = { ...generalTag, id: 'alerts', builtinKey: 'alerts', name: '告警' }
+    api.agentTags.list.mockResolvedValue([generalTag, alertTag])
+    api.agentThreads.pageBy.mockImplementation((_projectId: string, opts?: { tagId?: string }) =>
+      Promise.resolve({
+        threads: opts?.tagId === 'alerts'
+          ? [{ id: 'th-alert', title: '告警会话', agent_id: 'ag-1', tag_id: 'alerts', created_at: 't', updated_at: 't' }]
+          : [],
+        next_cursor: ''
+      })
+    )
+    const { wrapper } = await mountWithApp(AgentWorkspace, { stubs: agentStubs, path: '/?tag=alerts' })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { section: string; threadId: string }
+    expect(vm.section).toBe('alerts')
+    expect(vm.threadId).toBe('th-alert')
+    expect(api.agentThreads.pageBy).toHaveBeenCalledWith('testprj1', expect.objectContaining({ tagId: 'alerts' }))
+    wrapper.unmount()
+  })
+
+  it('深链目标会话属于其他群时先切群再选中', async () => {
+    const alertTag = { ...generalTag, id: 'alerts', builtinKey: 'alerts', name: '告警' }
+    api.agentTags.list.mockResolvedValue([generalTag, alertTag])
+    api.agentThreads.pageBy.mockResolvedValue({ threads: [], next_cursor: '' })
+    api.agentThreads.get.mockResolvedValue({
+      id: 'th-alert', title: '告警会话', tag_id: 'alerts', created_at: 't', updated_at: 't'
+    })
+    api.agentThreads.messages.mockResolvedValue([])
+    const { wrapper } = await mountWithApp(AgentWorkspace, { stubs: agentStubs, path: '/?thread=th-alert' })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { section: string; threadId: string }
+    expect(api.agentThreads.get).toHaveBeenCalledWith('testprj1', 'th-alert')
+    expect(vm.section).toBe('alerts')
+    expect(vm.threadId).toBe('th-alert')
     wrapper.unmount()
   })
 
@@ -1111,6 +1150,25 @@ describe('AgentWorkspace (云助手)', () => {
       content: expect.any(String), mentions: [], threadKind: 'chat'
     }), expect.any(Object))
     expect(api.agentThreads.streamRun).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('运行引擎明确不可用时 starter 不建会话，并显示同一阻断原因', async () => {
+    sessionStorage.clear()
+    api.agentThreads.capabilities.mockResolvedValue({
+      protocol_version: 4,
+      acp_enabled: false,
+      acp_ready: false,
+      acp_detail: 'disabled',
+      llm_configured: true,
+      runtime: 'codex-acp'
+    })
+    const { wrapper } = await mountWithApp(AgentWorkspace, { stubs: agentStubs, path: '/?starter=jd' })
+    await flushPromises()
+    expect(api.agentThreads.create).not.toHaveBeenCalled()
+    expect(api.agentThreads.streamTurn).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-starter-error]').exists()).toBe(true)
+    expect(wrapper.find('[data-starter-error]').text()).toContain('未启用运行引擎')
     wrapper.unmount()
   })
 
@@ -1351,8 +1409,14 @@ describe('AgentWorkspace conversation cleanup', () => {
     }
     await vm.collab.refresh('turn-1')
     await flushPromises()
+    // spec console-ui：提示 MUST 按 error_code 给出可读原因，不是统一文案。
+    const notice = wrapper.get('[data-turn-resumable-text]').text()
+    expect(notice).toContain('再规划次数已用完')
+    expect(notice).not.toContain('本轮中断或失败')
     const btn = wrapper.find('[data-resume-turn]')
     expect(btn.exists()).toBe(true)
+    // 失败提示还给出「新建会话」入口（spec：继续 / 重试 / 新建会话）。
+    expect(wrapper.find('[data-new-thread-from-failure]').exists()).toBe(true)
     await btn.trigger('click')
     await flushPromises()
     expect(api.agentTurns.act).toHaveBeenCalledWith('testprj1', 'turn-1', { action: 'resume' })
@@ -1453,6 +1517,35 @@ describe('AgentWorkspace conversation cleanup', () => {
     await flushPromises()
     expect(wrapper.find('[data-nav-expand]').exists()).toBe(true)
     expect((wrapper.get('[data-workspace-nav]').element as HTMLElement).style.display).toBe('none')
+    wrapper.unmount()
+  })
+
+  it('工作台用 flex 壳分配高度，无提示时输入区仍在同一对话卡内', async () => {
+    const { wrapper } = await mountWithApp(AgentWorkspace, { stubs: agentStubs })
+    await flushPromises()
+    const shell = wrapper.get('[data-workspace-shell]')
+    expect(shell.classes()).toEqual(expect.arrayContaining(['flex', 'flex-col', 'min-h-0']))
+    expect(shell.classes().join(' ')).toContain('--agent-tabs-offset')
+    const grid = shell.get('.grid')
+    expect(grid.classes()).toEqual(expect.arrayContaining(['min-h-0', 'flex-1']))
+    expect(wrapper.find('[data-agent-engine-unknown]').exists()).toBe(false)
+    expect(wrapper.find('.ai-chat').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['unknown', () => api.agentThreads.capabilities.mockRejectedValueOnce(new Error('offline')), '[data-agent-engine-unknown]'],
+    ['blocked', () => api.agentThreads.capabilities.mockResolvedValueOnce({
+      protocol_version: 4, acp_enabled: false, acp_ready: false, acp_detail: 'disabled',
+      llm_configured: true, runtime: 'codex-acp'
+    }), '[data-agent-engine-unavailable]']
+  ])('能力提示为 %s 时仍保留整屏 flex 布局和输入区', async (_name, arrange, selector) => {
+    arrange()
+    const { wrapper } = await mountWithApp(AgentWorkspace, { stubs: agentStubs })
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true))
+    expect(wrapper.find('[data-workspace-shell]').exists()).toBe(true)
+    expect(wrapper.find('.ai-chat').exists()).toBe(true)
     wrapper.unmount()
   })
 })

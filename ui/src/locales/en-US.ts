@@ -17,23 +17,16 @@ const enUS: MessageTree = {
     close: 'Close',
     retry: 'Retry',
     loading: 'Loading',
-    loadingMore: 'Load more',
     loadFailed: 'Failed to load',
     copy: 'Copy',
     copied: 'Copied',
     copyFailed: 'Copy failed',
-    search: 'Search',
-    filter: 'Filter',
     all: 'All',
-    add: 'Add',
     enabled: 'Enabled',
     disabled: 'Disabled',
     enabledState: 'Enable',
     disabledState: 'Disable',
-    start: 'Start',
-    stop: 'Stop',
     notStarted: 'Not started',
-    unknown: 'Unknown',
     optional: 'Optional',
     irreversible: 'This action cannot be undone.',
     projectRequired: 'Select or create a project from the top right first',
@@ -44,19 +37,10 @@ const enUS: MessageTree = {
     emptyDescription: 'Nothing to display',
     totalCount: '{n} total',
     itemCount: '{n}',
-    name: 'Name',
     status: 'Status',
     actions: 'Actions',
-    description: 'Description',
-    type: 'Type',
-    value: 'Value',
-    size: 'Size',
     enabledSw: 'Enabled',
-    count: 'Count',
-    hint: 'Notes',
     readonly: 'Read-only',
-    seconds: 'seconds',
-    inner: 'Internal',
     noMatchFilter: 'Nothing matches the current filters',
     clearFilter: 'Clear filters',
     query: 'Search'
@@ -64,6 +48,7 @@ const enUS: MessageTree = {
 
   nav: {
     home: 'Home',
+    notFound: 'Page not found',
     dashboard: 'Dashboard',
     databases: 'Data Management',
     apiPreview: 'API Preview',
@@ -76,12 +61,9 @@ const enUS: MessageTree = {
     sandboxes: 'Sandboxes',
     agents: 'Cloud Assistant',
     agentRuns: 'Run Monitor',
-    models: 'Models',
-    traces: 'Traces',
     logs: 'Logs',
     users: 'Users',
     docs: 'Documentation',
-    settings: 'Settings',
     groupWorkspace: 'Workspace',
     groupData: 'Data',
     groupAutomation: 'Automation',
@@ -131,8 +113,8 @@ const enUS: MessageTree = {
       agent_thread_busy: 'This conversation is still running — wait or stop it first',
       quota_exceeded: 'Model call quota exhausted',
       invalid_retry: 'This conversation cannot be retried (only the most recent failed run can)',
-      invalid_continue: 'This run cannot be continued (fix auth or configuration errors first)',
       replan_budget_exhausted: 'This turn used up its replan budget; continue the turn or start a new thread',
+      replan_failed: 'Replanning this turn failed; continue the turn or start a new thread',
       writer_unavailable: 'This instance is read-only, so an assistant session cannot be created (write access required)',
       turn_busy: 'This conversation already has an active turn — wait for it to finish or stop it first',
       turn_conflict: 'This turn was just modified by someone else — reload and retry',
@@ -168,6 +150,7 @@ const enUS: MessageTree = {
   agentPhase: {
     thinking: 'Thinking · {s}s',
     awaitingConfirm: 'Awaiting confirmation',
+    awaitingAnswer: 'Waiting for your answer',
     tool: 'Running tool {name}…',
     streaming: 'Replying · {s}s',
     done: 'Done · {secs}s · {tokens} tokens · {calls} tool calls',
@@ -194,28 +177,14 @@ const enUS: MessageTree = {
     themeToDark: 'Switch to dark theme',
     backToHome: 'Back to home',
     backToConsole: 'Back to console',
-    console: 'Console',
+    console: 'Console'
   },
 
   pages: {
-    models: {
-      subtitle: 'Model configuration and call observability',
-      tabModels: 'Models',
-      tabMcp: 'MCP',
-      tabApprovals: 'Approvals',
-      tabTraces: 'Traces',
-      codexCompatibility: 'Codex runtime compatibility',
-      codexCompatibilityHint: 'Shows whether the current provider works with a direct Codex connection; saved settings are unaffected.',
-      codexDirect: 'Direct',
-      codexDirectHint: 'The provider supports the Responses API, so agents connect to it directly.',
-      codexGateway: 'Needs gateway translation',
-      codexGatewayHint: 'The provider only supports the Chat API, so agents go through this instance gateway.',
-      codexUnknown: 'An unregistered provider is routed through the gateway by default.',
-      codexModeLabel: 'Model egress',
-      codexModeAuto: 'Auto',
-      codexModeDirect: 'Direct',
-      codexModeGateway: 'Gateway'
-
+    notFound: {
+      title: 'Page not found',
+      desc: 'There is no page at this address. It may have moved, or the address may be mistyped.',
+      back: 'Back to console'
     },
     traces: {
       title: 'Model call traces',
@@ -226,7 +195,6 @@ const enUS: MessageTree = {
       inputTokens: 'Input tokens',
       outputTokens: 'Output tokens',
       error: 'Error',
-      stream: 'Stream',
       time: 'Time',
       statusAll: 'All statuses',
       statusOk: 'Success',
@@ -273,13 +241,13 @@ const enUS: MessageTree = {
       notTryable: 'This streaming, download or provider callback endpoint cannot run in the browser',
       response: 'Response',
       responseExample: 'Response example',
+      snippetCopied: 'Copied {label} example',
       confirmTitle: 'Confirm write request',
       confirmDescription: 'This will run {method} {path} and may change project data.',
       parameterRequired: 'Enter path parameter {name}',
       invalidJSON: 'The request body must be valid JSON',
       paramDependsOn: 'Select {params} first',
       paramOptionsFailed: 'Could not load options. You can type a value instead',
-      endpointCount: '{count} endpoints',
       tabs: {
         try: 'Try',
         settings: 'Settings'
@@ -300,10 +268,8 @@ const enUS: MessageTree = {
         other: 'Other'
       },
       rateLimit: {
-        title: 'Rate limit',
         description: 'Limits how often each calling token (API key / signed-in user / IP) may call this API. Exceeding either the per-second or per-minute limit returns 429. Delegated agent tokens are exempt.',
         disabledHint: 'API rate limiting is disabled on this instance. Rules saved here take effect once it is enabled.',
-        source: 'Source',
         sourceDefault: 'Global default',
         sourceProject: 'Project rule',
         perSecond: 'Per second',
@@ -364,10 +330,7 @@ const enUS: MessageTree = {
       create: 'New trigger',
       kind: 'Event type',
       target: 'Collection or object prefix',
-      events: 'Events (comma separated)',
       function: 'Function',
-      export: 'Exported function',
-      filter: 'Filter (optional)',
       empty: 'No triggers configured',
       emptyDesc: 'Create a trigger to invoke a function for record, object or HTTP events',
       emptyAdminTitle: 'Event triggers are not available for the system project',
@@ -376,7 +339,6 @@ const enUS: MessageTree = {
       invokeConfirm: 'Invoke this HTTP trigger?',
       deleteConfirm: 'Delete this trigger?',
       loadFailed: 'Failed to load triggers',
-      saved: 'Trigger saved',
       deleted: 'Trigger deleted',
       invoked: 'Trigger queued',
       enabledToast: 'Trigger enabled',
@@ -389,7 +351,6 @@ const enUS: MessageTree = {
       mainNav: 'Main navigation',
       openSource: 'Open source on GitHub',
       docs: 'Documentation',
-      console: 'Open workbench',
       heroTitlePre: 'Build SaaS with an ',
       heroTitleHighlight: 'AI Workbench',
       heroDescription: 'Create tables, write functions and schedule jobs with AI. Then take the demo that works locally to the cloud along the same path.',
@@ -422,17 +383,17 @@ const enUS: MessageTree = {
         jd: {
           title: 'JD-style shopping mall',
           desc: 'Create product, cart, coupon and order tables, price and rank with functions, summarize sales daily, and publish a mall page.',
-          prompt: 'Goal: build a JD-style shopping mall. Create product, category, cart, coupon, order and order item tables with sample data; implement cart pricing (threshold coupons, free-shipping rules) and home ranking in cloud functions; use a scheduled job at 02:00 every day to write the previous day\'s order count and GMV into a stats table; build a mall page with home, product list, product detail, cart and checkout flows.\nConstraints: use only the current project; migrations are append-only with CREATE TABLE IF NOT EXISTS; each cloud function is one package main file with a function test; place orders in a transaction that deducts stock and writes the order consistently, with an idempotency key against duplicates; the front end is static pages under web/ (hash routing, at most 200KiB, no secrets); publish only the web/ prefix; never trigger cron or delete anything.\nContext: project id={projectId}; site base URL={siteBaseUrl}; site publishable={publishable}. If the site is not publishable, skip the site stage and report backend endpoints only.\nDelivery: in the final stage, end the last message with the delivery block in the format given by the system prompt, filled in only with facts you confirmed through tools.'
+          prompt: 'Goal: build a JD-style shopping mall. Create product, category, cart, coupon, order and order item tables with sample data; implement cart pricing (threshold coupons, free-shipping rules) and home ranking in cloud functions; use a scheduled job at 02:00 every day to write the previous day\'s order count and GMV into a stats table; build a mall page with home, product list, product detail, cart and checkout flows.\nConstraints: use only the current project; migrations are append-only with CREATE TABLE IF NOT EXISTS; each cloud function is one package main file with a function test; place orders in a transaction that deducts stock and writes the order consistently, with an idempotency key against duplicates; the front end is static pages under web/ (hash routing, at most 200KiB, no secrets); publish only the web/ prefix; never trigger cron or delete anything.\nContext: project id={projectId}; site base URL={siteBaseUrl}; site publishable={publishable}. If the site is not publishable, finish the available backend capabilities first and explain why the site cannot be published.\nDelivery: list the tables, cloud functions, scheduled jobs and page entry you created; only state facts confirmed through tools, and mark any steps not executed or not public yet.'
         },
         wechat: {
           title: 'WeChat-style web chat',
           desc: 'Create conversation and message tables, write message events to a collection, summarize with functions, and publish a chat page with unread badges.',
-          prompt: 'Goal: build a WeChat-style web chat. Create user, conversation, member and message tables with sample data; write message events to a collection document for audit and unread statistics; use a cloud function to summarize conversations (unread count, activity ranking); build a chat page with a conversation list, message stream (send and recall), contacts and unread badges.\nConstraints: use only the current project; migrations are append-only with CREATE TABLE IF NOT EXISTS; each cloud function is one package main file with a function test; keep message writes consistent with unread counts and use an idempotency key on the send API; the front end is static pages under web/ (hash routing, at most 200KiB, no secrets); publish only the web/ prefix; never trigger cron or delete anything.\nContext: project id={projectId}; site base URL={siteBaseUrl}; site publishable={publishable}. If the site is not publishable, skip the site stage and report backend endpoints only.\nDelivery: in the final stage, end the last message with the delivery block in the format given by the system prompt, filled in only with facts you confirmed through tools.'
+          prompt: 'Goal: build a WeChat-style web chat. Create user, conversation, member and message tables with sample data; write message events to a collection document for audit and unread statistics; use a cloud function to summarize conversations (unread count, activity ranking); build a chat page with a conversation list, message stream (send and recall), contacts and unread badges.\nConstraints: use only the current project; migrations are append-only with CREATE TABLE IF NOT EXISTS; each cloud function is one package main file with a function test; keep message writes consistent with unread counts and use an idempotency key on the send API; the front end is static pages under web/ (hash routing, at most 200KiB, no secrets); publish only the web/ prefix; never trigger cron or delete anything.\nContext: project id={projectId}; site base URL={siteBaseUrl}; site publishable={publishable}. If the site is not publishable, finish the available backend capabilities first and explain why the site cannot be published.\nDelivery: list the tables, cloud functions, scheduled jobs and page entry you created; only state facts confirmed through tools, and mark any steps not executed or not public yet.'
         },
         'x-feeds': {
           title: 'X-style feeds platform',
           desc: 'Create post, like and follow tables, merge the timeline with a function, build a trending list on a schedule, and publish an interactive feed page.',
-          prompt: 'Goal: build an X-style feeds platform. Create user, post, like, follow and hashtag tables with sample data; use a cloud function to merge and rank the timeline by follow relations and engagement; use a scheduled job to build a trending list into KV every day; build a feeds page with the timeline, posting, likes, follows and hashtag views.\nConstraints: use only the current project; migrations are append-only with CREATE TABLE IF NOT EXISTS; each cloud function is one package main file with a function test; guard likes and follows with idempotency keys; the front end is static pages under web/ (hash routing, at most 200KiB, no secrets); publish only the web/ prefix; never trigger cron or delete anything.\nContext: project id={projectId}; site base URL={siteBaseUrl}; site publishable={publishable}. If the site is not publishable, skip the site stage and report backend endpoints only.\nDelivery: in the final stage, end the last message with the delivery block in the format given by the system prompt, filled in only with facts you confirmed through tools.'
+          prompt: 'Goal: build an X-style feeds platform. Create user, post, like, follow and hashtag tables with sample data; use a cloud function to merge and rank the timeline by follow relations and engagement; use a scheduled job to build a trending list into KV every day; build a feeds page with the timeline, posting, likes, follows and hashtag views.\nConstraints: use only the current project; migrations are append-only with CREATE TABLE IF NOT EXISTS; each cloud function is one package main file with a function test; guard likes and follows with idempotency keys; the front end is static pages under web/ (hash routing, at most 200KiB, no secrets); publish only the web/ prefix; never trigger cron or delete anything.\nContext: project id={projectId}; site base URL={siteBaseUrl}; site publishable={publishable}. If the site is not publishable, finish the available backend capabilities first and explain why the site cannot be published.\nDelivery: list the tables, cloud functions, scheduled jobs and page entry you created; only state facts confirmed through tools, and mark any steps not executed or not public yet.'
         }
       },
       demo: {
@@ -470,6 +431,11 @@ const enUS: MessageTree = {
     },
 
     dashboard: {
+      agentRuntimeTitle: 'Agent runtime monitor',
+      agentRuntimeDesc: 'Run status and token spend distribution across agents.',
+      agentRuntimeEmptyTitle: 'No runs in this window yet',
+      agentRuntimeEmptyDesc: 'Status and spend distribution show up once agents start running.',
+      agentRuntimeLoadFailed: 'Failed to load agent runtime monitor',
       subtitle: 'System health and project resource overview',
       requestTrend: 'Request trend',
       lastUpdate: 'Updated {time}',
@@ -606,7 +572,6 @@ const enUS: MessageTree = {
       colFile: 'File',
       size: 'Size',
       modifiedAt: 'Last modified',
-      actions: 'Actions',
       emptyDesc: 'No objects',
       open: 'Open',
       deleteConfirm: 'Delete this object?',
@@ -628,7 +593,6 @@ const enUS: MessageTree = {
       deleteSuccess: 'Deleted',
       deleteFailed: 'Deletion failed',
       linkFailed: 'Failed to generate link',
-      download: 'Download',
       linkCopied: 'Private link copied',
       loadFailed: 'Failed to load',
       colPublic: 'Public access',
@@ -671,7 +635,6 @@ const enUS: MessageTree = {
       unpublished: 'Unpublished',
       hasUnpublished: 'Has unpublished',
       test: 'Test',
-      view: 'View',
       versions: 'Versions',
       deleteConfirm: 'Delete {file}? The active version will stop being callable immediately.',
       deleteSuccess: 'Deleted {file}',
@@ -747,7 +710,6 @@ const enUS: MessageTree = {
       stop: 'Pause',
       start: 'Resume',
       deleteConfirm: 'Delete {name}?',
-      delete: 'Delete',
       startedToast: 'Sandbox resumed',
       startFailed: 'Resume failed',
       stoppedToast: 'Sandbox paused',
@@ -839,6 +801,7 @@ const enUS: MessageTree = {
       start: 'From',
       to: 'to',
       end: 'To',
+      rangeInvalid: 'The start time must not be later than the end time',
       autoRefresh: 'Polling every {n}s',
       manualRefresh: 'Manual refresh',
       loaded: '{n} loaded / up to 200',
@@ -871,7 +834,6 @@ const enUS: MessageTree = {
     },
 
     approvals: {
-      subtitle: 'Pending approvals for destructive tool calls made by the cloud assistant, queryable across threads',
       cardTitle: 'Approvals',
       cardDesc: '{n} records · {pending} pending',
       filterStatus: 'Status',
@@ -902,11 +864,16 @@ const enUS: MessageTree = {
     },
 
     agents: {
+      tabWorkspace: 'Collab groups',
+      tabFleet: 'Agents',
+      tabApprovals: 'Approvals',
+      tabModels: 'Models',
+      tabMcp: 'MCP',
+      tabTraces: 'Trace logs',
       builtinNames: {
         general: 'General Assistant', database: 'Database Assistant', kv: 'Key-Value Assistant', gofunction: 'Cloud Function Assistant',
         cron: 'Scheduled Task Assistant', s3: 'Object Storage Assistant', logs: 'Logs Assistant', sandbox: 'Sandbox Assistant'
       },
-      create: 'New',
       workspaceUpgradeRequired: 'This server uses an older collaboration protocol. Upgrade to protocol v3; history remains read-only.',
       searchClear: 'Clear search',
       searchNoMatch: 'No matching agent',
@@ -928,6 +895,7 @@ const enUS: MessageTree = {
       loadAgentsFailed: 'Failed to load agents',
       loadModelsFailed: 'Failed to load model suggestions',
       confirmFailed: 'Failed to submit execution confirmation',
+      answerFailed: 'Failed to submit the answer',
       cancelFailed: 'Stop request failed; the server may still be running',
       loadThreadsFailed: 'Failed to load conversations',
       loadModulesFailed: 'Failed to load modules',
@@ -990,12 +958,9 @@ const enUS: MessageTree = {
       }
     },
     agentFleet: {
-      title: 'Agent fleet',
       subtitle: 'Manage and observe the Codex agents of this project; open a group chat to let several agents work together.',
       newAgent: 'New agent',
-      continueSession: 'Resume last session',
       window: 'Window',
-      windowAll: 'All',
       statAgents: 'Agents',
       statActive: 'Active',
       statSuccessRate: 'Success rate',
@@ -1003,29 +968,20 @@ const enUS: MessageTree = {
       readySummary: '{ready} ready · {disabled} disabled',
       delegatedSummary: '{count} delegated',
       runningSummary: '{running} running · {queued} queued',
-      longestRun: 'Longest {duration}',
       successDetail: '{completed}/{total}',
       dailyRuns: '{count} runs per day',
       cacheHit: 'Cache hit {rate}',
       spendTitle: 'Usage distribution',
       spendFootnote: 'Only tokens are shown until a unit price is configured',
-      queueTitle: 'Queue',
-      queueEmpty: 'No queued or running tasks',
-      emptyAgents: 'No agents yet — create one to get started',
+      noMatchTitle: 'No matching agents',
+      noMatchDesc: 'No agents match this identity filter. Switch the filter to see all.',
       loadFailed: 'Failed to load the agent fleet',
+      loadAgentFailed: 'Failed to load the agent configuration',
       identityAutonomous: 'Autonomous',
       identityDelegated: 'Delegated',
-      framework: 'Runtime',
-      runs: 'Runs',
-      active: 'Active',
-      share: 'Share',
       tokensIn: '{n} in',
       tokensOut: '{n} out',
-      tokensCached: '{n} cached',
-      openDetail: 'Details',
       configure: 'Configure agent',
-      runNow: 'Run now',
-      avgDuration: 'Avg {duration}',
       emptyTitle: 'No agents yet',
       emptyDesc: 'Create the first Codex agent to get started.',
       agentSaved: 'Agent saved',
@@ -1043,12 +999,13 @@ const enUS: MessageTree = {
       periodLabel: 'Window',
       period7d: '7 days',
       period30d: '30 days',
-      period90d: 'All',
+      periodAll: 'All',
       runAction: 'Run',
       settingsAction: 'Settings',
       viewCards: 'Card view',
       viewList: 'List view',
       builderNamePlaceholder: 'e.g. Data inspection agent',
+      builderSystemPrompt: 'System prompt',
       builderInstructionPlaceholder: 'Describe what the agent does, which tools it may use and its boundaries',
       builderTools: 'Built-in tools',
       builderToolsEmpty: 'No built-in tools are available in this project',
@@ -1066,24 +1023,16 @@ const enUS: MessageTree = {
       tabGuardrails: 'Permissions and guardrails',
       loadFailed: 'Failed to load agent details',
       loadRunsFailed: 'Failed to load runs',
-      save: 'Save',
-      saved: 'Saved',
-      saveFailed: 'Save failed',
       totalRuns: 'Total runs',
       successRate: 'Success rate',
       avgDuration: 'Avg duration',
       tokens: 'Tokens',
-      manualSplit: '{manual} manual / {auto} auto',
       durationHistogram: 'Duration histogram',
       sourceShare: 'Sources',
-      modelUsage: 'Model usage',
       recentRuns: 'Recent runs',
       snapshotTitle: 'Instruction and capability snapshot',
       identityLabel: 'Identity',
       frameworkLabel: 'Runtime',
-      writableLabel: 'Write',
-      writableYes: 'Allowed',
-      writableNo: 'Denied',
       mcpLabel: 'MCP',
       guardrailsLabel: 'Guardrails',
       guardrailsSummary: '{warn} warn / {pause} pause · concurrency {concurrency}',
@@ -1099,8 +1048,6 @@ const enUS: MessageTree = {
       identityHint: 'Autonomous: the agent uses its own permissions. Delegated: the agent is limited to the intersection with the initiator.',
       noRuns: 'No runs yet',
       model: 'Model',
-      modelDirect: 'Direct',
-      modelGateway: 'Needs gateway translation',
       subtitle: 'Agent details: overview, runs, triggers, permissions and guardrails.',
       modelLabel: 'Model',
       noDescription: '(no description)',
@@ -1118,11 +1065,6 @@ const enUS: MessageTree = {
       title: 'Run monitor',
       subtitle: 'Watch manual chats, scheduled jobs, event triggers and group subtasks across agents.',
       loadFailed: 'Failed to load runs',
-      filterAll: 'All',
-      filterRunning: 'Running',
-      filterQueued: 'Queued',
-      filterCompleted: 'Completed',
-      filterFailed: 'Failed',
       sourceAll: 'All sources',
       sourceManual: 'Manual',
       sourceCron: 'Scheduled',
@@ -1130,14 +1072,7 @@ const enUS: MessageTree = {
       sourceCollab: 'Group',
       searchPlaceholder: 'Search title, agent or initiator',
       autoRefresh: 'Auto refresh',
-      refresh: 'Refresh',
       columnStatus: 'Status',
-      columnTitle: 'Title',
-      columnAgent: 'Agent',
-      columnSource: 'Source',
-      columnDuration: 'Duration',
-      columnStarted: 'Started',
-      total: '{count} total',
       empty: 'No runs match the current filters',
       initiator: 'Initiated by {name}',
       cardDesc: 'Watch manual chats, scheduled jobs, event triggers and group subtasks across agents.',
@@ -1147,7 +1082,6 @@ const enUS: MessageTree = {
       colSource: 'Source',
       colDuration: 'Duration',
       colStarted: 'Started',
-      filterSource: 'Source',
       statusAll: 'All',
       statusRunning: 'Running',
       statusQueued: 'Queued',
@@ -1157,36 +1091,18 @@ const enUS: MessageTree = {
       statusCanceled: 'Canceled',
       emptyTitle: 'No runs',
       emptyDesc: 'Change the filters, or wait for the next run to come in.'
-    },
+    }
 
   },
 
   components: {
     agentRun: {
-      parentCall: 'Subagent call',
-      parentCallOf: 'Sub-call of {name}',
-      diffTitle: 'File changes',
-      diffPath: 'Path',
-      exitCode: 'Exit code {code}',
-      truncated: 'Result truncated',
-      truncatedHint: 'The tool output exceeded the limit and is shown truncated.',
-      guardrailWarning: 'Guardrail warning {count}/{limit}: repeated call to {tool}',
-      guardrailPaused: 'Paused by the guardrail',
-      guardrailPausedHint: 'Repeated calls reached the pause threshold; this turn was stopped by the guardrail.',
-      guardrailKindWarn: 'Warning',
-      guardrailKindPause: 'Paused',
       engineUnavailable: 'Runtime engine unavailable',
-      engineUnavailableHint: 'The ACP runtime probe failed, so runs cannot start. Check the instance configuration and retry.',
+      engineDisabled: 'ACP runtime is disabled on this instance (agent.acp.enabled=false), so runs cannot start',
+      engineStatusUnknown: 'Runtime status could not be confirmed (capability probe failed). Retry, or send anyway and let the server decide.',
+      engineStatusRetry: 'Retry probe',
       versionMismatch: 'Frontend and backend versions do not match',
-      versionMismatchHint: 'The frontend and backend use different run protocol versions (v4 required). Upgrade both to the same version and retry.',
-      protocolMismatch: 'Frontend and backend versions do not match',
-      protocolMismatchHint: 'The frontend and backend use different run protocol versions (v4 required). Upgrade both to the same version and retry.',
-      llmNotConfigured: 'Model service is not configured',
-      llmNotConfiguredHint: 'Configure a provider and a default model on the Models page first.',
       duration: 'Took {duration}',
-      model: 'Model {model}',
-      runtime: 'Engine {runtime}',
-      identity: 'Identity {mode}',
       usage: 'Usage',
       guardrailCount: '{count} guardrail warnings',
       cachedTokens: '{n} cached',
@@ -1200,10 +1116,6 @@ const enUS: MessageTree = {
       railThreads: 'Threads',
       railTitle: 'Run inspector',
       railToggle: 'Run inspector'
-    },
-
-    confirmAction: {
-      confirm: 'OK'
     },
 
     userMenu: {
@@ -1226,7 +1138,7 @@ const enUS: MessageTree = {
       steps: {
         sidebarNav: {
           title: 'Navigation',
-          body: 'Features are grouped as Workspace, Data, Automation and Operations: assistants and models under Workspace, databases and files under Data, functions and cron jobs under Automation.'
+          body: 'Features are grouped as Workspace, Data, Automation and Operations: assistants and monitoring under Workspace, databases and files under Data, functions and cron jobs under Automation.'
         },
         projectSwitcher: {
           title: 'Pick a project first',
@@ -1483,7 +1395,6 @@ const enUS: MessageTree = {
       chart: {
         other: 'Other',
         emptyValue: '(empty)',
-        empty: 'No data',
         truncated: 'Only the first {n} groups were returned; the result is incomplete',
         truncatedPoints: 'Only {n} points were returned, not all the data',
         scanned: '{n} rows counted',
@@ -1506,9 +1417,8 @@ const enUS: MessageTree = {
         removeConfirm: 'Delete chart “{title}”?',
         resetDefault: 'Restore default dashboard',
         resetConfirm: 'Restoring the default dashboard discards the charts you changed. Continue?',
-        retry: 'Retry',
         droppedFields: '{n} charts referenced fields that no longer exist and were removed',
-        limitReached: 'A dashboard holds at most {n} charts; remove one first',
+        limitReached: 'A dashboard holds at most {n} charts; remove one first'
       },
       editor: {
         titleNew: 'Add chart',
@@ -1545,7 +1455,6 @@ const enUS: MessageTree = {
         spanTwoThirds: '2/3 width',
         spanFull: 'Full row',
         titleRequired: 'Enter a chart title',
-        preview: 'Preview',
         save: 'Save',
         incompatible: 'This setup does not fit: {reason}'
       },
@@ -1603,14 +1512,7 @@ const enUS: MessageTree = {
         stacked_needs_series: 'A stacked bar needs a series',
         stacked_one_metric: 'A stacked bar takes exactly 1 metric',
         stacked_needs_additive: 'A stacked bar only supports record count and sum; average, min, max and distinct cannot be stacked'
-      },
-    },
-
-    agentCard: {
-      running: 'Replying',
-      builtin: 'Built-in',
-      edit: 'Edit',
-      delete: 'Delete',
+      }
     },
 
     agentToolCard: {
@@ -1648,18 +1550,11 @@ const enUS: MessageTree = {
       newTag: 'New tag',
       newThread: 'New thread',
       builtinTags: { general: 'General', alerts: 'Alerts', stats: 'Stats', scheduled: 'Scheduled' },
-      toggleGroup: 'Expand or collapse group threads',
       groupActions: 'New and members',
       addExistingAgent: 'Add existing agent',
       createAgentAndJoin: 'Create agent and join',
       emptyGroup: 'No threads in this group yet',
       pendingHuman: '{n} waiting for you',
-      threadKind: {
-        chat: 'General',
-        alert: 'Alert',
-        statistics: 'Statistics',
-        scheduled: 'Scheduled'
-      },
       untitled: 'Untitled thread',
       loadMore: 'Load more',
       openNav: 'Threads & tags',
@@ -1718,8 +1613,9 @@ const enUS: MessageTree = {
       planReject: 'Reject turn',
       continueTurn: 'Continue turn',
       turnResumable: 'This turn stopped early; you can continue the unfinished steps',
+      startNewThread: 'New thread',
       retryTask: 'Retry this step',
-      mentionMe: 'Me',
+      mentionMe: 'Me'
     },
 
     agentTagOverview: {
@@ -1727,7 +1623,6 @@ const enUS: MessageTree = {
       prompts: 'Prompts',
       recent: 'Recent threads',
       newThread: 'New tag thread',
-      continue: 'Continue',
       unavailable: 'Agent unavailable'
     },
 
@@ -1764,7 +1659,7 @@ const enUS: MessageTree = {
       reload: 'Reload',
       removePrompt: 'Delete prompt',
       moveUp: 'Move up',
-      moveDown: 'Move down',
+      moveDown: 'Move down'
     },
 
     agentWelcome: {
@@ -1797,15 +1692,17 @@ const enUS: MessageTree = {
       confirm: 'Run it'
     },
 
-    threadSwitcher: {
-      deleteConfirm: 'Delete the current conversation?',
-      selectThread: 'Select a conversation',
-      running: 'Replying'
+    agentQuestion: {
+      title: 'Additional input needed',
+      submit: 'Submit answer',
+      decline: 'Cannot answer',
+      freeTextPlaceholder: 'Type your answer',
+      answered: 'Answered'
     },
 
-    agentSchedule: {
-      enabled: 'Enabled',
-      disabled: 'Disabled',
+    threadSwitcher: {
+      deleteConfirm: 'Delete the current conversation?',
+      running: 'Replying'
     },
 
     aiComposer: {
@@ -2030,7 +1927,7 @@ const enUS: MessageTree = {
         ZRANGEBYSCORE: 'members by score range',
         ZINCRBY: 'increment a member score',
         ZCOUNT: 'number of members in a score range',
-        ZCARD: 'number of members',
+        ZCARD: 'number of members'
       }
     },
 
@@ -2059,7 +1956,8 @@ const enUS: MessageTree = {
       secondsPlaceholder: 'seconds',
       create: 'Create',
       created: 'Created',
-      createFailed: 'Creation failed'
+      createFailed: 'Creation failed',
+      keyExists: 'Key "{key}" already exists. Choose a different name.'
     },
 
     kvDetail: {
@@ -2257,7 +2155,9 @@ const enUS: MessageTree = {
       createFailed: 'Failed to create backup',
       restoreFailed: 'Failed to restore database',
       deleteFailed: 'Failed to delete backup',
-      downloadFailed: 'Failed to download backup'
+      downloadFailed: 'Failed to download backup',
+      disabledTitle: 'Backups are not enabled',
+      disabledDesc: 'Backups are turned off on this instance. Set backup.enabled to true in the service configuration (or SIMPLEBASE_BACKUP_ENABLED=true) and restart; see Ops · Backup and restore in the docs.'
     },
 
     login: {
@@ -2296,7 +2196,8 @@ const enUS: MessageTree = {
       username: 'Username',
       usernamePlaceholder: 'Login username',
       usernameImmutable: 'The username cannot be changed',
-      usernameDesc: 'Login name, case-insensitive',
+      usernameDesc: 'Login name, case-insensitive; letters, digits, "_", "." and "-" only',
+      usernameInvalid: 'Invalid username format: start with a letter or digit, use only letters, digits, "_", "." or "-", up to 64 characters',
       displayName: 'Display name',
       role: 'Role',
       rolePlaceholder: 'Choose a role',
@@ -2309,7 +2210,6 @@ const enUS: MessageTree = {
       resetPassword: 'Reset password',
       resetPasswordPlaceholder: 'Leave empty to keep the current one',
       resetPasswordDesc: 'The user must change it at next sign-in',
-      status: 'Status',
       createdAt: 'Created {time}',
       lastLogin: ' · last login {time}',
       failedTitle: 'Operation failed',
@@ -2327,6 +2227,7 @@ const enUS: MessageTree = {
       noCreatePermission: 'This account is not allowed to create projects',
       createFailed: 'Failed to create the project',
       sessionFailed: 'Failed to create the build session',
+      sendFailed: 'Failed to send the build prompt'
     },
 
     createProject: {
@@ -2373,9 +2274,6 @@ const enUS: MessageTree = {
       colActions: 'Actions',
       empty: 'No documents found',
       deleteConfirm: 'Delete this document?',
-      delete: 'Delete',
-      readonly: 'Read-only',
-      close: 'Close',
       title: 'Documents',
       titleOf: 'Documents in {collection}',
       deleted: 'Deleted',
@@ -2409,6 +2307,7 @@ const enUS: MessageTree = {
 
     functionTriggerModal: {
       title: 'New trigger',
+      titleEdit: 'Edit trigger',
       kind: 'Event type',
       target: 'Collection or object prefix',
       targetHint: 'Use * to match all; HTTP triggers do not need a target',
@@ -2422,6 +2321,8 @@ const enUS: MessageTree = {
       noPublished: 'No published functions with an active version; publish one first',
       loadFunctionsFailed: 'Failed to load functions',
       saved: 'Trigger created',
+      savedEdit: 'Trigger updated',
+      reselectFunction: 'The function "{name}" this trigger used was deleted or has no active version. Select a function again.',
       saveFailed: 'Failed to save trigger'
     },
 
@@ -2511,7 +2412,6 @@ const enUS: MessageTree = {
       description: 'Job run history',
       descriptionWithJob: '{file}.{export} · {count} runs',
       runNow: 'Run now',
-      refresh: 'Refresh',
       filterAll: 'All',
       filterCompleted: 'Succeeded',
       filterFailed: 'Failed',
@@ -2523,7 +2423,6 @@ const enUS: MessageTree = {
       duration: 'Took {n}ms',
       finishedAt: 'Finished {time}',
       returnValue: 'Return value',
-      copy: 'Copy',
       errorLabel: 'Error',
       loadFailed: 'Failed to load run history',
       triggered: 'Triggered',
@@ -2542,7 +2441,6 @@ const enUS: MessageTree = {
       noExports: 'This version exports nothing',
       protocolHint: 'POST+JSON, Sending goes through the admin test API with your current session.',
       request: 'Request',
-      copy: 'Copy',
       externalUrl: 'Public URL · callers need Authorization: Bearer <API key>',
       validate: 'Validate',
       send: 'Send request',
@@ -2564,7 +2462,6 @@ const enUS: MessageTree = {
       exportsLabel: 'Exports: {list}',
       setActive: 'Set active',
       copySource: 'Copy source',
-      close: 'Close',
       loadFailed: 'Failed to load versions',
       setActiveSuccess: 'v{n} is now active',
       actionFailed: 'Operation failed',
@@ -2581,8 +2478,6 @@ const enUS: MessageTree = {
       uppercaseHint: 'Use an uppercase function name, otherwise it will not be listed or callable. For primitive arguments send the matching JSON literal (such as {literal}); for struct arguments send a JSON object.',
       willExport: 'Will export',
       regexPreview: '← front-end regex preview; the server validation is authoritative',
-      close: 'Close',
-      cancel: 'Cancel',
       create: 'Create',
       saveAsNewVersion: 'Save as new version',
       titleCreate: 'New function',
@@ -2616,7 +2511,6 @@ const enUS: MessageTree = {
       colError: 'Error detail',
       failed: 'Failed',
       success: 'Succeeded',
-      close: 'Close',
       title: 'SQL workbench',
       titleWithDb: 'SQL workbench · {name}',
       submitQuery: 'Run query',
@@ -2628,6 +2522,8 @@ const enUS: MessageTree = {
       paramsParseFailed: 'Failed to parse parameters: {message}',
       selectDbFirst: 'Select a database first',
       executeFailed: 'Execution failed',
+      rowLimitExceeded: 'The result exceeds the row limit ({limit}). Raise the “Row limit” or narrow the query and try again.',
+      rowLimitExceededDefault: 'The result exceeds the server row limit. Enter a larger “Row limit” (up to the server maximum) or narrow the query and try again.',
       sqlRequired: 'Enter at least one SQL statement',
       executeSuccess: 'Executed: {n} rows affected',
       rollbackToast: 'Transaction rolled back: statement {index} failed',
@@ -2724,9 +2620,7 @@ const enUS: MessageTree = {
       invalidDesc: 'The most recent request returned 401. Check the key, or click Reset to obtain a new one.',
       currentProject: 'Current project ID',
       notSelected: 'Not selected',
-      copy: 'Copy',
       switchProjectHint: '{prefix}switch or create a project from the top right',
-      save: 'Save',
       resetConfirmTitle: 'Reset the API key?',
       resetConfirmDesc: 'A new key will be issued for this project and set as the active one, while existing keys for the project are revoked — callers using the old key will stop working.',
       reset: 'Reset',
@@ -2826,6 +2720,7 @@ const enUS: MessageTree = {
       test: 'Test',
       testOk: 'Connected, {n} tools found',
       testFailed: 'Connection failed',
+      runtimeDisabled: 'The MCP runtime is not enabled. Enable it in the service configuration before testing.',
       deleteConfirm: 'Delete MCP server {name}?',
       saved: 'MCP server saved',
       saveFailed: 'Save failed',

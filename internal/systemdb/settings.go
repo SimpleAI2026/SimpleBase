@@ -60,26 +60,29 @@ func (s *Store) ListGlobalSettings(ctx context.Context) ([]SettingKV, error) {
 
 // PutGlobalSetting 写入实例级设置。
 func (s *Store) PutGlobalSetting(ctx context.Context, key, valueJSON string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		now := time.Now().UTC()
-		var existing string
-		err := sqlDB.QueryRowContext(ctx, `SELECT key FROM sys_settings_global WHERE key = ?`, key).Scan(&existing)
-		if err == nil {
-			_, err = sqlDB.ExecContext(ctx, `UPDATE sys_settings_global SET value_json=?, updated_at=? WHERE key=?`, valueJSON, now, key)
-		} else if errors.Is(err, sql.ErrNoRows) {
-			_, err = sqlDB.ExecContext(ctx, `INSERT INTO sys_settings_global(key, value_json, updated_at) VALUES(?, ?, ?)`, key, valueJSON, now)
-		}
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+	now := time.Now().UTC()
+	_, err := queryScalar[string](ctx, s, `SELECT key FROM sys_settings_global WHERE key = ?`, key)
+	if err == nil {
+		return s.execNotify(ctx, `UPDATE sys_settings_global SET value_json=?, updated_at=? WHERE key=?`, valueJSON, now, key)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.execNotify(ctx, `INSERT INTO sys_settings_global(key, value_json, updated_at) VALUES(?, ?, ?)`, key, valueJSON, now)
 }
 
 // GetProjectSetting 读取单个项目级设置；不存在时返回 Key 已填、ValueJSON 为空的行（与 GetGlobalSetting 同口径）。
 func (s *Store) GetProjectSetting(ctx context.Context, projectID, key string) (SettingKV, error) {
+	if s == nil {
+		return s.getProjectSetting(ctx, projectID, key)
+	}
+	// 单飞会让并发调用方共享同一次查询：用脱离取消的 ctx，某个调用方断开不得把错误传给其他等待者。
+	return s.settingsCache().Do(projectID+"\x00"+key, func() (SettingKV, error) {
+		return s.getProjectSetting(context.WithoutCancel(ctx), projectID, key)
+	})
+}
+
+func (s *Store) getProjectSetting(ctx context.Context, projectID, key string) (SettingKV, error) {
 	row, err := queryOne(ctx, s, scanSetting,
 		`SELECT key, value_json, updated_at FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key)
 	return mapNoRows(row, err, SettingKV{Key: key}, nil)
@@ -93,25 +96,26 @@ func (s *Store) ListProjectSettings(ctx context.Context, projectID string) ([]Se
 
 // PutProjectSetting 写入项目级设置。
 func (s *Store) PutProjectSetting(ctx context.Context, projectID, key, valueJSON string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
+	err := s.putProjectSetting(ctx, projectID, key, valueJSON)
+	if err == nil && s != nil {
+		s.settingsCache().Delete(projectID + "\x00" + key)
+	}
+	return err
+}
 
-		now := time.Now().UTC()
-		var existing string
-		err := sqlDB.QueryRowContext(ctx,
-			`SELECT key FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key).Scan(&existing)
-		if err == nil {
-			_, err = sqlDB.ExecContext(ctx,
-				`UPDATE sys_settings_project SET value_json=?, updated_at=? WHERE project_id=? AND key=?`,
-				valueJSON, now, projectID, key)
-		} else if errors.Is(err, sql.ErrNoRows) {
-			_, err = sqlDB.ExecContext(ctx,
-				`INSERT INTO sys_settings_project(project_id, key, value_json, updated_at) VALUES(?, ?, ?, ?)`,
-				projectID, key, valueJSON, now)
-		}
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+func (s *Store) putProjectSetting(ctx context.Context, projectID, key, valueJSON string) error {
+	now := time.Now().UTC()
+	_, err := queryScalar[string](ctx, s,
+		`SELECT key FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key)
+	if err == nil {
+		return s.execNotify(ctx,
+			`UPDATE sys_settings_project SET value_json=?, updated_at=? WHERE project_id=? AND key=?`,
+			valueJSON, now, projectID, key)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.execNotify(ctx,
+		`INSERT INTO sys_settings_project(project_id, key, value_json, updated_at) VALUES(?, ?, ?, ?)`,
+		projectID, key, valueJSON, now)
 }

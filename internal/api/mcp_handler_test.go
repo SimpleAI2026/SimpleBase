@@ -167,9 +167,18 @@ func TestMCPServerHandlerDeleteAndTest(t *testing.T) {
 	_, body := doJSON(t, e, http.MethodPost, "/mcp/servers", `{"name":"s","url":"https://x/mcp"}`)
 	id, _ := body["id"].(string)
 
-	// testConnect 为 nil（MCP 未启用）→ 503。
-	if rec, _ := doJSON(t, e, http.MethodPost, "/mcp/servers/"+id+"/test", ""); rec.Code != http.StatusServiceUnavailable {
+	// testConnect 为 nil（MCP 未启用）→ 503 + 稳定错误码 mcp_disabled，文案不变。
+	rec, out := doJSON(t, e, http.MethodPost, "/mcp/servers/"+id+"/test", "")
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("test status=%d", rec.Code)
+	}
+	errBody, _ := out["error"].(map[string]any)
+	if errBody["code"] != "mcp_disabled" || errBody["message"] != "mcp is not enabled" || errBody["request_id"] == nil {
+		t.Fatalf("disabled error = %v, want code=mcp_disabled message=mcp is not enabled with request_id", errBody)
+	}
+	// 未启用只影响连通性测试：其余管理接口照常（新增已在上面成功，这里再确认列表与更新不返回 mcp_disabled）。
+	if rec, _ := doJSON(t, e, http.MethodGet, "/mcp/servers", ""); rec.Code != http.StatusOK {
+		t.Fatalf("list while disabled status=%d", rec.Code)
 	}
 	h := &mcpServerHandler{store: store, testConnect: func(context.Context, systemdb.MCPServer) ([]string, error) {
 		return []string{"read", "write"}, nil

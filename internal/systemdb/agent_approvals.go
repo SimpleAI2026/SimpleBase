@@ -92,11 +92,6 @@ type AgentApproval struct {
 // CreateAgentApproval 写入一条 pending 审批。
 // 同一 (project_id, run_id, call_id) 已有 pending 时返回既有行，保证幂等。
 func (s *Store) CreateAgentApproval(ctx context.Context, a AgentApproval) (AgentApproval, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentApproval{}, connErr
-	}
-
 	if existing, err := s.GetPendingAgentApproval(ctx, a.ProjectID, a.RunID, a.CallID); err == nil {
 		return existing, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -114,14 +109,12 @@ func (s *Store) CreateAgentApproval(ctx context.Context, a AgentApproval) (Agent
 	}
 	a.CreatedAt = now
 	expires := sqlval.NullTimeValue(a.ExpiresAt)
-	_, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_agent_approvals(id, project_id, run_id, call_id, thread_id, agent_id, tool_name, argv_json, message, status, initiator_id, resolved_by, created_at, expires_at, resolved_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL)`,
-		a.ID, a.ProjectID, a.RunID, a.CallID, a.ThreadID, a.AgentID, a.ToolName, a.ArgvJSON, a.Message, a.Status, a.InitiatorID, now, expires)
-	if err != nil {
+		a.ID, a.ProjectID, a.RunID, a.CallID, a.ThreadID, a.AgentID, a.ToolName, a.ArgvJSON, a.Message, a.Status, a.InitiatorID, now, expires); err != nil {
 		return AgentApproval{}, err
 	}
-	s.notifyWrite(ctx)
 	return a, nil
 }
 
@@ -165,69 +158,38 @@ func (s *Store) CountPendingAgentApprovals(ctx context.Context, projectID string
 // ResolveAgentApproval 把 pending 审批收敛到终态。
 // 条件更新保证单向迁移：已收敛的行不会被二次改写，返回 sql.ErrNoRows。
 func (s *Store) ResolveAgentApproval(ctx context.Context, projectID, id, status, resolvedBy string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		switch status {
-		case AgentApprovalApproved, AgentApprovalDenied, AgentApprovalExpired, AgentApprovalCanceled:
-		default:
-			return errors.New("systemdb: invalid agent approval status")
-		}
-		now := time.Now().UTC()
-		res, err := sqlDB.ExecContext(ctx,
-			`UPDATE sys_agent_approvals SET status=?, resolved_by=?, resolved_at=?
-		 WHERE id=? AND project_id=? AND status=?`,
-			status, resolvedBy, now, id, projectID, AgentApprovalPending)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return sql.ErrNoRows
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+	if _, err := s.conn(); err != nil {
+		return err
+	}
+	switch status {
+	case AgentApprovalApproved, AgentApprovalDenied, AgentApprovalExpired, AgentApprovalCanceled:
+	default:
+		return errors.New("systemdb: invalid agent approval status")
+	}
+	return s.execAffectOne(ctx,
+		`UPDATE sys_agent_approvals SET status=?, resolved_by=?, resolved_at=?
+	 WHERE id=? AND project_id=? AND status=?`,
+		status, resolvedBy, time.Now().UTC(), id, projectID, AgentApprovalPending)
 }
 
 // ExpireAgentApprovals 把已过确认窗口的 pending 收敛为 expired，返回收敛条数。
 // 由调用方按需触发（列表查询前 / 定时清扫），不引入独立后台 goroutine。
 func (s *Store) ExpireAgentApprovals(ctx context.Context, projectID string) (int, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, connErr
-	}
-
 	now := time.Now().UTC()
-	res, err := sqlDB.ExecContext(ctx,
+	n, err := s.execAffectRows(ctx,
 		`UPDATE sys_agent_approvals SET status=?, resolved_at=?
 		 WHERE project_id=? AND status=? AND expires_at IS NOT NULL AND expires_at < ?`,
 		AgentApprovalExpired, now, projectID, AgentApprovalPending, now)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	if n > 0 {
-		s.notifyWrite(ctx)
-	}
-	return int(n), nil
+	return int(n), err
 }
 
 // CancelRunApprovals 在 run 结束时作废其残留 pending 审批。
 func (s *Store) CancelRunApprovals(ctx context.Context, projectID, runID string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		now := time.Now().UTC()
-		res, err := sqlDB.ExecContext(ctx,
-			`UPDATE sys_agent_approvals SET status=?, resolved_at=?
+	_, err := s.execAffectRows(ctx,
+		`UPDATE sys_agent_approvals SET status=?, resolved_at=?
 		 WHERE project_id=? AND run_id=? AND status=?`,
-			AgentApprovalCanceled, now, projectID, runID, AgentApprovalPending)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			s.notifyWrite(ctx)
-		}
-		return nil
-	})
+		AgentApprovalCanceled, time.Now().UTC(), projectID, runID, AgentApprovalPending)
+	return err
 }
 
 func scanAgentApproval(sc rowScanner) (AgentApproval, error) {

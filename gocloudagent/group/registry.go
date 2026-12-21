@@ -136,13 +136,6 @@ func (r *registry) idleCh() <-chan struct{} {
 	return r.idle
 }
 
-// activeCount 返回活动轮次数（诊断 / 测试）。
-func (r *registry) activeCount() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.turns)
-}
-
 // active 返回全部活动轮次 ID（诊断用）。
 func (r *registry) active() []string {
 	r.mu.Lock()

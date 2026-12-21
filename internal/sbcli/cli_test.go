@@ -14,7 +14,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] collection_transfer.go, collection_transfer_test.go, commands.go, commands_admin.go, commands_backup.go 等 27 个
+//	[同包] collection_transfer.go, collection_transfer_test.go, commands.go, commands_admin.go 等 19 个
 //	[关键引用] cliStub ← site_test.go；runCLI ← collection_transfer_test.go, site_test.go
 //
 // 主要符号
@@ -481,7 +481,7 @@ func TestCLIInvokeStaysReadable(t *testing.T) {
 }
 
 // fix-agent-skill-rejection-and-plan-output A4：帮助不需要连接；--help / help 退出码 0，
-// 无子命令与未知命令都列出可用命令；dev 子命令的 usage 文案不受影响。
+// 无子命令与未知命令都列出可用命令。
 func TestCLIHelpAndUnknownCommandListCommands(t *testing.T) {
 	home := t.TempDir()
 	// 故意不给 SIMPLEBASE_URL / TOKEN：帮助路径不得依赖连接配置。
@@ -509,11 +509,6 @@ func TestCLIHelpAndUnknownCommandListCommands(t *testing.T) {
 	code, out, errb = runCLI(t, []string{"HOME=" + home}, []string{"--help"}, "")
 	if code != 0 || !strings.HasPrefix(out, "usage: simplebase") || strings.Contains(out, `"ok"`) || errb != "" {
 		t.Fatalf("plain help: code %d out %s err %s", code, out, errb)
-	}
-	// dev 子命令路径未被帮助逻辑截获。
-	code, _, errb = runCLI(t, env, []string{"dev", "validate"}, "")
-	if code == 0 || !strings.Contains(errb, "workspace_invalid") || strings.Contains(errb, "known commands") {
-		t.Fatalf("dev validate must keep its own usage text: code %d err %s", code, errb)
 	}
 }
 

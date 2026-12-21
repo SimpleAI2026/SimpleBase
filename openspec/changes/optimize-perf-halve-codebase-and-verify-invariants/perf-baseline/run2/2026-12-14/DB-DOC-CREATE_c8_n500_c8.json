@@ -1,0 +1,30 @@
+{
+  "case": "DB-DOC-CREATE",
+  "scenario": "c8_n500",
+  "endpoint": "data.create",
+  "concurrency": 8,
+  "samples": 496,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "4.608386958s",
+  "rps": 107.62985064415244,
+  "latency_ms": {
+    "p50": 74.269959,
+    "p90": 77.561708,
+    "p95": 78.494791,
+    "p99": 79.76875,
+    "max": 82.91825,
+    "mean": 74.20211507258067
+  },
+  "stage_share_percent": {
+    "total": 36720.64,
+    "unattributed_ms": 36720.64
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

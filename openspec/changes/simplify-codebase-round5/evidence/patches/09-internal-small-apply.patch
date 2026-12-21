@@ -1,0 +1,81 @@
+diff --git a/internal/api/httpkit/sse.go b/internal/api/httpkit/sse.go
+--- a/internal/api/httpkit/sse.go
++++ b/internal/api/httpkit/sse.go
+@@ -1,9 +1,8 @@
+-// 文件说明：sse.go — SSE 连接的公共部分：解除写 deadline、统一帧格式、带自增 id 的写入器
++// 文件说明：sse.go — SSE 连接的公共部分：解除写 deadline、统一帧格式、SSE 响应头与 Flusher 写入器
+ //
+ // 用法
+ //
+ //	NewSSEWriter(c, idHeader, idValue) *SSEWriter   // 建立流并把标识放进响应头（连接在首帧前断开也能续传）
+-//	(w *SSEWriter) Write(ev cloudagent.Event)        // 分配事件 ID 并写帧
+ //	WriteSSEFrame(dst io.Writer, flusher http.Flusher, id int64, payload any)
+ //	BeginSSE(c)                                      // 解除写 deadline（长连接）
+ //
+@@ -15,7 +14,7 @@
+ //	[本文件] internal/api/httpkit/sse.go
+ //	         │ 依赖
+ //	         ▼
+-//	[下游] gocloudagent/cloudagent（事件类型）
++//	[下游] 仅标准库与 echo
+ //	[同包] context.go, errors.go
+ //
+ // 主要符号
+@@ -33,7 +32,6 @@
+ 	"fmt"
+ 	"io"
+ 	"net/http"
+-	"sync"
+ 	"time"
+ 
+ 	"github.com/labstack/echo/v4"
+@@ -66,13 +64,10 @@
+ 	}
+ }
+ 
+-// SSEWriter 是带自增帧 id 的 SSE 写入器：一条连接上的所有帧串行写出（mu），
++// SSEWriter 持有 SSE 连接的 Flusher；帧由 WriteSSEFrame 写出（帧 id 由调用方分配）。
+ // run 流与轮次流共用，保证响应头与帧格式只有这一份实现。
+ type SSEWriter struct {
+-	c       echo.Context
+ 	Flusher http.Flusher
+-	mu      sync.Mutex
+-	seq     int64
+ }
+ 
+ // NewSSEWriter 解除写 deadline、写出 SSE 响应头（附带一个标识头，如 X-Run-Id / X-Turn-Id，
+@@ -84,5 +79,5 @@
+ 	c.Response().Header().Set(idHeader, idValue)
+ 	c.Response().WriteHeader(http.StatusOK)
+ 	Flusher, _ := c.Response().Writer.(http.Flusher)
+-	return &SSEWriter{c: c, Flusher: Flusher}
++	return &SSEWriter{Flusher: Flusher}
+ }
+diff --git a/internal/agentbridge/skilltool.go b/internal/agentbridge/skilltool.go
+--- a/internal/agentbridge/skilltool.go
++++ b/internal/agentbridge/skilltool.go
+@@ -218,7 +218,7 @@
+ 
+ // splitLeadingCommand 把 argv[0] 里的空白分开的资源 / 子命令拆成独立段（只拆首段，且不动以 - 开头的段）。
+ func splitLeadingCommand(argv []string) []string {
+-	if len(argv) == 0 || strings.ContainsAny(argv[0], " \t\n") == false || strings.HasPrefix(argv[0], "-") {
++	if len(argv) == 0 || !strings.ContainsAny(argv[0], " \t\n") || strings.HasPrefix(argv[0], "-") {
+ 		return argv
+ 	}
+ 	parts := strings.Fields(argv[0])
+diff --git a/internal/api/iamhttp/oauth2_handler.go b/internal/api/iamhttp/oauth2_handler.go
+--- a/internal/api/iamhttp/oauth2_handler.go
++++ b/internal/api/iamhttp/oauth2_handler.go
+@@ -121,8 +121,11 @@
+ 	switch name {
+ 	case auth.OAuth2ProviderGoogle:
+ 		return "Google"
++	case "":
++		return name
+ 	default:
+-		return strings.Title(name)
++		// 内置 provider 只有 google；其余名字只做首字母大写（strings.Title 已弃用）。
++		return strings.ToUpper(name[:1]) + name[1:]
+ 	}
+ }
+ 

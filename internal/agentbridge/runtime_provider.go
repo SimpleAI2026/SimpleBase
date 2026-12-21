@@ -54,17 +54,19 @@ type RuntimeProvider struct {
 	Settings SettingsReader
 	Sandbox  Sandbox
 
-	SkillsCLI      bool
-	CLI            CLIRunner
-	CLIPath        string
-	APIBaseURL     string
-	Issuer         DelegationTokens
-	Confirm        cloudagent.ConfirmationWaiter
-	ConfirmTimeout time.Duration
-	DelegationTTL  time.Duration
-	Policy         CommandClassifier
-	Logger         cloudagent.Logger
-	TraceLog       bool
+	SkillsCLI       bool
+	CLI             CLIRunner
+	CLIPath         string
+	APIBaseURL      string
+	Issuer          DelegationTokens
+	Confirm         cloudagent.ConfirmationWaiter
+	ConfirmTimeout  time.Duration
+	Questions       cloudagent.QuestionWaiter
+	QuestionTimeout time.Duration
+	DelegationTTL   time.Duration
+	Policy          CommandClassifier
+	Logger          cloudagent.Logger
+	TraceLog        bool
 	// LLMMode 是 agent.acp.llm_mode：auto / direct / gateway。
 	LLMMode string
 	// MCP 是外部 MCP 连接器（可为空）。
@@ -83,12 +85,43 @@ func (p *RuntimeProvider) Prepare(ctx context.Context, req cloudagent.RunRequest
 		return prep, err
 	}
 	prep.Headless = req.Headless
+	prep.Questions = p.Questions
+	prep.QuestionTimeout = p.questionTimeout()
+	prep.Guardrails = rc.Guardrails
+
+	// 委托令牌先行：gateway 模式的模型出口要用它当 bearer（宿主 /v1/responses
+	// 只认委托令牌，供应商 key 是上游凭据，不能被当成身份）。
+	// 助手可写时按 principal 签发；只读助手先剥离写权限（fail-closed）。
+	token := ""
+	if p.Issuer != nil {
+		principal := EffectivePrincipal(rc.IdentityMode, req.Agent.Writable, rc.Principal)
+		issued, issErr := p.Issuer.Issue(principal, rc.ProjectID, req.RunID, p.delegationTTL())
+		if issErr != nil {
+			return prep, issErr
+		}
+		token = issued
+		p.rememberToken(req.RunID, token)
+	}
+
+	var cleanups []func()
+	prep.Cleanup = func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
+		}
+	}
+	if p.Issuer != nil {
+		cleanups = append(cleanups,
+			func() { p.forgetToken(req.RunID) },
+			func() { p.Issuer.RevokeRun(req.RunID) },
+		)
+	}
 
 	endpoint, err := ResolveModelEndpoint(ctx, p.Settings, ModelEndpointInput{
 		ProjectID:      rc.ProjectID,
 		AgentModel:     req.Agent.ModelOverride,
 		Mode:           p.LLMMode,
 		GatewayBaseURL: p.gatewayBaseURL(rc.ProjectID),
+		GatewayBearer:  token,
 	})
 	if err != nil {
 		if errors.Is(err, ErrLLMNotConfigured) {
@@ -101,33 +134,7 @@ func (p *RuntimeProvider) Prepare(ctx context.Context, req cloudagent.RunRequest
 	prep.SecretEnv = endpoint.SecretEnv()
 	prep.ModelEnv = []string{"OPENAI_BASE_URL=" + endpoint.BaseURL}
 	prep.Instruction = p.buildInstruction(ctx, req, rc)
-
-	var cleanups []func()
-	prep.Cleanup = func() {
-		for i := len(cleanups) - 1; i >= 0; i-- {
-			cleanups[i]()
-		}
-	}
-
-	// 委托令牌：助手可写时按 principal 签发；只读助手先剥离写权限（fail-closed）。
-	if p.Issuer != nil {
-		principal := EffectivePrincipal(rc.IdentityMode, req.Agent.Writable, rc.Principal)
-		token, issErr := p.Issuer.Issue(principal, rc.ProjectID, req.RunID, p.delegationTTL())
-		if issErr != nil {
-			return prep, issErr
-		}
-		p.rememberToken(req.RunID, token)
-		cleanups = append(cleanups,
-			func() { p.forgetToken(req.RunID) },
-			func() { p.Issuer.RevokeRun(req.RunID) },
-		)
-	}
-
-	servers, err := p.mcpServers(ctx, req, rc)
-	if err != nil {
-		return prep, err
-	}
-	prep.MCPServers = servers
+	prep.MCPServers = p.mcpServers(ctx, req, rc)
 	prep.OnToolCall = func(callID string) { p.gate.Release(req.RunID, callID) }
 	cleanups = append(cleanups, func() { p.gate.DropRun(req.RunID) })
 	prep.SandboxMode = "workspace-write"
@@ -135,7 +142,7 @@ func (p *RuntimeProvider) Prepare(ctx context.Context, req cloudagent.RunRequest
 }
 
 // mcpServers 返回本轮注入的 MCP Server：内置 + run 级 + 外部。
-func (p *RuntimeProvider) mcpServers(ctx context.Context, req cloudagent.RunRequest, rc RunContext) ([]cloudagent.MCPServer, error) {
+func (p *RuntimeProvider) mcpServers(ctx context.Context, req cloudagent.RunRequest, rc RunContext) []cloudagent.MCPServer {
 	token := p.tokenFor(req.RunID)
 	headers := []cloudagent.HTTPHeader{}
 	if token != "" {
@@ -144,7 +151,7 @@ func (p *RuntimeProvider) mcpServers(ctx context.Context, req cloudagent.RunRequ
 	servers := []cloudagent.MCPServer{}
 	base := strings.TrimRight(strings.TrimSpace(p.APIBaseURL), "/")
 	if base == "" {
-		return servers, nil
+		return servers
 	}
 	projectURL := fmt.Sprintf("%s/v1/projects/%s", base, rc.ProjectID)
 	servers = append(servers,
@@ -160,7 +167,7 @@ func (p *RuntimeProvider) mcpServers(ctx context.Context, req cloudagent.RunRequ
 			servers = append(servers, srv)
 		}
 	}
-	return servers, nil
+	return servers
 }
 
 // gatewayBaseURL 构造本实例的 /v1 根地址（gateway 模式用）。
@@ -180,6 +187,8 @@ func (p *RuntimeProvider) buildInstruction(ctx context.Context, req cloudagent.R
 		ProjectEnv: fmt.Sprintf("Project env:\n- project_id: %s\n- agent: %s (%s)\n- module: %s",
 			rc.ProjectID, req.Agent.Name, req.Agent.ID, req.Agent.Module),
 		Snapshot: p.buildSnapshot(ctx, req, rc),
+		// 只在白名单语言下生效；cron / headless 没有调用方，rc.Locale 为空。
+		ReplyLanguage: rc.Locale,
 	}
 	if p.SkillsCLI {
 		parts.SkillsCLI = true
@@ -261,6 +270,13 @@ func (p *RuntimeProvider) confirmTimeout() time.Duration {
 		return p.ConfirmTimeout
 	}
 	return 2 * time.Minute
+}
+
+func (p *RuntimeProvider) questionTimeout() time.Duration {
+	if p.QuestionTimeout > 0 {
+		return p.QuestionTimeout
+	}
+	return cloudagent.DefaultQuestionTimeout
 }
 
 func (p *RuntimeProvider) delegationTTL() time.Duration {

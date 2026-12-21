@@ -145,24 +145,32 @@ func (h *SandboxHandler) SnapshotRemove(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// Fork 对应 POST /sandboxes/{id}/fork：把沙盒拍成快照，再从快照建一个新沙盒。
-//
-// 一次往返完成两件事：调用方不必先调 snapshots 再调 fork，
-// 也不必处理「快照建好了但 fork 失败」的中间状态。
-func (h *SandboxHandler) Fork(c echo.Context) error {
+func (h *SandboxHandler) prepareFork(c echo.Context) (string, e2bForkReq, bool, error) {
 	p, err := h.requireWrite(c)
 	if err != nil {
-		return WriteE2BErr(c, err)
+		return "", e2bForkReq{}, false, WriteE2BErr(c, err)
 	}
 	if !h.svc.CanSnapshot() {
-		return c.JSON(http.StatusNotImplemented, E2BErrorBody{Code: http.StatusNotImplemented,
+		return "", e2bForkReq{}, false, c.JSON(http.StatusNotImplemented, E2BErrorBody{Code: http.StatusNotImplemented,
 			Message: "fork is not available on this backend", ErrorCode: "unsupported_feature"})
 	}
 	var req e2bForkReq
 	if c.Request().ContentLength > 0 {
 		if err := decodeE2BBody(c, &req); err != nil {
-			return WriteE2BErr(c, err)
+			return "", e2bForkReq{}, false, WriteE2BErr(c, err)
 		}
+	}
+	return p, req, true, nil
+}
+
+// Fork 对应 POST /sandboxes/{id}/fork：把沙盒拍成快照，再从快照建一个新沙盒。
+//
+// 一次往返完成两件事：调用方不必先调 snapshots 再调 fork，
+// 也不必处理「快照建好了但 fork 失败」的中间状态。
+func (h *SandboxHandler) Fork(c echo.Context) error {
+	p, req, ok, res := h.prepareFork(c)
+	if !ok {
+		return res
 	}
 	id := c.Param("sandboxID")
 	ctx := c.Request().Context()
@@ -184,19 +192,9 @@ func (h *SandboxHandler) Fork(c echo.Context) error {
 
 // SnapshotFork 对应 POST /snapshots/{snapshotID}/fork：从指定快照 fork。
 func (h *SandboxHandler) SnapshotFork(c echo.Context) error {
-	p, err := h.requireWrite(c)
-	if err != nil {
-		return WriteE2BErr(c, err)
-	}
-	if !h.svc.CanSnapshot() {
-		return c.JSON(http.StatusNotImplemented, E2BErrorBody{Code: http.StatusNotImplemented,
-			Message: "fork is not available on this backend", ErrorCode: "unsupported_feature"})
-	}
-	var req e2bForkReq
-	if c.Request().ContentLength > 0 {
-		if err := decodeE2BBody(c, &req); err != nil {
-			return WriteE2BErr(c, err)
-		}
+	p, req, ok, res := h.prepareFork(c)
+	if !ok {
+		return res
 	}
 	snapID := c.Param("snapshotID")
 	// 快照的沙盒名用来继承镜像与规格：元数据里没写就用它。

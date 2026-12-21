@@ -1,0 +1,682 @@
+diff --git a/internal/systemdb/query_cache.go b/internal/systemdb/query_cache.go
+--- a/internal/systemdb/query_cache.go
++++ b/internal/systemdb/query_cache.go
+@@ -33,6 +33,9 @@
+ 	"time"
+ )
+ 
++// maxQueryCacheItems 限制单个缓存的条目数：部分 key 含请求路径里的集合名，不设上限会被随机名撑大内存。
++const maxQueryCacheItems = 4096
++
+ type queryCacheItem[T any] struct {
+ 	value     T
+ 	expiresAt time.Time
+@@ -51,6 +54,7 @@
+ 	ttl      time.Duration
+ 	items    map[string]queryCacheItem[T]
+ 	inflight map[string]*queryCall[T]
++	gen      uint64
+ }
+ 
+ func newQueryCache[T any](ttl time.Duration) *queryCache[T] {
+@@ -79,6 +83,7 @@
+ 	}
+ 	call := &queryCall[T]{done: make(chan struct{})}
+ 	c.inflight[key] = call
++	startGen := c.gen
+ 	c.mu.Unlock()
+ 
+ 	call.value, call.err = fn()
+@@ -86,9 +91,33 @@
+ 
+ 	c.mu.Lock()
+ 	delete(c.inflight, key)
+-	if call.err == nil {
+-		c.items[key] = queryCacheItem[T]{value: call.value, expiresAt: time.Now().Add(c.ttl)}
++	if call.err == nil && c.gen == startGen {
++		c.storeLocked(key, call.value)
+ 	}
+ 	c.mu.Unlock()
+ 	return call.value, call.err
+ }
++
++// Delete 使 key 失效；在途查询的结果不再回写缓存（gen 保护）。
++func (c *queryCache[T]) Delete(key string) {
++	c.mu.Lock()
++	c.gen++
++	delete(c.items, key)
++	c.mu.Unlock()
++}
++
++// storeLocked 写入缓存项；已满时先清过期项，仍满则不缓存（退化为每次回源，行为不变）。调用方须持有 c.mu。
++func (c *queryCache[T]) storeLocked(key string, value T) {
++	now := time.Now()
++	if _, exists := c.items[key]; !exists && len(c.items) >= maxQueryCacheItems {
++		for k, it := range c.items {
++			if !now.Before(it.expiresAt) {
++				delete(c.items, k)
++			}
++		}
++		if len(c.items) >= maxQueryCacheItems {
++			return
++		}
++	}
++	c.items[key] = queryCacheItem[T]{value: value, expiresAt: now.Add(c.ttl)}
++}
+diff --git a/internal/systemdb/store.go b/internal/systemdb/store.go
+--- a/internal/systemdb/store.go
++++ b/internal/systemdb/store.go
+@@ -98,6 +98,8 @@
+ 
+ 	// 仪表盘读缓存（perf §1 P1-D：10s TTL + 单飞）。
+ 	summaryCache *queryCache[MetricsSummary]
++	settingCache *queryCache[SettingKV]
++	triggerCache *queryCache[[]FunctionTrigger]
+ 	trendCache   *queryCache[[]TrendPoint]
+ 
+ 	defaultKeepDays int
+@@ -379,5 +381,23 @@
+ 		case <-t.C:
+ 			_ = fn(ctx)
+ 		}
++	}
++}
++
++func (s *Store) settingsCache() *queryCache[SettingKV] {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.settingCache == nil {
++		s.settingCache = newQueryCache[SettingKV](5 * time.Second)
++	}
++	return s.settingCache
++}
++
++func (s *Store) triggersCache() *queryCache[[]FunctionTrigger] {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.triggerCache == nil {
++		s.triggerCache = newQueryCache[[]FunctionTrigger](5 * time.Second)
+ 	}
++	return s.triggerCache
+ }
+diff --git a/internal/systemdb/settings.go b/internal/systemdb/settings.go
+--- a/internal/systemdb/settings.go
++++ b/internal/systemdb/settings.go
+@@ -73,6 +73,16 @@
+ 
+ // GetProjectSetting 读取单个项目级设置；不存在时返回 Key 已填、ValueJSON 为空的行（与 GetGlobalSetting 同口径）。
+ func (s *Store) GetProjectSetting(ctx context.Context, projectID, key string) (SettingKV, error) {
++	if s == nil {
++		return s.getProjectSetting(ctx, projectID, key)
++	}
++	// 单飞会让并发调用方共享同一次查询：用脱离取消的 ctx，某个调用方断开不得把错误传给其他等待者。
++	return s.settingsCache().Do(projectID+"\x00"+key, func() (SettingKV, error) {
++		return s.getProjectSetting(context.WithoutCancel(ctx), projectID, key)
++	})
++}
++
++func (s *Store) getProjectSetting(ctx context.Context, projectID, key string) (SettingKV, error) {
+ 	row, err := queryOne(ctx, s, scanSetting,
+ 		`SELECT key, value_json, updated_at FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key)
+ 	return mapNoRows(row, err, SettingKV{Key: key}, nil)
+@@ -86,6 +96,14 @@
+ 
+ // PutProjectSetting 写入项目级设置。
+ func (s *Store) PutProjectSetting(ctx context.Context, projectID, key, valueJSON string) error {
++	err := s.putProjectSetting(ctx, projectID, key, valueJSON)
++	if err == nil && s != nil {
++		s.settingsCache().Delete(projectID + "\x00" + key)
++	}
++	return err
++}
++
++func (s *Store) putProjectSetting(ctx context.Context, projectID, key, valueJSON string) error {
+ 	now := time.Now().UTC()
+ 	_, err := queryScalar[string](ctx, s,
+ 		`SELECT key FROM sys_settings_project WHERE project_id = ? AND key = ?`, projectID, key)
+diff --git a/internal/systemdb/function_triggers.go b/internal/systemdb/function_triggers.go
+--- a/internal/systemdb/function_triggers.go
++++ b/internal/systemdb/function_triggers.go
+@@ -53,6 +53,18 @@
+ }
+ 
+ func (s *Store) CreateFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
++	out, err := s.createFunctionTrigger(ctx, trigger)
++	s.dropTriggers(trigger.ProjectID)
++	return out, err
++}
++
++func (s *Store) dropTriggers(projectID string) {
++	if s != nil {
++		s.triggersCache().Delete(projectID)
++	}
++}
++
++func (s *Store) createFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
+ 	now := time.Now().UTC()
+ 	if trigger.ID == "" {
+ 		trigger.ID = uuid.NewString()
+@@ -64,6 +76,26 @@
+ }
+ 
+ func (s *Store) ListFunctionTriggers(ctx context.Context, projectID string) ([]FunctionTrigger, error) {
++	if s == nil {
++		return s.listFunctionTriggers(ctx, projectID)
++	}
++	// 单飞会让并发调用方共享同一次查询：用脱离取消的 ctx，某个调用方断开不得把错误传给其他等待者。
++	v, err := s.triggersCache().Do(projectID, func() ([]FunctionTrigger, error) {
++		return s.listFunctionTriggers(context.WithoutCancel(ctx), projectID)
++	})
++	if err != nil || v == nil {
++		return v, err
++	}
++	// 返回副本（含 Events 切片）：调用方改动不得污染缓存。
++	out := make([]FunctionTrigger, len(v))
++	for i := range v {
++		out[i] = v[i]
++		out[i].Events = append([]string(nil), v[i].Events...)
++	}
++	return out, nil
++}
++
++func (s *Store) listFunctionTriggers(ctx context.Context, projectID string) ([]FunctionTrigger, error) {
+ 	return queryList(ctx, s, scanFunctionTrigger, `SELECT id, project_id, kind, target, events_json, func_file, func_export, filter, enabled, created_by, created_at, updated_at FROM sys_function_triggers WHERE project_id = ? AND archived_at IS NULL ORDER BY created_at, id`, projectID)
+ }
+ 
+@@ -73,6 +105,12 @@
+ }
+ 
+ func (s *Store) UpdateFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
++	out, err := s.updateFunctionTrigger(ctx, trigger)
++	s.dropTriggers(trigger.ProjectID)
++	return out, err
++}
++
++func (s *Store) updateFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
+ 	trigger.UpdatedAt = time.Now().UTC()
+ 	events, _ := json.Marshal(trigger.Events)
+ 	if err := s.execAffectOne(ctx, `UPDATE sys_function_triggers SET kind=?, target=?, events_json=?, func_file=?, func_export=?, filter=?, enabled=?, updated_at=? WHERE project_id=? AND id=? AND archived_at IS NULL`, trigger.Kind, trigger.Target, string(events), trigger.FuncFile, trigger.FuncExport, trigger.Filter, sqlval.BoolInt(trigger.Enabled), trigger.UpdatedAt, trigger.ProjectID, trigger.ID); err != nil {
+@@ -82,6 +120,12 @@
+ }
+ 
+ func (s *Store) ArchiveFunctionTrigger(ctx context.Context, projectID, id string) error {
++	err := s.archiveFunctionTrigger(ctx, projectID, id)
++	s.dropTriggers(projectID)
++	return err
++}
++
++func (s *Store) archiveFunctionTrigger(ctx context.Context, projectID, id string) error {
+ 	return s.execAffectOne(ctx,
+ 		`UPDATE sys_function_triggers SET archived_at=?, updated_at=?, enabled=0 WHERE project_id=? AND id=? AND archived_at IS NULL`,
+ 		time.Now().UTC(), time.Now().UTC(), projectID, id)
+diff --git a/internal/systemdb/query_cache_test.go b/internal/systemdb/query_cache_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/systemdb/query_cache_test.go
+@@ -0,0 +1,89 @@
++// 文件说明：query_cache_test.go — queryCache 的 Delete 与「在途查询不回写旧值」保护
++//
++// 用法
++//
++//	go test ./internal/systemdb -run 'TestQueryCache'
++//
++// 主要符号
++//
++//	TestQueryCacheDeleteForcesReload
++//	TestQueryCacheDeleteDuringInflightDoesNotRepopulate
++//	TestQueryCacheIsBounded
++
++package systemdb
++
++import (
++	"strconv"
++	"sync"
++	"testing"
++	"time"
++)
++
++func TestQueryCacheDeleteForcesReload(t *testing.T) {
++	c := newQueryCache[int](time.Minute)
++	calls := 0
++	load := func() (int, error) { calls++; return calls, nil }
++	if v, _ := c.Do("k", load); v != 1 {
++		t.Fatalf("first load = %d", v)
++	}
++	if v, _ := c.Do("k", load); v != 1 || calls != 1 {
++		t.Fatalf("second call should hit cache: v=%d calls=%d", v, calls)
++	}
++	c.Delete("k")
++	if v, _ := c.Do("k", load); v != 2 || calls != 2 {
++		t.Fatalf("after Delete must reload: v=%d calls=%d", v, calls)
++	}
++}
++
++// Delete 发生在一次查询的进行中：该查询返回的（可能是写入前的）旧值不得写回缓存。
++func TestQueryCacheDeleteDuringInflightDoesNotRepopulate(t *testing.T) {
++	c := newQueryCache[string](time.Minute)
++	started, release := make(chan struct{}), make(chan struct{})
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		_, _ = c.Do("k", func() (string, error) {
++			close(started)
++			<-release
++			return "stale", nil
++		})
++	}()
++	<-started
++	c.Delete("k")
++	close(release)
++	wg.Wait()
++	got, _ := c.Do("k", func() (string, error) { return "fresh", nil })
++	if got != "fresh" {
++		t.Fatalf("stale in-flight result repopulated the cache: got %q", got)
++	}
++}
++
++// key 可能来自请求路径：缓存条目数有上限，满且未过期时新 key 不入缓存，过期项会被回收。
++func TestQueryCacheIsBounded(t *testing.T) {
++	c := newQueryCache[int](time.Hour)
++	for i := 0; i < maxQueryCacheItems+100; i++ {
++		_, _ = c.Do(strconv.Itoa(i), func() (int, error) { return i, nil })
++	}
++	if n := len(c.items); n > maxQueryCacheItems {
++		t.Fatalf("cache grew to %d, cap %d", n, maxQueryCacheItems)
++	}
++	calls := 0
++	for i := 0; i < 2; i++ { // 超出上限的 key 每次都回源，但结果正确
++		v, err := c.Do("overflow", func() (int, error) { calls++; return 7, nil })
++		if err != nil || v != 7 {
++			t.Fatalf("overflow key = %d, %v", v, err)
++		}
++	}
++	if calls != 2 {
++		t.Fatalf("overflow key should not be cached, calls = %d", calls)
++	}
++	for k, it := range c.items { // 全部置为过期：满时的下一次写入应当回收它们
++		it.expiresAt = time.Now().Add(-time.Second)
++		c.items[k] = it
++	}
++	_, _ = c.Do("after-expiry", func() (int, error) { return 1, nil })
++	if n := len(c.items); n != 1 {
++		t.Fatalf("expired entries were not reclaimed, cache = %d", n)
++	}
++}
+diff --git a/internal/systemdb/read_cache_test.go b/internal/systemdb/read_cache_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/systemdb/read_cache_test.go
+@@ -0,0 +1,90 @@
++// 文件说明：read_cache_test.go — 项目设置与函数触发器读缓存：写后立即可读、缺失值不被陈旧缓存遮蔽
++//
++// 用法
++//
++//	go test ./internal/systemdb -run 'TestProjectSettingCache|TestFunctionTriggerCache'
++//
++// 主要符号
++//
++//	TestProjectSettingCacheReadAfterWrite
++//	TestFunctionTriggerCacheInvalidatedByWrites
++//	TestCachedReadsSurviveCallerCancellation
++
++package systemdb
++
++import (
++	"context"
++	"testing"
++)
++
++func TestProjectSettingCacheReadAfterWrite(t *testing.T) {
++	store := newTestStore(t)
++	ctx := context.Background()
++	// 缺失值也会被缓存；随后的 Put 必须让下一次读立刻看到新值。
++	if got, err := store.GetProjectSetting(ctx, "p1", "k"); err != nil || got.ValueJSON != "" {
++		t.Fatalf("missing setting = %#v err=%v", got, err)
++	}
++	if err := store.PutProjectSetting(ctx, "p1", "k", `{"v":1}`); err != nil {
++		t.Fatal(err)
++	}
++	if got, _ := store.GetProjectSetting(ctx, "p1", "k"); got.ValueJSON != `{"v":1}` {
++		t.Fatalf("read after first put = %q", got.ValueJSON)
++	}
++	if err := store.PutProjectSetting(ctx, "p1", "k", `{"v":2}`); err != nil {
++		t.Fatal(err)
++	}
++	if got, _ := store.GetProjectSetting(ctx, "p1", "k"); got.ValueJSON != `{"v":2}` {
++		t.Fatalf("read after update = %q", got.ValueJSON)
++	}
++	// 不同项目同 key 互不串。
++	if got, _ := store.GetProjectSetting(ctx, "p2", "k"); got.ValueJSON != "" {
++		t.Fatalf("other project leaked value %q", got.ValueJSON)
++	}
++}
++
++func TestFunctionTriggerCacheInvalidatedByWrites(t *testing.T) {
++	store := newTestStore(t)
++	ctx := context.Background()
++	if items, err := store.ListFunctionTriggers(ctx, "p1"); err != nil || len(items) != 0 {
++		t.Fatalf("initial list = %#v err=%v", items, err)
++	}
++	created, err := store.CreateFunctionTrigger(ctx, FunctionTrigger{ProjectID: "p1", Kind: "record_change", Target: "tasks", Events: []string{"create"}, FuncFile: "h", FuncExport: "Handle", Enabled: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	items, _ := store.ListFunctionTriggers(ctx, "p1")
++	if len(items) != 1 {
++		t.Fatalf("list after create = %d", len(items))
++	}
++	items[0].Target = "mutated-by-caller" // 调用方改返回切片不得污染缓存
++	items[0].Events[0] = "mutated-event"
++	if again, _ := store.ListFunctionTriggers(ctx, "p1"); again[0].Target != "tasks" || again[0].Events[0] != "create" {
++		t.Fatalf("cache aliased caller slice: %q %q", again[0].Target, again[0].Events[0])
++	}
++	created.Enabled = false
++	if _, err := store.UpdateFunctionTrigger(ctx, created); err != nil {
++		t.Fatal(err)
++	}
++	if got, _ := store.ListFunctionTriggers(ctx, "p1"); len(got) != 1 || got[0].Enabled {
++		t.Fatalf("list after update = %#v", got)
++	}
++	if err := store.ArchiveFunctionTrigger(ctx, "p1", created.ID); err != nil {
++		t.Fatal(err)
++	}
++	if got, _ := store.ListFunctionTriggers(ctx, "p1"); len(got) != 0 {
++		t.Fatalf("list after archive = %#v", got)
++	}
++}
++
++// 单飞共享同一次查询：发起查询的调用方 ctx 已取消，也不得让读取失败（否则并发等待者会被连带报错）。
++func TestCachedReadsSurviveCallerCancellation(t *testing.T) {
++	store := newTestStore(t)
++	cancelled, cancel := context.WithCancel(context.Background())
++	cancel()
++	if _, err := store.GetProjectSetting(cancelled, "p1", "k"); err != nil {
++		t.Fatalf("GetProjectSetting with cancelled ctx: %v", err)
++	}
++	if _, err := store.ListFunctionTriggers(cancelled, "p1"); err != nil {
++		t.Fatalf("ListFunctionTriggers with cancelled ctx: %v", err)
++	}
++}
+diff --git a/internal/catalog/sql_repository.go b/internal/catalog/sql_repository.go
+--- a/internal/catalog/sql_repository.go
++++ b/internal/catalog/sql_repository.go
+@@ -33,6 +33,7 @@
+ 	"fmt"
+ 	"github.com/linkxzhou/SimpleBase/godatabase/sqlval"
+ 	"strings"
++	"sync"
+ 	"time"
+ 
+ 	pagelimit "github.com/linkxzhou/SimpleBase/godatabase/limit"
+@@ -47,8 +48,14 @@
+ type sqlRepository struct {
+ 	db         *sql.DB
+ 	afterWrite func(context.Context)
++	projCache  sync.Map
+ }
+ 
++type projCacheEntry struct {
++	p   Project
++	exp time.Time
++}
++
+ // NewSQLRepository 构造 Repository。db 必须已应用系统迁移。
+ func NewSQLRepository(db *sql.DB, afterWrite ...func(context.Context)) Repository {
+ 	r := &sqlRepository{db: db}
+@@ -95,6 +102,19 @@
+ }
+ 
+ func (r *sqlRepository) GetProject(ctx context.Context, projectID string) (Project, error) {
++	if v, ok := r.projCache.Load(projectID); ok {
++		if e := v.(projCacheEntry); time.Now().Before(e.exp) {
++			return e.p, nil
++		}
++	}
++	p, err := r.getProject(ctx, projectID)
++	if err == nil {
++		r.projCache.Store(projectID, projCacheEntry{p: p, exp: time.Now().Add(5 * time.Second)})
++	}
++	return p, err
++}
++
++func (r *sqlRepository) getProject(ctx context.Context, projectID string) (Project, error) {
+ 	row := r.db.QueryRowContext(ctx,
+ 		`SELECT p.id, p.tenant_id, p.name, p.database_path, p.created_at, pp.project_id IS NOT NULL
+ 		 FROM sys_projects p
+diff --git a/internal/catalog/sql_repository_cache_test.go b/internal/catalog/sql_repository_cache_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/catalog/sql_repository_cache_test.go
+@@ -0,0 +1,62 @@
++// 文件说明：sql_repository_cache_test.go — sqlRepository.GetProject 短 TTL 读缓存的行为测试
++//
++// 用法
++//
++//	go test ./internal/catalog -run 'TestGetProjectCache'
++//
++// 调用架构：newTestDB（内存 SQLite）→ sqlRepository.GetProject → projCache 命中 / 过期 / 未命中。
++// 主要符号：TestGetProjectCacheServesHitWithoutQuery、TestGetProjectCacheDoesNotCacheMiss。
++
++package catalog
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++)
++
++// 命中缓存时不再查库；条目过期后重新读库。
++func TestGetProjectCacheServesHitWithoutQuery(t *testing.T) {
++	db := newTestDB(t)
++	repo := NewSQLRepository(db).(*sqlRepository)
++	ctx := context.Background()
++	p := Project{ID: "p-cache", TenantID: "t1", Name: "before", DatabasePath: "p-cache", CreatedAt: time.Now().UTC()}
++	if err := repo.CreateProject(ctx, p); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := repo.GetProject(ctx, p.ID); err != nil {
++		t.Fatal(err)
++	}
++	// 绕过仓库直接改库：缓存窗口内读到的仍是旧值，证明第二次没有查库。
++	if _, err := db.Exec(`UPDATE sys_projects SET name = 'after' WHERE id = ?`, p.ID); err != nil {
++		t.Fatal(err)
++	}
++	got, err := repo.GetProject(ctx, p.ID)
++	if err != nil || got.Name != "before" {
++		t.Fatalf("cached GetProject = %+v, %v; want name=before from cache", got, err)
++	}
++	// 条目过期后回源。
++	repo.projCache.Store(p.ID, projCacheEntry{p: got, exp: time.Now().Add(-time.Second)})
++	got, err = repo.GetProject(ctx, p.ID)
++	if err != nil || got.Name != "after" {
++		t.Fatalf("expired GetProject = %+v, %v; want name=after from DB", got, err)
++	}
++}
++
++// 未命中（项目不存在）不进缓存：创建之后立刻可读。
++func TestGetProjectCacheDoesNotCacheMiss(t *testing.T) {
++	db := newTestDB(t)
++	repo := NewSQLRepository(db).(*sqlRepository)
++	ctx := context.Background()
++	if _, err := repo.GetProject(ctx, "p-late"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("missing project err = %v, want ErrNotFound", err)
++	}
++	p := Project{ID: "p-late", TenantID: "t1", Name: "late", DatabasePath: "p-late", CreatedAt: time.Now().UTC()}
++	if err := repo.CreateProject(ctx, p); err != nil {
++		t.Fatal(err)
++	}
++	if got, err := repo.GetProject(ctx, p.ID); err != nil || got.ID != p.ID {
++		t.Fatalf("GetProject after create = %+v, %v", got, err)
++	}
++}
+diff --git a/internal/collection/repository.go b/internal/collection/repository.go
+--- a/internal/collection/repository.go
++++ b/internal/collection/repository.go
+@@ -55,6 +55,31 @@
+ 	expires time.Time
+ }
+ 
++const (
++	// missTTL 是「集合不存在」结果的缓存时长：文档读写热路径上，对没有登记 schema 的集合
++	// 否则每次请求都要打一次系统库；取短值，把跨实例建表后的可见延迟压在 5 秒内。
++	missTTL = 5 * time.Second
++	// maxCachedSchemas 限制缓存条目数：集合名来自请求路径，不设上限会被随机名撑大内存。
++	maxCachedSchemas = 1024
++)
++
++// storeMissLocked 记录一次未命中；缓存已满时先清掉过期项，仍满则不记（退化为不缓存，行为不变）。
++// 调用方必须持有 r.mu。
++func (r *Repository) storeMissLocked(key string) {
++	now := r.now()
++	if len(r.cache) >= maxCachedSchemas {
++		for k, e := range r.cache {
++			if !now.Before(e.expires) {
++				delete(r.cache, k)
++			}
++		}
++		if len(r.cache) >= maxCachedSchemas {
++			return
++		}
++	}
++	r.cache[key] = cacheEntry{expires: now.Add(missTTL)}
++}
++
+ func NewRepository(db *sql.DB, notify func(context.Context)) *Repository {
+ 	return &Repository{db: db, notify: notify, cache: map[string]cacheEntry{}, now: time.Now}
+ }
+@@ -64,6 +89,9 @@
+ 	r.mu.Lock()
+ 	if entry, ok := r.cache[key]; ok && r.now().Before(entry.expires) {
+ 		r.mu.Unlock()
++		if entry.schema == nil {
++			return nil, ErrNotFound
++		}
+ 		return cloneSchema(entry.schema), nil
+ 	}
+ 	r.mu.Unlock()
+@@ -74,6 +102,9 @@
+ 	var mode, status string
+ 	err := r.db.QueryRowContext(ctx, `SELECT id, project_id, name, schema_mode, view_query, status, created_at, updated_at FROM sys_collections WHERE project_id = ? AND name = ? AND status = 'active'`, projectID, name).Scan(&schema.ID, &schema.ProjectID, &schema.Name, &mode, &schema.ViewQuery, &status, &schema.CreatedAt, &schema.UpdatedAt)
+ 	if errors.Is(err, sql.ErrNoRows) {
++		r.mu.Lock()
++		r.storeMissLocked(key)
++		r.mu.Unlock()
+ 		return nil, ErrNotFound
+ 	}
+ 	if err != nil {
+diff --git a/internal/collection/repository_cache_test.go b/internal/collection/repository_cache_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/collection/repository_cache_test.go
+@@ -0,0 +1,109 @@
++// 文件说明：repository_cache_test.go — Repository.Get 的负缓存：无 schema 的集合不再每次请求都查系统库
++//
++// 用法
++//
++//	go test ./internal/collection -run 'TestRepositoryNegativeCache'
++//
++// 主要符号
++//
++//	TestRepositoryNegativeCacheServesMissWithoutQuery
++//	TestRepositoryNegativeCacheInvalidatedByPutAndDelete
++//	TestRepositoryNegativeCacheIsBounded
++
++package collection
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"strconv"
++	"testing"
++	"time"
++
++	_ "github.com/uglyer/go-sqlite3"
++)
++
++func newCacheTestRepository(t *testing.T) (*Repository, *sql.DB, *time.Time) {
++	t.Helper()
++	db, err := sql.Open("sqlite3", ":memory:")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = db.Close() })
++	if _, err := db.Exec(`CREATE TABLE sys_collections (id VARCHAR, project_id VARCHAR, name VARCHAR, schema_mode VARCHAR, view_query VARCHAR, status VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP);
++	CREATE TABLE sys_collection_fields (id VARCHAR, project_id VARCHAR, collection VARCHAR, name VARCHAR, type VARCHAR, required BIGINT, unique_flag BIGINT, default_json VARCHAR, options_json VARCHAR, hidden BIGINT, readonly BIGINT, order_index BIGINT, created_at TIMESTAMP, updated_at TIMESTAMP)`); err != nil {
++		t.Fatal(err)
++	}
++	r := NewRepository(db, nil)
++	now := time.Now()
++	r.now = func() time.Time { return now }
++	return r, db, &now
++}
++
++// 首次 miss 之后，第二次 miss 必须由缓存回答：把表删掉，若再查库会得到「不可用」而不是 ErrNotFound。
++func TestRepositoryNegativeCacheServesMissWithoutQuery(t *testing.T) {
++	r, db, now := newCacheTestRepository(t)
++	ctx := context.Background()
++	if _, err := r.Get(ctx, "p1", "docs"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("first get err = %v, want ErrNotFound", err)
++	}
++	if _, err := db.Exec(`DROP TABLE sys_collections`); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := r.Get(ctx, "p1", "docs"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("cached miss err = %v, want ErrNotFound (no DB query)", err)
++	}
++	*now = now.Add(missTTL + time.Second) // 超过 missTTL 后必须重新查库
++	if _, err := r.Get(ctx, "p1", "docs"); errors.Is(err, ErrNotFound) || err == nil {
++		t.Fatalf("expired negative entry should hit the DB again, err = %v", err)
++	}
++}
++
++func TestRepositoryNegativeCacheInvalidatedByPutAndDelete(t *testing.T) {
++	r, _, _ := newCacheTestRepository(t)
++	ctx := context.Background()
++	if _, err := r.Get(ctx, "p1", "docs"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("seed miss err = %v", err)
++	}
++	if err := r.Put(ctx, Collection{ProjectID: "p1", Name: "docs", Fields: []Field{{Name: "title", Type: "text"}}}); err != nil {
++		t.Fatal(err)
++	}
++	got, err := r.Get(ctx, "p1", "docs")
++	if err != nil || got == nil || len(got.Fields) != 1 {
++		t.Fatalf("get after put = %#v err=%v (negative entry must be invalidated by Put)", got, err)
++	}
++	if err := r.Delete(ctx, "p1", "docs"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := r.Get(ctx, "p1", "docs"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("get after delete err = %v, want ErrNotFound", err)
++	}
++}
++
++// 集合名来自请求路径：随机名探测不得把缓存撑过上限，且过期项会在满时被回收。
++func TestRepositoryNegativeCacheIsBounded(t *testing.T) {
++	r, _, now := newCacheTestRepository(t)
++	ctx := context.Background()
++	for i := 0; i < maxCachedSchemas+200; i++ {
++		_, _ = r.Get(ctx, "p1", "probe"+strconv.Itoa(i))
++		r.mu.Lock()
++		n := len(r.cache)
++		r.mu.Unlock()
++		if n > maxCachedSchemas {
++			t.Fatalf("cache grew to %d entries, cap is %d", n, maxCachedSchemas)
++		}
++	}
++	// 满且未过期时新探测不入缓存（退化为每次查库，行为仍正确）。
++	if _, err := r.Get(ctx, "p1", "fresh-name"); !errors.Is(err, ErrNotFound) {
++		t.Fatalf("uncached miss err = %v, want ErrNotFound", err)
++	}
++	// 时间走过 missTTL 后，满缓存里的过期项被回收，新探测可以再次入缓存。
++	*now = now.Add(missTTL + time.Second)
++	_, _ = r.Get(ctx, "p1", "after-expiry")
++	r.mu.Lock()
++	n := len(r.cache)
++	r.mu.Unlock()
++	if n >= maxCachedSchemas {
++		t.Fatalf("expired entries were not reclaimed, cache = %d", n)
++	}
++}

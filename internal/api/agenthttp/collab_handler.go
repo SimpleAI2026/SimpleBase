@@ -28,9 +28,13 @@ type workspaceCapabilitiesDTO struct {
 	ConfirmPolicies []string `json:"confirm_policy"`
 	// MissingTables 非空表示未升级：前端应提示先建表而不是直接报错。
 	MissingTables []string `json:"missing_tables,omitempty"`
-	// ACPReady 表示 ACP 运行时（codex-acp）可用；false 时前端必须明确提示「运行引擎不可用」，
-	// 不得静默降级或显示虚假进度。Runtime 是执行内核标识（codex-acp）。
+	// ACPEnabled 原样反映 agent.acp.enabled；未启用与内核缺失是两件事，前端文案不同。
+	ACPEnabled bool `json:"acp_enabled"`
+	// ACPReady 表示现在可以发起运行（含注入执行器）；false 时前端必须明确提示「运行引擎不可用」，
+	// 不得静默降级或显示虚假进度。ACPDetail 只用于选择提示文案（disabled / executor_injected /
+	// 内核探活失败原因），不参与判定。Runtime 是执行内核标识（codex-acp）。
 	ACPReady      bool   `json:"acp_ready"`
+	ACPDetail     string `json:"acp_detail,omitempty"`
 	LLMConfigured bool   `json:"llm_configured"`
 	Runtime       string `json:"runtime"`
 }
@@ -42,7 +46,9 @@ func (h *CloudAgentHandler) WorkspaceCapabilities(c echo.Context) error {
 	dto := workspaceCapabilitiesDTO{
 		// SSE v4（ACP 运行时）：旧 v3 前端读到 4 必须明确失败，不做半可用降级。
 		ProtocolVersion: 4,
+		ACPEnabled:      caps.ACPEnabled,
 		ACPReady:        caps.ACPReady,
+		ACPDetail:       caps.ACPDetail,
 		LLMConfigured:   caps.LLMConfigured,
 		Runtime:         systemdb.AgentFrameworkCodexACP,
 		ThreadKinds: []string{systemdb.ThreadKindChat, systemdb.ThreadKindAlert,

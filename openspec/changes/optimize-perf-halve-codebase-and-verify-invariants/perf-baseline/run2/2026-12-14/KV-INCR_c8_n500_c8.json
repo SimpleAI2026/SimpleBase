@@ -1,0 +1,37 @@
+{
+  "case": "KV-INCR",
+  "scenario": "c8_n500",
+  "endpoint": "kv.incr",
+  "concurrency": 8,
+  "samples": 4088,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "2.251267833s",
+  "rps": 1815.8656824729749,
+  "latency_ms": {
+    "p50": 4.305167,
+    "p90": 4.720958,
+    "p95": 4.902125,
+    "p99": 7.529083,
+    "max": 12.170125,
+    "mean": 4.395619151174167
+  },
+  "stage_share_percent": {
+    "acquire": 0.01,
+    "auth": 0.04,
+    "catalog_lookup": 34.04,
+    "db_commit": 1.77,
+    "db_exec": 76.11,
+    "on_write": 0,
+    "project_resolve": 0,
+    "total": 17460.08,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

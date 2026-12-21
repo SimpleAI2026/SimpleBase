@@ -100,6 +100,7 @@ func mountAgentRoutes(p *echo.Group, deps Dependencies, g routeGuards, bm *built
 	}
 	p.POST("/agent-runs/:runID/cancel", ah.CancelRun, g.require(auth.DatabaseWrite), g.writeGate)
 	p.POST("/agent-runs/:runID/confirmations/:callID", ah.ConfirmRun, g.require(auth.DatabaseWrite), g.writeGate)
+	p.POST("/agent-runs/:runID/questions/:callID", ah.AnswerQuestion, g.require(auth.DatabaseWrite), g.writeGate)
 	p.GET("/agent-runs/:runID", ah.GetAgentRun, g.require(auth.DatabaseRead))
 	p.GET("/agent-runs/:runID/events", ah.ReplayEvents, g.require(auth.DatabaseRead))
 }

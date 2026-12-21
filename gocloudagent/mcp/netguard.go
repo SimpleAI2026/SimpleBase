@@ -21,7 +21,6 @@
 //	type NetPolicy struct{…}
 //	var ErrBlockedAddress
 //	func IsBlockedIP(ip net.IP) bool
-//	func GuardDialContext() func(ctx, network, addr) (net.Conn, error)
 //	func (p NetPolicy) CheckURL(raw string) (*url.URL, error)
 //	func (p NetPolicy) DialContext() func(ctx, network, addr) (net.Conn, error)
 //	func (p NetPolicy) NewGuardedTransport() *http.Transport
@@ -103,7 +102,27 @@ func (p NetPolicy) blocked(ip net.IP) bool {
 	return IsBlockedIP(ip)
 }
 
-// IsBlockedIP 判定回环 / 私网 / 链路本地（含云元数据 169.254.169.254）/ 组播 / 未指定 / 0.0.0.0/8。
+// specialNets 是标准库 IsPrivate / IsLoopback 等不覆盖、但同样不该被出站请求触达的网段：
+// 共享地址空间（含阿里云元数据 100.100.100.200）、基准测试网段、IETF 协议分配、保留段与广播。
+var specialNets = mustParseCIDRs("100.64.0.0/10", "198.18.0.0/15", "192.0.0.0/24", "240.0.0.0/4", "64:ff9b:1::/48")
+
+func mustParseCIDRs(cidrs ...string) []*net.IPNet {
+	out := make([]*net.IPNet, 0, len(cidrs))
+	for _, c := range cidrs {
+		_, n, err := net.ParseCIDR(c)
+		if err != nil {
+			panic(err) // 常量表，写错即启动期暴露
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// nat64Net 是 NAT64 知名前缀 64:ff9b::/96，后 4 字节内嵌一个 IPv4。
+var nat64Net = mustParseCIDRs("64:ff9b::/96")[0]
+
+// IsBlockedIP 判定回环 / 私网 / 链路本地（含云元数据 169.254.169.254）/ 组播 / 未指定 / 0.0.0.0/8，
+// 以及 specialNets 与内嵌私网 IPv4 的 NAT64 地址（64:ff9b::a00:1 即 10.0.0.1）。
 func IsBlockedIP(ip net.IP) bool {
 	if ip == nil {
 		return true
@@ -116,12 +135,15 @@ func IsBlockedIP(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
 		return true
 	}
+	for _, n := range specialNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	if nat64Net.Contains(ip) {
+		return IsBlockedIP(ip.To16()[12:])
+	}
 	return false
-}
-
-// GuardDialContext 返回在实际连接 IP 上做校验的 DialContext（拒绝私网，宿主默认策略）。
-func GuardDialContext() func(ctx context.Context, network, addr string) (net.Conn, error) {
-	return NetPolicy{}.DialContext()
 }
 
 // DialContext 返回按本策略校验连接 IP 的拨号函数。

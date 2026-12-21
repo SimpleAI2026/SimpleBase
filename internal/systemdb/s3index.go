@@ -54,54 +54,32 @@ type S3Object struct {
 
 // UpsertS3Object 上传成功后写入索引。
 func (s *Store) UpsertS3Object(ctx context.Context, projectID, key string, size int64, etag, contentType string, lastMod time.Time) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		now := time.Now().UTC()
-		if lastMod.IsZero() {
-			lastMod = now
-		}
-		var id string
-		err := sqlDB.QueryRowContext(ctx,
-			`SELECT id FROM sys_s3_objects WHERE project_id = ? AND object_key = ?`,
-			projectID, key).Scan(&id)
-		if err == nil {
-			_, err = sqlDB.ExecContext(ctx,
-				`UPDATE sys_s3_objects SET size=?, etag=?, content_type=?, last_modified=?, deleted_at=NULL WHERE id=?`,
-				size, etag, contentType, lastMod.UTC(), id)
-			if err != nil {
-				return err
-			}
-			s.notifyWrite(ctx)
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		_, err = sqlDB.ExecContext(ctx,
-			`INSERT INTO sys_s3_objects(id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at)
+	now := time.Now().UTC()
+	if lastMod.IsZero() {
+		lastMod = now
+	}
+	id, err := queryScalar[string](ctx, s,
+		`SELECT id FROM sys_s3_objects WHERE project_id = ? AND object_key = ?`,
+		projectID, key)
+	if err == nil {
+		return s.execNotify(ctx,
+			`UPDATE sys_s3_objects SET size=?, etag=?, content_type=?, last_modified=?, deleted_at=NULL WHERE id=?`,
+			size, etag, contentType, lastMod.UTC(), id)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.execNotify(ctx,
+		`INSERT INTO sys_s3_objects(id, project_id, object_key, size, etag, content_type, last_modified, created_at, deleted_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			uuid.NewString(), projectID, key, size, etag, contentType, lastMod.UTC(), now)
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+		uuid.NewString(), projectID, key, size, etag, contentType, lastMod.UTC(), now)
 }
 
 // SoftDeleteS3Object 删除成功后软删索引行。
 func (s *Store) SoftDeleteS3Object(ctx context.Context, projectID, key string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		_, err := sqlDB.ExecContext(ctx,
-			`UPDATE sys_s3_objects SET deleted_at = ? WHERE project_id = ? AND object_key = ? AND deleted_at IS NULL`,
-			time.Now().UTC(), projectID, key)
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+	return s.execNotify(ctx,
+		`UPDATE sys_s3_objects SET deleted_at = ? WHERE project_id = ? AND object_key = ? AND deleted_at IS NULL`,
+		time.Now().UTC(), projectID, key)
 }
 
 func scanS3Object(row rowScanner) (S3Object, error) {
@@ -144,14 +122,9 @@ func (s *Store) GetS3Object(ctx context.Context, projectID, key string) (S3Objec
 
 // RefreshS3Index 用平面 A List 对账并更新表。
 func (s *Store) RefreshS3Index(ctx context.Context, projectID string, listed []objectstore.FileObject) (inserted, removed int, err error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, 0, connErr
-	}
-
 	runID := uuid.NewString()
 	started := time.Now().UTC()
-	_, _ = sqlDB.ExecContext(ctx,
+	_, _ = s.exec(ctx,
 		`INSERT INTO sys_s3_sync_runs(id, project_id, status, listed, inserted, removed, error, started_at, finished_at)
 		 VALUES(?, ?, 'running', ?, 0, 0, '', ?, NULL)`,
 		runID, projectID, int64(len(listed)), started)
@@ -186,13 +159,13 @@ func (s *Store) RefreshS3Index(ctx context.Context, projectID string, listed []o
 	now := time.Now().UTC()
 	for key := range have {
 		if _, ok := live[key]; !ok {
-			_, _ = sqlDB.ExecContext(ctx,
+			_, _ = s.exec(ctx,
 				`UPDATE sys_s3_objects SET deleted_at = ? WHERE project_id = ? AND object_key = ? AND deleted_at IS NULL`,
 				now, projectID, key)
 			removed++
 		}
 	}
-	_, _ = sqlDB.ExecContext(ctx,
+	_, _ = s.exec(ctx,
 		`UPDATE sys_s3_sync_runs SET status='ok', listed=?, inserted=?, removed=?, finished_at=? WHERE id=?`,
 		int64(len(listed)), int64(inserted), int64(removed), time.Now().UTC(), runID)
 	s.notifyWrite(ctx)

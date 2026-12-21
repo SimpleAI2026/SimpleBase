@@ -121,8 +121,11 @@ func providerDisplayName(name string) string {
 	switch name {
 	case auth.OAuth2ProviderGoogle:
 		return "Google"
+	case "":
+		return name
 	default:
-		return strings.Title(name)
+		// 内置 provider 只有 google；其余名字只做首字母大写（strings.Title 已弃用）。
+		return strings.ToUpper(name[:1]) + name[1:]
 	}
 }
 

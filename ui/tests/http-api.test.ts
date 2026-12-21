@@ -14,7 +14,8 @@ vi.mock('@/services/http', () => ({
   http,
   baseURL: 'http://api.test',
   getApiKey: () => 'test-key',
-  getAccessToken: () => ''
+  getAccessToken: () => '',
+  getAcceptLanguage: () => 'zh-CN'
 }))
 
 function ok(data: unknown) {
@@ -566,6 +567,24 @@ describe('httpApi', () => {
     expect((await httpApi.agents.list(pid))[0].team_enabled).toBe(true)
     http.get.mockResolvedValueOnce({ data: {} })
     expect(await httpApi.agents.list(pid)).toEqual([])
+    http.get.mockResolvedValueOnce({
+      data: {
+        id: 'a',
+        name: 'n',
+        module: 'm',
+        system_prompt: 'p',
+        tool_ids: ['t'],
+        identity_mode: 'delegated',
+        framework: 'codex-acp',
+        guardrails: { repeat_warn: 6 }
+      }
+    })
+    expect(await httpApi.agents.get(pid, 'a')).toMatchObject({
+      id: 'a',
+      system_prompt: 'p',
+      identityMode: 'delegated',
+      guardrails: { repeatWarn: 6 }
+    })
     http.post.mockResolvedValueOnce({ data: { id: 'a' } })
     await httpApi.agents.create(pid, { name: 'n' })
     http.patch.mockResolvedValueOnce({ data: { id: 'a' } })
@@ -625,13 +644,13 @@ describe('httpApi', () => {
     // 拆分 http-api 时曾误写成 agent-threads/capabilities，整页协作控件因 404 全部退化为 protocolVersion=0。
     http.get.mockResolvedValueOnce({ data: { protocol_version: 4, collaboration: true, max_tasks: 8, max_depth: 3,
       max_instruction: 2000, confirm_policy: ['auto', 'always'], thread_kinds: ['chat', 'alert'],
-      acp_ready: true, llm_configured: true, runtime: 'codex-acp' } })
+      acp_enabled: true, acp_ready: true, acp_detail: 'executor_injected', llm_configured: true, runtime: 'codex-acp' } })
     const caps = await httpApi.agentThreads.capabilities(pid)
     expect(http.get.mock.calls.at(-1)?.[0]).toBe('/v1/projects/proj%201/agent-workspace-capabilities')
     expect(caps).toEqual({
       protocolVersion: 4, collaboration: true, maxTasks: 8, maxDepth: 3, maxInstruction: 2000,
       confirmPolicies: ['auto', 'always'], threadKinds: ['chat', 'alert'],
-      acpReady: true, llmConfigured: true, runtime: 'codex-acp'
+      acpEnabled: true, acpReady: true, acpDetail: 'executor_injected', llmConfigured: true, runtime: 'codex-acp'
     })
     http.patch.mockResolvedValueOnce({ data: { id: 't', title: 'new' } })
     expect((await httpApi.agentThreads.rename(pid, 't', 'new')).title).toBe('new')

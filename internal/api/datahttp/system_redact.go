@@ -3,6 +3,7 @@ package datahttp
 import (
 	"strings"
 
+	"github.com/linkxzhou/SimpleBase/godatabase/sqlguard"
 	"github.com/linkxzhou/SimpleBase/godatabase/sqlx"
 	"github.com/linkxzhou/SimpleBase/internal/utils/strutil"
 )
@@ -16,6 +17,17 @@ var systemSensitiveColumns = map[string]struct{}{
 	"access_jti":         {},
 	"credentials_json":   {},
 	"credential_ref":     {},
+	"api_key":            {},
+	"headers_json":       {},
+	"client_secret":      {},
+	"secret":             {},
+}
+
+var systemSensitiveFunctions = map[string]struct{}{
+	"read_csv": {}, "read_csv_auto": {}, "read_json": {}, "read_json_auto": {},
+	"read_ndjson": {}, "read_ndjson_auto": {}, "read_parquet": {},
+	"read_text": {}, "read_blob": {}, "glob": {},
+	"duckdb_secrets": {}, "duckdb_settings": {}, "get_secret": {},
 }
 
 func isSystemSensitiveColumn(name string) bool {
@@ -23,9 +35,18 @@ func isSystemSensitiveColumn(name string) bool {
 	return ok
 }
 
-// systemSQLReferencesSensitive 在跳过字符串字面量和注释后，查找敏感列标识符。
+func isSystemSensitiveFunction(name string) bool {
+	_, ok := systemSensitiveFunctions[strutil.Normalize(name)]
+	return ok
+}
+
+// systemSQLReferencesSensitive 在跳过字符串字面量和注释后，查找敏感列与高风险表函数。
 // 用来挡住 SELECT password_hash AS h 这类把列名改掉的查询。SELECT * 不含列名，改由结果列名抹除。
+// SUMMARIZE 可能把敏感值带入统计输出，文件/密钥函数可绕过结果列名，因此整段拒绝。
 func systemSQLReferencesSensitive(sql string) bool {
+	if sqlguard.FirstKeyword(sql) == "SUMMARIZE" {
+		return true
+	}
 	for i := 0; i < len(sql); {
 		switch {
 		case sql[i] == '\'':
@@ -56,7 +77,7 @@ func systemSQLReferencesSensitive(sql string) bool {
 			}
 		case sql[i] == '"':
 			ident, next := readSQLQuotedIdent(sql, i)
-			if isSystemSensitiveColumn(ident) {
+			if isSystemSensitiveColumn(ident) || isSystemSensitiveFunction(ident) {
 				return true
 			}
 			i = next
@@ -65,7 +86,7 @@ func systemSQLReferencesSensitive(sql string) bool {
 			for i < len(sql) && sqlx.IsIdentByte(sql[i]) {
 				i++
 			}
-			if isSystemSensitiveColumn(sql[start:i]) {
+			if isSystemSensitiveColumn(sql[start:i]) || isSystemSensitiveFunction(sql[start:i]) {
 				return true
 			}
 		default:

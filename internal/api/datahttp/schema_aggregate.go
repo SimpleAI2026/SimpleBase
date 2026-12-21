@@ -3,12 +3,10 @@ package datahttp
 import (
 	"context"
 	collectionquery "github.com/linkxzhou/SimpleBase/internal/collection/query"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
-	"github.com/linkxzhou/SimpleBase/godatabase"
 	"github.com/linkxzhou/SimpleBase/godatabase/sqlguard"
 	"github.com/linkxzhou/SimpleBase/godatabase/sqlx"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
@@ -62,49 +60,5 @@ func (h *SchemaHandler) AggregateTable(c echo.Context) error {
 		}
 	}
 
-	count, err := lease.Query(ctx, godatabase.Statement{SQL: query.CountSQL, Args: query.CountArgs}, 1)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	var scanned int64
-	if len(count.Rows) > 0 && len(count.Rows[0]) > 0 {
-		scanned = anyInt64(count.Rows[0][0])
-	}
-	if scanned > int64(scanMax) {
-		return scanLimitError(c)
-	}
-
-	result, err := lease.Query(ctx, godatabase.Statement{SQL: query.SQL, Args: query.Args}, query.Limit+1)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	rows := result.Rows
-	truncated := false
-	if len(rows) > query.Limit {
-		truncated = true
-		rows = rows[:query.Limit]
-	}
-	if query.NeedsSeriesFold && len(query.Columns) > 0 {
-		collectionquery.FoldSeries(rows, len(query.Columns)-1)
-	}
-	serialized, err := godatabase.SerializeRows(rows)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	if serialized == nil {
-		serialized = [][]any{}
-	}
-	total, err := aggregateTotal(ctx, lease, query)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	return c.JSON(http.StatusOK, aggregateResponse{
-		Columns:    query.Columns,
-		Rows:       serialized,
-		Total:      total,
-		Truncated:  truncated,
-		Scanned:    scanned,
-		DurationMS: result.Duration.Milliseconds(),
-		RequestID:  httpkit.RequestID(c),
-	})
+	return executeAggregateQuery(c, ctx, lease, scanMax, query, false)
 }

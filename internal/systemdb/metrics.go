@@ -32,7 +32,6 @@ package systemdb
 
 import (
 	"context"
-	"database/sql"
 	"strconv"
 	"time"
 
@@ -131,16 +130,14 @@ func (s *Store) MetricsSummary(ctx context.Context, projectID string) (MetricsSu
 	if err := sqlDB.QueryRowContext(ctx, query, args...).Scan(&requests, &errors, &latencySum, &latencyCount, &latencyAvg); err != nil {
 		return out, err
 	}
-	var active int64
-	var err error
-	if admin {
-		err = sqlDB.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM sys_databases WHERE deleted_at IS NULL AND kind = 'user'`).Scan(&active)
-	} else {
-		err = sqlDB.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM sys_databases WHERE project_id = ? AND deleted_at IS NULL AND kind = 'user'`,
-			projectID).Scan(&active)
+	activeWhere := ""
+	var activeArgs []any
+	if !admin {
+		activeWhere = "project_id = ? AND "
+		activeArgs = append(activeArgs, projectID)
 	}
+	active, err := queryScalar[int64](ctx, s,
+		`SELECT COUNT(*) FROM sys_databases WHERE `+activeWhere+`deleted_at IS NULL AND kind = 'user'`, activeArgs...)
 	if err != nil {
 		return out, err
 	}
@@ -175,28 +172,27 @@ func (s *Store) latencyHistogramSince(ctx context.Context, projectID string, adm
 		query += " AND project_id = ?"
 		args = append(args, projectID)
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	type histSample struct {
+		labels string
+		total  float64
+	}
+	rows, err := queryList(ctx, s, func(row rowScanner) (histSample, error) {
+		var hs histSample
+		err := row.Scan(&hs.labels, &hs.total)
+		return hs, err
+	}, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := newLatencyHistogram()
 	skipped := 0
-	for rows.Next() {
-		var labels string
-		var total float64
-		if err := rows.Scan(&labels, &total); err != nil {
-			return nil, err
-		}
-		h, err := decodeLatencyHistogram(labels, total)
+	for _, row := range rows {
+		h, err := decodeLatencyHistogram(row.labels, row.total)
 		if err != nil {
 			skipped++
 			continue
 		}
 		out.merge(h)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	if skipped > 0 && s.logger != nil {
 		s.logger.Warn("systemdb latency histogram rows skipped",
@@ -234,23 +230,17 @@ func (s *Store) MetricsTrend(ctx context.Context, projectID string, days int) ([
 	}
 	since := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
 	start := time.Now()
+	args := []any{since}
+	where := `occurred_at >= ? AND name IN ('http_requests', 'http_errors')`
+	if !IsAdminProject(projectID) {
+		where = `project_id = ? AND ` + where
+		args = []any{projectID, since}
+	}
 	query := `SELECT CAST(occurred_at AS DATE), name, COALESCE(SUM(value_double), 0)
-		 FROM sys_metric_samples
-		 WHERE occurred_at >= ? AND name IN ('http_requests', 'http_errors')
+		 FROM sys_metric_samples WHERE ` + where + `
 		 GROUP BY CAST(occurred_at AS DATE), name
 		 ORDER BY 1 ASC`
-	var rows *sql.Rows
-	var err error
-	if IsAdminProject(projectID) {
-		rows, err = sqlDB.QueryContext(ctx, query, since)
-	} else {
-		rows, err = sqlDB.QueryContext(ctx,
-			`SELECT CAST(occurred_at AS DATE), name, COALESCE(SUM(value_double), 0)
-		 FROM sys_metric_samples
-		 WHERE project_id = ? AND occurred_at >= ? AND name IN ('http_requests', 'http_errors')
-		 GROUP BY CAST(occurred_at AS DATE), name
-		 ORDER BY 1 ASC`, projectID, since)
-	}
+	rows, err := sqlDB.QueryContext(ctx, query, args...)
 	s.observeReadPart("metrics_trend", "query", time.Since(start), err)
 	if err != nil {
 		s.observeRead("metrics_trend", time.Since(start), 0, err)

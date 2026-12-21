@@ -10,10 +10,12 @@
 gofunction/
   gofunction.go  jsonrun.go   # 公共 API 门面（类型别名 + 薄转发），宿主只 import 这里
   facade_test.go              # 门面契约测试（转发、别名、错误哨兵同一性）
-  internal/interp/            # 解释器实现：SSA 编译、指令执行、槽位布局、执行器池
-    program.go call.go eval.go instruction.go compile.go runframe.go frame.go
-    layout.go valuecache.go type.go runtime.go executor.go jsonrun.go
-    gofunction.go                                                  # Run / ParseFuncList / SetLogger
+  internal/interp/            # 解释器实现：SSA 编译、预编译指令闭包、寄存器 / 槽位布局、帧栈、执行器池
+    program.go jsonrun.go executor.go gofunction.go runtime.go      # 入口：Program / RunJSON / Executor / Run
+    layout.go scalar*.go stack.go frame.go call.go                  # 布局（寄存器文件 + 对象槽位）/ 标量编解码 / 帧栈 / 调用
+    compile.go compilefast.go compilecall.go compilefuse.go inline.go  # 块与指令预编译、调用点预绑定、比较 + If 融合、叶子内联
+    compilemap.go compilestr.go compilerange.go compilehost.go memscalar.go sitetype.go  # map / 字符串 / range / 宿主调用 / 标量读写 / 站点类型缓存快路径
+    eval.go instruction.go runframe.go closure.go type.go valuecache.go  # 通用（慢路径）运算与指令、闭包与类型缓存
   importer/                   # 宿主包注册与 go/types Importer（公开扩展点）
   packages/                   # 标准库注册，blank-import 生效（公开扩展点）
   value/                      # 解释器值抽象（主要内部使用）
@@ -25,7 +27,7 @@ gofunction/
 分层规则：`internal/interp` 不 import 门面；门面只做别名与转发；`importer` / `packages` / `value`
 三者互不依赖，也不反向依赖实现。解释器实现全部集中在 `internal/interp` 内——指令执行器
 与 `frame` 的未导出字段深度耦合，拆分反而需要导出大量内部符号，因此按「一个包内按文件分职责」
-组织（`compile.go` 编译期预编译、`eval.go` 运算、`call.go` 调用、`layout.go` 槽位布局等）。
+组织（`compile*.go` 编译期预编译、`eval.go` / `instruction.go` 通用慢路径、`call.go` 调用、`layout.go` 槽位布局、`stack.go` 帧栈等）。
 
 ## 安装与导入
 
@@ -87,8 +89,9 @@ Run / Executor.Execute
        ssautil.BuildPackage（Importer = importer.NewImporter）
        运行包级 init
   └─ Program.Run / RunWithContext
-       callSSA → runFrameCompiled（预编译指令闭包，操作数槽位号编译期固化）
-       外部函数走 callExternal（reflect.Call 已注册的宿主实现）
+       callSSA → runFrameCompiled（预编译指令闭包，操作数槽位号 / 寄存器号编译期固化）
+       脚本函数调用：调用点编译期绑定被调函数的只读编译产物，帧取自按入口分配的帧栈
+       外部函数：编译期选定的类型化适配（常见签名免反射），其余走 reflect.Call 调用已注册的宿主实现
 
 RunJSON（生产路径）
   └─ 编译缓存（LRU，默认 128 项，SetProgramCacheLimit 可调/关闭）
@@ -97,6 +100,23 @@ RunJSON（生产路径）
        未命中：compileOnly 全量编译后入缓存
   └─ RunInParentContext → 解释执行 → 结果 JSON 编码
 ```
+
+### 解释器内核（热路径是怎么变快的）
+
+执行内核是「SSA → 每函数一份布局 → 每块一组预编译闭包」，运行期不再对 SSA 指令做类型分派：
+
+| 机制 | 做法 | 落点 |
+| --- | --- | --- |
+| 表示分类 | 编译期把每个 SSA 值分为**标量**（整型各宽度 / 浮点 / bool）与**对象**。标量住在 `regs []uint64`（规范化位模式，窄整型回绕与 `float32` 舍入在运算时完成），对象仍是 `env []value.Value`；二者边界处由 `scalarCodec` 装 / 拆箱 | `layout.go` `scalar*.go` |
+| 指令闭包 | 每个基本块编译成 `[]instrStep`；操作数读取器与结果位置编译期固化；块首 Phi 不生成 step，由前驱在切换块的边上做并行搬运；块末 `比较 → If` 融合成一次条件调用；多返回值 / `Extract` 融合为直接写目标 | `compile.go` `compilefuse.go` |
+| 调用 | 静态被调函数在编译期解析成只读编译产物指针并捕获进闭包；单块纯标量叶子函数（≤24 条指令）内联；帧取自按执行入口分配的**帧栈**（调用 = 栈顶碰撞，返回即清零），不再用 `sync.Pool` | `compilecall.go` `inline.go` `stack.go` |
+| 容器与字符串 | 键 / 值为 `int` / `string` / `float64` / `bool` 的 map 读写与逗号 ok、字符串下标与比较与 `+`、`len` / `cap`、`for range`（字符串与 map 迭代器）、同类型非 nil 的 `append(s, xs...)`（`reflect.AppendSlice`）走专用路径；越界 / nil map / 类型不符等不规则情形回落到反射实现，**错误文案不变** | `compilemap.go` `compilestr.go` `compilerange.go` |
+| 宿主调用 | 18 种常见签名（入参 / 返回为 `int` / `string` / `float64` / `bool` 的组合）经类型化适配直接调用，不经 `reflect.Call`；变参、多返回值、需要宿主上下文的函数走通用路径 | `compilehost.go` |
+| 类型缓存 | 每个分配 / `make` / 类型断言站点各持一份懒填的 `reflect.Type`，不经全局 `typeCache` | `sitetype.go` |
+
+共享的编译产物（布局、块表、预绑定的调用目标）在 `compiledFunc.compile()`（`sync.Once`）完成后**不可变**，
+`RunJSON` 命中编译缓存时多个调用并发共享；每次调用只有自己的帧栈与 `regs` / `env`。
+实测倍数与未达标项见 [`bench_report.md`](bench_report.md)，复测方法见 [`bench/README.md`](bench/README.md)。
 
 `seqid` 只是调用方传入的序列号（请求 ID 等），解释器本身不强制格式；空字符串也可以。`BuildProgram` 在 `Executor` 内部若未设置则会生成 `seq-` + 随机 hex。
 
@@ -154,7 +174,9 @@ SSA 全局符号类型为 `*T`（单元指针）。下列方法读写的是**单
 
 `RunJSON(ctx, ...)` 把调用方 ctx 贯穿执行（内部经 `(*Program).RunInParentContext(parent, ...)`）：
 
-- 内部截止时间取「10 秒」与父 ctx 剩余时间的**较小者**；父 ctx 取消时脚本在块边界中断并返回取消错误（非超时错误可区分）。
+- 内部截止时间取「10 秒」与父 ctx 剩余时间的**较小者**；父 ctx 取消时脚本在下一个**取消检查点**中断并返回取消错误（非超时错误可区分）。
+- **取消检查点**：每次循环回边（跳回已执行过的块，含单块自环 `for {}`；编译期按块序标记 `back0` / `back1`）与每次脚本函数调用入口（覆盖无循环的递归）。实现是 `context.AfterFunc` 置原子标志位、检查点只读一次标志，`Run` 退出时注销。
+- 取消、超时与调用深度超限都是**脚本不可恢复**的终止：脚本的 `defer` / `recover` 吞不掉它们，展开时也不会执行脚本的 `defer`，最终由 `Run` 入口转成返回的 error。
 - goroutine 等待时间纳入同一截止时间，取消后单次调用不会再固定额外等 10s。
 - 宿主阻塞调用（如脚本内 `http` 等外部函数阻塞在 IO）**无法强制终止**：中断发生在块边界，宿主调用返回前不会停靠。
 
@@ -285,11 +307,14 @@ func demo() int { return host.Add(20, 22) }
 5. **`complex` 常量**：`Importer.newObject` 对 `Complex64/128` 常量有 TODO，暂未生成 const value。
 6. **`Executor.Execute` 不能传参**。要传参请用 `Run` / `Program.Run`。
 7. **每次 `Execute` 都会重新 `BuildProgram`**。池复用的是 `Executor` 对象，不是编译缓存。
-8. **`Interrupt` 不打断 SSA 循环**；真正停靠默认 10s 的 context 超时。`RunJSON` 的停靠点是「父 ctx 取消 / 内部截止」中较早到达的那个（宿主阻塞调用返回前无法停靠）。
+8. **`Interrupt` 不打断 SSA 循环**；真正停靠默认 10s 的 context 超时。`RunJSON` 的停靠点是「父 ctx 取消 / 内部截止」中较早到达的那个，在循环回边与脚本函数调用入口生效（宿主阻塞调用返回前无法停靠）。
 9. **外网 HTTP**：`net/http` 的 `Get`/`Post` 等是真的发请求。仓库测试里 `TestHttpRequest` / `TestHttpsRequest` 在 `testing.Short()` 下跳过。`testdata/http.go` 由 `TestTestdataScripts/http` 搭配宿主 `net/http/httptest` 跑，不依赖外网。
 10. 未注册 path 仍会被 `Importer.Package` 建成**空** `types.Package`（`MarkComplete`），编译期不一定立刻失败，调用其函数会在运行期 panic 并被 `RunWithContext` 收成 error。
 11. `Executor.Compile`、`SetProfile`、`GetProfile`、`SetWaitEventLoop`、`Runtime.Cleanup` 为公开的预留接口（当前空实现，不参与执行）；后续如需弃用将走单独的兼容流程。
-12. **脚本结构体的未导出字段按 SSA 索引访问**。反射布局会使用稳定的导出化合成名，不影响源码字段名、字段顺序或 JSON tag；导出 HTTP 函数的 JSON 入参/返回值仍应使用导出字段。
+12. **递归深度上限 50,000 层**（单个执行入口内，每层约 1–2 KB Go 栈），超限返回 `script call stack depth exceeded (limit 50000)` 错误，进程与其他调用不受影响；脚本无限递归以前会触发 Go 运行时 fatal（整个进程退出）。经「宿主函数 → 脚本回调 → 宿主函数 …」的嵌套另设 5,000 层上限。该错误与取消 / 超时一样不可被脚本 `recover`。
+13. **自引用结构体类型会使进程崩溃（既有缺陷，尚未修复）**：`type N struct{ V int; Next *N }` 这类脚本类型在转成 `reflect.Type` 时无限递归，触发 Go 运行时 fatal（stack overflow），无法被 `recover`。需要链表 / 树结构时请用 `map` / 切片下标代替指针自引用，直到该缺陷单独修复。
+14. **`for range` 字符串的键是字节偏移**（与 Go 一致；旧版本误给 rune 序号），`for range` map 不会产出遍历期间、在被访问之前已删除的键。
+15. **脚本结构体的未导出字段按 SSA 索引访问**。反射布局会使用稳定的导出化合成名，不影响源码字段名、字段顺序或 JSON tag；导出 HTTP 函数的 JSON 入参/返回值仍应使用导出字段。
 
 ---
 
@@ -369,6 +394,12 @@ go build ./...
 
 1. **对拍集**（`basic.go`、`basics.go`、`flowcontrol.go`、`methods.go`、`moretypes.go`，入口 `main.go`）：`TestAll` 用解释器跑导出函数，再与 `testdata.TestSet` 同名方法的原生 Go 结果 `reflect.DeepEqual`。覆盖算术、全局变量、import、方法、控制流等。
 2. **用法样本**（`hello.go`、`stdlib.go`、`globals.go`、`funclist.go`、`hostfn.go`、`pool.go`、`controlflow.go`、`http.go`）：`package main` 函数库（`//go:build ignore`，不编进 `testdata` 包），由 `TestTestdataScripts` 通过 `Run` / `BuildProgram` / `ParseFuncList` / `ExecutorPool` 读取执行。它们不是可 `go run` 的独立程序。
+
+解释器内核的回归防线（均在 `internal/interp` 与模块根，`go test ./... -short` 即包含）：
+
+- **原生对拍**（`diff_*_test.go`）：同一脚本分别经原生 Go 与解释器执行并逐值比较，覆盖全部整型宽度的算术 / 移位 / 转换、容器、range、宿主调用、Phi 换位等。
+- **金标**（`golden_test.go`、`testdata/golden/golden.json`）：错误文案、`print` 输出、`fmt` 格式化脚本值、编译期报错这类原生孪生无法表达的外部可见行为，由改造前的引擎生成；与旧引擎有意不同的用例登记在 `golden_cases_test.go` 的 `goldenDeviations`，必须写明原因。**金标必须由旧引擎生成**：新增用例后，在改造前提交（`442158160`）的检出里执行 `GF_GOLDEN_UPDATE=1 go test ./internal/interp -run 'TestGolden$'`（例如 `git archive 442158160 gofunction | tar -x -C /tmp/gf-base`，再把 `golden_test.go` / `golden_cases_test.go` 拷进去），把生成的 `testdata/golden/golden.json` 带回；**不要在当前树上设置 `GF_GOLDEN_UPDATE`**，那会把当前引擎的输出写成「金标」，等于放弃对拍。
+- **并发与分配**：`race_matrix_test.go`（共享编译产物并发执行，建议带 `-race`）；`alloc_test.go` 等断言稳态标量热路径的分配数与迭代次数无关（`-race` 下不断言）。
 
 覆盖率（与重构 PR 相同的命令）：
 

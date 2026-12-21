@@ -14,6 +14,7 @@ export function toChatMessage(m: AgentMessage, agentModule?: string, taskOf?: { 
     : undefined
   return {
     id: m.id,
+    runId: m.role === 'assistant' ? m.run_id : undefined,
     role: m.role === 'assistant' ? 'assistant' : 'user',
     content: m.content,
     module: m.role === 'assistant' ? agentModule : undefined,

@@ -112,11 +112,33 @@ func TestStripWritePermissionsDoesNotMutateSource(t *testing.T) {
 	}
 }
 
-// plainLLM 直接给出最终回答，不产生工具调用。
-type plainLLM struct{}
-
-func (plainLLM) Chat(context.Context, string, cloudagent.ChatRequest) (cloudagent.ChatResponse, error) {
-	return cloudagent.ChatResponse{Content: "done"}, nil
+// Prepare 把 RunContext 的护栏阈值原样写进本轮准备结果；零值留给运行时归一为 4/8。
+func TestPrepareInjectsGuardrailsFromRunContext(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   cloudagent.GuardrailLimits
+		want cloudagent.GuardrailLimits
+	}{
+		{"configured thresholds", cloudagent.GuardrailLimits{Warn: 2, Pause: 3}, cloudagent.GuardrailLimits{Warn: 2, Pause: 3}},
+		{"zero keeps runtime defaults", cloudagent.GuardrailLimits{}, cloudagent.GuardrailLimits{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &RuntimeProvider{Settings: staticSettings{settings: LLMSettings{
+				DefaultProvider: "openai", DefaultModel: "m", BaseURL: "https://api.example.com/v1", APIKey: "sk-x",
+			}}}
+			prep, err := provider.Prepare(context.Background(), cloudagent.RunRequest{
+				ThreadID: "t", RunID: "r", UserText: "hi",
+				Context: RunContext{ProjectID: "p", Guardrails: tc.in},
+				Agent:   cloudagent.Agent{ID: "a", Name: "Bot", Module: ModuleGeneral},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prep.Guardrails != tc.want {
+				t.Fatalf("prep.Guardrails = %+v, want %+v", prep.Guardrails, tc.want)
+			}
+		})
+	}
 }
 
 // staticSettings 是固定返回一组项目模型设置的 SettingsReader。

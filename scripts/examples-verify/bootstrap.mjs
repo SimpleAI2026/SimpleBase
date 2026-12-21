@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // scripts/examples-verify/bootstrap.mjs — 验证 harness 的「补位脚本」（planv6.4 §4.1/§4.2）
 //
-// skill（sbdev.py / simplebase dev）负责：库、迁移、集合、云函数、定时任务的重放。
+// skill（sbdev.py）负责：库、迁移、集合、云函数、定时任务的重放。
 // 本脚本只负责 skill 边界之外、需要超管 JWT 的动作：
-//   1. 超管登录（默认种子账号，可用 SIMPLEBASE_ADMIN_USER/PASSWORD 覆盖；密钥只存在进程内存）；
+//   1. 超管登录（默认种子账号，可用 SIMPLEBASE_ADMIN_USER/PASSWORD 覆盖；首次登录的
+//      must_change_password 由本脚本完成一次确定性改密，密钥只存在进程内存）；
 //   2. 用指定 project id 建项目（本地与云端同 ID，POST /v1/projects {id,name}）；
 //   3. 签发发布 Key（database:admin，写 .env / .env.cloud）与运行时 Key（read/write/readonly，
 //      写 .env.runtime / .env.cloud.runtime，0600）；重复执行复用已有 Key，不重复签发；
@@ -84,6 +85,10 @@ try {
 } catch (error) {
   fail(`参数错误：${error.message}`)
 }
+
+// 新实例的种子超管带 must_change_password；改密后后续 bootstrap 进程仍从
+// SIMPLEBASE_ADMIN_PASSWORD 起步，因此使用确定性的派生口令，避免把口令落盘。
+const changedAdminPassword = `${options.password}-examples-verify`
 
 function say(message) {
   process.stderr.write(`[bootstrap] ${message}\n`)
@@ -303,7 +308,7 @@ async function databaseIDs(id, manifest) {
   return result
 }
 
-// .simplebase/env.<label>（sbdev / dev apply 生成）作为兜底来源。
+// .simplebase/env.<label>（sbdev.py apply 生成）作为兜底来源。
 async function envHintIDs() {
   const labels = options.target === 'A' ? ['local'] : ['localhost']
   for (const label of labels) {
@@ -488,7 +493,29 @@ async function main() {
     throw new Error(`${base}/health/ready 不可用：${error.message}`)
   }
 
-  const login = await request('POST', '/v1/auth/login', { username: options.user, password: options.password }, { auth: false })
+  let login
+  let loginError
+  try {
+    // 先试确定性改密后的口令；同一实例的后续 bootstrap 调用（跨站点/步骤）无需再撞旧口令。
+    login = await request('POST', '/v1/auth/login', { username: options.user, password: changedAdminPassword }, { auth: false, retry: false })
+  } catch (error) {
+    loginError = error
+  }
+  if (!login) {
+    if (loginError?.status !== 401) throw loginError
+    try {
+      // 尚未改密的新实例：种子口令登录返回 423，必须先完成首次改密。
+      login = await request('POST', '/v1/auth/login', { username: options.user, password: options.password }, { auth: false, retry: false })
+    } catch (error) {
+      if (error?.status !== 423) throw error
+      login = await request('POST', '/v1/auth/password/initial', {
+        username: options.user,
+        old_password: options.password,
+        new_password: changedAdminPassword,
+      }, { auth: false, retry: false })
+      say('超管首次登录取代改密成功')
+    }
+  }
   if (login.user?.role !== 'superadminl1') throw new Error(`需要超管账号，实际 role=${login.user?.role || '?'}`)
   access = login.access_token
   refresh = login.refresh_token

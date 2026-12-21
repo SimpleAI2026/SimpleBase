@@ -1,5 +1,6 @@
 // 工作台取数：每群独立分页、展开懒加载、旧响应不覆盖。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { useAgentWorkspace } from '@/composables/useAgentWorkspace'
 import type { AgentTag, AgentThread } from '@/services/types'
@@ -80,6 +81,24 @@ describe('useAgentWorkspace', () => {
     expect(ws.pageOf('g1').threads.map((t) => t.id)).toEqual(['t1'])
     expect(ws.pageOf('g2').threads.map((t) => t.id)).toEqual(['t2'])
     expect(ws.pageOf('g2').hasMore).toBe(true)
+  })
+
+  it('切项目后旧标签响应被丢弃，不覆盖新项目标签', async () => {
+    let resolveOld!: (tags: AgentTag[]) => void
+    const project = ref('p1')
+    api.agentTags.list.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+    api.agentTags.list.mockResolvedValueOnce([tag('g2', '新项目')])
+    api.agentThreads.pageBy.mockResolvedValue({ threads: [], next_cursor: '' })
+    const ws = useAgentWorkspace({ projectId: () => project.value })
+
+    const old = ws.refreshTagsAndPrefetch('general')
+    project.value = 'p2'
+    await ws.refreshTagsAndPrefetch('general')
+    expect(ws.tags.value.map((item) => item.id)).toEqual(['g2'])
+
+    resolveOld([tag('g1', '旧项目')])
+    await old
+    expect(ws.tags.value.map((item) => item.id)).toEqual(['g2'])
   })
 
   it('请求失败时保留旧列表并给出错误', async () => {

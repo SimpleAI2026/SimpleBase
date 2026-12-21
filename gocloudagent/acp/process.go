@@ -28,7 +28,6 @@
 //	func (p *proc) stderr() io.Reader
 //	func (p *proc) pid() int
 //	func (p *proc) kill()
-//	func (p *proc) wait() error
 //	func LiveAgents() int
 //	func LiveAgentPIDs() []int
 //
@@ -185,14 +184,6 @@ func (p *proc) kill() {
 	})
 }
 
-// signal 给整组发送信号（优雅取消）。
-func (p *proc) signal(sig syscall.Signal) error {
-	if p.cmd.Process == nil {
-		return nil
-	}
-	return syscall.Kill(-p.cmd.Process.Pid, sig)
-}
-
 // finish 在 stdout 读完后回收子进程（唯一允许调用 Wait 的入口）。
 func (p *proc) finish() {
 	p.finishOnce.Do(func() {
@@ -214,9 +205,4 @@ func (p *proc) exited() bool {
 	default:
 		return false
 	}
-}
-
-// wait 等待进程退出。调用方必须先读完 stdout，或先 kill。
-func (p *proc) wait() error {
-	return <-p.waited
 }

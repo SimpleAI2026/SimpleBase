@@ -35,20 +35,14 @@ func selfBinary(t *testing.T) string {
 	return exe
 }
 
-// fakeProfile 把子进程换成测试二进制 + FAKE_ACP_AGENT=1，其余走 codexProfile 的配置渲染。
-type fakeProfile struct {
-	Profile
-	script string
-}
-
-func (p *fakeProfile) Command(string) (string, []string) {
-	return p.Profile.(interface {
-		Command(string) (string, []string)
-	}).Command("")
-}
-
 // startFakeRunner 起一个连到假 Agent 的 Runner。
 func startFakeRunner(t *testing.T, script string) (*Runner, string) {
+	t.Helper()
+	return startFakeRunnerWith(t, script, nil)
+}
+
+// startFakeRunnerWith 与 startFakeRunner 相同，但允许在构造前调整 RunnerConfig（如注入 Warn）。
+func startFakeRunnerWith(t *testing.T, script string, mutate func(*RunnerConfig)) (*Runner, string) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := CodexConfig{
@@ -63,13 +57,17 @@ func startFakeRunner(t *testing.T, script string) (*Runner, string) {
 
 	// 用包装器把「假 Agent 二进制」插进 codexProfile 的命令行：Profile.Command 返回
 	// codex-acp，实际执行时被替换为测试二进制。
-	r := NewRunner(RunnerConfig{
+	rcfg := RunnerConfig{
 		Profile:          &scriptProfile{Profile: p, script: script, t: t},
 		WorkDir:          dir,
 		Env:              append(os.Environ(), "FAKE_ACP_AGENT=1", "FAKE_ACP_SCRIPT="+script),
 		HandshakeTimeout: 10 * time.Second,
 		CloseGrace:       200 * time.Millisecond,
-	})
+	}
+	if mutate != nil {
+		mutate(&rcfg)
+	}
+	r := NewRunner(rcfg)
 	if err := os.MkdirAll(filepath.Join(dir, "tmp"), 0o700); err != nil {
 		t.Fatalf("mkdir tmp: %v", err)
 	}
@@ -85,6 +83,14 @@ type scriptProfile struct {
 
 func (p *scriptProfile) Command(workDir string) (string, []string) {
 	return selfBinary(p.t), nil
+}
+
+// SplitNotice 转发给被包装的 Profile：可选接口只在具体类型的方法集里，内嵌 Profile 接口不会自动带上。
+func (p *scriptProfile) SplitNotice(text string) (string, string) {
+	if nc, ok := p.Profile.(NoticeClassifier); ok {
+		return nc.SplitNotice(text)
+	}
+	return "", text
 }
 
 func (p *scriptProfile) Prepare(workDir string) ([]string, error) {
@@ -296,5 +302,49 @@ func TestShrinkLineTruncatesToolOutput(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "truncated") {
 		t.Fatal("missing truncation marker")
+	}
+}
+
+// TestRunnerKernelNoticeStaysOutOfReply 是 A-08 的端到端回归：假 Agent 先发 codex 的模型元数据告警再发正文，
+// 回复与 token 帧只含正文，告警经 RunnerConfig.Warn 落日志。
+func TestRunnerKernelNoticeStaysOutOfReply(t *testing.T) {
+	var mu sync.Mutex
+	var warns []string
+	r, _ := startFakeRunnerWith(t, "notice", func(cfg *RunnerConfig) {
+		cfg.Warn = func(msg string, _ error) {
+			mu.Lock()
+			defer mu.Unlock()
+			warns = append(warns, msg)
+		}
+	})
+	defer r.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := r.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	rec := &recorder{}
+	if _, err := r.Prompt(ctx, "hi", rec.emit, GuardLimits{}); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	var content strings.Builder
+	for _, ev := range rec.events {
+		if ev.Type == EventToken {
+			content.WriteString(ev.Content)
+		}
+	}
+	if content.String() != "OK" {
+		t.Fatalf("token content = %q, want only the reply", content.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var noticed bool
+	for _, w := range warns {
+		if strings.Contains(w, "kernel notice") && strings.Contains(w, "fake-model") {
+			noticed = true
+		}
+	}
+	if !noticed {
+		t.Fatalf("warns = %v, want the dropped kernel notice logged", warns)
 	}
 }

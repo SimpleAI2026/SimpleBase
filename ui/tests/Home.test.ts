@@ -65,7 +65,7 @@ describe('Home', () => {
     const { wrapper } = await mountHome()
     const caps = wrapper.findAll('[data-capability]').map((a) => a.attributes('data-capability'))
     expect(caps).toEqual(['agent', 'ship', 'cost'])
-    expect(wrapper.get('[data-capability="ship"]').text()).toContain('simplebase dev apply --dir . --yes')
+    expect(wrapper.get('[data-capability="ship"]').text()).toContain('sbdev.py apply --dir . --yes')
     const cost = wrapper.get('[data-capability="cost"]').text()
     expect(cost).toContain('不必为每类模块分别购买托管存储')
     expect(cost).not.toContain('计算资源与模型调用费用另计')
@@ -117,7 +117,7 @@ describe('HomeDemo', () => {
     await vi.advanceTimersByTimeAsync(600 * 2 + 1400)
     expect(vm.stage).toBe(1)
     expect(wrapper.find('[data-workspace]').text()).toContain('001_orders.sql')
-    expect(wrapper.text()).toContain('simplebase dev apply')
+    expect(wrapper.text()).toContain('sbdev.py apply')
 
     await vi.advanceTimersByTimeAsync(600 * 4 + 1400)
     expect(vm.stage).toBe(2)

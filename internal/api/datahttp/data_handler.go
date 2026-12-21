@@ -117,7 +117,7 @@ func (h *DataHandler) ListCollections(c echo.Context) error {
 	}
 	// 只把「文档形」表当集合：id / data / created_at / updated_at 缺一不可。
 	// 这条规则同时挡住两类会被文档接口立刻拒绝的表：
-	//   - dev apply 的记账表 _migrations（下划线开头，collection.NamePattern 会 400）；
+	//   - sbdev apply 的记账表 _migrations（下划线开头，collection.NamePattern 会 400）；
 	//   - 迁移里用原生 SQL 建的业务表（没有 data 列，文档查询固定 SELECT 四列会 500）。
 	// 名字复用与文档接口同一份 collection.NamePattern，避免列表与读写口径漂移。
 	tablesSQL := `SELECT table_name,
@@ -333,7 +333,7 @@ func (h *DataHandler) ListDocuments(c echo.Context) error {
 }
 
 func (h *DataHandler) GetDocument(c echo.Context) error {
-	name, lease, db, dto, err := h.loadDocumentWithDB(c)
+	name, lease, db, dto, err := h.loadDocumentWithMode(c, godatabase.ReadOnly)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -807,54 +807,6 @@ func (h *DataHandler) ensureCollection(c echo.Context, lease SQLLease, name stri
 		_, err = lease.Execute(c.Request().Context(), godatabase.Statement{SQL: "ALTER TABLE " + sqlx.Ident(name) + " ADD COLUMN updated_at VARCHAR"})
 	}
 	return err
-}
-
-// loadDocumentWithDB 与 loadDocument 相同，但额外返回数据库元信息（供引擎方言判定）。
-func (h *DataHandler) loadDocumentWithDB(c echo.Context) (string, SQLLease, catalog.Database, documentDTO, error) {
-	name, err := collectionParam(c)
-	if err != nil {
-		return "", nil, catalog.Database{}, documentDTO{}, err
-	}
-	if c.Param("id") == "" {
-		return "", nil, catalog.Database{}, documentDTO{}, httpkit.BadRequest(c, "document id is required")
-	}
-	schema, err := h.schema(c.Request().Context(), name)
-	if err != nil {
-		return "", nil, catalog.Database{}, documentDTO{}, err
-	}
-	db, lease, err := h.acquireDatabase(c, godatabase.ReadOnly)
-	if err != nil {
-		return "", nil, catalog.Database{}, documentDTO{}, err
-	}
-	statement := godatabase.Statement{SQL: selectCollectionDocumentsSQL(name, schema) + " WHERE id = ?", Args: []any{c.Param("id")}}
-	result, err := lease.Query(c.Request().Context(), statement, 2)
-	if err != nil {
-		lease.Release()
-		if isMissingRelation(err) {
-			return "", nil, catalog.Database{}, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
-		}
-		return "", nil, catalog.Database{}, documentDTO{}, err
-	}
-	if len(result.Rows) == 0 {
-		lease.Release()
-		return "", nil, catalog.Database{}, documentDTO{}, httpkit.NewAPIError(http.StatusNotFound, "not_found", "document not found", httpkit.RequestID(c))
-	}
-	dto, err := rowDocument(result.Rows[0], nil)
-	if err != nil {
-		lease.Release()
-		return "", nil, catalog.Database{}, documentDTO{}, err
-	}
-	return name, lease, db, dto, nil
-}
-
-func (h *DataHandler) loadDocument(c echo.Context) (string, SQLLease, documentDTO, error) {
-	name, lease, _, dto, err := h.loadDocumentWithMode(c, godatabase.ReadOnly)
-	return name, lease, dto, err
-}
-
-func (h *DataHandler) loadDocumentForWrite(c echo.Context) (string, SQLLease, documentDTO, error) {
-	name, lease, _, dto, err := h.loadDocumentWithMode(c, godatabase.ReadWrite)
-	return name, lease, dto, err
 }
 
 // loadDocumentWithMode 加载文档并返回数据库元信息（供引擎方言判定）。

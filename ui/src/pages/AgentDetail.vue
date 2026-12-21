@@ -11,7 +11,7 @@
           <div class="flex flex-wrap items-center gap-3">
             <h2 class="flex min-w-0 items-center gap-2 text-lg font-semibold">
               <component :is="iconForAgentModule(agentView.module)" class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span class="min-w-0 truncate">{{ agentView.name || agentId }}</span>
+              <span class="min-w-0 truncate">{{ displayName }}</span>
             </h2>
             <Badge variant="outline" class="text-xs">{{ agentView.framework || 'codex-acp' }}</Badge>
             <Badge variant="secondary" class="text-xs">
@@ -22,7 +22,7 @@
                 <SettingsIcon data-icon="inline-start" />
                 {{ t('pages.agentDetail.configure') }}
               </Button>
-              <Button size="sm" data-detail-run @click="openLaunch">
+              <Button size="sm" data-detail-run :disabled="!!detail.capsState.blockReason.value" @click="openLaunch">
                 <PlayIcon data-icon="inline-start" />
                 {{ t('pages.agentDetail.run') }}
               </Button>
@@ -34,21 +34,15 @@
           </p>
         </div>
 
-        <!-- 引擎不可用 / 版本不匹配 -->
-        <p
-          v-if="detail.versionMismatch.value"
-          class="rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
-          data-detail-version-mismatch
-        >
-          {{ t('components.agentRun.versionMismatch') }}
-        </p>
-        <p
-          v-else-if="detail.engineUnavailable.value"
-          class="rounded-xl border border-warning/40 bg-warning/5 p-3 text-sm text-warning"
-          data-detail-engine-unavailable
-        >
-          {{ t('components.agentRun.engineUnavailable') }}
-        </p>
+        <!-- 引擎不可用 / 版本不匹配 / 状态未知（可重试） -->
+        <AgentCapabilityNotice
+          :version-mismatch="detail.capsState.versionMismatch.value"
+          :unavailable="detail.capsState.engineUnavailable.value"
+          :unknown="detail.capsState.state.value.kind === 'unknown'"
+          :detail="detail.capsState.caps.value?.acpDetail"
+          :pending="detail.capsState.pending.value"
+          @reload="detail.capsState.reload"
+        />
 
         <SbTabsPanel v-model="tab" :items="tabs">
           <template #overview>
@@ -61,7 +55,7 @@
               :page="detail.runsPage.value"
               :page-size="detail.runsPageSize"
               :status="detail.runsStatus.value"
-              :state="detail.runsState.value"
+              :state="detail.runsState"
               @update:page="detail.runsPage.value = $event"
               @update:status="onRunsStatus"
               @reload="detail.loadRuns()"
@@ -99,28 +93,20 @@
           :modules="modules"
           :models="modelOptions"
           :agent="agentView"
+          :mcp-servers="mcpServers"
+          :builtin-servers="mcpBuiltin"
           @saved="onAgentSaved"
         />
 
-        <SbModal
+        <AgentLaunchModal
+          v-model="launchContent"
           :open="launchOpen"
-          :title="t('pages.agentFleet.launchTitle')"
-          :description="t('pages.agentFleet.launchDesc')"
-          hide-footer
+          :error="launchError"
+          :launching="launching"
+          :confirm-attrs="{ 'data-detail-launch-confirm': '' }"
           @update:open="launchOpen = $event"
-        >
-          <div class="flex flex-col gap-4">
-            <Textarea v-model="launchContent" :rows="4" :placeholder="t('pages.agentFleet.launchPlaceholder')" />
-            <p v-if="launchError" class="text-sm text-destructive">{{ launchError }}</p>
-            <div class="flex flex-wrap items-center justify-end gap-2">
-              <Button variant="outline" size="sm" @click="launchOpen = false">{{ t('common.cancel') }}</Button>
-              <Button size="sm" :disabled="launching" data-detail-launch-confirm @click="launch">
-                <Spinner v-if="launching" data-icon="inline-start" />
-                {{ t('pages.agentFleet.launchConfirm') }}
-              </Button>
-            </div>
-          </div>
-        </SbModal>
+          @confirm="launch"
+        />
       </div>
     </PageContainer>
   </ProjectScope>
@@ -141,12 +127,11 @@ import { ArrowLeftIcon, PlayIcon, SettingsIcon } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Spinner } from '@/components/ui/spinner'
-import { Textarea } from '@/components/ui/textarea'
 import SbTabsPanel from '@/components/SbTabsPanel.vue'
 import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
-import SbModal from '@/components/modal/SbModal.vue'
+import AgentCapabilityNotice from '@/components/agent/AgentCapabilityNotice.vue'
+import AgentLaunchModal from '@/components/agent/AgentLaunchModal.vue'
 import AgentOverviewTab from '@/components/agent/detail/AgentOverviewTab.vue'
 import AgentRunsTab from '@/components/agent/detail/AgentRunsTab.vue'
 import AgentTriggersTab from '@/components/agent/detail/AgentTriggersTab.vue'
@@ -159,6 +144,8 @@ import { toAgentView } from '@/components/agent/agent-view'
 import { api } from '@/services/api'
 import type { AgentGuardrails, AgentIdentityMode, McpBuiltinServer, McpServer } from '@/services/types/agent'
 import { errorMessage } from '@/utils/format'
+import { agentDisplayName } from '@/utils/agent-names'
+import { i18n, type LocaleCode } from '@/locales'
 import { useProjectStore } from '@/stores/project'
 
 const { t } = useI18n()
@@ -191,6 +178,11 @@ const tabs = computed(() => [
 ])
 
 const agentView = computed(() => toAgentView(detail.agent.value))
+const displayName = computed(() => {
+  const raw = detail.agent.value as ({ name?: string; builtin_key?: string; module?: string } | null)
+  const resolved = raw ? agentDisplayName(raw, i18n.global.locale.value as LocaleCode) : ''
+  return resolved || agentView.value.name || agentId.value
+})
 const modelName = computed(() => detail.overview.value?.models?.[0]?.model ?? '')
 
 async function loadAuxiliary(): Promise<void> {
@@ -249,6 +241,10 @@ function onAgentSaved(): void {
 }
 
 function openLaunch(): void {
+  if (detail.capsState.blockReason.value) {
+    toast.warning(detail.capsState.blockReason.value)
+    return
+  }
   launchContent.value = ''
   launchError.value = ''
   launchOpen.value = true
@@ -258,6 +254,10 @@ async function launch(): Promise<void> {
   const content = launchContent.value.trim()
   if (!content) {
     launchError.value = t('pages.agentFleet.launchRequired')
+    return
+  }
+  if (detail.capsState.blockReason.value) {
+    launchError.value = detail.capsState.blockReason.value
     return
   }
   launching.value = true
@@ -277,6 +277,7 @@ watch(
   () => [project.id, agentId.value],
   () => {
     if (!project.id || !agentId.value) return
+    detail.capsState.reset()
     void detail.loadAll()
     void loadAuxiliary()
   },

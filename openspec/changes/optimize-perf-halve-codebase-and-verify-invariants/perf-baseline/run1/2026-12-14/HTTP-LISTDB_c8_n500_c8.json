@@ -1,0 +1,34 @@
+{
+  "case": "HTTP-LISTDB",
+  "scenario": "c8_n500",
+  "endpoint": "databases.list",
+  "concurrency": 8,
+  "samples": 1752,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "2.7761545s",
+  "rps": 631.0887956704139,
+  "latency_ms": {
+    "p50": 12.694042,
+    "p90": 13.821084,
+    "p95": 14.075792,
+    "p99": 14.507958,
+    "max": 15.11925,
+    "mean": 12.615657386415526
+  },
+  "stage_share_percent": {
+    "auth": 0.02,
+    "catalog_lookup": 99.89,
+    "project_resolve": 0,
+    "total": 21866.57,
+    "unattributed": 0.08,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

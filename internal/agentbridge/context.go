@@ -50,7 +50,12 @@ type RunContext struct {
 	// IdentityMode 是助手身份模式（autonomous / delegated）；空值按 delegated 处理。
 	// 委托令牌的主体由 EffectivePrincipal 依据它裁剪。
 	IdentityMode string
-	Emit         func(cloudagent.Event)
+	// Locale 是调用方声明的回复语言（仅 zh-CN / en-US 白名单值，其余必须为空）。
+	// 空值表示未知（cron / headless / 旧客户端）：提示词不插入回复语言段，沿用「用户语言」规则。
+	Locale string
+	Emit   func(cloudagent.Event)
+	// Guardrails 是本轮重复调用护栏的告警/暂停阈值；零值由运行时归一为默认 4/8。
+	Guardrails cloudagent.GuardrailLimits
 	// PlanningTools 是本轮的规划工具组（plan / explore / reflect），
 	// 由 run 级 MCP 端点暴露给 Agent，不再装进进程内工具列表。
 	PlanningTools []plan.Tool

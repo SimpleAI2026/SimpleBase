@@ -3,7 +3,7 @@
 // 覆盖：
 //   - IsBlockedIP 全地址段表（回环 / 私网 / 链路本地含 169.254.169.254 / 组播 / 未指定 / 0.0.0.0/8 / IPv6）；
 //   - CheckURL 静态规则（scheme 白名单、userinfo、空 host、字面量私网 IP、HTTPSOnly）；
-//   - GuardDialContext 在实际连接 IP 上拦截（DNS rebinding 防护：域名解析到回环也被挡）；
+//   - NetPolicy.DialContext 在实际连接 IP 上拦截（DNS rebinding 防护：域名解析到回环也被挡）；
 //   - NewGuardedClient 禁止跟随重定向（重定向到内网不自动跟随）。
 
 package mcp
@@ -31,6 +31,13 @@ func TestIsBlockedIPTable(t *testing.T) {
 		// 未指定 / 0.0.0.0/8 / 组播
 		"0.0.0.0", "0.1.2.3",
 		"224.0.0.1", "239.255.255.255",
+		// 共享地址空间 100.64/10（含阿里云元数据 100.100.100.200）、基准测试 198.18/15、IETF 协议分配、保留段 / 广播
+		"100.64.0.1", "100.100.100.200", "100.127.255.254",
+		"198.18.0.1", "198.19.255.254",
+		"192.0.0.1",
+		"240.0.0.1", "255.255.255.255",
+		// NAT64 内嵌私网 / 元数据 IPv4（64:ff9b::a00:1 即 10.0.0.1），以及本地使用前缀 64:ff9b:1::/48
+		"64:ff9b::a00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1",
 		// IPv6：回环、唯一本地 fc00::/7、链路本地 fe80::/10、组播、未指定
 		"::1",
 		"fc00::1", "fd12:3456::1",
@@ -51,7 +58,8 @@ func TestIsBlockedIPTable(t *testing.T) {
 	}
 	allowed := []string{
 		"8.8.8.8", "1.1.1.1", "172.32.0.1", "172.15.255.254", "192.169.0.1",
-		"100.64.0.1", // CGNAT 不在 Go IsPrivate 内；策略一致对待（不过 IsPrivate 只含 RFC1918）
+		"100.63.255.254", "100.128.0.1", // 100.64/10 的相邻公网段，不得被误伤
+		"64:ff9b::808:808", // NAT64 内嵌公网 8.8.8.8：IPv6-only 网络的合法出口
 		"2001:db8::1", "2606:4700::1111",
 	}
 	for _, s := range allowed {
@@ -96,7 +104,7 @@ func TestCheckURLRules(t *testing.T) {
 	}
 }
 
-// GuardDialContext 在实际连接 IP 上拦截：域名（如 localhost）解析到回环时，
+// NetPolicy.DialContext 在实际连接 IP 上拦截：域名（如 localhost）解析到回环时，
 // Control 钩子看到的仍是被拒 IP——这是 DNS rebinding 的防护点。
 func TestGuardDialContextBlocksLoopbackEvenByHostname(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -116,7 +124,7 @@ func TestGuardDialContextBlocksLoopbackEvenByHostname(t *testing.T) {
 	addr := ln.Addr().String()
 
 	// 字面量 IP。
-	dial := GuardDialContext()
+	dial := NetPolicy{}.DialContext()
 	if _, err := dial(context.Background(), "tcp", addr); !errors.Is(err, ErrBlockedAddress) {
 		t.Fatalf("dial %s: err = %v, want ErrBlockedAddress", addr, err)
 	}
@@ -153,5 +161,24 @@ func TestGuardedClientDoesNotFollowRedirectToPrivate(t *testing.T) {
 	}
 	if loc := resp.Header.Get("Location"); loc != target.URL+"/" && loc != target.URL {
 		t.Fatalf("location = %q", loc)
+	}
+}
+
+// AllowPrivate 是本机 CLI 的显式 opt-in：共享地址空间（如 Tailscale 的 100.64/10）随私网一并放行，
+// 但未指定地址与组播仍永远拒绝。
+func TestAllowPrivateAdmitsSpecialRangesButNotUnspecified(t *testing.T) {
+	p := NetPolicy{AllowPrivate: true}
+	for _, s := range []string{"100.100.100.200", "10.0.0.1", "64:ff9b::a00:1"} {
+		if p.blocked(net.ParseIP(s)) {
+			t.Fatalf("AllowPrivate must admit %s", s)
+		}
+	}
+	for _, s := range []string{"0.0.0.0", "224.0.0.1", "::"} {
+		if !p.blocked(net.ParseIP(s)) {
+			t.Fatalf("AllowPrivate must still block %s", s)
+		}
+	}
+	if !(NetPolicy{}).blocked(net.ParseIP("100.100.100.200")) {
+		t.Fatal("default policy must block the Alibaba metadata address")
 	}
 }

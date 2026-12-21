@@ -1,5 +1,11 @@
 <template>
   <div class="flex flex-col gap-3">
+    <!-- 备份未启用（后端 503 backup_disabled）：只给说明，不展示写入口、空表与重试 -->
+    <Alert v-if="disabled" data-backup-disabled>
+      <AlertTitle>{{ t('components.backups.disabledTitle') }}</AlertTitle>
+      <AlertDescription>{{ t('components.backups.disabledDesc') }}</AlertDescription>
+    </Alert>
+    <template v-else>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <p class="text-sm text-muted-foreground">{{ t('components.backups.hint') }}</p>
       <Button size="sm" :disabled="creating || project.isAdmin" @click="create"><Spinner v-if="creating" data-icon="inline-start" /><PlusIcon v-else data-icon="inline-start" />{{ t('components.backups.create') }}</Button>
@@ -36,6 +42,7 @@
         </SbAsyncRegion>
       </Table>
     </div>
+    </template>
   </div>
 </template>
 
@@ -47,19 +54,24 @@ import { PlusIcon } from '@lucide/vue'
 import { api } from '@/services/api'
 import type { BackupItem } from '@/services/types'
 import { useProjectStore } from '@/stores/project'
-import { errorMessage, formatBytes, formatTime } from '@/utils/format'
 import { downloadBlob } from '@/utils/download'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
 import { useLoadState } from '@/composables/useLoadState'
+import { runAction } from '@/utils/action'
+import { isFeatureDisabled } from '@/utils/api-errors'
+import { formatBytes, formatTime } from '@/utils/format'
 
 const { t } = useI18n()
 const project = useProjectStore()
 const items = ref<BackupItem[]>([])
 const creating = ref(false)
+// 实例未启用备份（503 backup_disabled）：与「加载失败」区分，展示说明而不是 Not Found + 重试。
+const disabled = ref(false)
 const loadState = useLoadState({ fallback: 'components.backups.loadFailed' })
 const { run } = loadState
 function load() {
@@ -67,47 +79,46 @@ function load() {
     items.value = []
     return Promise.resolve()
   }
+  disabled.value = false
   return run(async () => {
-    items.value = await api.backups.list(project.id)
+    try {
+      items.value = await api.backups.list(project.id)
+    } catch (e) {
+      if (!isFeatureDisabled(e, 'backup_disabled')) throw e
+      disabled.value = true
+      items.value = []
+      return false
+    }
     return items.value.length > 0
   })
 }
 async function create() {
   creating.value = true
-  try {
+  await runAction(async () => {
     await api.backups.create(project.id)
     toast.success(t('components.backups.created'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.backups.createFailed')))
-  } finally {
+  }, t('components.backups.createFailed'))
     creating.value = false
-  }
 }
 async function restore(id: string) {
-  try {
+  await runAction(async () => {
     await api.backups.restore(project.id, id)
     toast.success(t('components.backups.restored'))
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.backups.restoreFailed')))
-  }
+  }, t('components.backups.restoreFailed'))
 }
 async function remove(id: string) {
-  try {
+  await runAction(async () => {
     await api.backups.remove(project.id, id)
     toast.success(t('components.backups.deleted'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.backups.deleteFailed')))
-  }
+  }, t('components.backups.deleteFailed'))
 }
 async function download(item: BackupItem) {
-  try {
+  await runAction(async () => {
     const blob = await api.backups.download(project.id, item.id)
     downloadBlob(blob, `${item.id}.${item.engine}`)
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.backups.downloadFailed')))
-  }
+  }, t('components.backups.downloadFailed'))
 }
 watch(() => project.id, load, { immediate: true })
 </script>

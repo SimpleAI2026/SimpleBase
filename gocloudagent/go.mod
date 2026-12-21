@@ -3,6 +3,7 @@ module github.com/linkxzhou/SimpleBase/gocloudagent
 go 1.25.0
 
 require (
+	github.com/coder/acp-go-sdk v0.20.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/voocel/litellm v1.5.8
 	go.uber.org/zap v1.27.0

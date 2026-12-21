@@ -1,11 +1,13 @@
-// 文件说明：agent-fleet-contract.test.ts — 门户数据层与视图归一化的契约测试。
+// 文件说明：agent-fleet-contract.test.ts — 助手页数据层与视图归一化的契约测试。
 //
 // 覆盖两层：
-//   1) useAgentFleet：门户的第一个消费者，验证 GET /agents/insights 的新契约能落到页面上；
+//   1) useAgentFleet：验证 GET /agents/insights 聚合与助手列表本地化名称、身份筛选；
 //   2) components/agent/agent-view 的归一化函数：camel / snake 双命名兜底与格式化。
 import { effectScope } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { api, resetApiMocks } from '@/test/api-mock'
+import { setI18nLocale } from '@/locales'
 import { useAgentFleet } from '@/composables/useAgentFleet'
 import {
   capabilityFlags,
@@ -31,51 +33,23 @@ const insights = {
   tokens: 100,
   successRate: 0.9,
   agents: [
-    {
-      agentId: 'ag-1',
-      name: 'A',
-      module: 'database',
-      identityMode: 'autonomous' as const,
-      framework: 'codex-acp',
-      runs: 2,
-      active: 0,
-      promptTokens: 60,
-      completionTokens: 40,
-      cachedTokens: 0,
-      reasoningTokens: 0,
-      totalTokens: 100,
-      avgDurationMs: 1000
-    },
-    {
-      agentId: 'ag-2',
-      name: 'B',
-      module: 'logs',
-      identityMode: 'delegated' as const,
-      framework: 'codex-acp',
-      runs: 1,
-      active: 1,
-      promptTokens: 0,
-      completionTokens: 0,
-      cachedTokens: 0,
-      reasoningTokens: 0,
-      totalTokens: 0,
-      avgDurationMs: 0
-    }
-  ],
-  queue: [{ id: 'run-1', status: 'running', source: 'manual', createdAt: 'c' }]
+    { agentId: 'ag-1', name: 'Database', module: 'database', identityMode: 'autonomous' as const, framework: 'codex-acp', totalTokens: 100 },
+    { agentId: 'ag-2', name: 'B', module: 'logs', identityMode: 'delegated' as const, framework: 'codex-acp', totalTokens: 0 }
+  ]
 }
 
-describe('useAgentFleet 门户数据层', () => {
+describe('useAgentFleet 助手页数据层', () => {
   beforeEach(() => {
     resetApiMocks()
+    setI18nLocale('zh-CN')
     api.agents.insights.mockResolvedValue(insights)
     api.agents.list.mockResolvedValue([
-      { id: 'ag-1', name: 'A', module: 'database', description: 'd1' },
-      { id: 'ag-2', name: 'B', module: 'logs', description: 'd2' }
+      { id: 'ag-1', name: 'Database', builtin_key: 'database', module: 'database', description: 'd1', identity_mode: 'autonomous' },
+      { id: 'ag-2', name: 'B', module: 'logs', description: 'd2', identity_mode: 'delegated' }
     ])
   })
 
-  it('合并窗口统计与助手清单，并按身份模式筛选', async () => {
+  it('加载窗口统计与助手清单，统一本地化内置助手名并按身份模式筛选', async () => {
     const scope = effectScope()
     let fleet!: ReturnType<typeof useAgentFleet>
     scope.run(() => {
@@ -87,15 +61,20 @@ describe('useAgentFleet 门户数据层', () => {
     expect(fleet.tokenTotal.value).toBe(100)
     expect(fleet.agentCount.value).toBe(2)
     expect(fleet.successRate.value).toBe(0.9)
-    expect(fleet.queue.value).toHaveLength(1)
-    expect(fleet.rows.value[0]).toMatchObject({
+    expect(fleet.rows.value[0]).toEqual({
       agentId: 'ag-1',
-      name: 'A',
+      name: '数据库助手',
+      module: 'database',
+      builtinKey: 'database',
       description: 'd1',
       identityMode: 'autonomous',
       framework: 'codex-acp',
-      share: 1
+      enabled: true
     })
+    setI18nLocale('en-US')
+    expect(fleet.rows.value[0].name).toBe('Database Assistant')
+    setI18nLocale('zh-CN')
+
     fleet.identityFilter.value = 'delegated'
     expect(fleet.filteredRows.value.map((row) => row.agentId)).toEqual(['ag-2'])
     scope.stop()
@@ -112,7 +91,7 @@ describe('useAgentFleet 门户数据层', () => {
     scope.stop()
   })
 
-  it('窗口切换重新加载；刷新失败保留上一份快照', async () => {
+  it('窗口切换重新加载', async () => {
     const scope = effectScope()
     let fleet!: ReturnType<typeof useAgentFleet>
     scope.run(() => {
@@ -123,22 +102,27 @@ describe('useAgentFleet 门户数据层', () => {
     fleet.period.value = '30d'
     await vi.waitFor(() => expect(api.agents.insights.mock.calls.length).toBeGreaterThan(calls))
     expect(api.agents.insights.mock.calls.at(-1)?.[1]).toBe('30d')
-
-    api.agents.insights.mockRejectedValueOnce(new Error('boom'))
-    await expect(fleet.refresh()).resolves.toBeUndefined()
-    expect(fleet.stats.value.total).toBe(3)
     scope.stop()
   })
 
-  it('轮询可启停，作用域释放后停止', async () => {
+  it('旧窗口的迟到响应不会覆盖新窗口快照', async () => {
+    let resolveOld!: (value: typeof insights) => void
+    api.agents.insights.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve }))
+    api.agents.insights.mockResolvedValueOnce({ ...insights, period: '30d' })
+    api.agents.list.mockResolvedValue([])
     const scope = effectScope()
-    let fleet!: ReturnType<typeof useAgentFleet>
-    scope.run(() => {
-      fleet = useAgentFleet({ projectId: () => 'p1' })
-    })
-    fleet.startPolling()
-    fleet.stopPolling()
-    expect(() => scope.stop()).not.toThrow()
+    const fleet = scope.run(() => useAgentFleet({ projectId: () => 'p1' }))!
+
+    const oldLoad = fleet.load()
+    fleet.period.value = '30d'
+    await vi.waitFor(() => expect(api.agents.insights).toHaveBeenCalledTimes(2))
+    await flushPromises()
+    expect(fleet.insights.value?.period).toBe('30d')
+
+    resolveOld(insights)
+    await oldLoad
+    expect(fleet.insights.value?.period).toBe('30d')
+    scope.stop()
   })
 })
 
@@ -152,6 +136,16 @@ describe('agent-view 归一化', () => {
       enabled: true
     })
     expect(toAgentView({ id: 'ag-2', identityMode: 'delegated' }).identityMode).toBe('delegated')
+    expect(toAgentView({
+      id: 'ag-3',
+      system_prompt: '真实提示词',
+      tool_ids: ['list_databases', 'mcp:x:y'],
+      model_override: 'gpt-5'
+    })).toMatchObject({
+      systemPrompt: '真实提示词',
+      toolIds: ['list_databases', 'mcp:x:y'],
+      modelOverride: 'gpt-5'
+    })
   })
 
   it('运行行兼容两种命名并给出 token 合计', () => {
@@ -189,7 +183,9 @@ describe('agent-view 归一化', () => {
   it('能力归一化缺字段时按「引擎不可用」处理', () => {
     expect(capabilityFlags({ protocol_version: 4, acp_ready: true, llm_configured: false })).toEqual({
       protocolVersion: 4,
+      acpEnabled: false,
       acpReady: true,
+      acpDetail: '',
       llmConfigured: false,
       runtime: 'codex-acp'
     })

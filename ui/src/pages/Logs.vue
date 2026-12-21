@@ -30,19 +30,7 @@
       <CardContent class="flex flex-wrap items-end gap-2.5 border-b py-4">
         <div class="flex flex-col gap-1">
           <span class="text-xs text-muted-foreground">{{ t('pages.logs.level') }}</span>
-          <Select :model-value="level ?? LEVEL_ALL" @update:model-value="(v: string) => (level = v && v !== LEVEL_ALL ? v : undefined)">
-            <SelectTrigger class="w-30" size="sm">
-              <SelectValue :placeholder="t('pages.logs.level')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem :value="LEVEL_ALL">{{ t('common.all') }}</SelectItem>
-                <SelectItem value="info">{{ logLevelText('info') }}</SelectItem>
-                <SelectItem value="warn">{{ logLevelText('warn') }}</SelectItem>
-                <SelectItem value="error">{{ logLevelText('error') }}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <SelectField :model-value="level ?? LEVEL_ALL" @update:model-value="(v: string) => (level = v && v !== LEVEL_ALL ? v : undefined)" class="w-30" size="sm" :placeholder="t('pages.logs.level')" :options="levelOptions" />
         </div>
         <div class="flex min-w-55 flex-1 flex-col gap-1 sm:max-w-80">
           <span class="text-xs text-muted-foreground">{{ t('pages.logs.keyword') }}</span>
@@ -56,26 +44,27 @@
         <div class="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-end">
           <div class="flex w-full min-w-0 flex-col gap-1 sm:w-52 sm:flex-none">
             <span class="text-xs text-muted-foreground">{{ t('pages.logs.start') }}</span>
-            <Input v-model="from" type="datetime-local" class="w-full" />
+            <Input v-model="from" type="datetime-local" class="w-full" :aria-invalid="rangeInvalid || undefined" />
           </div>
           <span class="pb-2 text-xs text-muted-foreground">{{ t('pages.logs.to') }}</span>
           <div class="flex min-w-0 flex-1 flex-col gap-1 sm:w-52 sm:flex-none">
             <span class="text-xs text-muted-foreground">{{ t('pages.logs.end') }}</span>
-            <Input v-model="to" type="datetime-local" class="w-full" />
+            <Input v-model="to" type="datetime-local" class="w-full" :aria-invalid="rangeInvalid || undefined" />
           </div>
         </div>
         <!-- 主按钮按筛选条件查询（文案「查询」） -->
-        <Button size="sm" :disabled="pending" @click="load">
+        <Button size="sm" :disabled="pending || rangeInvalid" @click="search">
           <Spinner v-if="pending" data-icon="inline-start" />
           <SearchIcon v-else data-icon="inline-start" />
           {{ t('common.query') }}
         </Button>
-        <Button size="sm" variant="outline" @click="exportCSV">{{ t('pages.logs.export') }}</Button>
+        <Button size="sm" variant="outline" :disabled="rangeInvalid" @click="exportCSV">{{ t('pages.logs.export') }}</Button>
         <div class="flex items-center gap-2 pb-1">
           <Switch :model-value="autoRefresh" @update:model-value="autoRefresh = $event" />
           <span class="text-sm text-muted-foreground">{{ autoRefresh ? t('pages.logs.autoRefresh', { n: POLL_SEC }) : t('pages.logs.manualRefresh') }}</span>
         </div>
         <span class="w-full text-xs text-muted-foreground sm:ml-auto sm:w-auto sm:pb-1">{{ t('pages.logs.loaded', { n: events.length }) }}</span>
+        <p v-if="rangeInvalid" role="alert" data-range-invalid class="w-full text-xs text-destructive">{{ t('pages.logs.rangeInvalid') }}</p>
       </CardContent>
       <!-- 趋势紧跟筛选栏，无需先滚过日志行 -->
       <CardContent class="border-b py-3">
@@ -98,7 +87,7 @@
             :columns="5"
             :empty-description="t('pages.logs.emptyDesc')"
             :empty-action-text="hasFilter ? t('pages.logs.clearFilter') : undefined"
-            @retry="load"
+            @retry="search"
             @empty-action="clearFilters"
           >
             <TableRow v-for="record in paged" :key="record.id" class="font-mono text-xs">
@@ -138,14 +127,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -162,12 +144,13 @@ import { useProjectStore } from '@/stores/project'
 import { useLoadState } from '@/composables/useLoadState'
 import { usePagination } from '@/composables/usePagination'
 import { logLevelText, logLevelVariant } from '@/utils/status'
-import { errorMessage, formatTime } from '@/utils/format'
 import { downloadBlob } from '@/utils/download'
 import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import TablePager from '@/components/TablePager.vue'
+import { runAction } from '@/utils/action'
+import { formatTime } from '@/utils/format'
 
 const POLL_MS = 10000
 const POLL_SEC = POLL_MS / 1000
@@ -179,6 +162,12 @@ const KEEP_DAYS_MAX = 365
 const { t } = useI18n()
 const projectStore = useProjectStore()
 const level = ref<string | undefined>()
+const levelOptions = computed(() => [
+  { value: LEVEL_ALL, label: t('common.all') },
+  { value: 'info', label: logLevelText('info') },
+  { value: 'warn', label: logLevelText('warn') },
+  { value: 'error', label: logLevelText('error') }
+])
 const keyword = ref('')
 const from = ref('')
 const to = ref('')
@@ -207,6 +196,14 @@ const retentionUpdatedAt = ref('')
 const retentionLoadedFor = ref('')
 const hasFilter = computed(() => Boolean(level.value || keyword.value.trim() || from.value || to.value))
 let timer: number | null = null
+
+// 开始晚于结束时查询没有意义：在输入处提示并禁用查询 / 导出，自动刷新也跳过；只填一端不校验。
+const rangeInvalid = computed(() => {
+  if (!from.value || !to.value) return false
+  const start = new Date(from.value).getTime()
+  const end = new Date(to.value).getTime()
+  return Number.isFinite(start) && Number.isFinite(end) && start > end
+})
 
 function queryParams() {
   return {
@@ -242,6 +239,12 @@ function load() {
   })
 }
 
+/** 由「查询」与错误态「重试」触发：区间倒置时不发请求。保留策略保存后的刷新仍直接走 load。 */
+function search() {
+  if (rangeInvalid.value) return Promise.resolve()
+  return load()
+}
+
 function clearFilters() {
   level.value = undefined
   keyword.value = ''
@@ -251,27 +254,23 @@ function clearFilters() {
 }
 
 async function exportCSV() {
-  try {
+  if (rangeInvalid.value) return
+  await runAction(async () => {
     const blob = await api.logs.export(projectStore.id, queryParams())
     downloadBlob(blob, 'logs.csv')
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.logs.exportFailed')))
-  }
+  }, t('pages.logs.exportFailed'))
 }
 
 async function saveRetention() {
   if (!projectStore.id) return
   savingRetention.value = true
-  try {
+  await runAction(async () => {
     await api.logs.putRetention(projectStore.id, keepDays.value)
     toast.success(t('pages.logs.retentionSaved'))
     retentionLoadedFor.value = ''
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.logs.saveFailed')))
-  } finally {
+  }, t('pages.logs.saveFailed'))
     savingRetention.value = false
-  }
 }
 
 function stopPolling() {
@@ -286,7 +285,7 @@ watch(autoRefresh, (on) => {
   if (on) {
     // 页面隐藏时跳过本轮（与数据看板一致）
     timer = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') void load()
+      if (document.visibilityState !== 'hidden' && !rangeInvalid.value) void load()
     }, POLL_MS)
   }
 })

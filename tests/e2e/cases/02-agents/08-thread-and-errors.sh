@@ -48,7 +48,7 @@ fi
 
 # 在会话 2 发消息
 if [ -n "$T2" ]; then
-  cli open "$E2E_URL/console/agents?thread=$T2" >/dev/null 2>&1
+  cli open "$E2E_URL/console/threads?thread=$T2" >/dev/null 2>&1
   sleep 3.5
   snap >/dev/null
   IREF=$(grep -E 'textbox "输入 @ 点名 Agent"' "$E2E_SNAP_FILE" | grep -o 'ref=e[0-9]*' | head -1 | cut -c5-)
@@ -66,7 +66,7 @@ fi
 
 # 切到会话 1：不应看到会话 2 的消息
 if [ -n "$T1" ]; then
-  cli open "$E2E_URL/console/agents?thread=$T1" >/dev/null 2>&1
+  cli open "$E2E_URL/console/threads?thread=$T1" >/dev/null 2>&1
   sleep 3.5
   snap >/dev/null
   URLNOW=$(cli get url 2>/dev/null)

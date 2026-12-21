@@ -29,6 +29,14 @@ import (
 	"go.uber.org/zap"
 )
 
+// CatalogBytes returns the most recently reported catalog size for dbID.
+func (o *RecordingObserver) CatalogBytes(dbID string) (int64, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	value, ok := o.catalogBytes[dbID]
+	return value, ok
+}
+
 func TestRecordingLogger(t *testing.T) {
 	logger := &RecordingLogger{}
 	logger.Debug("d")

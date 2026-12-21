@@ -99,7 +99,7 @@
                 </div>
                 <ArrowRightIcon aria-hidden="true" class="col-start-2 row-start-1 size-4 text-muted-foreground" />
               </div>
-              <pre class="sb-mono m-0 overflow-x-auto rounded-lg bg-muted px-3 py-2 text-xs leading-5 text-foreground"><span class="text-muted-foreground">$ </span>simplebase dev apply --dir . --yes</pre>
+              <pre class="sb-mono m-0 overflow-x-auto rounded-lg bg-muted px-3 py-2 text-xs leading-5 text-foreground"><span class="text-muted-foreground">$ </span>python3 skills/simplebase/scripts/sbdev.py apply --dir . --yes</pre>
             </article>
 
             <!-- 03 共享存储底座：架构说明，前提就近 -->
@@ -210,7 +210,12 @@ function resumePending() {
   launchOpen.value = true
 }
 watch(() => auth.isAuthenticated, (v) => { if (v) resumePending() })
-onMounted(resumePending)
+onMounted(async () => {
+  // 公开首页不在 DefaultLayout 中：本地有访问令牌时先静默恢复用户，再判断登录态，
+  // 否则刷新后会把已登录用户当成未登录并丢失 starter 意图。
+  if (auth.accessToken && !auth.user) await auth.restore()
+  resumePending()
+})
 
 /** 首屏主按钮：复用控制台按钮样式（主色、焦点环一致），只放大高度（planv6.7 ui-simplify-ux-plan S4）。 */
 const primaryBtn = cn(buttonVariants({ size: 'lg' }), 'h-11 self-start px-5 text-sm no-underline sm:self-auto')

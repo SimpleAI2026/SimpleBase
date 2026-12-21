@@ -9,7 +9,7 @@
 // 主要符号：useAgentBuilder / AgentBuilderStep / AgentBuilderForm
 import { computed, reactive, ref } from 'vue'
 import { api } from '@/services/api'
-import type { AgentGuardrails, AgentIdentityMode, AgentModuleInfo } from '@/services/types'
+import type { AgentGuardrails, AgentIdentityMode, AgentModuleInfo, CloudAgent } from '@/services/types'
 import { DEFAULT_GUARDRAILS, type AgentView } from '@/components/agent/agent-view'
 
 /** 向导步骤。 */
@@ -57,6 +57,18 @@ function emptyForm(): AgentBuilderForm {
   }
 }
 
+function sameTools(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index])
+}
+
+function sameGuardrails(a: AgentGuardrails, b: AgentGuardrails): boolean {
+  return a.repeatWarn === b.repeatWarn &&
+    a.repeatPause === b.repeatPause &&
+    a.maxConcurrency === b.maxConcurrency &&
+    a.idleTimeoutSeconds === b.idleTimeoutSeconds &&
+    a.hardTimeoutSeconds === b.hardTimeoutSeconds
+}
+
 /**
  * useAgentBuilder：向导状态机。
  *
@@ -69,6 +81,7 @@ export function useAgentBuilder(opts: UseAgentBuilderOptions) {
   const form = reactive<AgentBuilderForm>(emptyForm())
   const saving = ref(false)
   const error = ref('')
+  const initial = ref<AgentBuilderForm | null>(null)
 
   const stepIndex = computed(() => AGENT_BUILDER_STEPS.indexOf(step.value))
   const isLastStep = computed(() => stepIndex.value === AGENT_BUILDER_STEPS.length - 1)
@@ -82,6 +95,7 @@ export function useAgentBuilder(opts: UseAgentBuilderOptions) {
 
   function reset(): void {
     Object.assign(form, emptyForm())
+    initial.value = null
     step.value = 'identity'
     error.value = ''
   }
@@ -94,8 +108,16 @@ export function useAgentBuilder(opts: UseAgentBuilderOptions) {
     form.name = source.name
     form.module = source.module
     form.identityMode = source.identityMode
-    form.instruction = source.description
+    // 这格编辑的是系统提示词；description 只在新建时随提示词初始化，编辑时不覆盖。
+    form.instruction = source.systemPrompt || source.description
+    form.model = source.modelOverride
+    form.toolIds = [...source.toolIds]
     form.guardrails = { ...source.guardrails }
+    initial.value = {
+      ...form,
+      toolIds: [...form.toolIds],
+      guardrails: { ...form.guardrails }
+    }
   }
 
   /** 当前步是否可以继续。 */
@@ -143,23 +165,43 @@ export function useAgentBuilder(opts: UseAgentBuilderOptions) {
     saving.value = true
     error.value = ''
     try {
-      const body = {
-        name: form.name.trim(),
-        module: form.module.trim(),
-        description: form.instruction.trim(),
-        system_prompt: form.instruction.trim(),
-        tool_ids: [...form.toolIds],
-        model_override: form.model
-      }
       const target = opts.agent?.() ?? null
-      const saved = target
-        ? await api.agents.patch(projectId, target.id, body)
-        : await api.agents.create(projectId, body)
-      await api.agents.updateIdentityAndGuardrails(projectId, saved.id, {
-        identityMode: form.identityMode,
-        guardrails: form.guardrails
-      })
-      return saved.id
+      const before = initial.value
+      const body: Partial<CloudAgent> = {}
+      if (!target) {
+        body.name = form.name.trim()
+        body.module = form.module.trim()
+        body.description = form.instruction.trim()
+        body.system_prompt = form.instruction.trim()
+        body.tool_ids = [...form.toolIds]
+        body.model_override = form.model
+      } else if (before) {
+        if (form.name.trim() !== before.name) body.name = form.name.trim()
+        if (form.module.trim() !== before.module) body.module = form.module.trim()
+        if (form.instruction.trim() !== before.instruction) body.system_prompt = form.instruction.trim()
+        if (!sameTools(form.toolIds, before.toolIds)) body.tool_ids = [...form.toolIds]
+        if (form.model !== before.model) body.model_override = form.model
+      }
+
+      let savedId = target?.id ?? ''
+      if (!target) {
+        const created = await api.agents.create(projectId, body)
+        savedId = created.id
+      } else if (Object.keys(body).length || !before) {
+        const updated = await api.agents.patch(projectId, target.id, body)
+        savedId = updated.id || target.id
+      }
+      if (!savedId) return null
+
+      const identityChanged = !target || !before || form.identityMode !== before.identityMode
+      const guardrailsChanged = !target || !before || !sameGuardrails(form.guardrails, before.guardrails)
+      if (identityChanged || guardrailsChanged) {
+        await api.agents.updateIdentityAndGuardrails(projectId, savedId, {
+          identityMode: form.identityMode,
+          guardrails: form.guardrails
+        })
+      }
+      return savedId
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
       return null

@@ -130,12 +130,12 @@ describe('router-backed chrome', () => {
     expect(w.text()).toContain('自动化')
     expect(w.text()).toContain('运维')
     const names = (w.vm as unknown as { menuItems: { name: string }[] }).menuItems.map((i) => i.name)
-    // 二期（planv6.5 §11.1）：traces 并入 models，侧栏不再单独展示
-    expect(names).toEqual(['agents', 'agent-runs', 'models', 'dashboard', 'databases', 'data-browser', 'key-value', 's3', 'gofunctions', 'function-triggers', 'cron-jobs', 'sandboxes', 'api-preview', 'logs', 'users'])
+    // 模型 / MCP / 审批 / Trace 已合并进云助手，侧栏不再保留 models。
+    expect(names).toEqual(['agents', 'agent-runs', 'dashboard', 'databases', 'data-browser', 'key-value', 's3', 'gofunctions', 'function-triggers', 'cron-jobs', 'sandboxes', 'api-preview', 'logs', 'users'])
     const groups = (w.vm as unknown as { menuGroups: { key: string; items: { name: string; title: string }[] }[] }).menuGroups
     expect(groups[0].key).toBe('workspace')
     expect(groups[0].items[0]).toMatchObject({ name: 'agents', title: '云助手' })
-    expect(groups[0].items.map((item) => item.name)).toEqual(['agents', 'agent-runs', 'models', 'dashboard'])
+    expect(groups[0].items.map((item) => item.name)).toEqual(['agents', 'agent-runs', 'dashboard'])
     expect(groups.find((group) => group.key === 'data')?.items.map((item) => item.name)).toEqual([
       'databases',
       'data-browser',
@@ -299,6 +299,28 @@ describe('low-branch component coverage', () => {
     }
   })
 
+  it('NavMenu 用真实路由表时不渲染未知路由兜底项', async () => {
+    const { default: realRouter } = await import('@/router/index')
+    await realRouter.push('/console/dashboard')
+    await realRouter.isReady()
+    const stubs = {
+      SidebarMenu: { template: '<div><slot /></div>' },
+      SidebarMenuItem: { template: '<div><slot /></div>' },
+      SidebarMenuButton: { template: '<div><slot /></div>' },
+      SidebarGroup: { template: '<div><slot /></div>' },
+      SidebarGroupContent: { template: '<div><slot /></div>' },
+      SidebarGroupLabel: { template: '<div><slot /></div>' }
+    }
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const w = mount(NavMenu, { global: { plugins: [realRouter, pinia], stubs } })
+    const names = (w.vm as unknown as { menuItems: { name: string }[] }).menuItems.map((i) => i.name)
+    expect(names).not.toContain('console-not-found')
+    expect(names).not.toContain('not-found')
+    expect(w.text()).not.toContain('页面不存在')
+    w.unmount()
+  })
+
   it('NavMenu role filters users item', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
@@ -352,7 +374,8 @@ describe('low-branch component coverage', () => {
   })
 })
 
-  it('NavMenu emits navigate on link click', async () => {
+  it('NavMenu emits navigate on every link click, including the current item', async () => {
+    // 回归（G-26）：窄屏抽屉靠该事件关闭；此前事件被删而测试从不断言 emitted，回归没被拦住。
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -361,9 +384,11 @@ describe('low-branch component coverage', () => {
     })
     await router.push('/')
     await router.isReady()
+    const pinia = createPinia()
+    setActivePinia(pinia)
     const w = mount(NavMenu, {
       global: {
-        plugins: [router],
+        plugins: [router, pinia],
         stubs: {
           SidebarMenu: { template: '<div><slot /></div>' },
           SidebarMenuItem: { template: '<div><slot /></div>' },
@@ -371,12 +396,20 @@ describe('low-branch component coverage', () => {
           SidebarGroup: { template: '<div><slot /></div>' },
           SidebarGroupContent: { template: '<div><slot /></div>' },
           SidebarGroupLabel: { template: '<div><slot /></div>' },
-          RouterLink: { template: '<a class="nav-link" @click="$attrs.onClick && $attrs.onClick()"><slot /></a>' }
+          // 与真实 RouterLink 一致：@click 作为 attrs 落到根 <a> 上，不在模板里再手动调用以免重复派发。
+          RouterLink: { template: '<a class="nav-link"><slot /></a>' }
         }
       }
     })
-    const link = w.find('.nav-link, a')
-    if (link.exists()) await link.trigger('click')
+    const links = w.findAll('a.nav-link')
+    expect(links.length).toBeGreaterThan(1)
+    for (const [index, link] of links.entries()) {
+      await link.trigger('click')
+      expect(w.emitted('navigate')).toHaveLength(index + 1)
+    }
+    // 当前选中项（路由名 dashboard）同样要派发：路由不变时抽屉也必须关闭。
+    const current = links.find((link) => link.attributes('aria-label') === '监控大盘')
+    expect(current).toBeTruthy()
     w.unmount()
   })
 

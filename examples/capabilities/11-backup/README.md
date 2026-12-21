@@ -5,7 +5,7 @@
 
 备份快照的是**用户项目单文件数据库**（项目级 KV 数据面），不含系统库，也不打包对象存储文件。
 备份默认关闭：`config.yaml` 的 `backup.enabled`（或 `SIMPLEBASE_BACKUP_ENABLED=true`）必须打开，
-否则 `/backups` 路由不挂载：CLI 拿到 HTTP 404 `not_found`（启用但实例只读时才是 503 `backup_disabled`），两种都按「未启用」整体打印 SKIP 并退出 0。
+否则 `/backups…` 路径仍会挂载但统一返回 503 `backup_disabled`（旧版服务是路由缺失的 404 `not_found`，脚本两种都认），按「未启用」整体打印 SKIP 并退出 0。
 
 ## 前置
 

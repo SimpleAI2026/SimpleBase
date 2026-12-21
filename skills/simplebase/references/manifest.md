@@ -52,7 +52,7 @@
 
 ## 对账与提示
 
-`internal/sbcli/testdata/dev/{basic,invalid}` 的 `expect.json` 同时被 Go 与 Python 测试读取，**错误与警告的文本、顺序、条数都严格比对**。改提示文案时要两端一起改，否则测试直接失败。
+`skills/simplebase/scripts/testdata/dev/{basic,invalid}` 的 `expect.json` 被 `test_sbdev.py` 读取，**错误与警告的文本、顺序、条数都严格比对**。改提示文案时要同步更新 `expect.json`，否则测试直接失败。
 - 远端多出来的资源不会被删除。
 
 ## 生成的文件
@@ -63,20 +63,15 @@
 | `.simplebase/env.<label>` | URL、project ID、`SIMPLEBASE_DATABASE_ID_<NAME>`；只有单个库时才额外写不带后缀的 `SIMPLEBASE_DATABASE_ID`。`label`：URL 主机是 `127.0.0.1`/`localhost`/`::1`/`0.0.0.0` 时固定为 `local`，否则取主机名（小写，非字母数字换成 `-`） | 不提交（init 已加入 .gitignore） |
 | `.env`、`.env.cloud` | `SIMPLEBASE_URL`、`SIMPLEBASE_API_KEY`、`SIMPLEBASE_PROJECT_ID` | 不提交 |
 
-`dev apply` 会在 `--dir` 下写 `.simplebase/`；对仓库里的样例（如 `examples/<case>`）验证时先复制到临时目录，避免留下未跟踪文件。
+`sbdev.py apply` 会在 `--dir` 下写 `.simplebase/`；对仓库里的样例（如 `examples/<case>`）验证时先复制到临时目录，避免留下未跟踪文件。
 
 **本地与远端的判定**只看 URL 主机：上面四个主机名算本地（apply 不需要 `--yes`，lock 分区为 `local#<project>`），其他一律算远端。想在本机模拟远端（例如起第二个实例）时用 `http://localhost.:<端口>` 这类非字面量主机。
 
 凭据读取顺序：`--env-file` 指定的文件 > 进程环境 > 工作区 `.env`。Key 只取自优先级最高、且设置了 Key 的那一个来源（不会把云端 URL 和进程里残留的本地 Key 拼在一起）；同一来源里 `SIMPLEBASE_TOKEN` 优先于 `SIMPLEBASE_API_KEY`，与 CLI 一致。脚本把它作为 CLI 的 token，通过子进程环境传入。
 
-## 两种入口，同一份行为
+## 重放入口
 
-| 入口 | 适用 | 凭据来源 |
-| --- | --- | --- |
-| `scripts/sbdev.py` | 没有新版 `simplebase` 二进制，或需要 `init` / `doctor` / `site`（静态站点上传与子域名发布）/ 自动读取工作区 `.env` | `--env-file`、进程环境、工作区 `.env` |
-| `simplebase dev validate\|plan\|apply\|status` | 二进制已带 `dev` 子命令（planv6.4 P0b）；CI 与 examples 初始化使用 | flag、`SIMPLEBASE_*` 环境变量、`config.json`（不读 `.env`）；`validate` 与 `status` 不需要连接配置 |
-
-两者共用同一份清单、lock 格式和重放语义，并用同一组 fixture（`internal/sbcli/testdata/dev`）对账。`simplebase dev` 额外支持 `--manifest <文件>`：清单取自该文件，其中引用的迁移与函数仍相对 `--dir`。它读取宿主机文件，所以助手模式（`SIMPLEBASE_AGENT_RUN=1`）下一律返回 `file_not_allowed`。
+工作区重放统一由 `scripts/sbdev.py` 提供（`validate|plan|apply|status`，另含 `init` / `doctor` / `site`），凭据来源为 `--env-file`、进程环境、工作区 `.env`，通过 `--bin` 调用的 `simplebase` 二进制执行远端操作；`validate` 与 `status` 不访问远端，不需要连接配置。校验与 plan 的固定期望在 `skills/simplebase/scripts/testdata/dev`。
 
 ## 退出码
 

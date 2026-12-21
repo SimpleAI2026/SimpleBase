@@ -165,6 +165,35 @@ describe('useThreadNavigation', () => {
     expect(threadId.value).toBe('t2')
   })
 
+  it('删除分区内最后一个会话：清掉地址栏 thread（保留其余参数），回到总览空态且不再加载消息', async () => {
+    // 回归（A-05）：此前只置空 threadId，URL 仍残留已删除会话的 ?thread=。
+    const replaceQuery = vi.fn()
+    // 分区只剩这一个会话：删除后列表为空。
+    const { nav, threadId, ws } = setup('g1', { replaceQuery, sectionThreads: computed(() => []) })
+    threadId.value = 't1'
+    api.agentThreads.remove.mockResolvedValue(undefined)
+    await nav.removeThread('t1')
+
+    expect(ws.removeThread).toHaveBeenCalledWith('g1', 't1')
+    expect(threadId.value).toBe('')
+    // patch 里只有 thread 键且为 undefined（useQueryPatch 据此删键并保留 tag 等其余参数）。
+    expect(replaceQuery).toHaveBeenCalledTimes(1)
+    expect(replaceQuery).toHaveBeenCalledWith({ thread: undefined })
+    expect(Object.keys(replaceQuery.mock.calls[0][0])).toEqual(['thread'])
+    expect(api.agentThreads.messages).not.toHaveBeenCalled()
+  })
+
+  it('删除的不是当前会话：不动选中项，也不改地址栏', async () => {
+    const replaceQuery = vi.fn()
+    const { nav, threadId } = setup('g1', { replaceQuery })
+    threadId.value = 't1'
+    api.agentThreads.remove.mockResolvedValue(undefined)
+    await nav.removeThread('t2')
+
+    expect(threadId.value).toBe('t1')
+    expect(replaceQuery).not.toHaveBeenCalled()
+  })
+
   it('选中不存在的会话：保持原选中，不加载消息', async () => {
     const { nav, threadId } = setup('g1')
     threadId.value = 't2'

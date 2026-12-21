@@ -18,16 +18,7 @@
         <RefreshCwIcon v-else data-icon="inline-start" />
         {{ t('common.refresh') }}
       </Button>
-      <Select v-model="statusFilter">
-        <SelectTrigger class="ml-auto h-8 w-28">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">{{ t('components.cronRuns.filterAll') }}</SelectItem>
-          <SelectItem value="completed">{{ t('components.cronRuns.filterCompleted') }}</SelectItem>
-          <SelectItem value="failed">{{ t('components.cronRuns.filterFailed') }}</SelectItem>
-        </SelectContent>
-      </Select>
+      <SelectField v-model="statusFilter" bare class="ml-auto h-8 w-28" :options="statusOptions" />
     </div>
 
     <div class="max-h-[60vh] overflow-y-auto pt-3">
@@ -102,7 +93,7 @@ import { toast } from 'vue-sonner'
 import { CopyIcon, PlayIcon, RefreshCwIcon } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import SbModal from '@/components/modal/SbModal.vue'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
@@ -137,6 +128,11 @@ const loadState = useLoadState({
 })
 const { pending, hasData, run } = loadState
 const statusFilter = ref<'all' | 'completed' | 'failed'>('all')
+const statusOptions = computed(() => [
+  { value: 'all', label: t('components.cronRuns.filterAll') },
+  { value: 'completed', label: t('components.cronRuns.filterCompleted') },
+  { value: 'failed', label: t('components.cronRuns.filterFailed') }
+])
 
 const filteredRuns = computed(() => {
   if (statusFilter.value === 'all') return runs.value
@@ -169,6 +165,9 @@ async function trigger() {
       const latest = runs.value[0]
       if (!latest || latest.status !== 'running') break
     }
+    // 执行收敛后再通知一次：触发接口是异步的，run_count / last_status 要等执行结束才回写，
+    // 上面那次 triggered 发出时任务多半还在 running，列表读到的仍是旧次数（CR-06）
+    emit('triggered')
   } catch (e) {
     toast.error(errorMessage(e, t('components.cronRuns.triggerFailed')))
   } finally {

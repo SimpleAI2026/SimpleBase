@@ -265,22 +265,33 @@ func (h *DatabaseHandler) enrichList(ctx context.Context, db catalog.Database, r
 	return true
 }
 
-// GetDatabase: GET /v1/projects/:projectID/databases/:databaseID
-func (h *DatabaseHandler) GetDatabase(c echo.Context) error {
+func (h *DatabaseHandler) requireDatabaseRequest(c echo.Context, write bool) (auth.Principal, string, string, error) {
+	if write && !h.writable {
+		return auth.Principal{}, "", "", godatabase.ErrWriterUnavailable
+	}
 	principal, ok := httpkit.PrincipalFromContext(c.Request().Context())
 	if !ok {
-		return httpkit.WriteError(c, auth.ErrMissingCredentials)
+		return auth.Principal{}, "", "", auth.ErrMissingCredentials
 	}
 	project, err := httpkit.RequireProject(c)
 	if err != nil {
-		return httpkit.WriteError(c, err)
+		return auth.Principal{}, "", "", err
 	}
 	databaseID := c.Param("databaseID")
 	if databaseID == "" {
-		return c.JSON(http.StatusBadRequest, httpkit.APIErrorBody{Error: httpkit.APIErrorDetail{Code: "invalid_request", Message: "database_id required"}})
+		return auth.Principal{}, "", "", httpkit.BadRequest(c, "database_id required")
+	}
+	return principal, project.ID, databaseID, nil
+}
+
+// GetDatabase: GET /v1/projects/:projectID/databases/:databaseID
+func (h *DatabaseHandler) GetDatabase(c echo.Context) error {
+	principal, projectID, databaseID, err := h.requireDatabaseRequest(c, false)
+	if err != nil {
+		return httpkit.WriteError(c, err)
 	}
 
-	db, err := h.svc.GetDatabase(c.Request().Context(), principal, project.ID, databaseID)
+	db, err := h.svc.GetDatabase(c.Request().Context(), principal, projectID, databaseID)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -293,23 +304,12 @@ func (h *DatabaseHandler) GetDatabase(c echo.Context) error {
 // 软删除并同步清理平面 B（DuckLake S3 前缀 / descriptor）；返回 202。
 // status 在清理成功后为 deleted（契约仍用 202；前端以列表刷新为准）。
 func (h *DatabaseHandler) DeleteDatabase(c echo.Context) error {
-	if !h.writable {
-		return httpkit.WriteError(c, godatabase.ErrWriterUnavailable)
-	}
-	principal, ok := httpkit.PrincipalFromContext(c.Request().Context())
-	if !ok {
-		return httpkit.WriteError(c, auth.ErrMissingCredentials)
-	}
-	project, err := httpkit.RequireProject(c)
+	principal, projectID, databaseID, err := h.requireDatabaseRequest(c, true)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	databaseID := c.Param("databaseID")
-	if databaseID == "" {
-		return c.JSON(http.StatusBadRequest, httpkit.APIErrorBody{Error: httpkit.APIErrorDetail{Code: "invalid_request", Message: "database_id required"}})
-	}
 
-	db, err := h.svc.DeleteDatabase(c.Request().Context(), principal, project.ID, databaseID)
+	db, err := h.svc.DeleteDatabase(c.Request().Context(), principal, projectID, databaseID)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}

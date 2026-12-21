@@ -8,14 +8,14 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli（group_runner.go / repl.go）
+//	[上游] gocloudagent/cli（repl.go）
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/cli/plan_mcp.go
 //	         │ 依赖
 //	         ▼
 //	[下游] gocloudagent/plan（工具实现）、gocloudagent/mcp（ServerSpec / NewHTTPHandler）
-//	[同包] acp.go, group_runner.go, repl.go
+//	[同包] acp.go, repl.go
 //
 // 主要符号
 //

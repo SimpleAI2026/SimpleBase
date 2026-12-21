@@ -35,6 +35,22 @@ describe('toChatMessage 失败消息还原', () => {
     const msg = toChatMessage(message({ run_status: 'completed' }))
     expect(msg.error).toBeUndefined()
   })
+
+  it('护栏暂停历史消息保留诊断，旧记录只显示固定句', () => {
+    const msg = toChatMessage(message({
+      error_code: 'guardrail_paused',
+      error_message: '连续重复调用触发护栏，本轮已中止：重复调用 `mcp__runtime__get_goal` 8 次',
+      run_status: 'failed'
+    }))
+    expect(msg.error).toBe('运行失败: 已因护栏暂停：重复调用 `mcp__runtime__get_goal` 8 次')
+
+    const legacy = toChatMessage(message({
+      error_code: 'guardrail_paused',
+      error_message: '连续重复调用触发护栏，本轮已中止',
+      run_status: 'failed'
+    }))
+    expect(legacy.error).toBe('运行失败: 已因护栏暂停')
+  })
 })
 
 describe('toChatMessage 再执行标记', () => {
@@ -54,6 +70,15 @@ describe('toChatMessage 再执行标记', () => {
   })
 })
 
+
+describe('toChatMessage runId', () => {
+  it('助手消息带上 run_id，刷新后仍能定位要重试 / 继续的 run', () => {
+    const msg = toChatMessage(message({ run_id: 'run-9', error_code: 'llm_upstream_error', run_status: 'failed' }))
+    expect(msg.runId).toBe('run-9')
+    expect(msg.retryable).toBe(true)
+    expect(toChatMessage(message({ role: 'user', run_id: 'run-9' })).runId).toBeUndefined()
+  })
+})
 
 describe('toChatMessage 工具卡历史终态', () => {
   const cards = [

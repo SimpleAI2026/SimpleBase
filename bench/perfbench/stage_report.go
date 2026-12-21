@@ -201,8 +201,8 @@ func (rc *reportCtx) writeResult(r *benchResult) error {
 	if r.Samples < 100 {
 		lowSample = " LOW-SAMPLE"
 	}
-	line := fmt.Sprintf("[%-24s] c=%-3d n=%-5d err=%-3d qps=%-8.1f p50=%-7.2f p95=%-7.2f max=%-8.2f req/sample=%d%s",
-		r.CaseID+"."+r.Label, r.Concurrency, r.Samples, r.Errors, r.QPS,
+	line := fmt.Sprintf("[%-24s] c=%-3d n=%-5d err=%-3d rps=%-8.1f p50=%-7.2f p95=%-7.2f max=%-8.2f req/sample=%d%s",
+		r.CaseID+"."+r.Label, r.Concurrency, r.Samples, r.Errors, r.RPS,
 		p50Unit, p95Unit, maxUnit, r.RequestsPerSample, lowSample)
 	if rc.Stdout != nil {
 		fmt.Fprintln(rc.Stdout, line)

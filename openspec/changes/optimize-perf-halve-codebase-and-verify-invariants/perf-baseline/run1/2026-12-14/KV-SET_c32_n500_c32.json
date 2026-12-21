@@ -1,0 +1,37 @@
+{
+  "case": "KV-SET",
+  "scenario": "c32_n500",
+  "endpoint": "kv.set",
+  "concurrency": 32,
+  "samples": 4320,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "1.925976125s",
+  "rps": 2243.0184590164636,
+  "latency_ms": {
+    "p50": 13.954208,
+    "p90": 15.447792,
+    "p95": 15.996417,
+    "p99": 23.317709,
+    "max": 37.679708,
+    "mean": 14.1489106261574
+  },
+  "stage_share_percent": {
+    "acquire": 0,
+    "auth": 0.01,
+    "catalog_lookup": 13.84,
+    "db_commit": 0.58,
+    "db_exec": 88.39,
+    "on_write": 0,
+    "project_resolve": 0,
+    "total": 60485.81,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

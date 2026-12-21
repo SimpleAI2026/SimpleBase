@@ -1,9 +1,8 @@
-// 文件说明：sse.go — SSE 连接的公共部分：解除写 deadline、统一帧格式、带自增 id 的写入器
+// 文件说明：sse.go — SSE 连接的公共部分：解除写 deadline、统一帧格式、SSE 响应头与 Flusher 写入器
 //
 // 用法
 //
 //	NewSSEWriter(c, idHeader, idValue) *SSEWriter   // 建立流并把标识放进响应头（连接在首帧前断开也能续传）
-//	(w *SSEWriter) Write(ev cloudagent.Event)        // 分配事件 ID 并写帧
 //	WriteSSEFrame(dst io.Writer, flusher http.Flusher, id int64, payload any)
 //	BeginSSE(c)                                      // 解除写 deadline（长连接）
 //
@@ -15,7 +14,7 @@
 //	[本文件] internal/api/httpkit/sse.go
 //	         │ 依赖
 //	         ▼
-//	[下游] gocloudagent/cloudagent（事件类型）
+//	[下游] 仅标准库与 echo
 //	[同包] context.go, errors.go
 //
 // 主要符号
@@ -33,11 +32,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
-	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 )
 
 // BeginSSE 为长连接响应解除 http.Server.WriteTimeout 的写 deadline。
@@ -67,13 +64,10 @@ func WriteSSEFrame(dst io.Writer, Flusher http.Flusher, id int64, payload any) {
 	}
 }
 
-// SSEWriter 是带自增帧 id 的 SSE 写入器：一条连接上的所有帧串行写出（mu），
+// SSEWriter 持有 SSE 连接的 Flusher；帧由 WriteSSEFrame 写出（帧 id 由调用方分配）。
 // run 流与轮次流共用，保证响应头与帧格式只有这一份实现。
 type SSEWriter struct {
-	c       echo.Context
 	Flusher http.Flusher
-	mu      sync.Mutex
-	seq     int64
 }
 
 // NewSSEWriter 解除写 deadline、写出 SSE 响应头（附带一个标识头，如 X-Run-Id / X-Turn-Id，
@@ -85,12 +79,5 @@ func NewSSEWriter(c echo.Context, idHeader, idValue string) *SSEWriter {
 	c.Response().Header().Set(idHeader, idValue)
 	c.Response().WriteHeader(http.StatusOK)
 	Flusher, _ := c.Response().Writer.(http.Flusher)
-	return &SSEWriter{c: c, Flusher: Flusher}
-}
-
-func (w *SSEWriter) write(ev cloudagent.Event) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.seq++
-	WriteSSEFrame(w.c.Response().Writer, w.Flusher, w.seq, ev)
+	return &SSEWriter{Flusher: Flusher}
 }

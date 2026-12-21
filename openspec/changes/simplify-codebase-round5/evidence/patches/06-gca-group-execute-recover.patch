@@ -1,0 +1,59 @@
+diff --git a/gocloudagent/group/engine_exec.go b/gocloudagent/group/engine_exec.go
+--- a/gocloudagent/group/engine_exec.go
++++ b/gocloudagent/group/engine_exec.go
+@@ -31,6 +31,14 @@
+ 		_ = e.Store.Release(context.WithoutCancel(ctx), turn.ThreadID, turn.ID)
+ 		e.reg.release(turn.ID)
+ 		e.releaseBroker(turn.ID)
++	}()
++	// 后进先出：先于上面的收尾执行。后台 goroutine 里的 panic（Runner / Store / 校验）
++	// 不兜住就会带走整个服务进程；这里把它收敛成一次轮次失败。
++	defer func() {
++		if p := recover(); p != nil {
++			e.failTurn(context.WithoutCancel(ctx), turn, "internal_panic", fmt.Errorf("panic: %v", p))
++			b.finish(EndFailed)
++		}
+ 	}()
+ 	for !e.step(at, ctx, b, &turn, g) {
+ 	}
+diff --git a/gocloudagent/group/engine_panic_test.go b/gocloudagent/group/engine_panic_test.go
+new file mode 100644
+--- /dev/null
++++ b/gocloudagent/group/engine_panic_test.go
+@@ -0,0 +1,36 @@
++// 文件说明：engine_panic_test.go — 后台执行 goroutine 的 panic 收敛测试
++//
++// 用法
++//
++//	go test ./gocloudagent/group -run 'TestEngineExecutePanic'
++//
++// 调用架构：fake Store / panic Runner → Engine.execute（recover）→ 轮次终态与错误码断言。
++// 主要符号：TestEngineExecutePanicFailsTurnInsteadOfCrashing。
++
++package group
++
++import (
++	"context"
++	"strings"
++	"testing"
++)
++
++// Runner 内的 panic 不得带走进程：轮次应以 internal_panic 失败并释放线程。
++func TestEngineExecutePanicFailsTurnInsteadOfCrashing(t *testing.T) {
++	store, turn := seedSingleTaskStore()
++	engine := newTestEngine(t, store, Group{ID: "g", MemberIDs: []string{"a"}}, runnerFunc(func(context.Context, TaskInput, func(Event)) (TaskResult, error) {
++		panic("boom")
++	}))
++	at, done := startExecuteForTest(t, engine, context.Background(), turn, Group{ID: "g", MemberIDs: []string{"a"}})
++	waitExecuteForTest(t, at, done)
++
++	if got := store.snapshotTurn(turn.ID).Status; got != TurnFailed {
++		t.Fatalf("turn status = %q, want failed", got)
++	}
++	if got := store.lastErrorCode[turn.ID]; !strings.HasPrefix(got, "internal_panic") {
++		t.Fatalf("turn error_code = %q, want internal_panic prefix", got)
++	}
++	if store.releaseCount() == 0 {
++		t.Fatal("thread was not released after panic")
++	}
++}

@@ -3,6 +3,7 @@
 // 用法
 //
 //	同包调用：cmdDocumentImport() → commands.go；cmdDocumentExport() → commands.go
+//	parseDocumentTransfer(name, args, register) 共用 --db / --collection / --format / --file 解析
 //
 // 调用架构
 //
@@ -20,6 +21,7 @@
 //
 //	cmdDocumentImport(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args ...
 //	cmdDocumentExport(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args ...
+//	parseDocumentTransfer(name string, args []string, register func(*flag.FlagSet)) ...
 
 package sbcli
 
@@ -34,69 +36,77 @@ import (
 	gosdk "github.com/linkxzhou/SimpleBase/packages/go-sdk"
 )
 
-func cmdDocumentImport(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, stdin io.Reader) (any, error) {
-	fs := flag.NewFlagSet("document import", flag.ContinueOnError)
+// parseDocumentTransfer 解析 document import / export 共用的 --db / --collection / --format / --file，
+// 其余 flag 由 register 注册到同一个 FlagSet。
+func parseDocumentTransfer(name string, args []string, register func(*flag.FlagSet)) (database, collection, format, file string, err error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	database := fs.String("db", "", "database ID")
-	collection := fs.String("collection", "", "collection name")
-	format := fs.String("format", "ndjson", "csv or ndjson")
-	file := fs.String("file", "", "input file")
-	dryRun := fs.Bool("dry-run", false, "validate without writing")
-	if err := fs.Parse(args); err != nil {
-		return nil, err
+	db := fs.String("db", "", "database ID")
+	coll := fs.String("collection", "", "collection name")
+	formatFlag := fs.String("format", "ndjson", "csv or ndjson")
+	fileFlag := fs.String("file", "", "input or output file")
+	if register != nil {
+		register(fs)
 	}
-	if *database == "" || *collection == "" || fs.NArg() != 0 {
-		return nil, usagef("document import requires --db and --collection")
+	if err := fs.Parse(args); err != nil {
+		return "", "", "", "", err
+	}
+	if *db == "" || *coll == "" || fs.NArg() != 0 {
+		return "", "", "", "", usagef("%s requires --db and --collection", name)
+	}
+	return *db, *coll, strings.ToLower(*formatFlag), *fileFlag, nil
+}
+
+func cmdDocumentImport(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, stdin io.Reader) (any, error) {
+	var dryRun bool
+	database, collection, format, file, err := parseDocumentTransfer("document import", args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&dryRun, "dry-run", false, "validate without writing")
+	})
+	if err != nil {
+		return nil, err
 	}
 	body := stdin
 	var opened *os.File
-	if *file != "" && *file != "-" {
+	if file != "" && file != "-" {
 		if cfg.Agent {
 			return nil, usagef("file_not_allowed")
 		}
-		var err error
-		opened, err = os.Open(*file)
+		opened, err = os.Open(file)
 		if err != nil {
 			return nil, err
 		}
 		defer opened.Close()
 		body = opened
 	}
-	return c.Database(*database).ImportCollection(ctx, *collection, strings.ToLower(*format), *dryRun, body)
+	return c.Database(database).ImportCollection(ctx, collection, format, dryRun, body)
 }
 
 func cmdDocumentExport(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, _ io.Reader) (any, error) {
-	fs := flag.NewFlagSet("document export", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	database := fs.String("db", "", "database ID")
-	collection := fs.String("collection", "", "collection name")
-	format := fs.String("format", "ndjson", "csv or ndjson")
-	filter := fs.String("filter", "", "record filter")
-	sort := fs.String("sort", "", "record sort")
-	fields := fs.String("fields", "", "comma-separated fields")
-	file := fs.String("file", "", "output file")
-	if err := fs.Parse(args); err != nil {
+	var filter, sortBy, fields string
+	database, collection, format, file, err := parseDocumentTransfer("document export", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&filter, "filter", "", "record filter")
+		fs.StringVar(&sortBy, "sort", "", "record sort")
+		fs.StringVar(&fields, "fields", "", "comma-separated fields")
+	})
+	if err != nil {
 		return nil, err
-	}
-	if *database == "" || *collection == "" || fs.NArg() != 0 {
-		return nil, usagef("document export requires --db and --collection")
 	}
 	if cfg.Agent {
 		return nil, usagef("agent_raw_export_disabled")
 	}
-	query := gosdk.ExportQuery{Format: strings.ToLower(*format), Filter: *filter, Sort: *sort}
-	if *fields != "" {
-		query.Fields = strings.Split(*fields, ",")
+	query := gosdk.ExportQuery{Format: format, Filter: filter, Sort: sortBy}
+	if fields != "" {
+		query.Fields = strings.Split(fields, ",")
 	}
 	var output bytes.Buffer
-	if err := c.Database(*database).ExportCollection(ctx, *collection, query, &output); err != nil {
+	if err := c.Database(database).ExportCollection(ctx, collection, query, &output); err != nil {
 		return nil, err
 	}
-	if *file != "" && *file != "-" {
-		if err := os.WriteFile(*file, output.Bytes(), 0o600); err != nil {
+	if file != "" && file != "-" {
+		if err := os.WriteFile(file, output.Bytes(), 0o600); err != nil {
 			return nil, err
 		}
-		return map[string]any{"file": *file, "bytes": output.Len()}, nil
+		return map[string]any{"file": file, "bytes": output.Len()}, nil
 	}
 	return rawOutput{data: output.Bytes()}, nil
 }

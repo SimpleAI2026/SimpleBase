@@ -33,6 +33,9 @@ import (
 	"time"
 )
 
+// maxQueryCacheItems 限制单个缓存的条目数：部分 key 含请求路径里的集合名，不设上限会被随机名撑大内存。
+const maxQueryCacheItems = 4096
+
 type queryCacheItem[T any] struct {
 	value     T
 	expiresAt time.Time
@@ -51,6 +54,7 @@ type queryCache[T any] struct {
 	ttl      time.Duration
 	items    map[string]queryCacheItem[T]
 	inflight map[string]*queryCall[T]
+	gen      uint64
 }
 
 func newQueryCache[T any](ttl time.Duration) *queryCache[T] {
@@ -79,6 +83,7 @@ func (c *queryCache[T]) Do(key string, fn func() (T, error)) (T, error) {
 	}
 	call := &queryCall[T]{done: make(chan struct{})}
 	c.inflight[key] = call
+	startGen := c.gen
 	c.mu.Unlock()
 
 	call.value, call.err = fn()
@@ -86,9 +91,33 @@ func (c *queryCache[T]) Do(key string, fn func() (T, error)) (T, error) {
 
 	c.mu.Lock()
 	delete(c.inflight, key)
-	if call.err == nil {
-		c.items[key] = queryCacheItem[T]{value: call.value, expiresAt: time.Now().Add(c.ttl)}
+	if call.err == nil && c.gen == startGen {
+		c.storeLocked(key, call.value)
 	}
 	c.mu.Unlock()
 	return call.value, call.err
+}
+
+// Delete 使 key 失效；在途查询的结果不再回写缓存（gen 保护）。
+func (c *queryCache[T]) Delete(key string) {
+	c.mu.Lock()
+	c.gen++
+	delete(c.items, key)
+	c.mu.Unlock()
+}
+
+// storeLocked 写入缓存项；已满时先清过期项，仍满则不缓存（退化为每次回源，行为不变）。调用方须持有 c.mu。
+func (c *queryCache[T]) storeLocked(key string, value T) {
+	now := time.Now()
+	if _, exists := c.items[key]; !exists && len(c.items) >= maxQueryCacheItems {
+		for k, it := range c.items {
+			if !now.Before(it.expiresAt) {
+				delete(c.items, k)
+			}
+		}
+		if len(c.items) >= maxQueryCacheItems {
+			return
+		}
+	}
+	c.items[key] = queryCacheItem[T]{value: value, expiresAt: now.Add(c.ttl)}
 }

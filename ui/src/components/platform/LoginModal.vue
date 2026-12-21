@@ -57,16 +57,8 @@
     <!-- 强制改密 -->
     <form v-else class="flex flex-col gap-4" @submit.prevent="submitPassword">
       <FieldGroup>
-        <Field>
-          <FieldLabel for="pw-old">{{ t('components.login.oldPassword') }}</FieldLabel>
-          <Input id="pw-old" v-model="oldPassword" type="password" autocomplete="current-password" />
-          <FieldDescription v-if="accountName">{{ accountName }}</FieldDescription>
-        </Field>
-        <Field :data-invalid="pwError ? true : undefined">
-          <FieldLabel for="pw-new">{{ t('components.login.newPassword') }}</FieldLabel>
-          <Input id="pw-new" v-model="newPassword" type="password" autocomplete="new-password" />
-          <FieldDescription>{{ t('components.login.newPasswordDesc') }}</FieldDescription>
-        </Field>
+        <TextField :label="t('components.login.oldPassword')" :hint="accountName ? accountName : ''" id="pw-old" v-model="oldPassword" type="password" autocomplete="current-password" />
+        <TextField :label="t('components.login.newPassword')" :invalid="pwError" :hint="t('components.login.newPasswordDesc')" id="pw-new" v-model="newPassword" type="password" autocomplete="new-password" />
         <Field :data-invalid="pwError || pwMismatch ? true : undefined">
           <FieldLabel for="pw-confirm">{{ t('components.login.confirmPassword') }}</FieldLabel>
           <Input id="pw-confirm" v-model="confirmPassword" type="password" autocomplete="new-password" />
@@ -89,6 +81,7 @@
   </SbModal>
 </template>
 <script setup lang="ts">
+import TextField from '@/components/TextField.vue'
 import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

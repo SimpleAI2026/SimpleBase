@@ -19,7 +19,7 @@
 //
 // 主要符号
 //
-//	const maxHistoryChars / maxUserChars
+//	const maxUserChars
 //	AssembleInstruction(sections ...string) string
 
 package cloudagent
@@ -30,10 +30,7 @@ import (
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
 
-const (
-	maxHistoryChars = 12000
-	maxUserChars    = 8000
-)
+const maxUserChars = 8000
 
 // AssembleInstruction joins non-empty prompt sections in the supplied order.
 func AssembleInstruction(sections ...string) string {

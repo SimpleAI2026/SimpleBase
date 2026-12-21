@@ -103,6 +103,22 @@ func (m *Manager) execSandbox(ctx context.Context, r Sandbox, spec vm.ExecSpec, 
 	return out, nil
 }
 
+func (m *Manager) withActiveSandbox(ctx context.Context, projectID, id string, rejectAgent bool, fn func(Sandbox) error) error {
+	return m.withLock(ctx, id, func() error {
+		r, err := m.Get(ctx, projectID, id, false)
+		if err != nil {
+			return err
+		}
+		if rejectAgent && r.Source == "agent" {
+			return ErrBusy
+		}
+		if r.Status == "expired" {
+			return ErrGone
+		}
+		return fn(r)
+	})
+}
+
 // Exec 同步执行；非零退出与超时为成功 HTTP 结果（§7.2）。
 func (m *Manager) Exec(ctx context.Context, projectID, id string, in ExecInput) (ExecOutput, error) {
 	spec, err := m.validExec(in)
@@ -110,17 +126,7 @@ func (m *Manager) Exec(ctx context.Context, projectID, id string, in ExecInput) 
 		return ExecOutput{}, err
 	}
 	var out ExecOutput
-	err = m.withLock(ctx, id, func() error {
-		r, err := m.Get(ctx, projectID, id, false)
-		if err != nil {
-			return err
-		}
-		if r.Source == "agent" {
-			return ErrBusy
-		}
-		if r.Status == "expired" {
-			return ErrGone
-		}
+	err = m.withActiveSandbox(ctx, projectID, id, true, func(r Sandbox) error {
 		out, err = m.execSandbox(ctx, r, spec, "")
 		return err
 	})
@@ -133,14 +139,7 @@ func (m *Manager) ReadFile(ctx context.Context, projectID, id, p string) (FileCo
 	if err != nil {
 		return result, err
 	}
-	err = m.withLock(ctx, id, func() error {
-		r, err := m.Get(ctx, projectID, id, false)
-		if err != nil {
-			return err
-		}
-		if r.Status == "expired" {
-			return ErrGone
-		}
+	err = m.withActiveSandbox(ctx, projectID, id, false, func(r Sandbox) error {
 		data, err := m.driver.ReadFile(ctx, m.target(r), clean)
 		if err != nil {
 			if errors.Is(err, vm.ErrFileNotFound) {
@@ -209,17 +208,7 @@ func (m *Manager) RemoveFile(ctx context.Context, projectID, id, p string) error
 	if err != nil {
 		return err
 	}
-	return m.withLock(ctx, id, func() error {
-		r, err := m.Get(ctx, projectID, id, false)
-		if err != nil {
-			return err
-		}
-		if r.Source == "agent" {
-			return ErrBusy
-		}
-		if r.Status == "expired" {
-			return ErrGone
-		}
+	return m.withActiveSandbox(ctx, projectID, id, true, func(r Sandbox) error {
 		if err = m.driver.RemoveFile(ctx, m.target(r), clean); err != nil {
 			m.logger.Warn("sandbox driver remove file failed", zap.String("sandbox_id", id), zap.String("path", clean), zap.Error(err))
 			return fmt.Errorf("%w: remove file", vm.ErrBackend)
@@ -237,14 +226,7 @@ func (m *Manager) ListDir(ctx context.Context, projectID, id, p string) ([]vm.Fi
 		return nil, err
 	}
 	var entries []vm.FileEntry
-	err = m.withLock(ctx, id, func() error {
-		r, err := m.Get(ctx, projectID, id, false)
-		if err != nil {
-			return err
-		}
-		if r.Status == "expired" {
-			return ErrGone
-		}
+	err = m.withActiveSandbox(ctx, projectID, id, false, func(r Sandbox) error {
 		entries, err = m.driver.ListDir(ctx, m.target(r), clean)
 		if err != nil {
 			m.logger.Warn("sandbox driver list failed", zap.String("sandbox_id", id), zap.String("path", clean), zap.Error(err))

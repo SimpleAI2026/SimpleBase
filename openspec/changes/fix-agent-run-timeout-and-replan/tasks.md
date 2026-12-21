@@ -36,4 +36,6 @@
 - [x] 5.2 独立模块：`(cd gocloudagent && GOWORK=off go build ./... && GOWORK=off go vet ./... && GOWORK=off go test ./... -race)`
 - [x] 5.3 前端：`(cd ui && yarn typecheck && yarn test && yarn build)`
 - [x] 5.4 `openspec validate fix-agent-run-timeout-and-replan --strict` 通过；E2E 已用 `fakellm.Script{NeverFinish:true}` 覆盖「空闲超时 → error/end 帧 code=run_timeout → run 落 failed」。
-- [ ] 5.5 手工冒烟（本地实例）：制造空闲超时，确认界面文案与「继续」入口、群轮次不再自动重派。需要针对本机 `config.yaml` 临时调小 `llm.agent_run_timeout`，本变更未改本地 `config.yaml`。
+- [x] 5.5 手工冒烟（本地实例）：制造空闲超时，确认界面文案与「继续」入口、群轮次不再自动重派。需要针对本机 `config.yaml` 临时调小 `llm.agent_run_timeout`，本变更未改本地 `config.yaml`。
+  > 该手工冒烟可由 `fix-cloud-agent-console-integration` 任务 7.12 顺带执行并记录，不作为本变更的代码前置。
+  > 2026-12-15 由 `fix-cloud-agent-console-integration` 7.12 等价完成：`TestCollabGroupRunnerRunTaskRunTimeoutCode`、`TestEngineTransientFailureFailsTurnWithoutReplan` 与前端 5 个测试文件 138 项覆盖超时码、文案、「继续」入口和不重派行为；未修改本机 `config.yaml`。

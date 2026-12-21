@@ -59,6 +59,7 @@ import { api } from '../../services/api'
 import type { GoFunctionItem, GoFuncVersionSummary } from '../../services/types'
 import { useProjectStore } from '../../stores/project'
 import { formatTime } from '../../utils/format'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   open: boolean
@@ -94,22 +95,19 @@ async function activate(version: number) {
   /* v8 ignore next */
   if (!props.record) return
   activating.value = true
-  try {
+  await runAction(async () => {
     await api.gofunctions.activate(projectStore.id, props.record.name, version)
     toast.success(t('components.goFuncVersions.setActiveSuccess', { n: version }))
     await load()
     emit('changed')
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.goFuncVersions.actionFailed')))
-  } finally {
+  }, t('components.goFuncVersions.actionFailed'))
     activating.value = false
-  }
 }
 
 async function viewSource(v: GoFuncVersionSummary) {
   /* v8 ignore next */
   if (!props.record) return
-  try {
+  await runAction(async () => {
     const item = await api.gofunctions.get(projectStore.id, props.record.name)
     const hit = (item.versions || []).find((x) => x.version === v.version)
     const src = hit?.source ?? item.source ?? ''
@@ -118,9 +116,7 @@ async function viewSource(v: GoFuncVersionSummary) {
       () => t('components.goFuncVersions.sourceCopied', { n: v.version }),
       (error) => errorMessage(error, t('components.goFuncVersions.readSourceFailed'))
     )
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.goFuncVersions.readSourceFailed')))
-  }
+  }, t('components.goFuncVersions.readSourceFailed'))
 }
 
 watch(

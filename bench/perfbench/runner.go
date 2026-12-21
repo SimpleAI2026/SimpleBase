@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 )
@@ -44,7 +45,9 @@ type RunOptions struct {
 	OutputRoot  string        // 原始数据目录（默认 output/perf）
 	Stdout      io.Writer
 	// CacheRoot 覆盖缓存目录（默认临时目录；传入时压测后不清理，便于排查）。
-	CacheRoot string
+	CacheRoot  string
+	Baseline   string  // 基线汇总 JSON；空则只生成报告
+	MaxRegress float64 // RPS 下降或延迟上升的最大允许百分比
 }
 
 // Run 执行选定套件并输出报告。返回非零 exit code 语义的错误。
@@ -55,6 +58,15 @@ func Run(ctx context.Context, opt RunOptions) error {
 	suite := opt.Suite
 	if suite == "" {
 		suite = "all"
+	}
+	if opt.Concurrency < 1 {
+		return fmt.Errorf("perfbench: concurrency must be positive")
+	}
+	if opt.Samples < 1 {
+		return fmt.Errorf("perfbench: samples must be positive")
+	}
+	if opt.Warmup < 0 {
+		return fmt.Errorf("perfbench: warmup must be non-negative")
 	}
 
 	cacheRoot := opt.CacheRoot
@@ -98,7 +110,8 @@ func Run(ctx context.Context, opt RunOptions) error {
 	}
 	label := fmt.Sprintf("c%d_n%d", opt.Concurrency, opt.Samples)
 
-	var failed int
+	results := make([]benchResult, 0, len(cases))
+	setupFailures := make([]setupFailure, 0)
 	for _, bc := range cases {
 		// 每条用例独立计时；失败不中断整体（错误率即结果的一部分）。
 		res, err := runCase(env, bc, benchOptions{
@@ -110,22 +123,50 @@ func Run(ctx context.Context, opt RunOptions) error {
 		})
 		if err != nil {
 			fmt.Fprintf(opt.Stdout, "[%-14s] SETUP-FAIL: %v\n", bc.ID, err)
-			failed++
+			setupFailures = append(setupFailures, setupFailure{CaseID: bc.ID, Error: err.Error()})
 			continue
 		}
 		res.RunEnv = map[string]string{
-			"go":   runtime.Version(),
-			"os":   runtime.GOOS + "/" + runtime.GOARCH,
-			"cpus": fmt.Sprintf("%d", runtime.NumCPU()),
+			"go":         runtime.Version(),
+			"os":         runtime.GOOS + "/" + runtime.GOARCH,
+			"cpus":       fmt.Sprintf("%d", runtime.NumCPU()),
+			"gomaxprocs": fmt.Sprintf("%d", runtime.GOMAXPROCS(0)),
 		}
 		if err := rc.writeResult(res); err != nil {
 			return fmt.Errorf("perfbench: write result %s: %w", bc.ID, err)
 		}
+		results = append(results, *res)
+	}
+
+	reportPath := filepath.Join(outDir, fmt.Sprintf("report_%s_%s.json", sanitize(suite), sanitize(label)))
+	report := runReport{
+		SchemaVersion: runReportSchemaVersion,
+		Suite:         suite,
+		Concurrency:   opt.Concurrency,
+		Samples:       opt.Samples,
+		MinDuration:   opt.Duration.String(),
+		Warmup:        opt.Warmup,
+		Environment:   currentRunEnvironment(),
+		Cases:         results,
+		SetupFailures: setupFailures,
+	}
+	if err := writeRunReport(reportPath, report); err != nil {
+		return fmt.Errorf("perfbench: write summary: %w", err)
 	}
 
 	fmt.Fprintln(opt.Stdout, "")
 	fmt.Fprintf(opt.Stdout, "done: %d case(s) run, %d setup-failed; raw data: %s\n",
-		len(cases)-failed, failed, outDir)
+		len(results), len(setupFailures), outDir)
+	fmt.Fprintf(opt.Stdout, "report: %s\n", reportPath)
+	if len(setupFailures) > 0 {
+		return fmt.Errorf("perfbench: %d case(s) failed during setup or warmup", len(setupFailures))
+	}
+	if opt.Baseline != "" {
+		if err := compareBaseline(opt.Baseline, report, opt.MaxRegress); err != nil {
+			return err
+		}
+		fmt.Fprintf(opt.Stdout, "baseline: %s max-regress=%.2f%% PASS\n", opt.Baseline, opt.MaxRegress)
+	}
 	return nil
 }
 

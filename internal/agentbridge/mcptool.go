@@ -25,7 +25,6 @@
 //	func NewMCPToolSet(tools []MCPTool) MCPToolSet
 //	func (s MCPToolSet) Find(name string) (MCPTool, bool)
 //	func PlanMCPTool(t plan.Tool) MCPTool
-//	func WithToolCallID(ctx context.Context, id string) context.Context
 //	func ToolCallIDFrom(ctx context.Context) string
 //
 // 背景：执行内核换成 codex-acp 后，宿主不再把工具装进进程内 Agent，
@@ -38,7 +37,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/plan"
@@ -82,16 +80,6 @@ func (s MCPToolSet) All() []MCPTool { return s.tools }
 // Len 返回工具数量。
 func (s MCPToolSet) Len() int { return len(s.tools) }
 
-// Names 返回排序后的工具名（稳定的展示与测试顺序）。
-func (s MCPToolSet) Names() []string {
-	out := make([]string, 0, len(s.tools))
-	for _, t := range s.tools {
-		out = append(out, t.Name)
-	}
-	sort.Strings(out)
-	return out
-}
-
 // Find 按名字查找工具。
 func (s MCPToolSet) Find(name string) (MCPTool, bool) {
 	for _, t := range s.tools {
@@ -100,21 +88,6 @@ func (s MCPToolSet) Find(name string) (MCPTool, bool) {
 		}
 	}
 	return MCPTool{}, false
-}
-
-// Remove 返回去掉指定名字后的工具集（用于去重：宿主工具优先）。
-func (s MCPToolSet) Remove(names map[string]bool) MCPToolSet {
-	if len(names) == 0 {
-		return s
-	}
-	out := make([]MCPTool, 0, len(s.tools))
-	for _, t := range s.tools {
-		if names[t.Name] {
-			continue
-		}
-		out = append(out, t)
-	}
-	return MCPToolSet{tools: out}
 }
 
 // newMCPTool 由「入参结构体 + 处理函数」构造工具：Schema 由结构体反射生成，
@@ -152,14 +125,6 @@ func PlanMCPTool(t plan.Tool) MCPTool {
 
 // toolCallIDKey 是工具调用 ID 在 context 里的键。
 type toolCallIDKey struct{}
-
-// WithToolCallID 把 MCP 侧的调用 ID 放进 context（执行端据此对齐 tool_call 事件与确认）。
-func WithToolCallID(ctx context.Context, id string) context.Context {
-	if id == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, toolCallIDKey{}, id)
-}
 
 // ToolCallIDFrom 读出 context 里的工具调用 ID；没有时返回空串。
 func ToolCallIDFrom(ctx context.Context) string {

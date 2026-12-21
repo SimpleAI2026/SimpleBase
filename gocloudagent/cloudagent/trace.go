@@ -107,6 +107,9 @@ func (t Tracer) finish(req RunRequest, res RunResult) {
 		zap.Int("completion_tokens", res.CompletionTokens),
 		zap.Int("reasoning_tokens", res.ReasoningTokens),
 		zap.Int("tool_calls", res.ToolCalls),
+		zap.String("guardrail_kind", res.GuardrailKind),
+		zap.String("guardrail_tool", res.GuardrailTool),
+		zap.Int("guardrail_count", res.GuardrailCount),
 		zap.String("assistant", HashSummary(res.Content)),
 	)
 	t.Payload("gocloudagent: assistant output", "content", res.Content)

@@ -38,11 +38,6 @@ func cronFlags(args []string) (map[string]*string, error) {
 	return f, err
 }
 
-func cmdCronList(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	raw, err := c.ListCronJobs(ctx)
-	return resultOf(raw), err
-}
-
 func cmdCronCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
 	f, err := cronFlags(args)
 	if err != nil {

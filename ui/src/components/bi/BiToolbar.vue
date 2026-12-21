@@ -4,14 +4,7 @@
     <span class="text-sm text-muted-foreground">{{ t('pages.dataBrowser.dataSource') }}</span>
 
     <!-- 只有一个 ready 库时隐藏库下拉（每个项目只有一个用户库） -->
-    <Select v-if="databases.length > 1" :model-value="databaseId || undefined" @update:model-value="emit('select-database', String($event))">
-      <SelectTrigger class="w-full sm:w-52" size="sm" :disabled="loading" data-field="database">
-        <SelectValue :placeholder="t('pages.dataBrowser.database')" />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem v-for="d in databases" :key="d.id" :value="d.id">{{ d.name }}</SelectItem>
-      </SelectContent>
-    </Select>
+    <SelectField v-if="databases.length > 1" bare :model-value="databaseId || undefined" :options="databases.map((d) => ({ value: d.id, label: d.name }))" :placeholder="t('pages.dataBrowser.database')" class="w-full sm:w-52" size="sm" :disabled="loading" data-field="database" @update:model-value="emit('select-database', $event)" />
 
     <!-- 数据源：集合与 SQL 表放在同一个下拉里，值是 encodeSource(...)；没有数据源时禁用 -->
     <Select :model-value="sourceValue || undefined" @update:model-value="onSource(String($event))">
@@ -38,14 +31,7 @@
     </div>
 
     <div class="ml-auto flex flex-wrap items-center gap-2">
-      <Select :model-value="refreshKey" @update:model-value="emit('update:refresh', String($event) as RefreshKey)">
-        <SelectTrigger class="w-32" size="sm" :aria-label="t('components.bi.refresh.label')" data-field="refresh">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem v-for="key in REFRESH_KEYS" :key="key" :value="key">{{ refreshLabel(key) }}</SelectItem>
-        </SelectContent>
-      </Select>
+      <SelectField bare :model-value="refreshKey" :options="REFRESH_KEYS.map((key) => ({ value: key, label: refreshLabel(key) }))" class="w-32" size="sm" :aria-label="t('components.bi.refresh.label')" data-field="refresh" @update:model-value="emit('update:refresh', $event as RefreshKey)" />
 
       <Button variant="outline" size="sm" :disabled="loading" data-action="refresh" @click="emit('refresh')">
         <Spinner v-if="loading" data-icon="inline-start" />
@@ -92,6 +78,7 @@ import { DatabaseIcon, DownloadIcon, EyeIcon, RefreshCwIcon, TableIcon, UploadIc
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import type { CollectionInfo, DatabaseItem, SchemaTable } from '@/services/types'
 import { decodeSource, encodeSource, type BiSource, type BiSourceKind } from '@/utils/bi-source'

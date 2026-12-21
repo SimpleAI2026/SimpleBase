@@ -160,9 +160,6 @@ func ReflectToolSpec() agentcore.ToolSpec {
 	return toolSpec(ToolReflect, reflectDescription, reflectSchema)
 }
 
-// PlanSchemaJSON 返回 plan 工具参数的原始 JSON Schema。
-func PlanSchemaJSON() json.RawMessage { return json.RawMessage(planSchema) }
-
 // ParseDecision 解析 plan 工具参数（宽容：容忍代码块包裹与首尾杂文）。
 func ParseDecision(raw string) (Decision, error) {
 	body := extractJSONObject(raw)

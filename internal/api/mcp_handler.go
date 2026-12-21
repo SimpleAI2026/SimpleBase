@@ -278,7 +278,8 @@ type mcpTestResult struct {
 func (h *mcpServerHandler) Test(c echo.Context) error {
 	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
 		if h.testConnect == nil {
-			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusServiceUnavailable, "mcp is not enabled"))
+			// 稳定错误码 mcp_disabled：控制台按码本地化，不再透出英文文案（文案与状态码保持不变）。
+			return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusServiceUnavailable, "mcp_disabled", "mcp is not enabled", httpkit.RequestID(c)))
 		}
 		srv, err := h.store.GetMCPServer(c.Request().Context(), pc.ID, c.Param("serverID"))
 		if errors.Is(err, sql.ErrNoRows) {

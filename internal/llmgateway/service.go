@@ -221,6 +221,31 @@ func (s *service) recordTrace(ctx context.Context, t LLMTrace) {
 }
 
 // traceError 提取错误码与消息（截断由存储层兜底）。
+// logUpstreamError 记录一次上游调用失败。只带供应商名、base_url、模型与上游状态码，
+// 不含密钥：上游 401/403 最终只对用户显示「模型服务鉴权失败」，这里能直接看出是哪个
+// 供应商、哪个地址拒了请求，以及上游给出的原因。
+func (s *service) logUpstreamError(projectID string, cfg ProviderConfig, model string, stream bool, err error) {
+	if s == nil || s.logger == nil || err == nil {
+		return
+	}
+	fields := []zap.Field{
+		zap.String("project", projectID),
+		zap.String("provider", cfg.Name),
+		zap.String("base_url", cfg.BaseURL),
+		zap.String("model", model),
+		zap.Bool("stream", stream),
+		zap.String("err", err.Error()),
+	}
+	var le *providers.LiteLLMError
+	if errors.As(err, &le) {
+		fields = append(fields,
+			zap.Int("upstream_status", le.StatusCode),
+			zap.String("upstream_type", string(le.Type)),
+			zap.String("upstream_message", le.Message))
+	}
+	s.logger.Warn("llmgateway: upstream call failed", fields...)
+}
+
 func traceError(err error) (code, message string) {
 	if err == nil {
 		return "", ""
@@ -478,12 +503,13 @@ func (s *service) prepareRequest(ctx context.Context, projectID string, req Requ
 // Chat 执行非流式对话。
 func (s *service) Chat(ctx context.Context, projectID string, req Request) (Response, error) {
 	start := time.Now()
-	c, _, lreq, err := s.prepareRequest(ctx, projectID, req)
+	c, cfg, lreq, err := s.prepareRequest(ctx, projectID, req)
 	if err != nil {
 		return Response{}, err
 	}
 	resp, err := c.Chat(ctx, lreq)
 	if err != nil {
+		s.logUpstreamError(projectID, cfg, lreq.Model, false, err)
 		werr := fmt.Errorf("llmgateway: chat: %w", err)
 		code, msg := traceError(err)
 		t := LLMTrace{
@@ -544,6 +570,7 @@ func (s *service) Stream(ctx context.Context, projectID string, req Request) (St
 	}
 	reader, err := c.Stream(ctx, lreq)
 	if err != nil {
+		s.logUpstreamError(projectID, cfg, lreq.Model, true, err)
 		werr := fmt.Errorf("llmgateway: stream: %w", err)
 		code, msg := traceError(err)
 		t := LLMTrace{
@@ -609,4 +636,35 @@ func checkModelAllowed(cfg ProviderConfig, model string) error {
 		}
 	}
 	return fmt.Errorf("%w: %s", ErrModelNotAllowed, model)
+}
+
+// ToolCallInput 描述构建 provider 消息时的一条工具调用。
+type ToolCallInput struct {
+	ID        string
+	Name      string
+	Arguments string
+}
+
+// BuildProviderMessage 构造统一的 litellm providers.Message。
+func BuildProviderMessage(role, content, toolCallID string, calls []ToolCallInput) providers.Message {
+	pm := providers.Message{Role: role, Content: content, ToolCallID: toolCallID}
+	for _, tc := range calls {
+		pm.ToolCalls = append(pm.ToolCalls, providers.ToolCall{
+			ID: tc.ID, Type: "function",
+			Function: providers.FunctionCall{Name: tc.Name, Arguments: tc.Arguments},
+		})
+	}
+	return pm
+}
+
+// BuildProviderTool 构造统一的 litellm providers.Tool。
+func BuildProviderTool(name, description string, rawParams json.RawMessage) providers.Tool {
+	var params any = map[string]any{"type": "object", "properties": map[string]any{}}
+	if len(rawParams) > 0 {
+		params = rawParams
+	}
+	return providers.Tool{
+		Type:     "function",
+		Function: providers.FunctionDef{Name: name, Description: description, Parameters: params},
+	}
 }

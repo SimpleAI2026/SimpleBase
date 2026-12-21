@@ -10,25 +10,8 @@
     @update:open="emit('update:open', $event)"
   >
     <FieldGroup>
-      <Field>
-        <FieldLabel for="kv-create-key">{{ t('components.kvCreate.keyLabel') }}</FieldLabel>
-        <Input id="kv-create-key" v-model="keyName" :placeholder="t('components.kvCreate.keyPlaceholder')" />
-      </Field>
-      <Field>
-        <FieldLabel>{{ t('components.kvCreate.typeLabel') }}</FieldLabel>
-        <Select v-model="keyType">
-          <SelectTrigger class="w-full">
-            <SelectValue :placeholder="t('components.kvCreate.typePlaceholder')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="string">String</SelectItem>
-            <SelectItem value="hash">Hash</SelectItem>
-            <SelectItem value="list">List</SelectItem>
-            <SelectItem value="set">Set</SelectItem>
-            <SelectItem value="zset">ZSet</SelectItem>
-          </SelectContent>
-        </Select>
-      </Field>
+      <TextField :label="t('components.kvCreate.keyLabel')" id="kv-create-key" v-model="keyName" :placeholder="t('components.kvCreate.keyPlaceholder')" />
+      <SelectField v-model="keyType" :label="t('components.kvCreate.typeLabel')" :placeholder="t('components.kvCreate.typePlaceholder')" :options="keyTypeOptions" />
 
       <Field v-if="keyType === 'string'">
         <FieldLabel for="kv-create-string">{{ t('components.kvCreate.valueLabel') }}</FieldLabel>
@@ -88,15 +71,7 @@
       <Field>
         <FieldLabel>{{ t('components.kvCreate.expiryLabel') }}</FieldLabel>
         <div class="flex flex-wrap items-center gap-2">
-          <Select v-model="ttlMode">
-            <SelectTrigger class="w-36 shrink-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">{{ t('components.kvCreate.ttlForever') }}</SelectItem>
-              <SelectItem value="custom">{{ t('components.kvCreate.ttlCustom') }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField v-model="ttlMode" bare class="w-36 shrink-0" :options="ttlModeOptions" />
           <Input
             v-if="ttlMode === 'custom'"
             v-model="ttlSeconds"
@@ -113,6 +88,8 @@
 </template>
 
 <script setup lang="ts">
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -120,7 +97,6 @@ import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '../../../services/api'
 import SbModal from '../../modal/SbModal.vue'
@@ -140,6 +116,17 @@ const { t } = useI18n()
 
 const keyName = ref('')
 const keyType = ref<'string' | 'hash' | 'list' | 'set' | 'zset'>('string')
+const keyTypeOptions = [
+  { value: 'string', label: 'String' },
+  { value: 'hash', label: 'Hash' },
+  { value: 'list', label: 'List' },
+  { value: 'set', label: 'Set' },
+  { value: 'zset', label: 'ZSet' }
+]
+const ttlModeOptions = computed(() => [
+  { value: 'none', label: t('components.kvCreate.ttlForever') },
+  { value: 'custom', label: t('components.kvCreate.ttlCustom') }
+])
 const stringValue = ref('')
 const hashPairs = ref([{ field: '', value: '' }])
 const listText = ref('')
@@ -190,21 +177,32 @@ function lines(text: string): string[] {
   return text.split('\n').map((s) => s.trim()).filter((s) => s.length > 0)
 }
 
+/** 重名：提示后保持弹窗打开，便于直接改名重试。 */
+function rejectExisting(key: string) {
+  toast.error(t('components.kvCreate.keyExists', { key }))
+}
+
 async function submit() {
   const key = keyName.value.trim()
   if (!key) return
   submitting.value = true
   try {
     const pid = props.projectId
+    // 新建不是覆盖：同名 Key 已存在时拒绝。String 的 SET 会静默覆盖旧值，
+    // Hash / List / Set / ZSet 的写入则会合并进已有结构，都不是用户点「创建」想要的结果。
+    const exists = await api.kv.exec(pid, { type: 'cmd', argvs: ['EXISTS', key] })
+    if (typeof exists === 'number' && exists > 0) return rejectExisting(key)
     // 类型化写入统一带 ttl_ms（0 之外的正数相对过期），不再区分命令补 expire
     const ttlMs = ttlMode.value === 'custom' ? Number(ttlSeconds.value) * 1000 : undefined
     const common = ttlMs !== undefined ? { ttl_ms: ttlMs } : {}
     switch (keyType.value) {
       case 'string': {
-        await api.kv.exec(pid, {
+        // nx 兜底查重与写入之间被他人抢先创建的窗口；条件不满足时后端返回 null（成功为 "OK"）
+        const reply = await api.kv.exec(pid, {
           type: 'String',
-          args: { key, value: stringValue.value, ...common }
+          args: { key, value: stringValue.value, nx: true, ...common }
         })
+        if (reply === null) return rejectExisting(key)
         break
       }
       case 'hash': {

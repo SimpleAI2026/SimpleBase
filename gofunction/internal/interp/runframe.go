@@ -66,10 +66,6 @@ func visitInstr(fr *frame, instr ssa.Instruction) step {
 		c = runReturn(fr, instr)
 	case *ssa.IndexAddr:
 		c = runIndexAddr(fr, instr)
-	case *ssa.Index:
-		c = runIndex(fr, instr)
-	case *ssa.Field:
-		c = runField(fr, instr)
 	case *ssa.FieldAddr:
 		c = runFieldAddr(fr, instr)
 	case *ssa.Store:
@@ -98,12 +94,6 @@ func visitInstr(fr *frame, instr ssa.Instruction) step {
 		c = runConvert(fr, instr)
 	case *ssa.Range:
 		c = runRange(fr, instr)
-	case *ssa.Next:
-		c = runNext(fr, instr)
-	case *ssa.ChangeType:
-		c = runChangeType(fr, instr)
-	case *ssa.ChangeInterface:
-		c = runChangeInterface(fr, instr)
 	case *ssa.MakeClosure:
 		c = runMakeClosure(fr, instr)
 	case *ssa.Defer:

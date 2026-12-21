@@ -1,0 +1,35 @@
+{
+  "case": "KV-GET",
+  "scenario": "c8_n500",
+  "endpoint": "kv.get",
+  "concurrency": 8,
+  "samples": 4464,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "1.565089291s",
+  "rps": 2852.2334320924056,
+  "latency_ms": {
+    "p50": 2.680458,
+    "p90": 3.378375,
+    "p95": 3.740459,
+    "p99": 4.393708,
+    "max": 5.747375,
+    "mean": 2.7809509715501735
+  },
+  "stage_share_percent": {
+    "acquire": 0.02,
+    "auth": 0.08,
+    "catalog_lookup": 88.42,
+    "project_resolve": 0.01,
+    "total": 11909.2,
+    "unattributed": 11.47,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

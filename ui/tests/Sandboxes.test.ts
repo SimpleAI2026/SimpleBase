@@ -56,6 +56,19 @@ describe('Sandboxes', () => {
     expect(api.sandboxes.pause).toHaveBeenCalled()
   })
 
+  it('列表「模板」列与创建弹窗用同一展示名：默认镜像带别名，其余原样', async () => {
+    api.sandboxes.capabilities.mockResolvedValue({ ...available, images: ['host', 'python:3.12-slim'], defaultImage: 'host', defaultTemplate: 'base' })
+    api.sandboxes.list.mockResolvedValue([
+      // 真实后端对默认镜像的实例在 alias 字段返回别名（converter 优先读 alias），所以列表里是 base 而不是 host
+      { ...sample, id: 'sbx-h', name: 'on-host', templateId: 'base' },
+      { ...sample, id: 'sbx-h2', name: 'on-host-id', templateId: 'host' },
+      { ...sample, id: 'sbx-p', name: 'on-python', templateId: 'python:3.12-slim' }
+    ])
+    const { wrapper } = await mountWithApp(Sandboxes, { stubs })
+    const cells = wrapper.findAll('tbody tr').map((tr) => tr.findAll('td')[2]?.text())
+    expect(cells).toEqual(['host (base)', 'host (base)', 'python:3.12-slim'])
+  })
+
   it('starts, removes and surfaces failed sandbox requests', async () => {
     api.sandboxes.capabilities.mockResolvedValue(available)
     api.sandboxes.list.mockResolvedValue([{ ...sample, state: 'paused', status: 'stopped' }])

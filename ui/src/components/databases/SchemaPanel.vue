@@ -41,18 +41,7 @@
               :placeholder="t('components.schemaPanel.columnNamePlaceholder')"
               class="min-w-28 flex-1"
             />
-            <Select v-model="draft.type">
-              <SelectTrigger
-                :id="'schema-type-' + index"
-                class="w-32 shrink-0"
-                :aria-label="t('components.schemaPanel.columnType')"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem v-for="item in columnTypes" :key="item" :value="item">{{ item }}</SelectItem>
-              </SelectContent>
-            </Select>
+            <SelectField v-model="draft.type" bare :id="'schema-type-' + index" class="w-32 shrink-0" :aria-label="t('components.schemaPanel.columnType')" :options="columnTypeOptions" />
             <label class="flex items-center gap-1 text-xs text-muted-foreground">
               <input :id="'schema-null-' + index" v-model="draft.nullable" type="checkbox" />
               {{ t('components.schemaPanel.nullable') }}
@@ -65,32 +54,14 @@
         </form>
         <form class="add-column space-y-2" @submit.prevent="submitColumn">
           <h4 class="text-sm font-medium">{{ t('components.schemaPanel.addColumnSection') }}</h4>
-          <Select
-            :model-value="addTable || undefined"
-            :disabled="!tables.length"
-            @update:model-value="(v: string) => (addTable = v)"
-          >
-            <SelectTrigger id="schema-add-table" :aria-label="t('components.schemaPanel.targetTable')">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="table in tables" :key="table.name" :value="table.name">{{ table.name }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField bare :model-value="addTable || undefined" :disabled="!tables.length" @update:model-value="(v: string) => (addTable = v)" id="schema-add-table" :aria-label="t('components.schemaPanel.targetTable')" :options="tableOptions" />
           <Input
             id="schema-add-name"
             v-model="addName"
             :placeholder="t('components.schemaPanel.columnNamePlaceholder')"
             :disabled="!tables.length"
           />
-          <Select v-model="addType" :disabled="!tables.length">
-            <SelectTrigger id="schema-add-type" :aria-label="t('components.schemaPanel.columnType')">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="item in columnTypes" :key="item" :value="item">{{ item }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField bare v-model="addType" :disabled="!tables.length" :options="columnTypeOptions" id="schema-add-type" :aria-label="t('components.schemaPanel.columnType')" />
           <label class="flex items-center gap-1 text-xs text-muted-foreground">
             <input id="schema-add-nullable" v-model="addNullable" type="checkbox" :disabled="!tables.length" />
             {{ t('components.schemaPanel.nullable') }}
@@ -109,21 +80,22 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import SelectField from '@/components/SelectField.vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/services/api'
 import type { DatabaseItem, SchemaColumn, SchemaTable } from '@/services/api'
-import { errorMessage } from '@/utils/format'
 import SbAsyncRegion from '../SbAsyncRegion.vue'
 import SchemaRowsModal from './SchemaRowsModal.vue'
 import { useLoadState } from '@/composables/useLoadState'
+import { runAction } from '@/utils/action'
 
 const columnTypes = ['INTEGER', 'BIGINT', 'DOUBLE', 'VARCHAR', 'BOOLEAN', 'TIMESTAMP', 'DATE', 'JSON']
+const columnTypeOptions = columnTypes.map((item) => ({ value: item, label: item }))
 const maxDrafts = 16
 
 const { t } = useI18n()
@@ -148,6 +120,7 @@ const loadState = useLoadState({
 })
 const { settled, showError, run } = loadState
 const tables = ref<SchemaTable[]>([])
+const tableOptions = computed(() => tables.value.map((table) => ({ value: table.name, label: table.name })))
 const tableName = ref('')
 const drafts = ref<ColumnDraft[]>([{ name: '', type: 'VARCHAR', nullable: true }])
 const addTable = ref('')
@@ -212,17 +185,14 @@ async function submitTable() {
     columns.push({ name: columnName, type: draft.type, nullable: draft.nullable })
   }
   busy.value = true
-  try {
+  await runAction(async () => {
     await api.databases.createTable(props.projectId, props.database.id, { name, columns })
     toast.success(t('components.schemaPanel.tableCreated', { name }))
     tableName.value = ''
     drafts.value = [blankDraft()]
     await load()
-  } catch (error) {
-    toast.error(errorMessage(error, t('components.schemaPanel.createTableFailed')))
-  } finally {
+  }, t('components.schemaPanel.createTableFailed'))
     busy.value = false
-  }
 }
 
 async function submitColumn() {
@@ -233,7 +203,7 @@ async function submitColumn() {
     return
   }
   busy.value = true
-  try {
+  await runAction(async () => {
     await api.databases.addColumn(props.projectId, props.database.id, {
       table: addTable.value,
       name,
@@ -243,11 +213,8 @@ async function submitColumn() {
     toast.success(t('components.schemaPanel.columnAdded', { name }))
     addName.value = ''
     await load()
-  } catch (error) {
-    toast.error(errorMessage(error, t('components.schemaPanel.addColumnFailed')))
-  } finally {
+  }, t('components.schemaPanel.addColumnFailed'))
     busy.value = false
-  }
 }
 
 void load()

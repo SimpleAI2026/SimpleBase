@@ -9,7 +9,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/core.go
@@ -160,6 +160,38 @@ func queryRows[T any](ctx context.Context, tx *sql.Tx, query, op string, capacit
 	}
 	defer rows.Close()
 	return collectRows(rows, capacity, scan)
+}
+
+// queryScalar 执行单行查询：sql.ErrNoRows 统一映射为 ErrNotFound，
+// 其他错误按 "kv: <op>: <err>" 包装。scan 负责把列扫描为目标值。
+func queryScalar[T any](ctx context.Context, tx *sql.Tx, op, query string, scan func(*sql.Row) (T, error), args ...any) (T, error) {
+	var zero T
+	value, err := scan(tx.QueryRowContext(ctx, query, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, ErrNotFound
+	}
+	if err != nil {
+		return zero, fmt.Errorf("kv: %s: %w", op, err)
+	}
+	return value, nil
+}
+
+// scanOne 是单列查询的通用扫描函数。
+func scanOne[T any](row *sql.Row) (T, error) {
+	var v T
+	err := row.Scan(&v)
+	return v, err
+}
+
+// execCheckAffected 执行写语句并返回受影响行数；
+// 错误按 "kv: <op>: <err>" 包装。
+func execCheckAffected(ctx context.Context, tx *sql.Tx, op, query string, args ...any) (int64, error) {
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("kv: %s: %w", op, err)
+	}
+	affected, _ := res.RowsAffected()
+	return affected, nil
 }
 
 func missingMany(n int) ([][]byte, []bool, error) {

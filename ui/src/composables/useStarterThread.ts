@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { api } from '@/services/api'
@@ -6,7 +6,13 @@ import { t } from '@/locales'
 import { findStarterTemplate } from '@/constants/starter-prompts'
 import type { AgentThread, ChatMsg } from '@/services/types'
 import { errorMessage } from '@/utils/format'
-import { markStarterSent, starterAlreadySent } from '@/utils/starter-storage'
+import {
+  clearStarterPendingThread,
+  markStarterSent,
+  saveStarterPendingThread,
+  starterAlreadySent,
+  starterPendingThread
+} from '@/utils/starter-storage'
 
 export interface StarterSite {
   baseUrl?: string
@@ -28,6 +34,8 @@ export interface UseStarterThreadOptions {
   settleThread: (hasData: boolean) => void
   /** 发起协作轮次（与普通发送同一条通路）。 */
   startTurn: (threadId: string, content: string) => void
+  /** 当前是否被运行能力阻断；返回阻止原因，空串表示可以开始。 */
+  startBlocked?: () => string
 }
 
 /**
@@ -38,6 +46,19 @@ export interface UseStarterThreadOptions {
  */
 export function useStarterThread(opts: UseStarterThreadOptions) {
   const starterSite = ref<StarterSite | null>(null)
+  const starterError = ref('')
+  let inFlight = false
+  let lastProjectId = opts.projectId()
+
+  watch(
+    () => opts.projectId(),
+    (projectId) => {
+      if (projectId === lastProjectId) return
+      lastProjectId = projectId
+      starterSite.value = null
+      starterError.value = ''
+    }
+  )
 
   function buildStarterSeed(templateId: string): string {
     const tpl = findStarterTemplate(templateId)
@@ -51,45 +72,92 @@ export function useStarterThread(opts: UseStarterThreadOptions) {
   }
 
   async function maybeStartStarter(): Promise<void> {
+    if (inFlight) return
     const raw = opts.starterQuery()
     const templateId = typeof raw === 'string' ? raw : ''
     if (!templateId) return
     const consumeQuery = () => opts.replaceQuery({ starter: undefined })
     const tpl = findStarterTemplate(templateId)
     const projectId = opts.projectId()
-    if (!tpl || !projectId) { consumeQuery(); return }
-    if (starterAlreadySent(projectId, templateId)) { consumeQuery(); return }
-    if (opts.section.value !== 'general') {
-      opts.section.value = 'general'
-      opts.threadId.value = ''
+    if (!tpl || !projectId) {
+      starterError.value = ''
+      consumeQuery()
+      return
     }
-    markStarterSent(projectId, templateId)
-    consumeQuery()
-    let id = ''
+    if (starterAlreadySent(projectId, templateId)) {
+      starterError.value = ''
+      clearStarterPendingThread(projectId, templateId)
+      consumeQuery()
+      return
+    }
+    const blocked = opts.startBlocked?.() || ''
+    if (blocked) {
+      starterError.value = blocked
+      return
+    }
+    inFlight = true
+    starterError.value = ''
+    starterSite.value = null
     try {
-      const th = await api.agentThreads.create(projectId, {
-        title: t(tpl.titleKey),
-        tagId: 'general',
-        dispatchMode: 'collaborative',
-        threadKind: 'chat',
-        source: 'starter'
-      })
+      if (opts.section.value !== 'general') {
+        opts.section.value = 'general'
+        opts.threadId.value = ''
+      }
+      let id = ''
+      const pendingId = starterPendingThread(projectId, templateId)
+      if (pendingId) {
+        // 上次已经建好会话但首次发送失败：复用该会话，避免刷新/重试时重复建会话。
+        const pending = await Promise.resolve(api.agentThreads.get(projectId, pendingId)).catch(() => null)
+        if (pending?.id) {
+          id = pending.id
+          if (opts.projectId() !== projectId) return
+          opts.addThread(pending)
+        } else {
+          clearStarterPendingThread(projectId, templateId)
+        }
+      }
+      if (!id) {
+        try {
+          const th = await api.agentThreads.create(projectId, {
+            title: t(tpl.titleKey),
+            tagId: 'general',
+            dispatchMode: 'collaborative',
+            threadKind: 'chat',
+            source: 'starter'
+          })
+          if (opts.projectId() !== projectId) return
+          id = th.id
+          saveStarterPendingThread(projectId, templateId, id)
+          opts.addThread(th)
+        } catch (e) {
+          if (opts.projectId() !== projectId) return
+          starterError.value = errorMessage(e, t('components.starter.sessionFailed'))
+          toast.error(starterError.value)
+          return
+        }
+      }
       if (opts.projectId() !== projectId) return
-      id = th.id
-      opts.addThread(th)
       opts.threadId.value = id
       opts.chatMessages.value = []
       opts.settleThread(false)
       opts.replaceQuery({ thread: id })
-    } catch (e) {
-      toast.error(errorMessage(e, t('components.starter.sessionFailed')))
-      return
+      const site = await api.s3.getSite(projectId).catch(() => null)
+      if (opts.projectId() !== projectId || opts.threadId.value !== id) return
+      starterSite.value = site
+      try {
+        opts.startTurn(id, buildStarterSeed(tpl.id))
+      } catch (e) {
+        starterError.value = errorMessage(e, t('components.starter.sendFailed'))
+        toast.error(starterError.value)
+        return
+      }
+      markStarterSent(projectId, templateId)
+      clearStarterPendingThread(projectId, templateId)
+      consumeQuery()
+    } finally {
+      inFlight = false
     }
-    const site = await api.s3.getSite(projectId).catch(() => null)
-    if (opts.projectId() !== projectId || opts.threadId.value !== id) return
-    starterSite.value = site
-    opts.startTurn(id, buildStarterSeed(tpl.id))
   }
 
-  return { starterSite, buildStarterSeed, maybeStartStarter }
+  return { starterSite, starterError, buildStarterSeed, maybeStartStarter }
 }

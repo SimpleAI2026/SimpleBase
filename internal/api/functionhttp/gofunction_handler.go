@@ -314,6 +314,14 @@ type goFuncPatchRequest struct {
 	Description string `json:"description"`
 }
 
+func (h *GoFunctionHandler) getFuncOrNotFound(c echo.Context, projectID, name, rid string) (systemdb.GoFunc, error) {
+	f, err := h.store.GetGoFunc(c.Request().Context(), projectID, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return systemdb.GoFunc{}, httpkit.NewAPIError(http.StatusNotFound, "gofunction_not_found", "go function not found", rid)
+	}
+	return f, err
+}
+
 // Patch: PATCH /gofunctions/:name —— 仅 description。
 func (h *GoFunctionHandler) Patch(c echo.Context) error {
 	pc, rid, err := h.requireWriteStore(c, false)
@@ -321,10 +329,7 @@ func (h *GoFunctionHandler) Patch(c echo.Context) error {
 		return httpkit.WriteError(c, err)
 	}
 	name := c.Param("name")
-	f, err := h.store.GetGoFunc(c.Request().Context(), pc.ID, name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusNotFound, "gofunction_not_found", "go function not found", rid))
-	}
+	f, err := h.getFuncOrNotFound(c, pc.ID, name, rid)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -377,10 +382,7 @@ func (h *GoFunctionHandler) ListVersions(c echo.Context) error {
 		return httpkit.WriteError(c, err)
 	}
 	name := c.Param("name")
-	f, err := h.store.GetGoFunc(c.Request().Context(), pc.ID, name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusNotFound, "gofunction_not_found", "go function not found", httpkit.RequestID(c)))
-	}
+	f, err := h.getFuncOrNotFound(c, pc.ID, name, httpkit.RequestID(c))
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -405,10 +407,7 @@ func (h *GoFunctionHandler) CreateVersion(c echo.Context) error {
 		return httpkit.WriteError(c, err)
 	}
 	name := c.Param("name")
-	f, err := h.store.GetGoFunc(c.Request().Context(), pc.ID, name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusNotFound, "gofunction_not_found", "go function not found", rid))
-	}
+	f, err := h.getFuncOrNotFound(c, pc.ID, name, rid)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}

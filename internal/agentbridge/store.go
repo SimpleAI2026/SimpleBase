@@ -33,6 +33,7 @@ package agentbridge
 
 import (
 	"context"
+	"strings"
 
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
 )
@@ -90,7 +91,20 @@ func (l *LogAccess) LevelStats(ctx context.Context, projectID string) ([]LogLeve
 // 密钥口径：这里的 APIKey / BaseURL 只用于解析本轮模型出口（modelendpoint.go）
 // 并把凭据注入 codex-acp 子进程环境（runtime_provider.go 的 SecretEnv）；
 // 不回传 API、不落日志、不进 argv / config.toml / 错误文案。
-type SettingsAccess struct{ store *systemdb.Store }
+type SettingsAccess struct {
+	store    *systemdb.Store
+	fallback LLMSettings
+}
+
+// WithInstanceDefault 注入实例级（.env / config）模型兜底：项目未配置密钥时使用。
+// 兜底不带供应商名，使 auto 模式走网关（网关用同一实例供应商），避免误判直连 Responses API。
+func (s *SettingsAccess) WithInstanceDefault(model, baseURL, apiKey string) *SettingsAccess {
+	if s == nil {
+		return nil
+	}
+	s.fallback = LLMSettings{DefaultModel: strings.TrimSpace(model), BaseURL: strings.TrimSpace(baseURL), APIKey: strings.TrimSpace(apiKey)}
+	return s
+}
 
 // NewSettingsAccess 包装项目 LLM 设置；store 为 nil 时返回 nil。
 func NewSettingsAccess(store *systemdb.Store) *SettingsAccess {
@@ -106,11 +120,20 @@ func (s *SettingsAccess) LLMSettings(ctx context.Context, projectID string) (LLM
 	if err != nil {
 		return LLMSettings{}, err
 	}
-	return LLMSettings{
+	out := LLMSettings{
 		ProjectID:       st.ProjectID,
 		DefaultProvider: st.DefaultProvider,
 		DefaultModel:    st.DefaultModel,
 		BaseURL:         st.BaseURL,
 		APIKey:          st.APIKey,
-	}, nil
+	}
+	if strings.TrimSpace(out.APIKey) == "" && s.fallback.APIKey != "" {
+		out.DefaultProvider = ""
+		out.BaseURL = s.fallback.BaseURL
+		out.APIKey = s.fallback.APIKey
+		if strings.TrimSpace(out.DefaultModel) == "" {
+			out.DefaultModel = s.fallback.DefaultModel
+		}
+	}
+	return out, nil
 }

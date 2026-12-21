@@ -1,0 +1,14 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/linkxzhou/SimpleBase/gofunction/internal/interp
+cpu: Apple M4 Pro
+BenchmarkBuildProgram-14    	   15000	     27181 ns/op	   40796 B/op	     639 allocs/op
+BenchmarkBuildProgram-14    	   15000	     27046 ns/op	   40961 B/op	     639 allocs/op
+BenchmarkBuildProgram-14    	   15000	     27638 ns/op	   40922 B/op	     639 allocs/op
+BenchmarkBuildProgram-14    	   15000	     29009 ns/op	   40999 B/op	     639 allocs/op
+BenchmarkBuildProgram-14    	   15000	     28159 ns/op	   40972 B/op	     639 allocs/op
+BenchmarkBuildProgram-14    	   15000	     27543 ns/op	   40918 B/op	     639 allocs/op
+BenchmarkBuildProgram-14    	   15000	     27157 ns/op	   40915 B/op	     639 allocs/op
+BenchmarkBuildProgram-14    	   15000	     27417 ns/op	   40941 B/op	     639 allocs/op
+PASS
+ok  	github.com/linkxzhou/SimpleBase/gofunction/internal/interp	3.616s

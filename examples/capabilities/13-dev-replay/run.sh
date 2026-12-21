@@ -4,8 +4,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$HERE/../lib/common.sh"
 
-# 本地→云端重放：把内置最小工作区（1 迁移 + 1 函数 + 1 定时任务）重放到当前实例。
-# 依次执行 dev validate → dev plan → dev apply --seed --yes → 再 apply 一次，
+# 本地→云端重放：把内置最小工作区（1 迁移 + 1 集合种子 + 1 函数 + 1 定时任务）重放到当前实例。
+# 依次执行 validate → plan --seed → apply --seed --yes → 再 apply 一次，
 # 断言第二次全部 skip；随后用 CLI 核对资源，最后删除本次创建的资源并清理临时工作区。
 #
 # 工作区是仓库内 workspace/ 的临时副本（mktemp），.simplebase/lock.json 与 env 提示文件
@@ -22,10 +22,64 @@ CLEANED_DB=0
 CLEANED_FN=0
 CLEANED_CRON=0
 
+SKILL="$(cd "$HERE/../../.." && pwd)/skills/simplebase/scripts/sbdev.py"
+if [[ ! -f "$SKILL" ]]; then
+  echo "13-dev-replay: 缺少 $SKILL" >&2
+  exit 1
+fi
+
 sb_json() {
   SIMPLEBASE_URL="$SIMPLEBASE_URL" SIMPLEBASE_TOKEN="$SIMPLEBASE_TOKEN" \
     SIMPLEBASE_PROJECT_ID="$SIMPLEBASE_PROJECT_ID" SIMPLEBASE_OUTPUT=json \
     "$SIMPLEBASE_BIN" "$@" 2>&1 || true
+}
+
+SBDEV_CODE=0
+sbdev_raw() {
+  local errf outf start end
+  errf="$(mktemp)"
+  outf="$(mktemp)"
+  start=$(now_ms)
+  set +e
+  SIMPLEBASE_URL="$SIMPLEBASE_URL" \
+    SIMPLEBASE_TOKEN="$SIMPLEBASE_TOKEN" \
+    SIMPLEBASE_PROJECT_ID="$SIMPLEBASE_PROJECT_ID" \
+    python3 "$SKILL" "$@" -C "$WORK" --bin "$SIMPLEBASE_BIN" >"$outf" 2>"$errf"
+  SBDEV_CODE=$?
+  set -e
+  end=$(now_ms)
+  STEP_MS=$((end - start))
+  SB_OUT="$(cat "$outf")"
+  SB_ERR="$(cat "$errf")"
+  rm -f "$outf" "$errf"
+}
+
+# sbdev_step <name> <sbdev.py args...>：成功条件是退出码 0；文本断言用 sbdev_fail 追加。
+sbdev_step() {
+  STEP_NAME="$1"
+  shift
+  STEP_CMD="sbdev.py $*"
+  STEP_WHY=""
+  sbdev_raw "$@"
+  STEP_OK=0
+  if [[ "$SBDEV_CODE" -eq 0 ]]; then
+    STEP_OK=1
+  else
+    STEP_WHY="exit=$SBDEV_CODE $(printf '%s\n%s' "$SB_OUT" "$SB_ERR" | redact)"
+  fi
+}
+
+sbdev_fail() {
+  STEP_OK=0
+  STEP_WHY="$1"
+}
+
+# step_count <changes|skips>：从 sbdev.py 的 完成/计划 摘要行提取计数。
+step_count() {
+  case "$1" in
+    changes) printf '%s' "$SB_OUT" | sed -E -n 's/^(完成|计划)：([0-9]+) 项变更.*/\2/p' | tail -n 1 ;;
+    skips) printf '%s' "$SB_OUT" | sed -E -n 's/^(完成|计划)：.*，([0-9]+) 项无变化.*/\2/p' | tail -n 1 ;;
+  esac
 }
 
 cleanup() {
@@ -64,48 +118,59 @@ for id in $(sb_json database list | jq -r '.data.databases[]? | select(.name | s
 done
 
 # ── 1. 离线校验 ───────────────────────────────────────────
-step "validate" dev validate --dir "$WORK"
-expect '(.data.errors | length) == 0 and .data.databases == 1 and .data.migrations == 1 and .data.collections == 1 and .data.functions == 1 and .data.cron_jobs == 1'
-
-# 与 skill 的 sbdev.py 对同一份清单做一次离线对账（skills 目录存在时才跑）。
-SKILL="$(cd "$HERE/../../.." && pwd)/skills/simplebase/scripts/sbdev.py"
-if [[ -f "$SKILL" ]] && command -v python3 >/dev/null 2>&1; then
-  set +e
-  SKILL_OUT="$(python3 "$SKILL" validate -C "$WORK" 2>&1)"
-  SKILL_CODE=$?
-  set -e
-  STEP_NAME="skill-validate"
-  STEP_CMD="python3 skills/simplebase/scripts/sbdev.py validate -C <work>"
-  STEP_MS=0
-  STEP_OK=0
-  STEP_WHY=""
-  if [[ "$SKILL_CODE" -eq 0 ]]; then
-    STEP_OK=1
-  else
-    STEP_WHY="sbdev.py validate 退出码 $SKILL_CODE: $(printf '%s' "$SKILL_OUT" | redact)"
-  fi
-  record "$STEP_OK" "$STEP_WHY"
-else
-  echo "SKIP ${CASE}/skill-validate (skills/simplebase/scripts/sbdev.py 不存在)"
+sbdev_step "validate" validate
+if [[ "$STEP_OK" -eq 1 ]] && ! printf '%s' "$SB_OUT" | grep -qE '^ok: 1 个库 / 1 个迁移 / 1 个集合 / 1 个函数 / 1 个定时任务$'; then
+  sbdev_fail "validate 计数不符合预期：$(printf '%s' "$SB_OUT" | tail -n 1 | cut -c1-200)"
 fi
+record "$STEP_OK" "$STEP_WHY"
 
 # ── 2. plan：只读列出动作 ─────────────────────────────────
-step "plan" dev plan --dir "$WORK" --seed
-expect '.data.mode == "plan" and (.data.actions | length) >= 4 and ((.data.actions | map(.kind) | unique) == ["collection","cron","database","document","function","migration"]) and .data.seed == true'
+sbdev_step "plan" plan --seed
+if [[ "$STEP_OK" -eq 1 ]]; then
+  for kind in database migration collection document function cron; do
+    if ! printf '%s' "$SB_OUT" | grep -qE "^  (create|update|apply) +${kind} "; then
+      sbdev_fail "plan 缺少 ${kind} 动作"
+      break
+    fi
+  done
+  if [[ "$STEP_OK" -eq 1 ]] && ! printf '%s' "$SB_OUT" | grep -q '含种子'; then
+    sbdev_fail "plan 未体现 --seed"
+  fi
+fi
+record "$STEP_OK" "$STEP_WHY"
 
 # ── 3. 第一次 apply：创建资源 ─────────────────────────────
-step "apply" dev apply --dir "$WORK" --seed --yes
-expect '.data.mode == "apply" and .data.changes >= 1'
+sbdev_step "apply" apply --seed --yes
+if [[ "$STEP_OK" -eq 1 ]]; then
+  changes="$(step_count changes)"
+  if [[ -z "$changes" || "$changes" -lt 1 ]]; then
+    sbdev_fail "apply 变更数不符合预期（changes=${changes:-空}）：$(printf '%s' "$SB_OUT" | tail -n 1)"
+  fi
+fi
+record "$STEP_OK" "$STEP_WHY"
 DBID="$(sb_json database list | jq -r --arg n "$DBNAME" '.data.databases[]? | select(.name == $n) | .id' | head -1)"
 CRONID="$(sb_json cron list | jq -r --arg n "$CNAME" '.data.jobs[]? | select(.name == $n) | .id' | head -1)"
 
 # ── 4. 第二次 apply：全部 skip（幂等）────────────────────
-step "apply-idempotent" dev apply --dir "$WORK" --seed --yes
-expect '.data.mode == "apply" and .data.changes == 0 and (.data.actions | length) >= 4 and (.data.skips == (.data.actions | length)) and (.data.actions | all(.verb == "skip"))'
+sbdev_step "apply-idempotent" apply --seed --yes
+if [[ "$STEP_OK" -eq 1 ]]; then
+  local_actions="$(printf '%s' "$SB_OUT" | grep -cE '^  (create|update|apply) ' || true)"
+  skips="$(step_count skips)"
+  total="$(printf '%s' "$SB_OUT" | grep -cE '^  (create|skip|update|apply) ' || true)"
+  if [[ "$(step_count changes)" != "0" || "$local_actions" != "0" || -z "$skips" || "$skips" -lt 1 || "$skips" != "$total" ]]; then
+    sbdev_fail "第二次 apply 非全 skip（changes=$(step_count changes) skips=${skips:-空} total=${total:-空}）"
+  fi
+fi
+record "$STEP_OK" "$STEP_WHY"
 
 # ── 5. lock 状态 ──────────────────────────────────────────
-step "status" dev status --dir "$WORK"
-expect '.data.current != "" and (.data.keys | length) >= 1 and (.data.targets | length) >= 1'
+sbdev_step "status" status
+if [[ "$STEP_OK" -eq 1 ]]; then
+  if ! printf '%s' "$SB_OUT" | grep -q '^local#' || ! printf '%s' "$SB_OUT" | grep -q 'applied_at:' || ! printf '%s' "$SB_OUT" | grep -q '^  database '; then
+    sbdev_fail "status 输出缺少 local 目标记录：$(printf '%s' "$SB_OUT" | tr '\n' '|' | cut -c1-200)"
+  fi
+fi
+record "$STEP_OK" "$STEP_WHY"
 
 # ── 6. 资源核对（CLI 读回）────────────────────────────────
 step "resource-db" database list

@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "suite": "kv",
+  "concurrency": 32,
+  "samples": 500,
+  "min_duration": "2s",
+  "warmup": 50,
+  "environment": {
+    "go": "go1.26.1",
+    "os": "darwin",
+    "arch": "arm64",
+    "num_cpu": 14,
+    "gomaxprocs": 14
+  },
+  "cases": [
+    {
+      "case": "KV-SET",
+      "scenario": "c32_n500",
+      "endpoint": "kv.set",
+      "concurrency": 32,
+      "samples": 4320,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.937757584s",
+      "rps": 2229.3810307698427,
+      "latency_ms": {
+        "p50": 14.188584,
+        "p90": 15.263125,
+        "p95": 16.039,
+        "p99": 18.59925,
+        "max": 46.238334,
+        "mean": 14.253654966666684
+      },
+      "stage_share_percent": {
+        "acquire": 0,
+        "auth": 0.01,
+        "catalog_lookup": 13.76,
+        "db_commit": 0.59,
+        "db_exec": 88.46,
+        "on_write": 0,
+        "project_resolve": 0,
+        "total": 60963.34,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "KV-GET",
+      "scenario": "c32_n500",
+      "endpoint": "kv.get",
+      "concurrency": 32,
+      "samples": 4320,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.5310625s",
+      "rps": 2821.5699881618157,
+      "latency_ms": {
+        "p50": 8.680125,
+        "p90": 19.922583,
+        "p95": 24.589791,
+        "p99": 35.430542,
+        "max": 51.545209,
+        "mean": 10.80820721273149
+      },
+      "stage_share_percent": {
+        "acquire": 0.01,
+        "auth": 0.04,
+        "catalog_lookup": 96.26,
+        "project_resolve": 0,
+        "total": 45780.55,
+        "unattributed": 3.69,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "KV-HSETALL",
+      "scenario": "c32_n500",
+      "endpoint": "kv.hgetall",
+      "concurrency": 32,
+      "samples": 4320,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.548569458s",
+      "rps": 2789.6714465616174,
+      "latency_ms": {
+        "p50": 8.67375,
+        "p90": 20.088666,
+        "p95": 24.870833,
+        "p99": 35.323958,
+        "max": 66.113084,
+        "mean": 10.932206045138885
+      },
+      "stage_share_percent": {
+        "acquire": 0.01,
+        "auth": 0.05,
+        "catalog_lookup": 94.96,
+        "project_resolve": 0,
+        "total": 45990.5,
+        "unattributed": 4.98,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "KV-INCR",
+      "scenario": "c32_n500",
+      "endpoint": "kv.incr",
+      "concurrency": 32,
+      "samples": 3968,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "2.219702542s",
+      "rps": 1787.6269116783308,
+      "latency_ms": {
+        "p50": 17.737041,
+        "p90": 18.52725,
+        "p95": 18.949833,
+        "p99": 22.076916,
+        "max": 33.811125,
+        "mean": 17.748301350554396
+      },
+      "stage_share_percent": {
+        "acquire": 0,
+        "auth": 0.01,
+        "catalog_lookup": 8.81,
+        "db_commit": 0.44,
+        "db_exec": 93.67,
+        "on_write": 0,
+        "project_resolve": 0,
+        "total": 69835.26,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "KV-DEL",
+      "scenario": "c32_n500",
+      "endpoint": "kv.del",
+      "concurrency": 32,
+      "samples": 2912,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "2.334336042s",
+      "rps": 1247.4639244763887,
+      "latency_ms": {
+        "p50": 25.38175,
+        "p90": 26.281333,
+        "p95": 26.696667,
+        "p99": 30.717625,
+        "max": 41.474667,
+        "mean": 25.52802575274728
+      },
+      "stage_share_percent": {
+        "acquire": 0,
+        "auth": 0.02,
+        "catalog_lookup": 14.93,
+        "db_commit": 0.84,
+        "db_exec": 87.03,
+        "on_write": 0,
+        "project_resolve": 0,
+        "total": 73558.65,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 2,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    }
+  ],
+  "setup_failures": []
+}

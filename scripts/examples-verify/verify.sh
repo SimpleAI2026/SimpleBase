@@ -8,7 +8,7 @@
 # 设计边界：
 #   - 只写 /tmp/sb-verify/<BASE>/<RUN_ID>/ 与新建的 scripts/examples-verify/**；
 #     仓库内 examples/**、skills/**、plan/** 与 Go/Vue 代码一律不写（S0 先 cp -R 到副本）。
-#   - `sbdev apply` / `simplebase dev apply` 会写 .simplebase/，只能跑在副本里。
+#   - `sbdev.py apply` 会写 .simplebase/，只能跑在副本里。
 #   - Key 只落在副本的 .env*（0600），终端 / jsonl / report 全部过 redact。
 #
 # 判定（§4.6）：任一站 FAIL → 退出 1；只有 PARTIAL → 退出 0 并警告；
@@ -135,7 +135,7 @@ SV_SUITE="skill"
 export SV_CASE SV_ENV SV_SUITE
 
 A_URL="http://127.0.0.1:$A_PORT"
-# B 故意写成末尾带点的 localhost.：sbdev / simplebase dev 的 local 判定按 host 字符串精确匹配
+# B 故意写成末尾带点的 localhost.：sbdev.py 的 local 判定按 host 字符串精确匹配
 # （{127.0.0.1,localhost,::1,0.0.0.0}），localhost. 解析到 127.0.0.1 但会走 remote 分支，
 # 这样 apply 无 --yes 才会返回退出码 3（planv6.4 §4.3 S9；report.md 里也会写明）。
 B_URL="http://localhost.:$B_PORT"
@@ -154,7 +154,7 @@ SB_NOTE_B_SEED=0
 log "run dir: $RUN"
 
 # ── 静态「文档与实测不一致」观察（会汇总进 report.md） ──
-note "S9 的远端判定只看 URL host 字符串：sbdev.py（LOCAL_HOSTS）与 simplebase dev（dev.go devLocalHosts）都把 127.0.0.1 / localhost / ::1 / 0.0.0.0 判成本地；要验证「远端 apply 不带 --yes 退出 3」，B 实例 URL 用 http://localhost.:<port>（末尾带点，解析到 127.0.0.1 但走 remote 分支）。SKILL.md 只写了退出码 3，没有写 127.0.0.1 会被判 local 这个差别。"
+note "S9 的远端判定只看 URL host 字符串：sbdev.py（LOCAL_HOSTS）把 127.0.0.1 / localhost / ::1 / 0.0.0.0 判成本地；要验证「远端 apply 不带 --yes 退出 3」，B 实例 URL 用 http://localhost.:<port>（末尾带点，解析到 127.0.0.1 但走 remote 分支）。SKILL.md 只写了退出码 3，没有写 127.0.0.1 会被判 local 这个差别。"
 note "发布 Key 权限不是层级继承：list/query 校验 database:read、sql exec/batch 校验 database:write、建库校验 database:admin（auth.Principal.HasPermission 精确匹配），所以只给 database:admin 的 Key 跑不了 sbdev apply；bootstrap 签发的发布 Key 同时带 admin/read/write 三个权限。"
 note "examples/lib/init/run.mjs 的对象上传对 .csv 声明 text/csv：/s3/objects 的 sniffUploadMIME 会把 CSV 嗅探成 text/plain，声明与嗅探不一致 → 415 mime_mismatch（iot-telemetry 的 seed/exports/readings.csv 会命中）；harness 的 bootstrap 统一用 application/octet-stream 规避。"
 note "LLM 相关：harness 默认不向实例注入 SIMPLEBASE_LLM_PROVIDER_*（SB_KEEP_LLM=1 可保留仓库 .env 的 provider 配置），所以 requires.llm 的 community / ops-assistant 记 S8-llm SKIP（助手与助手定时未验证），community 的 summary 断言走「无 provider → 501」分支；按 planv6.4 §4.4 这是可判定口径，不计 FAIL。"
@@ -305,21 +305,6 @@ run_cli_env() { # run_cli_env <log-stem> <env-file> <args...>
   local stem="$1" envfile="$2"
   shift 2
   ( set -a; . "$envfile"; set +a; "$BIN" "$@" >"$RUN/logs/$stem.out" 2>"$RUN/logs/$stem.err" )
-  CLI_CODE=$?
-}
-
-# 在指定 URL/Key/项目下跑 CLI（S6 交叉验证、S9 远端交叉验证用）。
-run_cli_with() { # run_cli_with <log-stem> <url> <env-file-for-key> <args...>
-  local stem="$1" url="$2" envfile="$3"
-  shift 3
-  (
-    set -a
-    . "$envfile"
-    set +a
-    export SIMPLEBASE_URL="$url"
-    unset SIMPLEBASE_TOKEN
-    "$BIN" "$@" >"$RUN/logs/$stem.out" 2>"$RUN/logs/$stem.err"
-  )
   CLI_CODE=$?
 }
 
@@ -592,6 +577,8 @@ start_bff() { # start_bff <case> <A|B> <env-file> <port>
     . "$envfile"
     set +a
     export EXAMPLE_PORT="$port"
+    # 新版示例 BFF 各自读取专属端口变量；同时设置旧变量以兼容 shop 与其它示例。
+    export JD_PORT="$port" WECHAT_PORT="$port" FEEDS_PORT="$port"
     cd "$W" || exit 1
     exec "${cmd[@]}"
   ) >"$log" 2>&1 &
@@ -660,54 +647,25 @@ run_case() {
   fi
   end_step
 
-  # ── S1 离线校验（两端对账） ───────────────────────────
+  # ── S1 离线校验 ──────────────────────────────────────
   begin_step S1
   run_sbdev "$case-S1-sbdev" validate -C "$W"
   local sbdev_code=$SBDEV_CODE
-  clean_sb_env "$BIN" dev validate --dir "$W" >"$RUN/logs/$case-S1-cli.out" 2>"$RUN/logs/$case-S1-cli.err"
-  local cli_code=$?
   if [ "$sbdev_code" -ne 0 ]; then
     step_fail "sbdev.py validate 退出 ${sbdev_code}：$(error_detail "$RUN/logs/$case-S1-sbdev.err" "$RUN/logs/$case-S1-sbdev.out")"
     if grep -q 'run_at' "$RUN/logs/$case-S1-sbdev.err" 2>/dev/null; then
-      note "iot-telemetry：once 任务缺 run_at 时 sbdev/CLI validate 都直接拒绝（E3，待 P1 修）"
+      note "iot-telemetry：once 任务缺 run_at 时 sbdev validate 直接拒绝（E3，待 P1 修）"
     fi
-  fi
-  if [ "$cli_code" -ne 0 ]; then
-    step_fail "simplebase dev validate 退出 ${cli_code}：$(error_detail "$RUN/logs/$case-S1-cli.err" "$RUN/logs/$case-S1-cli.out")"
-  fi
-  if [ "$sbdev_code" -eq 0 ] && [ "$cli_code" -eq 0 ]; then
-    grep '^warning: ' "$RUN/logs/$case-S1-sbdev.err" 2>/dev/null | sed 's/^warning: //' | sort >"$RUN/logs/$case-S1-warn-sbdev.txt"
-    python3 - "$RUN/logs/$case-S1-cli.out" >"$RUN/logs/$case-S1-warn-cli.txt" <<'PY'
-import json
-import sys
-
-lines = [ln for ln in open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines() if ln.strip()]
-payload = {}
-for line in reversed(lines):
-    try:
-        payload = json.loads(line)
-        break
-    except Exception:
-        continue
-data = payload.get("data") or {}
-for item in data.get("warnings") or []:
-    print(item)
-PY
-    sort -o "$RUN/logs/$case-S1-warn-cli.txt" "$RUN/logs/$case-S1-warn-cli.txt"
-    if ! diff -q "$RUN/logs/$case-S1-warn-sbdev.txt" "$RUN/logs/$case-S1-warn-cli.txt" >/dev/null 2>&1; then
-      step_fail "warning 集合不一致：sbdev=$(tr '\n' '|' <"$RUN/logs/$case-S1-warn-sbdev.txt") cli=$(tr '\n' '|' <"$RUN/logs/$case-S1-warn-cli.txt")"
-    fi
-    # 计数对账：sbdev 的 "ok: X 个库 / Y 个迁移 / Z 个集合 / F 个函数 / C 个定时任务" 与 CLI JSON。
-    local sbdev_summary cli_summary
+  else
+    local sbdev_summary sbdev_counts
     sbdev_summary="$(grep -oE 'ok: [0-9]+ 个库.+定时任务' "$RUN/logs/$case-S1-sbdev.out" 2>/dev/null | tail -1)"
-    cli_summary="$(tail -n 1 "$RUN/logs/$case-S1-cli.out" 2>/dev/null | jq -r '(.data.databases|tostring)+"/"+(.data.migrations|tostring)+"/"+(.data.collections|tostring)+"/"+(.data.functions|tostring)+"/"+(.data.cron_jobs|tostring)' 2>/dev/null)"
-    local sbdev_counts
     sbdev_counts="$(printf '%s' "$sbdev_summary" | sed -E 's/ok: ([0-9]+) 个库 \/ ([0-9]+) 个迁移 \/ ([0-9]+) 个集合 \/ ([0-9]+) 个函数 \/ ([0-9]+) 个定时任务/\1\/\2\/\3\/\4\/\5/')"
-    if [ -n "$sbdev_counts" ] && [ -n "$cli_summary" ] && [ "$sbdev_counts" != "$cli_summary" ]; then
-      step_fail "库/迁移/集合/函数/任务 计数不一致：sbdev=$sbdev_counts cli=$cli_summary"
+    if [ -z "$sbdev_counts" ]; then
+      step_fail "sbdev.py validate 输出缺少计数摘要：$(log_tail "$RUN/logs/$case-S1-sbdev.out" 2)"
+    else
+      step_ok_detail "sbdev.py validate 退出 0（${sbdev_counts}）"
+      log "$case/S1 通过：$sbdev_counts"
     fi
-    step_ok_detail "双入口退出 0，warning 集合与计数一致（${cli_summary}）"
-    log "$case/S1 通过：$cli_summary"
   fi
   end_step
 
@@ -799,7 +757,7 @@ PY
   fi
   end_step
 
-  # ── S6 幂等 + 双入口交叉 ────────────────────────────
+  # ── S6 幂等 ─────────────────────────────────────────
   # S6a 严格幂等：第二次 apply 不带 --seed，验证结构/迁移/函数/cron；带 --seed 的种子幂等见 S6b。
   begin_step S6
   run_sbdev "$case-S6-apply-A2" apply -C "$W"
@@ -813,29 +771,7 @@ PY
       step_fail "第二次 sbdev apply（不带 --seed）仍有 $again_changes 项非 skip"
     else
       step_ok_detail "sbdev 二次 apply（不带 --seed）全 skip（$(count_actions "$again_actions" skips) 项）"
-    fi
-  fi
-  # 交叉入口：A 是本地目标（127.0.0.1 命中 LOCAL_HOSTS），--yes 冗余但语义正确；
-  # 断言重点是两种入口共用 lock 时不报 data_model_mismatch。
-  run_cli "$case-S6-cli-A" dev apply --dir "$W" --yes
-  if [ "$CLI_CODE" -ne 0 ]; then
-    local cli_code
-    cli_code="$(last_json_error_code "$RUN/logs/$case-S6-cli-A.err")"
-    step_fail "simplebase dev apply 退出 $CLI_CODE ${cli_code:+($cli_code)}：$(error_detail "$RUN/logs/$case-S6-cli-A.err" "$RUN/logs/$case-S6-cli-A.out")"
-    if [ "$cli_code" = "data_model_mismatch" ]; then
-      note "S6 双入口 data_model_mismatch：清单未显式写 data_model，两种入口推断不一致（E6，待 P1 修）"
-    fi
-  else
-    local cli_actions cli_changes
-    cli_actions="$(actions_of "$case-S6-cli-A" cli)"
-    cli_changes="$(count_actions "$cli_actions" changes)"
-    if [ "$(json_last_ok "$RUN/logs/$case-S6-cli-A.out")" != "true" ]; then
-      step_fail "simplebase dev apply 信封 ok!=true"
-    elif [ "$cli_changes" -ne 0 ]; then
-      step_fail "simplebase dev apply 仍有 $cli_changes 项非 skip（与 sbdev 不互通）"
-    else
-      step_ok_detail "CLI 交叉 apply 全 skip（$(count_actions "$cli_actions" skips) 项），无 data_model_mismatch"
-      log "$case/S6 通过：双入口幂等"
+      log "$case/S6 通过：幂等"
     fi
   fi
   end_step
@@ -1197,28 +1133,7 @@ s9_cloud() {
       step_ok_detail "B 二次 apply 全 skip"
     fi
   fi
-  # 6. 交叉入口：simplebase dev apply 走 remote 分支（SIMPLEBASE_URL=localhost.），同样全 skip。
-  run_cli_with "$CURRENT_CASE-S9-cli" "$B_URL" "$W/.env.cloud" dev apply --dir "$W" --yes
-  if [ "$CLI_CODE" -ne 0 ]; then
-    local b_cli_code
-    b_cli_code="$(last_json_error_code "$RUN/logs/$CURRENT_CASE-S9-cli.err")"
-    step_fail "B simplebase dev apply 退出 $CLI_CODE ${b_cli_code:+($b_cli_code)}：$(error_detail "$RUN/logs/$CURRENT_CASE-S9-cli.err" "$RUN/logs/$CURRENT_CASE-S9-cli.out")"
-    if [ "$b_cli_code" = "data_model_mismatch" ]; then
-      note "B 交叉入口 data_model_mismatch：清单 data_model 与远端库不一致（E6）"
-    fi
-  else
-    local b_cli_changes
-    b_cli_changes="$(count_actions "$(actions_of "$CURRENT_CASE-S9-cli" cli)" changes)"
-    if [ "$(json_last_ok "$RUN/logs/$CURRENT_CASE-S9-cli.out")" != "true" ]; then
-      step_fail "B simplebase dev apply 信封 ok!=true"
-    elif [ "$b_cli_changes" -ne 0 ]; then
-      step_fail "B 交叉入口仍有 $b_cli_changes 项非 skip"
-    else
-      step_ok_detail "B 交叉入口全 skip（remote 分支），无 data_model_mismatch"
-    fi
-  fi
-
-  # 7. B 侧数据种子 + 运行时 env（S10 用）。
+  # 6. B 侧数据种子 + 运行时 env（S10 用）。
   # skill 重放只同步结构与代码，kv/objects/trigger_once 属于数据、不在重放范围（SKILL.md 边界）；
   # S10 的语义是「只换 SIMPLEBASE_URL/KEY/DB ID」，所以数据由补位脚本在 S9 之后补到 B。
   if ! node "$SCRIPT_DIR/bootstrap.mjs" --url "$B_URL" --dir "$W" --target B --seed-data \

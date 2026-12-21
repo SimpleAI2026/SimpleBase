@@ -104,11 +104,6 @@ type CloudAgent struct {
 
 // CreateCloudAgent 写入一个 agent。
 func (s *Store) CreateCloudAgent(ctx context.Context, a CloudAgent) (CloudAgent, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return CloudAgent{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if a.ID == "" {
 		a.ID = uuid.NewString()
@@ -128,15 +123,13 @@ func (s *Store) CreateCloudAgent(ctx context.Context, a CloudAgent) (CloudAgent,
 	if err != nil {
 		return CloudAgent{}, err
 	}
-	_, err = sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_cloud_agents(id, project_id, name, module, description, system_prompt, tool_ids, model_override, team_enabled, created_at, updated_at, archived_at, builtin_key, identity_mode, guardrails_json, framework)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
 		a.ID, a.ProjectID, a.Name, a.Module, a.Description, a.SystemPrompt, toolJSON, a.ModelOverride, team, now, now, a.BuiltinKey,
-		a.IdentityMode, guardJSON, a.Framework)
-	if err != nil {
+		a.IdentityMode, guardJSON, a.Framework); err != nil {
 		return CloudAgent{}, err
 	}
-	s.notifyWrite(ctx)
 	return a, nil
 }
 
@@ -176,11 +169,6 @@ func (s *Store) GetCloudAgent(ctx context.Context, projectID, id string) (CloudA
 
 // UpdateCloudAgent 更新可变字段。
 func (s *Store) UpdateCloudAgent(ctx context.Context, a CloudAgent) (CloudAgent, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return CloudAgent{}, connErr
-	}
-
 	now := time.Now().UTC()
 	a.UpdatedAt = now
 	toolJSON, err := marshalStringSlice(a.ToolIDs)
@@ -196,72 +184,59 @@ func (s *Store) UpdateCloudAgent(ctx context.Context, a CloudAgent) (CloudAgent,
 	if err != nil {
 		return CloudAgent{}, err
 	}
-	res, err := sqlDB.ExecContext(ctx,
+	if err := s.execAffectOne(ctx,
 		`UPDATE sys_cloud_agents SET name=?, module=?, description=?, system_prompt=?, tool_ids=?, model_override=?, team_enabled=?, updated_at=?, identity_mode=?, guardrails_json=?, framework=?
 		 WHERE id=? AND project_id=? AND archived_at IS NULL`,
 		a.Name, a.Module, a.Description, a.SystemPrompt, toolJSON, a.ModelOverride, team, now,
-		a.IdentityMode, guardJSON, a.Framework, a.ID, a.ProjectID)
-	if err != nil {
+		a.IdentityMode, guardJSON, a.Framework, a.ID, a.ProjectID); err != nil {
 		return CloudAgent{}, err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return CloudAgent{}, sql.ErrNoRows
-	}
-	s.notifyWrite(ctx)
 	return a, nil
 }
 
 // ArchiveCloudAgent 软删。
 func (s *Store) ArchiveCloudAgent(ctx context.Context, projectID, id string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		release, err := s.seedLocks.Lock(ctx, projectID)
-		if err != nil {
-			return err
-		}
-		defer release()
-		now := time.Now().UTC()
-		// 软删是幂等的：冲突表示提交失败，整段事务重放；已归档时第二次得到 ErrNoRows，不再重试。
-		err = ducklake.RetryOnConflict(ctx, func() error {
-			tx, err := sqlDB.BeginTx(ctx, nil)
-			if err != nil {
-				return err
-			}
-			defer tx.Rollback()
+	if _, err := s.conn(); err != nil {
+		return err
+	}
+	release, err := s.seedLocks.Lock(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	now := time.Now().UTC()
+	// 软删是幂等的：冲突表示提交失败，整段事务重放；已归档时第二次得到 ErrNoRows，不再重试。
+	return ducklake.RetryOnConflict(ctx, func() error {
+		_, err := execTx(ctx, s, func(ctx context.Context, tx *sql.Tx) (struct{}, error) {
 			res, err := tx.ExecContext(ctx,
 				`UPDATE sys_cloud_agents SET archived_at=?, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`,
 				now, now, id, projectID)
 			if err != nil {
-				return err
+				return struct{}{}, err
 			}
 			n, _ := res.RowsAffected()
 			if n == 0 {
-				return sql.ErrNoRows
+				return struct{}{}, sql.ErrNoRows
 			}
 			// 内置 Agent 删除后写 dismissed，播种不再补回（DuckLake 无 PK 约束，存在性由应用层判断）。
 			var key string
 			if err := tx.QueryRowContext(ctx, `SELECT builtin_key FROM sys_cloud_agents WHERE id=? AND project_id=?`, id, projectID).Scan(&key); err != nil {
-				return err
+				return struct{}{}, err
 			}
 			if key != "" {
 				var count int
 				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys_cloud_agent_seed_dismissed WHERE project_id=? AND builtin_key=?`, projectID, key).Scan(&count); err != nil {
-					return err
+					return struct{}{}, err
 				}
 				if count == 0 {
 					if _, err = tx.ExecContext(ctx, `INSERT INTO sys_cloud_agent_seed_dismissed(project_id, builtin_key) VALUES(?, ?)`, projectID, key); err != nil {
-						return err
+						return struct{}{}, err
 					}
 				}
 			}
-			return tx.Commit()
+			return struct{}{}, nil
 		})
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
+		return err
 	})
 }
 

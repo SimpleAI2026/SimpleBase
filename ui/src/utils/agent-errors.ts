@@ -38,6 +38,10 @@ const CODE_KEYS: Record<string, string> = {
   group_member_unavailable: 'error.codes.group_member_unavailable',
   workspace_upgrade_required: 'error.codes.workspace_upgrade_required',
   collaboration_budget_exceeded: 'error.codes.collaboration_budget_exceeded',
+  // 再规划相关：带错误码的失败已直接判轮次失败并原样展示自己的码（见 C 组），
+  // 这两个码只在「计划级缺陷导致预算用尽」时出现，属于兜底分支。
+  replan_budget_exhausted: 'error.codes.replan_budget_exhausted',
+  replan_failed: 'error.codes.replan_failed',
   // ACP 运行时（codex-acp）新增的稳定错误码。
   acp_unavailable: 'error.codes.acp_unavailable',
   acp_handshake_failed: 'error.codes.acp_handshake_failed',
@@ -118,6 +122,36 @@ export function agentRunFailureText(e: AgentError | unknown): string {
   const err = e as AgentError
   const message = (err.message || '').trim()
   const coded = err.code && CODE_KEYS[err.code] ? t(CODE_KEYS[err.code]) : ''
-  const detail = coded || (message && message !== generic && message !== fallback ? message : '')
+  // 握手失败的原因（阶段 + 上游状态码）是诊断信息，不是后端固定文案：
+  // 只展示 i18n 那句「请检查实例配置」会让用户无法判断该改什么。
+  // 只认后端自己的结构化前缀，其它自由文本仍按错误码文案覆盖。
+  const diagnostic = err.code === 'acp_handshake_failed'
+    ? handshakeDetail(message)
+    : err.code === 'guardrail_paused'
+      ? guardrailDetail(message)
+      : ''
+  const detail =
+    coded && diagnostic ? `${coded}：${diagnostic}` : coded || (message && message !== generic && message !== fallback ? message : '')
   return wrap(detail)
+}
+
+/**
+ * 握手失败的后端 message 形如「Agent 握手失败 (session/new): 原因」，
+ * 与 i18n 文案重复了前半句；只保留阶段与原因，避免同一句话出现两遍。
+ * 非该前缀的 message 返回空串：底层依旧是错误码文案，不回显任意后端文本。
+ */
+function handshakeDetail(message: string): string {
+  if (!/^Agent\s*握手失败/.test(message)) return ''
+  return message.replace(/^Agent\s*握手失败\s*/, '').trim()
+}
+
+/**
+ * 护栏暂停的后端 message 形如「连续重复调用触发护栏，本轮已中止：重复调用 `<tool>` `<n>` 次」。
+ * 只提取约定的结构化尾部；旧记录没有诊断或尾部不是该形状时返回空串，仅显示固定文案。
+ */
+function guardrailDetail(message: string): string {
+  const prefix = '连续重复调用触发护栏，本轮已中止：'
+  if (!message.startsWith(prefix)) return ''
+  const detail = message.slice(prefix.length).trim()
+  return /^重复调用 `[^`]+` \d+ 次$/.test(detail) ? detail : ''
 }

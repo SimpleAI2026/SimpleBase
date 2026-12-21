@@ -3,6 +3,8 @@ package app
 
 import (
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
@@ -40,7 +42,7 @@ func (a *App) assembleLLMService(cfg config.Config) llmgateway.Service {
 // cloudAgentRuntime 装配云 Agent 运行时；沙盒按配置注入（cloud-agent-sandbox-plan §3.1）。
 // confirms 是工具审批的进程内等待表（app 先构造），这里直接写进运行时与宿主 Provider——
 // router 不再在构造期回写共享运行时（internal-ddd-hexagonal-implementation-plan P3）。
-func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runtime {
+func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub, questions *agentrun.QuestionHub) *cloudagent.Runtime {
 	if a.systemStore == nil {
 		return nil
 	}
@@ -60,22 +62,26 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 	reg := auth.NewDelegationRegistry()
 	a.delegations = reg
 	provider := &agentbridge.RuntimeProvider{
-		DB:             agentbridge.NewCloudAgentDB(a.catalog, dbbridge.RegistryFrom(a.registry)),
-		Obj:            agentbridge.NewCloudAgentObj(a.fileStore, a.systemStore),
-		Logs:           agentbridge.NewLogAccess(a.systemStore),
-		Settings:       agentbridge.NewSettingsAccess(a.systemStore),
-		SkillsCLI:      a.cfg.Agent.SkillsCLI,
-		CLIPath:        cliPath,
-		CLI:            agentbridge.SubprocessCLI{Path: cliPath},
-		APIBaseURL:     loopbackBase(a.cfg.HTTP.Address),
-		ConfirmTimeout: a.cfg.Agent.EffectiveConfirmTimeout(),
-		DelegationTTL:  a.cfg.Agent.EffectiveDelegationTTL(),
-		Issuer:         agentbridge.NewDelegationIssuer(a.cfg.Auth.APIKeyHashSecret, reg),
-		Policy:         agentbridge.NewCommandPolicy(),
-		LLMMode:        a.cfg.Agent.ACP.EffectiveLLMMode(),
-		Logger:         a.logger,
-		TraceLog:       a.cfg.Agent.TraceLog,
-		Confirm:        confirms,
+		DB:              agentbridge.NewCloudAgentDB(a.catalog, dbbridge.RegistryFrom(a.registry)),
+		Obj:             agentbridge.NewCloudAgentObj(a.fileStore, a.systemStore),
+		Logs:            agentbridge.NewLogAccess(a.systemStore),
+		Settings:        a.settingsAccess(),
+		SkillsCLI:       a.cfg.Agent.SkillsCLI,
+		CLIPath:         cliPath,
+		CLI:             agentbridge.SubprocessCLI{Path: cliPath},
+		APIBaseURL:      loopbackBase(a.cfg.HTTP.Address),
+		ConfirmTimeout:  a.cfg.Agent.EffectiveConfirmTimeout(),
+		QuestionTimeout: a.cfg.Agent.EffectiveQuestionTimeout(),
+		DelegationTTL:   a.cfg.Agent.EffectiveDelegationTTL(),
+		Issuer:          agentbridge.NewDelegationIssuer(a.cfg.Auth.APIKeyHashSecret, reg),
+		Policy:          agentbridge.NewCommandPolicy(),
+		LLMMode:         a.cfg.Agent.ACP.EffectiveLLMMode(),
+		Logger:          a.logger,
+		TraceLog:        a.cfg.Agent.TraceLog,
+		Confirm:         confirms,
+	}
+	if questions != nil {
+		provider.Questions = questions
 	}
 	if a.sandboxMgr != nil && a.sandboxMgr.Available() {
 		provider.Sandbox = &sandboxAdapter{m: a.sandboxMgr}
@@ -92,6 +98,7 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 		provider.MCP = a.mcpConnector
 	}
 	acpCfg := a.cfg.Agent.ACP
+	workspaceRoot := agentWorkspaceRoot(acpCfg.WorkspaceRoot, a.cfg.Storage.DataDir)
 	rt := &cloudagent.Runtime{
 		Provider:      provider,
 		RunTimeout:    a.cfg.LLM.EffectiveAgentRunTimeout(),
@@ -104,8 +111,12 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 			HandshakeTimeout: acpCfg.EffectiveHandshakeTimeout(),
 			CloseGrace:       acpCfg.EffectiveCloseGrace(),
 			SandboxMode:      acpCfg.EffectiveSandboxMode(),
-			WorkspaceRoot:    acpCfg.WorkspaceRoot,
+			WorkspaceRoot:    workspaceRoot,
+			QuestionTimeout:  a.cfg.Agent.EffectiveQuestionTimeout(),
 		},
+	}
+	if questions != nil {
+		rt.Questions = questions
 	}
 	if a.agentExecutor != nil {
 		rt.Executor = a.agentExecutor
@@ -118,6 +129,18 @@ func (a *App) cloudAgentRuntime(confirms *agentrun.ConfirmHub) *cloudagent.Runti
 		a.logger.Warn("cloud agent ACP runtime unavailable", zap.String("reason", reason))
 	}
 	return rt
+}
+
+// agentWorkspaceRoot 把空的 workspace_root 落到 <storage.data_dir>/agent-runs，
+// 与配置示例和 docs/ops/acp-runtime.md 的约定一致；显式配置优先。
+func agentWorkspaceRoot(configured, dataDir string) string {
+	if v := strings.TrimSpace(configured); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(dataDir); v != "" {
+		return filepath.Join(v, "agent-runs")
+	}
+	return ""
 }
 
 // mcpAttachers 返回可注入内置 MCP 的宿主组件（未装配时返回 nil）。
@@ -142,7 +165,7 @@ func (a *App) SetAgentExecutor(exec cloudagent.Executor) {
 	}
 }
 
-func (a *App) assembleAgentRun(runtime *cloudagent.Runtime, confirms *agentrun.ConfirmHub) *agentrun.Service {
+func (a *App) assembleAgentRun(runtime *cloudagent.Runtime, confirms *agentrun.ConfirmHub, questions *agentrun.QuestionHub) *agentrun.Service {
 	ports := agentrun.FromStore(a.systemStore)
 	if a.usageSvc != nil {
 		ports.Quota = a.usageSvc
@@ -162,7 +185,9 @@ func (a *App) assembleAgentRun(runtime *cloudagent.Runtime, confirms *agentrun.C
 		Sandbox:        a.sandboxMgr != nil && a.sandboxMgr.Available(),
 		LLMConfigured:  llmConfigured,
 		MCPConfigured:  a.mcpConnector != nil,
+		ACPEnabled:     a.cfg.Agent.ACP.Enabled,
 		ConfirmTimeout: a.cfg.Agent.EffectiveConfirmTimeout(),
+		Questions:      questions,
 		PlannerLLM:     agentbridge.NewCloudAgentLLM(a.llmSvc),
 
 		MaxConcurrentDefault: a.cfg.Agent.ACP.EffectiveMaxConcurrentDefault(),
@@ -185,4 +210,27 @@ func instanceLLMProviders(in map[string]config.ProviderConfig) map[string]llmgat
 		}
 	}
 	return out
+}
+
+// settingsAccess 构造项目模型设置读取器，并以实例级 LLM 供应商（.env）作兜底。
+func (a *App) settingsAccess() *agentbridge.SettingsAccess {
+	sa := agentbridge.NewSettingsAccess(a.systemStore)
+	names := make([]string, 0, len(a.cfg.LLM.Providers))
+	for n, p := range a.cfg.LLM.Providers {
+		if strings.TrimSpace(p.APIKey) != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return sa
+	}
+	sort.Strings(names)
+	pick := names[0]
+	for _, n := range names {
+		if n == "openai" {
+			pick = n
+		}
+	}
+	p := a.cfg.LLM.Providers[pick]
+	return sa.WithInstanceDefault(p.DefaultModel, p.BaseURL, p.APIKey)
 }

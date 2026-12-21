@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/list.go
@@ -120,10 +120,10 @@ func (r *ListRepo) push(ctx context.Context, key string, front bool, elems ...[]
 		values[i] = "(?, ?, ?)"
 		args = append(args, key, positions[i], e)
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "list push",
 		fmt.Sprintf(`INSERT INTO __sb_kv_lists ("key", pos, elem) VALUES %s`, strings.Join(values, ",")),
 		args...); err != nil {
-		return 0, fmt.Errorf("kv: list push: %w", err)
+		return 0, err
 	}
 	newLen := int64(len(elems))
 	if exists {
@@ -166,14 +166,11 @@ func (r *ListRepo) pop(ctx context.Context, key string, front bool) ([]byte, err
 	if err != nil {
 		return nil, fmt.Errorf("kv: list pop scan: %w", err)
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "list pop delete",
 		`DELETE FROM __sb_kv_lists WHERE "key" = ? AND pos = ?`, key, pos); err != nil {
-		return nil, fmt.Errorf("kv: list pop delete: %w", err)
-	}
-	if err := kr.touchAfterWrite(ctx, key, -1); err != nil {
 		return nil, err
 	}
-	if _, err := kr.deleteIfEmpty(ctx, key); err != nil {
+	if err := kr.afterCollectionDelete(ctx, key, -1); err != nil {
 		return nil, err
 	}
 	return elem, nil
@@ -216,19 +213,15 @@ func (r *ListRepo) Set(ctx context.Context, key string, index int64, elem []byte
 	if idx < 0 || idx >= *m.Len {
 		return ErrNotFound
 	}
-	var pos float64
-	err = r.t.tx.QueryRowContext(ctx,
+	pos, err := queryScalar(ctx, r.t.tx, "list set locate",
 		`SELECT pos FROM __sb_kv_lists WHERE "key" = ? ORDER BY pos ASC LIMIT 1 OFFSET ?`,
-		key, idx).Scan(&pos)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+		scanOne[float64], key, idx)
 	if err != nil {
-		return fmt.Errorf("kv: list set locate: %w", err)
+		return err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "list set",
 		`UPDATE __sb_kv_lists SET elem = ? WHERE "key" = ? AND pos = ?`, elem, key, pos); err != nil {
-		return fmt.Errorf("kv: list set: %w", err)
+		return err
 	}
 	return r.t.Key().touchAfterWrite(ctx, key, 0)
 }
@@ -246,9 +239,9 @@ func (r *ListRepo) Trim(ctx context.Context, key string, start, stop int64) erro
 	lo, hi, ok := normalizeRange(start, stop, *m.Len)
 	if !ok {
 		// 清空
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "list trim clear",
 			`DELETE FROM __sb_kv_lists WHERE "key" = ?`, key); err != nil {
-			return fmt.Errorf("kv: list trim clear: %w", err)
+			return err
 		}
 		if err := kr.touchAfterWrite(ctx, key, -*m.Len); err != nil {
 			return err
@@ -268,10 +261,10 @@ func (r *ListRepo) Trim(ctx context.Context, key string, start, stop int64) erro
 		key, hi).Scan(&hiPos); err != nil {
 		return fmt.Errorf("kv: list trim hi: %w", err)
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "list trim delete",
 		`DELETE FROM __sb_kv_lists WHERE "key" = ? AND (pos < ? OR pos > ?)`,
 		key, loPos, hiPos); err != nil {
-		return fmt.Errorf("kv: list trim delete: %w", err)
+		return err
 	}
 	keep := hi - lo + 1
 	return kr.touchAfterWrite(ctx, key, keep-*m.Len)

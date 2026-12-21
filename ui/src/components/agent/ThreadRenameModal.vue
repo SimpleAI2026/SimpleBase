@@ -9,24 +9,15 @@
     @update:open="(v: boolean) => emit('update:open', v)"
   >
     <FieldGroup>
-      <Field>
-        <FieldLabel for="thread-rename">{{ t('pages.agents.renameThreadLabel') }}</FieldLabel>
-        <Input
-          id="thread-rename"
-          :model-value="modelValue"
-          :placeholder="t('pages.agents.renameThreadPlaceholder')"
-          @update:model-value="(v: string | number) => emit('update:modelValue', String(v))"
-          @keydown.enter="emit('submit')"
-        />
-      </Field>
+      <TextField id="thread-rename" :model-value="modelValue" :label="t('pages.agents.renameThreadLabel')" :placeholder="t('pages.agents.renameThreadPlaceholder')" @update:model-value="(v: string | number) => emit('update:modelValue', String(v))" @keydown.enter="emit('submit')" />
     </FieldGroup>
   </SbModal>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { FieldGroup } from '@/components/ui/field'
+import TextField from '@/components/TextField.vue'
 import SbModal from '@/components/modal/SbModal.vue'
 
 defineProps<{

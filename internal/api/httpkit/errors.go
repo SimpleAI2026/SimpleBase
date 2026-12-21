@@ -217,6 +217,10 @@ var SentinelErrorMappings = []struct {
 	{agentrun.ErrThreadNotFound, http.StatusNotFound, "not_found", "thread not found"},
 	{agentrun.ErrRunNotFound, http.StatusNotFound, "not_found", "run not found"},
 	{agentrun.ErrConfirmationNotFound, http.StatusNotFound, "not_found", "confirmation not found"},
+	// 用户提问的回答：未知问题 404、已回答 / 已过期 / run 已终态 409、主体不符 403（稳定错误码，不静默成功）。
+	{agentrun.ErrQuestionNotFound, http.StatusNotFound, "question_not_found", "question not found"},
+	{agentrun.ErrQuestionExpired, http.StatusConflict, "question_expired", "question already answered or expired"},
+	{agentrun.ErrQuestionDenied, http.StatusForbidden, "forbidden", "only the initiator or a project admin can answer this question"},
 	{agentrun.ErrQuotaExceeded, http.StatusTooManyRequests, "quota_exceeded", "项目模型调用配额已用完"},
 	{agentrun.ErrStoreUnavailable, http.StatusServiceUnavailable, "store_unavailable", "agent store is unavailable"},
 	// planv6.7 v2：协作群领域错误。顺序按 HTTP 语义分组，具体到泛化。
@@ -258,6 +262,7 @@ var SentinelErrorMappings = []struct {
 	{auth.ErrUserProtected, http.StatusBadRequest, "user_protected", "user is protected"},
 	{auth.ErrInvalidRole, http.StatusBadRequest, "invalid_role", "invalid role"},
 	{auth.ErrWeakPassword, http.StatusBadRequest, "weak_password", "password too weak"},
+	{auth.ErrInvalidUsername, http.StatusBadRequest, "invalid_username", "username must be 1-64 characters: letters, digits, '_', '.', '-', starting with a letter or digit"},
 	{auth.ErrMustChangePasswd, http.StatusLocked, "must_change_password", "password change required"},
 	{auth.ErrInvalidRefreshToken, http.StatusUnauthorized, "invalid_refresh_token", "invalid refresh token"},
 	{auth.ErrSessionRevoked, http.StatusUnauthorized, "session_revoked", "session revoked"},
@@ -282,6 +287,7 @@ var SentinelErrorMappings = []struct {
 	{godatabase.ErrDatabaseDeleting, http.StatusConflict, "database_deleting", "database is being deleted"},
 	{godatabase.ErrDatabaseNotReady, http.StatusConflict, "database_not_ready", "database is not ready"},
 	{godatabase.ErrWriterUnavailable, http.StatusServiceUnavailable, "writer_unavailable", "this instance is not writable"},
+	{godatabase.ErrWriteConflict, http.StatusConflict, "write_conflict", "concurrent write conflict; retry shortly"},
 	// 写租约获取在途（perf §1.5）：503 + Retry-After（WriteError 按 code 附加），客户端应稍后重试。
 	{lease.ErrAcquiring, http.StatusServiceUnavailable, "lease_acquiring", "write lease acquisition in progress; retry shortly"},
 	{lease.ErrLeaseHeld, http.StatusServiceUnavailable, "lease_held", "write lease held by another instance; retry shortly"},

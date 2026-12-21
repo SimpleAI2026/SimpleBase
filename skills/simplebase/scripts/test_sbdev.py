@@ -548,7 +548,7 @@ class BehaviorTests(SbdevCase):
         self.assertFalse((self.ws / ".simplebase/lock.json").exists())
 
 
-FIXTURES = Path(__file__).resolve().parents[3] / "internal" / "sbcli" / "testdata" / "dev"
+FIXTURES = Path(__file__).resolve().parent / "testdata" / "dev"
 
 
 class SiteDeployTests(SbdevCase):
@@ -683,16 +683,16 @@ class SiteDeployTests(SbdevCase):
         self.assertIn("private/", err)
 
 
-@unittest.skipUnless(FIXTURES.is_dir(), "共享 fixture 不在（仅 skill 被单独拷贝时跳过）")
+@unittest.skipUnless(FIXTURES.is_dir(), "fixture 不在")
 class FixtureParityTests(SbdevCase):
-    """与 Go 版 `simplebase dev`（internal/sbcli）共用 testdata/dev：校验结论与 plan 动作序列必须一致。"""
+    """testdata/dev 的固定期望：校验结论与 plan 动作序列必须一致。"""
 
     def test_validation_matches_expect(self):
         for name in ("basic", "invalid"):
             exp = json.loads((FIXTURES / name / "expect.json").read_text(encoding="utf-8"))
             ws = sbdev.Workspace(FIXTURES / name).check()
-            # 严格逐条比对：错误与警告的文本、顺序、条数都要和 Go 端一致，
-            # 避免两端新增/改动提示时静默漂移。
+            # 严格逐条比对：错误与警告的文本、顺序、条数都要和 expect.json 一致，
+            # 避免改动提示时与 expect.json 静默漂移。
             self.assertEqual(ws.errors, exp.get("errors", []), f"{name}: 错误不一致")
             self.assertEqual(ws.warnings, exp.get("warnings", []), f"{name}: 警告不一致")
             counts = exp.get("counts")
@@ -759,7 +759,7 @@ class CronDescriptionTests(SbdevCase):
 
 
 class SQLSplitterTests(unittest.TestCase):
-    """与 Go 端 devSplitSQL / devMaskSQL 同一套行为。"""
+    """SQL 拆分与字面量打码：引号、美元引号、行/块注释。"""
 
     def test_quotes_and_comments(self):
         got = sbdev.split_sql(

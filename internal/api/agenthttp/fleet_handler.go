@@ -2,7 +2,7 @@
 //
 // 用法
 //
-//	GET  /agents/insights?period=          集群 4 指标 + 按助手分布 + 实时队列
+//	GET  /agents/insights?period=          窗口内集群汇总 + 按助手消耗
 //	GET  /agent-runs?agent_id&status&source&q&limit&offset   全局运行流
 //	GET  /agents/:agentID/overview?period= 单助手概览（耗时直方图 / 来源占比 / 模型用量）
 //	GET  /agents/:agentID/runs?status      单助手运行列表 + 状态计数
@@ -107,10 +107,6 @@ func (h *CloudAgentHandler) AgentInsights(c echo.Context) error {
 		for _, a := range insights.Agents {
 			agents = append(agents, toAgentInsightDTO(a))
 		}
-		queue := make([]runListItemDTO, 0, len(insights.Queue))
-		for _, r := range insights.Queue {
-			queue = append(queue, toRunListItemDTO(r))
-		}
 		return c.JSON(http.StatusOK, map[string]any{
 			"period":       strings.TrimSpace(c.QueryParam("period")),
 			"stats":        toFleetStatsDTO(insights.Stats),
@@ -118,7 +114,6 @@ func (h *CloudAgentHandler) AgentInsights(c echo.Context) error {
 			"tokens":       insights.Tokens,
 			"success_rate": insights.SuccessRate,
 			"agents":       agents,
-			"queue":        queue,
 		})
 	})
 }
@@ -235,6 +230,7 @@ func (h *CloudAgentHandler) StartAgentRun(c echo.Context) error {
 		d, err := h.svc.StartAgentRun(c.Request().Context(), agentrun.AgentRunInput{
 			ProjectID: pc.ID, AgentID: c.Param("agentID"),
 			Principal: httpkit.PrincipalOf(c), Content: body.Content, Stream: body.Stream,
+			Locale: httpkit.RequestLocale(c),
 		})
 		if err != nil {
 			return httpkit.WriteError(c, err)

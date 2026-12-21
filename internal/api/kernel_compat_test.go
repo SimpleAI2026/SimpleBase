@@ -29,16 +29,11 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"io"
-	"net/http"
 	"time"
 
 	"github.com/labstack/echo/v4"
 
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
-	"github.com/linkxzhou/SimpleBase/internal/auth"
-	"github.com/linkxzhou/SimpleBase/internal/llmgateway"
 )
 
 // 协议载荷、跨域共享端口与上下文类型：类型别名保证同包的字面量与签名零改动。
@@ -64,9 +59,7 @@ type (
 	Stage                  = httpkit.Stage
 	StageTimer             = httpkit.StageTimer
 	StageScope             = httpkit.StageScope
-	sseWriter              = httpkit.SSEWriter
 	nullWriter             = httpkit.NullWriter
-	kvInvalidArgError      = httpkit.KVArgumentError
 	llmStreamReaderAdapter = httpkit.LLMStreamReaderAdapter
 )
 
@@ -128,41 +121,11 @@ var (
 	SetRequestLogger     = httpkit.SetLogger
 )
 
-func requestID(c echo.Context) string { return httpkit.RequestID(c) }
-
-func badRequest(c echo.Context, msg string) *APIError { return httpkit.BadRequest(c, msg) }
-
-func badRequestWithID(msg, rid string) *APIError { return httpkit.BadRequestWithID(msg, rid) }
-
-func requireProject(c echo.Context) (ProjectContext, error) { return httpkit.RequireProject(c) }
-func projectOf(c echo.Context) ProjectContext               { return httpkit.ProjectOf(c) }
-func projectID(c echo.Context) string                       { return httpkit.ProjectID(c) }
-func projectIDFrom(ctx context.Context) string              { return httpkit.ProjectIDFrom(ctx) }
-func principalOf(c echo.Context) auth.Principal             { return httpkit.PrincipalOf(c) }
-
-func decodeJSONBody(c echo.Context, dst any, strict bool) error {
-	return httpkit.DecodeJSONBody(c, dst, strict)
-}
-func queryLimit(c echo.Context, def, max int) int { return httpkit.QueryLimit(c, def, max) }
-func parseQueryLimit(c echo.Context, def, max int) (int, bool) {
-	return httpkit.ParseQueryLimit(c, def, max)
-}
-
 func recordAudit(c echo.Context, svc AuditService, kind, projectID, status, detail string) {
 	httpkit.RecordAudit(c, svc, kind, projectID, status, detail)
 }
 
-func newSSEWriter(c echo.Context, idHeader, idValue string) *sseWriter {
-	return httpkit.NewSSEWriter(c, idHeader, idValue)
-}
-func writeSSEFrame(dst io.Writer, flusher http.Flusher, id int64, payload any) {
-	httpkit.WriteSSEFrame(dst, flusher, id, payload)
-}
 func beginSSE(c echo.Context) { httpkit.BeginSSE(c) }
-
-func publicBaseURL(c echo.Context, publicURL, override string) string {
-	return httpkit.PublicBaseURL(c, publicURL, override)
-}
 
 func newStageTimer(ctx context.Context) *StageTimer { return httpkit.NewStageTimer(ctx) }
 func stageDurationsJSON(spent map[Stage]time.Duration) map[string]float64 {
@@ -172,21 +135,12 @@ func stageDurationsJSON(spent map[Stage]time.Duration) map[string]float64 {
 func mapEchoError(err error, rid string) *APIError { return httpkit.MapEchoError(err, rid) }
 func safeMessage(he *echo.HTTPError) string        { return httpkit.SafeMessage(he) }
 
-// kvInvalidArgumentRaw 是 KV 命令表 / 事务内的参数错误（Error 统一映射为 400 kv_invalid_argument）。
-func kvInvalidArgumentRaw(msg string) error { return httpkit.NewKVArgumentError(msg) }
-
-func logUnhandledError(c echo.Context, err error, rid string) { httpkit.LogUnhandledError(c, err, rid) }
-
 func httpStatusToCode(status int) string { return httpkit.HTTPStatusToCode(status) }
 
 // 仅供同包测试读取映射表与阶段顺序。
 var (
-	sentinelErrorMappings = httpkit.SentinelErrorMappings
-	perfStages            = httpkit.PerfStages
+	perfStages = httpkit.PerfStages
 )
-
-func decodeToolChoice(raw json.RawMessage) any           { return httpkit.DecodeToolChoice(raw) }
-func toGatewayRequest(req LLMRequest) llmgateway.Request { return httpkit.ToGatewayRequest(req) }
 
 func perfStageMiddleware(recorder httpkit.StageTimingRecorder, logger httpkit.LoggerLike) echo.MiddlewareFunc {
 	return httpkit.PerfStageMiddleware(recorder, logger)

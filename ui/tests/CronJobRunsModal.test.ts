@@ -150,6 +150,32 @@ describe('CronJobRunsModal', () => {
     w.unmount()
   })
 
+  it('立即执行：triggered 发两次，触发后立即一次、执行收敛后再一次（run_count 此时才回写）', async () => {
+    api.cronjobs.runs
+      .mockResolvedValueOnce([{ id: 'r', status: 'running' }])
+      .mockResolvedValue([{ id: 'r', status: 'completed' }])
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useProjectStore().setProject('dev-shop')
+    const w = mount(CronJobRunsModal, {
+      props: { open: true, job: sampleCron },
+      global: { plugins: [pinia], stubs: { ...uiStubs, ...realSelectStubs } }
+    })
+    const done = (w.vm as any).trigger()
+    await flushPromises()
+    expect(w.emitted('triggered')).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(1500)
+    await done
+    expect(w.emitted('triggered')).toHaveLength(2)
+
+    // 触发失败不通知（没有新的执行可等）
+    api.cronjobs.trigger.mockRejectedValueOnce(new Error('trig'))
+    await (w.vm as any).trigger()
+    expect(w.emitted('triggered')).toHaveLength(2)
+    w.unmount()
+  })
+
   it('CronJobRunsModal copy, filter, modal close', async () => {
     api.cronjobs.runs.mockResolvedValue([
       {

@@ -2,7 +2,6 @@
 //
 // 用法
 //
-//	exprs, err := collection.ParseAccessExpressions(rawJSON) // 解析 {list,view,create,update,delete}
 //	collection.ValidateAccessExpression(`owner_id = @request.auth.id`, collection.AccessOpList)
 //	exprs.UsesSubject(op) // 该操作的表达式是否引用 @request.auth.*（构成行级限制）
 //
@@ -19,11 +18,10 @@
 // 主要符号
 //
 //	type AccessOp / type AccessRuleExpressions
-//	ParseAccessExpressions / ValidateAccessExpression / SortedOps / UsesSubject
+//	ValidateAccessExpression / SortedOps / UsesSubject
 package collection
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -52,30 +50,6 @@ const (
 
 // AccessRuleExpressions 是按操作的表达式规则；省略的操作回退 owner 模式或项目权限。
 type AccessRuleExpressions map[AccessOp]string
-
-// ParseAccessExpressions 解析表达式规则 JSON（形如 {"list":"...","view":"..."}）。
-// 空串、空对象与 null 视为无表达式。
-func ParseAccessExpressions(raw string) (AccessRuleExpressions, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "null" {
-		return nil, nil
-	}
-	var exprs AccessRuleExpressions
-	if err := json.Unmarshal([]byte(raw), &exprs); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrAccessRuleInvalid, err)
-	}
-	for op, expr := range exprs {
-		switch op {
-		case AccessOpList, AccessOpView, AccessOpCreate, AccessOpUpdate, AccessOpDelete:
-		default:
-			return nil, fmt.Errorf("%w: unknown operation %q", ErrAccessRuleInvalid, op)
-		}
-		if err := ValidateAccessExpression(expr, op); err != nil {
-			return nil, err
-		}
-	}
-	return exprs, nil
-}
 
 // SortedOps 返回已声明表达式的操作（固定顺序）。
 func (e AccessRuleExpressions) SortedOps() []AccessOp {
@@ -166,38 +140,3 @@ type AccessSubject struct {
 
 // Present 表示主体是否可解析。
 func (s AccessSubject) Present() bool { return s.ID != "" || s.Role != "" }
-
-// OwnerExpression 返回 owner 模式等价的表达式（控制台只读预览用）。
-// ownerField 取集合配置值；create / update / delete 在 owner_read 下不附加行级限制。
-func OwnerExpression(mode AccessMode, ownerField string, op AccessOp) (string, bool) {
-	if ownerField == "" {
-		ownerField = DefaultOwnerField
-	}
-	switch mode {
-	case AccessOwnerWrite:
-		return ownerField + " = @request.auth.id", true
-	case AccessOwnerRead:
-		if op == AccessOpList || op == AccessOpView {
-			return ownerField + " = @request.auth.id", true
-		}
-		return "", false
-	default:
-		return "", false
-	}
-}
-
-// SortedExpressionOps 返回全部操作的等价表达式映射（固定顺序；Restricted=false 表示不附加限制）。
-type OwnerExpressionPreview struct {
-	Op         AccessOp
-	Expression string
-	Restricted bool
-}
-
-func SortedExpressionOps(mode AccessMode, ownerField string) []OwnerExpressionPreview {
-	out := make([]OwnerExpressionPreview, 0, len(AccessOps))
-	for _, op := range AccessOps {
-		expr, ok := OwnerExpression(mode, ownerField, op)
-		out = append(out, OwnerExpressionPreview{Op: op, Expression: expr, Restricted: ok})
-	}
-	return out
-}

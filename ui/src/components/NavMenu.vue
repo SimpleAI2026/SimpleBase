@@ -75,10 +75,10 @@ interface MenuItem {
 }
 
 /** 分类定义（planv3.0 侧栏美化）：工作台 / 数据 / 自动化 / 运维。label 是 i18n key。
- *  二期（planv6.5 §11.1）：traces 并入 models 单一入口，侧栏不再单独展示。 */
+ *  模型 / MCP / 审批 / Trace 已合并进云助手胶囊页签，侧栏不再保留「模型」。 */
 const GROUP_DEFS: { key: string; labelKey: string; names: string[] }[] = [
-  // 工作台组（ACP 运行时）：云助手门户 + 运行监控 + 模型与追踪 + 监控大盘。
-  { key: 'workspace', labelKey: 'nav.groupWorkspace', names: ['agents', 'agent-runs', 'models', 'dashboard'] },
+  // 工作台组（ACP 运行时）：云助手工作台 + 运行监控 + 监控大盘。
+  { key: 'workspace', labelKey: 'nav.groupWorkspace', names: ['agents', 'agent-runs', 'dashboard'] },
   { key: 'data', labelKey: 'nav.groupData', names: ['databases', 'data-browser', 'key-value', 's3'] },
   { key: 'automation', labelKey: 'nav.groupAutomation', names: ['gofunctions', 'function-triggers', 'cron-jobs', 'sandboxes'] },
   { key: 'ops', labelKey: 'nav.groupOps', names: ['api-preview', 'logs', 'users'] }
@@ -121,6 +121,7 @@ const menuGroups = computed<MenuGroup[]>(() =>
   })).filter((g) => g.items.length > 0)
 )
 
+/** 点击任一菜单项（含当前项）即派发，宿主据此关闭窄屏抽屉；路由不变时也要关，不能改成路由 watch。 */
 const emit = defineEmits<{ (e: 'navigate'): void }>()
 const currentRoute = useRoute()
 

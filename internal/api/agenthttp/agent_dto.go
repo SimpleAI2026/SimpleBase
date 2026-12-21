@@ -199,32 +199,21 @@ func toFleetStatsDTO(s systemdb.AgentRunStats) fleetStatsDTO {
 		Completed: s.Completed, Failed: s.Failed, Canceled: s.Canceled}
 }
 
-// agentInsightDTO 是门户里单个助手的窗口内画像。
+// agentInsightDTO 是集群概览里单个助手的窗口内消耗。
 type agentInsightDTO struct {
-	AgentID          string `json:"agent_id"`
-	Name             string `json:"name"`
-	Module           string `json:"module"`
-	IdentityMode     string `json:"identity_mode"`
-	Framework        string `json:"framework"`
-	Runs             int    `json:"runs"`
-	Active           int    `json:"active"`
-	PromptTokens     int64  `json:"prompt_tokens"`
-	CompletionTokens int64  `json:"completion_tokens"`
-	CachedTokens     int64  `json:"cached_tokens"`
-	ReasoningTokens  int64  `json:"reasoning_tokens"`
-	TotalTokens      int64  `json:"total_tokens"`
-	AvgDurationMS    int64  `json:"avg_duration_ms"`
+	AgentID      string `json:"agent_id"`
+	Name         string `json:"name"`
+	Module       string `json:"module"`
+	IdentityMode string `json:"identity_mode"`
+	Framework    string `json:"framework"`
+	TotalTokens  int64  `json:"total_tokens"`
 }
 
 func toAgentInsightDTO(a agentrun.AgentInsight) agentInsightDTO {
 	return agentInsightDTO{
 		AgentID: a.AgentID, Name: a.Name, Module: a.Module,
 		IdentityMode: a.IdentityMode, Framework: a.Framework,
-		Runs: a.Runs, Active: a.Active,
-		PromptTokens: a.PromptTokens, CompletionTokens: a.CompletionTokens,
-		CachedTokens: a.CachedTokens, ReasoningTokens: a.ReasoningTokens,
-		TotalTokens:   a.PromptTokens + a.CompletionTokens,
-		AvgDurationMS: a.AvgDurationMS,
+		TotalTokens: a.TotalTokens,
 	}
 }
 

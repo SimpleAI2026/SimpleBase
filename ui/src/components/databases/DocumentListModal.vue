@@ -19,24 +19,10 @@
         <p v-if="engine === 'sqlite'" class="mt-2 text-xs text-warning">{{ t('components.documentList.vectorSQLite') }}</p>
         <div v-if="showVectorSearch" class="mt-3 flex flex-col gap-3" data-testid="vector-search-panel">
           <div class="grid gap-3 sm:grid-cols-2">
-            <Field>
-              <FieldLabel>{{ t('components.documentList.vectorField') }}</FieldLabel>
-              <Select v-model="vectorField">
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="field in vectorFields" :key="field.name" :value="field.name">{{ field.name }} · {{ field.options.dimensions }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel>top_k</FieldLabel>
-              <Input v-model="vectorTopK" type="number" min="1" max="100" />
-            </Field>
+            <SelectField v-model="vectorField" :label="t('components.documentList.vectorField')" :options="vectorFieldOptions" />
+            <TextField label="top_k" v-model="vectorTopK" type="number" min="1" max="100" />
           </div>
-          <Field>
-            <FieldLabel>{{ t('components.documentList.vectorQuery') }}</FieldLabel>
-            <Input v-model="vectorQuery" class="font-mono" placeholder="[0.1,0.2,0.3]" />
-          </Field>
+          <TextField :label="t('components.documentList.vectorQuery')" v-model="vectorQuery" class="font-mono" placeholder="[0.1,0.2,0.3]" />
           <div class="flex items-center gap-3">
             <Button size="sm" :disabled="vectorSearching" @click="runVectorSearch">{{ t('components.documentList.vectorRun') }}</Button>
             <span class="text-xs text-muted-foreground">cosine</span>
@@ -105,6 +91,8 @@
 </template>
 
 <script setup lang="ts">
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -115,7 +103,6 @@ import { Spinner } from '@/components/ui/spinner'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '../../services/api'
 import type { CollectionField, DbRow } from '../../services/api'
@@ -125,6 +112,7 @@ import ConfirmAction from '../ConfirmAction.vue'
 import TablePager from '../TablePager.vue'
 import SbCodeBlock from '../SbCodeBlock.vue'
 import SbModal from '../modal/SbModal.vue'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   open: boolean
@@ -162,6 +150,7 @@ const vectorTopK = ref('10')
 const vectorSearching = ref(false)
 const vectorResults = ref<DbRow[]>([])
 const vectorError = ref('')
+const vectorFieldOptions = computed(() => vectorFields.value.map((field) => ({ value: field.name, label: `${field.name} · ${field.options.dimensions}` })))
 const title = computed(() => props.collection ? t('components.documentList.titleOf', { collection: props.collection }) : t('components.documentList.title'))
 const total = computed(() => totalItems.value ?? (page.value - 1) * pageSize + rows.value.length + (nextCursor.value ? 1 : 0))
 const pageCount = computed(() => nextCursor.value ? page.value + 1 : page.value)
@@ -205,22 +194,18 @@ function goToPage(value: number) {
   void load()
 }
 async function removeRow(id: string) {
-  try {
+  await runAction(async () => {
     await api.db.remove(props.projectId, props.databaseId, props.collection, id)
     toast.success(t('components.documentList.deleted'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.documentList.deleteFailed')))
-  }
+  }, t('components.documentList.deleteFailed'))
 }
 async function truncate() {
-  try {
+  await runAction(async () => {
     await api.db.truncate(props.projectId, props.databaseId, props.collection)
     toast.success(t('components.documentList.truncated'))
     applyQuery()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.documentList.truncateFailed')))
-  }
+  }, t('components.documentList.truncateFailed'))
 }
 function openPatch(record: DbRow) {
   editorMode.value = 'patch'
@@ -235,7 +220,7 @@ function openBatch() {
 }
 async function saveEditor() {
   saving.value = true
-  try {
+  await runAction(async () => {
     const payload: unknown = JSON.parse(editorText.value)
     if (editorMode.value === 'batch') {
       if (!Array.isArray(payload)) throw new Error(t('components.documentList.batchArrayRequired'))
@@ -247,11 +232,8 @@ async function saveEditor() {
     toast.success(t('components.documentList.saved'))
     editorOpen.value = false
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.documentList.saveFailed')))
-  } finally {
+  }, t('components.documentList.saveFailed'))
     saving.value = false
-  }
 }
 async function loadVectorFields() {
   if (!props.open || !props.databaseId || !props.collection) {

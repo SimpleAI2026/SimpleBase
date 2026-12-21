@@ -40,16 +40,7 @@
         />
         <div v-if="currentModule" class="w-full md:hidden">
           <p id="docs-page-label" class="mb-2 text-xs font-medium text-muted-foreground">{{ t('pages.docsWiki.selectPage') }}</p>
-          <Select :model-value="slug" @update:model-value="onMobilePage">
-            <SelectTrigger class="h-10 w-full rounded-lg border-border/80 bg-card shadow-none" aria-labelledby="docs-page-label">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem v-for="p in pageOptions" :key="p.value" :value="p.value">{{ p.label }}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <SelectField bare :model-value="slug" @update:model-value="onMobilePage" class="h-10 w-full rounded-lg border-border/80 bg-card shadow-none" aria-labelledby="docs-page-label" :options="pageOptions" />
         </div>
 
         <DocsArticle
@@ -79,14 +70,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import DocsSidebar from '../components/docs/DocsSidebar.vue'
 import DocsArticle from '../components/docs/DocsArticle.vue'
 import {

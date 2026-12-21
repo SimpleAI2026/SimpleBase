@@ -82,6 +82,31 @@ describe('useAuthStore roles and login', () => {
     expect(store.canViewUsers).toBe(true)
   })
 
+  it('restore 静默恢复有效会话，失败时不主动打开登录框', async () => {
+    const store = useAuthStore()
+    store.accessToken = 't'
+    mockApi.api.auth.me.mockResolvedValueOnce({
+      id: 'u9',
+      username: 'alice',
+      role: 'user',
+      displayName: 'Alice',
+      email: '',
+      status: 'active',
+      mustChangePassword: false,
+      projects: []
+    })
+    expect(await store.restore()).toBe(true)
+    expect(store.user?.username).toBe('alice')
+    expect(store.loginOpen).toBe(false)
+
+    store.user = null
+    store.accessToken = 't2'
+    store.loginOpen = false
+    mockApi.api.auth.me.mockRejectedValueOnce(new Error('network'))
+    expect(await store.restore()).toBe(false)
+    expect(store.loginOpen).toBe(false)
+  })
+
   it('user role is writable but cannot manage users', async () => {
     const store = useAuthStore()
     store.applyTokens({

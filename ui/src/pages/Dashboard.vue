@@ -76,6 +76,9 @@
       </CardContent>
     </Card>
 
+    <!-- Agent 运行监控：运行状态分布 + 消耗分布（原云助手集群页内容） -->
+    <AgentRuntimeCard :project-id="projectStore.id" />
+
     <!-- 资源汇总：只展示各类型数量，不列明细名称（planv6.7 ui-simplify-ux-plan X3） -->
     <Card>
       <CardHeader class="border-b">
@@ -158,6 +161,7 @@ import SbEmptyState from '../components/SbEmptyState.vue'
 import { useLoadState } from '@/composables/useLoadState'
 import { currentBcp47, formatErrorRate } from '@/utils/format'
 import TrendChart, { type ChartMode } from '../components/TrendChart.vue'
+import AgentRuntimeCard from '@/components/dashboard/AgentRuntimeCard.vue'
 
 const projectStore = useProjectStore()
 const { t } = useI18n()

@@ -38,6 +38,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/voocel/litellm/providers"
 
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 )
@@ -100,6 +101,54 @@ func TestRespInputString(t *testing.T) {
 	}
 }
 
+// Responses 默认输出上限：未指定时回填，显式值优先，配置 0 不回填；chat 路径不受影响。
+func TestRespDefaultMaxOutputTokens(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		defaultMax int
+		body       string
+		want       int
+	}{
+		{"backfills default", 8192, `{"input":"hi"}`, 8192},
+		{"explicit value wins", 8192, `{"input":"hi","max_output_tokens":2048}`, 2048},
+		{"zero disables backfill", 0, `{"input":"hi"}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeLLMSvc{}
+			h := NewLLMHandler(svc, nil, nil, nil, tc.defaultMax)
+			e := setupResponsesRouter(t, h)
+			rec := postResponses(t, e, `{"model":"m",`+strings.TrimPrefix(tc.body, `{`))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d %s", rec.Code, rec.Body.String())
+			}
+			got := svc.lastReq.MaxTokens
+			if tc.want == 0 {
+				if got != nil {
+					t.Fatalf("max_tokens = %d, want omitted", *got)
+				}
+				return
+			}
+			if got == nil || *got != tc.want {
+				t.Fatalf("max_tokens = %v, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestChatCompletionsIgnoresResponsesDefaultMaxTokens(t *testing.T) {
+	svc := &fakeLLMSvc{}
+	e := setupLLMRouter(t, NewLLMHandler(svc, nil, nil, nil, 8192), true, true)
+	rec := doRequest(e, http.MethodPost, "/v1/chat/completions", oaiChatRequest{
+		Model: "m", Messages: userMsg("hi"),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d %s", rec.Code, rec.Body.String())
+	}
+	if svc.lastReq.MaxTokens != nil {
+		t.Fatalf("chat path must keep max_tokens forwarded as-is, got %d", *svc.lastReq.MaxTokens)
+	}
+}
+
 // 数组形态：简写消息、内容块、developer 角色、reasoning 被忽略、工具往返。
 func TestRespInputItemsToMessages(t *testing.T) {
 	svc := &fakeLLMSvc{}
@@ -140,6 +189,34 @@ func TestRespInputItemsToMessages(t *testing.T) {
 	}
 	if m[5].Role != "assistant" || m[5].Content != "ok" {
 		t.Fatalf("assistant message: %+v", m[5])
+	}
+}
+
+// 空 assistant message（仅工具调用 / 仅推理轮次由 Codex 带出）必须丢弃，否则 chat 上游 400。
+func TestRespInputDropsEmptyAssistantMessage(t *testing.T) {
+	svc := &fakeLLMSvc{}
+	e := setupResponsesRouter(t, &LLMHandler{svc: svc})
+	rec := postResponses(t, e, `{"input":[
+	  {"role":"user","content":"go"},
+	  {"type":"message","role":"assistant","content":[]},
+	  {"type":"message","role":"assistant","content":[{"type":"output_text","text":""}]},
+	  {"type":"function_call","call_id":"c1","name":"shell","arguments":"{}"},
+	  {"type":"function_call_output","call_id":"c1","output":"ok"},
+	  {"type":"reasoning","id":"rs_1","summary":[]},
+	  {"type":"message","role":"assistant","content":[]}
+	]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d %s", rec.Code, rec.Body.String())
+	}
+	m := svc.lastReq.Messages
+	if len(m) != 3 || m[0].Role != "user" || m[1].Role != "assistant" || len(m[1].ToolCalls) != 1 ||
+		m[2].Role != "tool" || m[2].ToolCallID != "c1" {
+		t.Fatalf("empty assistant messages must be dropped and tool call kept: %+v", m)
+	}
+	for i, msg := range m {
+		if msg.Role == "assistant" && msg.Content == "" && len(msg.ToolCalls) == 0 {
+			t.Fatalf("message %d is an invalid empty assistant message: %+v", i, m)
+		}
 	}
 }
 
@@ -329,16 +406,12 @@ func TestRespNonStreamToolCalls(t *testing.T) {
 }
 
 func TestRespNonStreamEmptyAndIncomplete(t *testing.T) {
-	t.Run("empty_reply_still_has_a_message", func(t *testing.T) {
-		svc := &fakeLLMSvc{resp: httpkit.LLMResponse{ToolCalls: nil, Content: "", FinishReason: "stop", Model: "m"}}
-		// Content 与 ToolCalls 都空会让 fakeLLMSvc 退回默认应答，改用显式空白正文以外的方式：直接测转换函数。
-		_ = svc
-		out := respOutputFromLLM(httpkit.LLMResponse{})
-		if len(out) != 1 {
+	t.Run("empty_reply_has_no_empty_message", func(t *testing.T) {
+		// 不得捏造空 assistant message：Codex 会把它回灌到下一轮，DeepSeek 等
+		// chat 上游会以「Invalid assistant message」400 拒绝。
+		out := respOutputFromLLM(httpkit.LLMResponse{}, respMeta{})
+		if len(out) != 0 {
 			t.Fatalf("output=%v", out)
-		}
-		if m, ok := out[0].(oaiRespMessageItem); !ok || m.Content[0].Text != "" {
-			t.Fatalf("item=%+v", out[0])
 		}
 	})
 	t.Run("length_is_incomplete", func(t *testing.T) {
@@ -579,12 +652,12 @@ func TestRespStreamToolOnlyHasNoEmptyMessage(t *testing.T) {
 }
 
 func TestRespStreamEmptyAndIncomplete(t *testing.T) {
-	t.Run("empty_stream_gets_an_empty_message", func(t *testing.T) {
+	t.Run("empty_stream_does_not_fabricate_a_message", func(t *testing.T) {
 		e := setupResponsesRouter(t, &LLMHandler{svc: &fakeLLMSvc{reader: &seqStream{chunks: []*httpkit.LLMStreamChunk{{Done: true}}}}})
 		rec := postResponses(t, e, `{"input":"x","stream":true}`)
 		evs := sseEvents(t, rec.Body.String())
-		if evs[len(evs)-1].Name != "response.completed" || !strings.Contains(evs[len(evs)-1].Data, `"type":"message"`) {
-			t.Fatalf("an empty stream must still produce one message: %s", rec.Body.String())
+		if evs[len(evs)-1].Name != "response.completed" || strings.Contains(rec.Body.String(), `"type":"message"`) {
+			t.Fatalf("an empty stream must not fabricate a message item: %s", rec.Body.String())
 		}
 	})
 	t.Run("length_ends_incomplete", func(t *testing.T) {
@@ -599,10 +672,10 @@ func TestRespStreamEmptyAndIncomplete(t *testing.T) {
 	})
 }
 
-// 流已开始后上游出错：发标准的 response.failed 事件（chat 流做不到这一点），
+// 流已开始后遇到不可重试的上游错误（如鉴权失败）：发标准的 response.failed 事件，
 // 且只用固定文案，不泄漏上游原文。
 func TestRespStreamMidErrorEmitsFailedEvent(t *testing.T) {
-	reader := &errAfterStream{first: &httpkit.LLMStreamChunk{Type: "content", Content: "part"}, err: errors.New("upstream said sk-leak")}
+	reader := &errAfterStream{first: &httpkit.LLMStreamChunk{Type: "content", Content: "part"}, err: &providers.LiteLLMError{StatusCode: 401, Type: providers.ErrorTypeAuth, Message: "upstream said sk-leak"}}
 	e := setupResponsesRouter(t, &LLMHandler{svc: &fakeLLMSvc{reader: reader}})
 	rec := postResponses(t, e, `{"input":"x","stream":true}`)
 	evs := sseEvents(t, rec.Body.String())
@@ -632,6 +705,35 @@ func TestRespStreamMidErrorEmitsFailedEvent(t *testing.T) {
 		if ev.Name == "response.completed" {
 			t.Fatalf("a failed stream must not also complete")
 		}
+	}
+}
+
+// 可重试的上游错误（限流 / 超时 / 5xx）中断流时不发终态事件，让 Codex 断流重连接管重试。
+func TestRespStreamRetryableMidErrorLeavesStreamForReconnect(t *testing.T) {
+	reader := &errAfterStream{first: &httpkit.LLMStreamChunk{Type: "content", Content: "part"}, err: &providers.LiteLLMError{StatusCode: 502, Message: "bad gateway sk-leak"}}
+	e := setupResponsesRouter(t, &LLMHandler{svc: &fakeLLMSvc{reader: reader}})
+	rec := postResponses(t, e, `{"input":"x","stream":true}`)
+	body := rec.Body.String()
+	if strings.Contains(body, "response.failed") || strings.Contains(body, "response.completed") {
+		t.Fatalf("retryable mid-stream error must not emit a terminal event: %s", body)
+	}
+	if strings.Contains(body, "sk-leak") {
+		t.Fatalf("upstream error text leaked: %s", body)
+	}
+}
+
+// 校验类 400 的消息里带 tool_calls 字段名时，不得误判成「模型不支持工具调用」。
+func TestIsToolsUnsupportedIgnoresFieldNames(t *testing.T) {
+	deepseek := &providers.LiteLLMError{
+		StatusCode: 400, Type: providers.ErrorTypeValidation,
+		Message: `[litellm:openai:validation] bad request (HTTP 400): {"error":{"message":"Invalid assistant message: content, tool_calls or reasoning_content must be set","type":"invalid_request_error"}}`,
+	}
+	if isToolsUnsupported(deepseek) {
+		t.Fatal("validation error mentioning tool_calls must not be treated as tools_not_supported")
+	}
+	real := &providers.LiteLLMError{StatusCode: 400, Message: `{"error":{"message":"tools is not supported by this model"}}`}
+	if !isToolsUnsupported(real) {
+		t.Fatal("real tools-unsupported error must still be detected")
 	}
 }
 
@@ -671,3 +773,98 @@ func TestRespStreamCallIDHandling(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+
+// Codex 把 MCP / 子代理工具装进 type=namespace：工具声明与历史消息使用扁平名，
+// 出站 function_call 必须还原 namespace + 短名，普通 function 工具不写空 namespace。
+func TestRespNamespaceToolsRoundTrip(t *testing.T) {
+	var req oaiRespRequest
+	body := `{"model":"m","input":[
+		{"type":"message","role":"user","content":"hi"},
+		{"type":"function_call","call_id":"c1","namespace":"mcp__runtime","name":"get_goal","arguments":"{}"},
+		{"type":"function_call_output","call_id":"c1","output":"ok"}],
+		"tools":[
+		{"type":"function","name":"shell"},
+		{"type":"function","name":"custom__tool"},
+		{"type":"namespace","name":"mcp__runtime","description":"d","tools":[
+			{"type":"function","name":"get_goal","parameters":{"type":"object"}}]}]}`
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	lreq, msg := req.toLLMRequest()
+	if msg != "" {
+		t.Fatalf("unexpected rejection: %s", msg)
+	}
+	if len(lreq.Tools) != 3 || lreq.Tools[0].Name != "shell" ||
+		lreq.Tools[1].Name != "custom__tool" || lreq.Tools[2].Name != "mcp__runtime__get_goal" {
+		t.Fatalf("tools = %+v", lreq.Tools)
+	}
+	if got := lreq.Messages[1].ToolCalls[0].Name; got != "mcp__runtime__get_goal" {
+		t.Fatalf("history tool name = %q", got)
+	}
+	if got := lreq.Messages[1].ToolCalls[0].ID; got != "c1" {
+		t.Fatalf("history tool call id = %q", got)
+	}
+	if len(lreq.Messages) != 3 || lreq.Messages[2].Role != "tool" || lreq.Messages[2].ToolCallID != "c1" {
+		t.Fatalf("function_call_output not paired by call_id: %+v", lreq.Messages)
+	}
+
+	meta := newRespMeta(req)
+	out := respOutputFromLLM(httpkit.LLMResponse{ToolCalls: []httpkit.LLMToolCall{
+		{ID: "c2", Name: "mcp__runtime__get_goal", Arguments: "{}"},
+		{ID: "c3", Name: "shell", Arguments: "{}"},
+		{ID: "c4", Name: "custom__tool", Arguments: "{}"},
+	}}, meta)
+	first := out[0].(oaiRespFunctionItem)
+	if first.Namespace != "mcp__runtime" || first.Name != "get_goal" {
+		t.Fatalf("namespaced function_call must restore namespace + short name: %+v", first)
+	}
+	if raw, err := json.Marshal(first); err != nil || !strings.Contains(string(raw), `"namespace":"mcp__runtime"`) {
+		t.Fatalf("outbound function_call must carry namespace: %s err=%v", raw, err)
+	}
+	second := out[1].(oaiRespFunctionItem)
+	if second.Namespace != "" || second.Name != "shell" {
+		t.Fatalf("plain function altered: %+v", second)
+	}
+	if raw, err := json.Marshal(second); err != nil || strings.Contains(string(raw), `"namespace"`) {
+		t.Fatalf("plain function must omit empty namespace: %s err=%v", raw, err)
+	}
+	third := out[2].(oaiRespFunctionItem)
+	if third.Namespace != "" || third.Name != "custom__tool" {
+		t.Fatalf("undeclared namespace-like name altered: %+v", third)
+	}
+	if raw, err := json.Marshal(third); err != nil || strings.Contains(string(raw), `"namespace"`) {
+		t.Fatalf("undeclared namespace-like name must not gain namespace: %s err=%v", raw, err)
+	}
+}
+
+func TestRespNamespaceChildToolTypeRejections(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{
+			name: "built-in tool",
+			body: `{"model":"m","input":"x","tools":[{"type":"web_search"}]}`,
+			want: []string{`tools[0].type`, `"web_search"`},
+		},
+		{
+			name: "non-function namespace child",
+			body: `{"model":"m","input":"x","tools":[{"type":"function","name":"shell"},{"type":"namespace","name":"mcp__runtime","tools":[{"type":"web_search"}]}]}`,
+			want: []string{`tools[1].tools[0].type`, `"web_search"`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req oaiRespRequest
+			if err := json.Unmarshal([]byte(tc.body), &req); err != nil {
+				t.Fatal(err)
+			}
+			_, msg := req.toLLMRequest()
+			for _, want := range tc.want {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error %q missing %q", msg, want)
+				}
+			}
+		})
+	}
+}

@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, godatabase/kv, internal/agentbridge, internal/api 等 7 个
+//	[上游] tools/godb-cli, godatabase/kv, internal/agentbridge, internal/api 等 7 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/registry/registry_test.go
@@ -150,6 +150,9 @@ func TestAcquire_RejectsDeletingDatabase(t *testing.T) {
 	}
 }
 
+// activeCount 返回 Handle 当前活跃引用数（测试私有观测辅助）。
+func (h *Handle) activeCount() int64 { return h.active.Load() }
+
 func TestLease_ReleaseIdempotent(t *testing.T) {
 	factory := &fakeFactory{}
 	reg := New(factory, nil, Options{Writable: true}, nil, nil)
@@ -159,12 +162,12 @@ func TestLease_ReleaseIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	if got := lease.Handle.ActiveCount(); got != 1 {
+	if got := lease.Handle.activeCount(); got != 1 {
 		t.Fatalf("expected active=1, got %d", got)
 	}
 	lease.Release()
 	lease.Release() // 幂等
-	if got := lease.Handle.ActiveCount(); got != 0 {
+	if got := lease.Handle.activeCount(); got != 0 {
 		t.Fatalf("expected active=0 after release, got %d", got)
 	}
 }

@@ -121,11 +121,6 @@ func cmdUserDisable(ctx context.Context, c *gosdk.Client, _ loadedConfig, args [
 	return resultOf(raw), err
 }
 
-func cmdProjectList(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	raw, err := c.ListProjects(ctx)
-	return resultOf(raw), err
-}
-
 func cmdProjectCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
 	var in databaseNameFlags
 	f, err := decodeFlags(args, &in, "engine", "id")
@@ -133,11 +128,6 @@ func cmdProjectCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args
 		return nil, err
 	}
 	raw, err := c.CreateProjectWithID(ctx, strings.TrimSpace(*f["id"]), in.Name, strings.TrimSpace(*f["engine"]))
-	return resultOf(raw), err
-}
-
-func cmdAPIKeyList(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	raw, err := c.ListAPIKeys(ctx)
 	return resultOf(raw), err
 }
 
@@ -165,22 +155,12 @@ func cmdAPIKeyCreate(ctx context.Context, c *gosdk.Client, cfg loadedConfig, arg
 	return out, nil
 }
 
-func cmdSettingsGet(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	raw, err := c.GetSettings(ctx)
-	return resultOf(raw), err
-}
-
 func cmdSettingsSet(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
 	rawJSON, err := one(args, "json")
 	if err != nil {
 		return nil, err
 	}
 	raw, err := c.PutSettings(ctx, json.RawMessage(rawJSON))
-	return resultOf(raw), err
-}
-
-func cmdQuotaGet(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	raw, err := c.GetQuota(ctx)
 	return resultOf(raw), err
 }
 

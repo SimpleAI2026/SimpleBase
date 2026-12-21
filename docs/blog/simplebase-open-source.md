@@ -34,7 +34,7 @@ SimpleBase 的思路是：**一个二进制，起一套后端**。数据库（SQ
 
 ![云助手](../images/console-agent.png)
 
-最喜欢的一个功能是**本地开发，云端幂等重放**：把库、迁移、云函数、定时任务声明在 `simplebase.json` 里，`simplebase dev plan` 先看计划，`apply` 先查后写、重复执行全部 skip，迁移只追加，远端执行必须带 `--yes`。
+最喜欢的一个功能是**本地开发，云端幂等重放**：把库、迁移、云函数、定时任务声明在 `simplebase.json` 里，`sbdev.py plan` 先看计划，`apply` 先查后写、重复执行全部 skip，迁移只追加，远端执行必须带 `--yes`。
 
 ## SimpleBase 如何使用？
 
@@ -57,10 +57,10 @@ curl -sS -X POST "$BASE/v1/projects/$PROJECT/databases/$DATABASE/query" \
 Demo 跑通后，带到云端：
 
 ```bash
-simplebase dev plan  --dir .                       # 只读列出 create/update/apply/skip
-simplebase dev apply --dir . --seed                # 本地执行
+python3 skills/simplebase/scripts/sbdev.py plan  --dir .          # 只读列出 create/update/apply/skip
+python3 skills/simplebase/scripts/sbdev.py apply --dir . --seed   # 本地执行
 SIMPLEBASE_URL=https://cloud.example.com SIMPLEBASE_API_KEY=<云端 Key> \
-simplebase dev apply --dir . --yes                 # 云端重放
+python3 skills/simplebase/scripts/sbdev.py apply --dir . --yes    # 云端重放
 ```
 
 仓库 `examples/` 里有 4 个业务站点和 15 个能力用例，可以先看看。

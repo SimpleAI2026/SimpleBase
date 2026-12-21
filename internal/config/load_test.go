@@ -457,6 +457,38 @@ func TestLoadEnvOnlyWhenNoYAML(t *testing.T) {
 	}
 }
 
+// Responses 默认输出上限：默认 8192，YAML 显式 0 必须保留（不能回退默认），env 覆盖 YAML。
+func TestResponsesDefaultMaxTokensConfig(t *testing.T) {
+	setRequiredEnvs(t, false, false)
+	t.Setenv("SIMPLEBASE_CONFIG_PATH", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("defaults: %v", err)
+	}
+	if cfg.LLM.ResponsesDefaultMaxTokens != defaultResponsesDefaultMaxTokens {
+		t.Fatalf("default max tokens = %d, want %d", cfg.LLM.ResponsesDefaultMaxTokens, defaultResponsesDefaultMaxTokens)
+	}
+
+	path := writeYAML(t, "llm:\n  responses_default_max_tokens: 0\n")
+	t.Setenv("SIMPLEBASE_CONFIG_PATH", path)
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("yaml zero: %v", err)
+	}
+	if cfg.LLM.ResponsesDefaultMaxTokens != 0 {
+		t.Fatalf("yaml zero max tokens = %d, want 0", cfg.LLM.ResponsesDefaultMaxTokens)
+	}
+
+	t.Setenv("SIMPLEBASE_LLM_RESPONSES_DEFAULT_MAX_TOKENS", "2048")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("env override: %v", err)
+	}
+	if cfg.LLM.ResponsesDefaultMaxTokens != 2048 {
+		t.Fatalf("env max tokens = %d, want 2048", cfg.LLM.ResponsesDefaultMaxTokens)
+	}
+}
+
 func TestApplyYAMLZeroValuesDoNotOverride(t *testing.T) {
 	cfg := loadFromEnv()
 	origAddr := cfg.HTTP.Address

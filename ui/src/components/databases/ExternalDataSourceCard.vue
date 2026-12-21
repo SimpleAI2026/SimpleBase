@@ -44,41 +44,15 @@
 
   <SbModal v-model:open="open" :title="t('pages.databases.external.formTitle')">
     <FieldGroup>
-      <Field>
-        <FieldLabel>{{ t('pages.databases.external.kind') }}</FieldLabel>
-        <Select v-model="form.kind">
-          <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="postgres">Postgres</SelectItem>
-            <SelectItem value="mysql">MySQL</SelectItem>
-          </SelectContent>
-        </Select>
-      </Field>
+      <SelectField v-model="form.kind" :label="t('pages.databases.external.kind')" :options="kindOptions" />
       <div class="grid gap-4 sm:grid-cols-2">
-        <Field><FieldLabel>Host</FieldLabel><Input v-model="form.host" autocomplete="off" /></Field>
-        <Field><FieldLabel>Port</FieldLabel><Input v-model="form.port" type="number" min="1" max="65535" /></Field>
-        <Field><FieldLabel>User</FieldLabel><Input v-model="form.username" autocomplete="off" /></Field>
-        <Field>
-          <FieldLabel>Database</FieldLabel>
-          <Select v-model="form.database">
-            <SelectTrigger :disabled="probing || databases.length === 0">
-              <SelectValue :placeholder="t('pages.databases.external.databasePlaceholder')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="database in databases" :key="database" :value="database">{{ database }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
+        <TextField label="Host" v-model="form.host" autocomplete="off" />
+        <TextField label="Port" v-model="form.port" type="number" min="1" max="65535" />
+        <TextField label="User" v-model="form.username" autocomplete="off" />
+        <SelectField v-model="form.database" label="Database" :disabled="probing || databases.length === 0" :options="databaseOptions" :placeholder="t('pages.databases.external.databasePlaceholder')" />
       </div>
-      <Field>
-        <FieldLabel>{{ t('pages.databases.external.password') }}</FieldLabel>
-        <Input v-model="form.password" type="password" autocomplete="new-password" />
-      </Field>
-      <Field>
-        <FieldLabel>{{ t('pages.databases.external.credentialRef') }}</FieldLabel>
-        <Input v-model="form.credentialRef" autocomplete="off" />
-        <FieldDescription>{{ t('pages.databases.external.credentialHint') }}</FieldDescription>
-      </Field>
+      <TextField :label="t('pages.databases.external.password')" v-model="form.password" type="password" autocomplete="new-password" />
+      <TextField :label="t('pages.databases.external.credentialRef')" :hint="t('pages.databases.external.credentialHint')" v-model="form.credentialRef" autocomplete="off" />
       <div class="flex items-center gap-3">
         <Switch v-model="form.readOnly" />
         <span class="text-sm">{{ t('pages.databases.external.readOnlyDefault') }}</span>
@@ -102,6 +76,8 @@
 </template>
 
 <script setup lang="ts">
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -120,11 +96,10 @@ import SbModal from '@/components/modal/SbModal.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CardContent } from '@/components/ui/card'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { FieldError, FieldGroup } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{ projectId: string }>()
 const { t } = useI18n()
@@ -136,6 +111,11 @@ const open = ref(false)
 const saving = ref(false)
 const probing = ref(false)
 const databases = ref<string[]>([])
+const kindOptions = [
+  { value: 'postgres', label: 'Postgres' },
+  { value: 'mysql', label: 'MySQL' }
+]
+const databaseOptions = computed(() => databases.value.map((database) => ({ value: database, label: database })))
 const probeMessage = ref('')
 const formError = ref('')
 const metadataFor = ref('')
@@ -216,14 +196,12 @@ async function showMetadata(id: string) {
 }
 
 async function remove(id: string) {
-  try {
+  await runAction(async () => {
     await api.dataSources.remove(props.projectId, id)
     toast.success(t('pages.databases.external.detached'))
     metadataFor.value = ''
     await load()
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.databases.external.detachFailed')))
-  }
+  }, t('pages.databases.external.detachFailed'))
 }
 
 watch(() => [form.value.kind, form.value.host, form.value.port, form.value.username, form.value.password, form.value.credentialRef], () => {

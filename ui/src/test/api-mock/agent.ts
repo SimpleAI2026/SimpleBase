@@ -104,7 +104,8 @@ export const agentApi = {
     attachTurn: vi.fn(),
     cancel: vi.fn(),
     active: vi.fn(),
-    confirm: vi.fn()
+    confirm: vi.fn(),
+    answerQuestion: vi.fn()
   },
   /** 工作台标签（群）CRUD。 */
   agentTags: {
@@ -174,6 +175,7 @@ export function applyAgentDefaults() {
   ])
   agentApi.agents.models.mockResolvedValue({ default_model: '', models: [] })
   agentApi.agents.list.mockResolvedValue([])
+  agentApi.agents.get.mockResolvedValue(sampleAgentUi())
   agentApi.agents.create.mockResolvedValue({
     id: 'ag-1',
     name: 'Database',
@@ -194,8 +196,7 @@ export function applyAgentDefaults() {
     agentCount: 0,
     tokens: 0,
     successRate: 0,
-    agents: [],
-    queue: []
+    agents: []
   })
   agentApi.agents.runs.mockResolvedValue({ runs: [], total: 0, limit: 50, offset: 0 })
   agentApi.agents.runsForAgent.mockResolvedValue({ runs: [], total: 0, stats: sampleStats() })
@@ -227,6 +228,7 @@ export function applyAgentDefaults() {
   agentApi.agentThreads.active.mockResolvedValue([])
   agentApi.agentThreads.cancel.mockResolvedValue({ id: 'run-1', thread_id: 'th-1', agent_id: 'ag-1', status: 'canceled' })
   agentApi.agentThreads.confirm.mockResolvedValue(undefined)
+  agentApi.agentThreads.answerQuestion.mockResolvedValue(undefined)
   agentApi.agentTurns.get.mockResolvedValue(sampleTurn())
   agentApi.agentTurns.act.mockResolvedValue(sampleTurn())
   agentApi.agentTurns.reply.mockResolvedValue(sampleTurn())

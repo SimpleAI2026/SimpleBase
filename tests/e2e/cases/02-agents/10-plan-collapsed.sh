@@ -28,7 +28,7 @@ if [ -n "$SIMPLE" ]; then
   # 单助手一句请求：栅栏规则短路 → simple 计划。
   api -o /dev/null -X POST "$E2E_URL/v1/projects/exe2e001/agent-threads/$SIMPLE/turns" \
     -d "$(python3 -c 'import json,sys;print(json.dumps({"content":"列一下有哪些数据库","stream":False}))')"
-  cli open "$E2E_URL/console/agents?thread=$SIMPLE&tag=general" >/dev/null 2>&1
+  cli open "$E2E_URL/console/threads?thread=$SIMPLE&tag=general" >/dev/null 2>&1
   sleep 4
   snap >/dev/null
   if grep -qE 'button "执行计划|text "执行计划' "$E2E_SNAP_FILE"; then
@@ -49,7 +49,7 @@ fi
 # 窄屏（375px）：计划卡不横向溢出——页面根节点的 scrollWidth 不超过视口宽度。
 # 用 eval 直接在页面内测量，避免依赖 CLI 的窗口缩放子命令。
 if [ -n "$SIMPLE" ]; then
-  cli open "$E2E_URL/console/agents?thread=$SIMPLE&tag=general" >/dev/null 2>&1
+  cli open "$E2E_URL/console/threads?thread=$SIMPLE&tag=general" >/dev/null 2>&1
   sleep 3
   JS='(() => { const el = document.querySelector("[data-agent-plan-card]"); if (!el) return "no-card"; return el.scrollWidth <= el.clientWidth + 1 ? "ok" : "overflow:" + el.scrollWidth + "/" + el.clientWidth; })()'
   B64=$(printf '%s' "$JS" | base64 | tr -d '\n')

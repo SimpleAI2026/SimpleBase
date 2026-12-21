@@ -30,10 +30,20 @@
 package importer
 
 import (
+	"fmt"
 	"go/types"
 	"reflect"
+	"sync/atomic"
 	"testing"
 )
+
+var testPathSeq atomic.Int64
+
+// uniqueTestPath 为向进程级全局注册表注册的测试包生成唯一路径：
+// 全局注册表不可注销，固定路径在 -count>1 的第二轮会重复注册而失败。
+func uniqueTestPath(base string) string {
+	return fmt.Sprintf("%s-%d", base, testPathSeq.Add(1))
+}
 
 func TestNewImporter(t *testing.T) {
 	importer := NewImporter()
@@ -106,13 +116,14 @@ func TestImporter_Import(t *testing.T) {
 	// 注册一个测试包
 	testFunc := func(a, b int) int { return a + b }
 	obj := CreateFunction("Add", testFunc, "Addition function")
-	err := RegisterPackage("test/math", "math", obj)
+	path := uniqueTestPath("test/math")
+	err := RegisterPackage(path, "math", obj)
 	if err != nil {
 		t.Fatalf("failed to register package: %v", err)
 	}
 
 	// 测试导入
-	pkg, err := importer.Import("test/math")
+	pkg, err := importer.Import(path)
 	if err != nil {
 		t.Errorf("Import() error = %v", err)
 	}
@@ -131,13 +142,14 @@ func TestImporter_Package(t *testing.T) {
 
 	// 注册测试包
 	testConst := CreateConstant("PI", 3.14159, "Pi constant")
-	err := RegisterPackage("test/constants", "constants", testConst)
+	path := uniqueTestPath("test/constants")
+	err := RegisterPackage(path, "constants", testConst)
 	if err != nil {
 		t.Fatalf("failed to register package: %v", err)
 	}
 
 	// 测试获取包
-	pkg := importer.Package("test/constants")
+	pkg := importer.Package(path)
 	if pkg == nil {
 		t.Error("package should not be nil")
 	}

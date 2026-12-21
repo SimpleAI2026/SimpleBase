@@ -1,0 +1,38 @@
+{
+  "case": "DB-UPDATE",
+  "scenario": "c8_n500",
+  "endpoint": "sql.execute",
+  "concurrency": 8,
+  "samples": 4464,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "1.491155958s",
+  "rps": 2993.6506480430803,
+  "latency_ms": {
+    "p50": 2.540166,
+    "p90": 3.246917,
+    "p95": 3.698708,
+    "p99": 4.382,
+    "max": 6.107959,
+    "mean": 2.6600989370519703
+  },
+  "stage_share_percent": {
+    "acquire": 0.02,
+    "auth": 0.08,
+    "catalog_lookup": 92.15,
+    "db_exec": 7.14,
+    "decode_validate": 0.18,
+    "project_resolve": 0.01,
+    "semaphore": 0.01,
+    "total": 11379.1,
+    "unattributed": 0.42,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

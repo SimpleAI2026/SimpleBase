@@ -856,7 +856,7 @@ describe('KV 模板 keydown/事件回调', () => {
     await flushPromises()
     expect(api.kv.exec).toHaveBeenCalledWith('p', {
       type: 'String',
-      args: { key: 's1', value: 'sv' }
+      args: { key: 's1', value: 'sv', nx: true }
     })
 
     // list/set textarea

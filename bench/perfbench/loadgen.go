@@ -78,11 +78,11 @@ type benchResult struct {
 	Concurrency int                `json:"concurrency"`
 	Samples     int                `json:"samples"`
 	Errors      int                `json:"errors"`
-	ErrorCodes  map[string]int     `json:"error_codes,omitempty"`
+	ErrorCodes  map[string]int     `json:"error_codes"`
 	Duration    string             `json:"duration"`
-	QPS         float64            `json:"qps"`
+	RPS         float64            `json:"rps"`
 	LatencyMS   latencySummary     `json:"latency_ms"`
-	StageShare  map[string]float64 `json:"stage_share_percent,omitempty"` // 段占比（来自 stage timing）
+	StageShare  map[string]float64 `json:"stage_share_percent"` // 段占比（来自 stage timing）
 	// RequestsPerSample（T2）：一个样本包含的 HTTP 请求数；>1 时延迟为复合值。
 	RequestsPerSample int               `json:"requests_per_sample"`
 	RunEnv            map[string]string `json:"env,omitempty"`
@@ -203,7 +203,7 @@ func runCase(env *benchEnv, bc benchCase, opt benchOptions) (*benchResult, error
 		Errors:            int(atomic.LoadInt64(&errCount)),
 		ErrorCodes:        map[string]int{},
 		Duration:          elapsed.String(),
-		QPS:               float64(len(latencies)) / elapsed.Seconds(),
+		RPS:               float64(len(latencies)) / elapsed.Seconds(),
 		RequestsPerSample: bc.RequestsPerSample(),
 	}
 	errCodes.Range(func(k, v any) bool {

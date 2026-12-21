@@ -45,23 +45,9 @@
         />
         <div v-for="(field, index) in fields" :key="index" class="rounded-lg border border-border p-3">
           <div class="grid gap-3 md:grid-cols-2">
-            <Field>
-              <FieldLabel>{{ t('components.collectionPanel.fieldName') }}</FieldLabel>
-              <Input v-model="field.name" />
-            </Field>
-            <Field>
-              <FieldLabel>{{ t('components.collectionPanel.fieldType') }}</FieldLabel>
-              <Select v-model="field.type">
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="option in fieldTypes" :key="option" :value="option">{{ option }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel>{{ t('components.collectionPanel.fieldDefault') }}</FieldLabel>
-              <Input v-model="field.defaultText" placeholder='{"enabled":true}' />
-            </Field>
+            <TextField :label="t('components.collectionPanel.fieldName')" v-model="field.name" />
+            <SelectField v-model="field.type" :label="t('components.collectionPanel.fieldType')" :options="fieldTypeOptions" />
+            <TextField :label="t('components.collectionPanel.fieldDefault')" v-model="field.defaultText" placeholder='{"enabled":true}' />
             <Field>
               <FieldLabel>{{ t('components.collectionPanel.fieldConstraints') }}</FieldLabel>
               <div class="flex flex-wrap gap-2">
@@ -69,18 +55,9 @@
                 <Input v-model="field.max" class="min-w-0 flex-1" :placeholder="t('components.collectionPanel.max')" />
               </div>
             </Field>
-            <Field>
-              <FieldLabel>{{ t('components.collectionPanel.fieldPattern') }}</FieldLabel>
-              <Input v-model="field.pattern" />
-            </Field>
-            <Field>
-              <FieldLabel>{{ t('components.collectionPanel.fieldValues') }}</FieldLabel>
-              <Input v-model="field.values" :placeholder="t('components.collectionPanel.valuesHint')" />
-            </Field>
-            <Field v-if="field.type === 'vector'">
-              <FieldLabel>{{ t('components.collectionPanel.vectorDimensions') }}</FieldLabel>
-              <Input v-model="field.dimensions" type="number" min="1" max="4096" :placeholder="t('components.collectionPanel.vectorDimensionsHint')" />
-            </Field>
+            <TextField :label="t('components.collectionPanel.fieldPattern')" v-model="field.pattern" />
+            <TextField :label="t('components.collectionPanel.fieldValues')" v-model="field.values" :placeholder="t('components.collectionPanel.valuesHint')" />
+            <TextField v-if="field.type === 'vector'" :label="t('components.collectionPanel.vectorDimensions')" v-model="field.dimensions" type="number" min="1" max="4096" :placeholder="t('components.collectionPanel.vectorDimensionsHint')" />
           </div>
           <div class="mt-3 flex flex-wrap items-center gap-4">
             <label class="flex items-center gap-2 text-sm"><Switch v-model="field.required" />{{ t('components.collectionPanel.required') }}</label>
@@ -101,21 +78,8 @@
             </Button>
           </div>
           <div class="mt-3 grid gap-3 md:grid-cols-2">
-            <Field>
-              <FieldLabel>{{ t('components.collectionPanel.accessMode') }}</FieldLabel>
-              <Select v-model="accessMode">
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="off">{{ t('components.collectionPanel.accessOff') }}</SelectItem>
-                  <SelectItem value="owner_read">{{ t('components.collectionPanel.accessOwnerRead') }}</SelectItem>
-                  <SelectItem value="owner_write">{{ t('components.collectionPanel.accessOwnerWrite') }}</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel>{{ t('components.collectionPanel.accessOwnerField') }}</FieldLabel>
-              <Input v-model="accessOwnerField" data-testid="collection-access-owner" :disabled="accessMode === 'off'" placeholder="owner_id" />
-            </Field>
+            <SelectField v-model="accessMode" :label="t('components.collectionPanel.accessMode')" :options="accessModeOptions" />
+            <TextField :label="t('components.collectionPanel.accessOwnerField')" v-model="accessOwnerField" data-testid="collection-access-owner" :disabled="accessMode === 'off'" placeholder="owner_id" />
           </div>
           <div class="mt-4 grid gap-3 md:grid-cols-2">
             <Field v-for="op in accessOperations" :key="op.value">
@@ -166,6 +130,8 @@
 </template>
 
 <script setup lang="ts">
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -178,11 +144,11 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import SbModal from '@/components/modal/SbModal.vue'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import SbEmptyState from '@/components/SbEmptyState.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
+import { runAction } from '@/utils/action'
 
 interface EditableField {
   name: string
@@ -211,6 +177,7 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const fieldTypes: CollectionField['type'][] = ['text', 'number', 'bool', 'date', 'email', 'url', 'select', 'json', 'vector']
+const fieldTypeOptions = fieldTypes.map((option) => ({ value: option, label: option }))
 const fields = ref<EditableField[]>([])
 const registered = ref(false)
 const loading = ref(false)
@@ -220,6 +187,11 @@ const originalFields = ref<EditableField[]>([])
 const pendingInput = ref<CollectionSchemaInput | null>(null)
 const confirmSave = ref(false)
 const accessMode = ref<CollectionAccessMode>('off')
+const accessModeOptions = computed(() => [
+  { value: 'off', label: t('components.collectionPanel.accessOff') },
+  { value: 'owner_read', label: t('components.collectionPanel.accessOwnerRead') },
+  { value: 'owner_write', label: t('components.collectionPanel.accessOwnerWrite') }
+])
 const accessOwnerField = ref('owner_id')
 const accessSaving = ref(false)
 const accessRules = ref<Record<CollectionAccessOperation, string>>({ list: '', view: '', create: '', update: '', delete: '' })
@@ -399,27 +371,22 @@ async function save() {
 async function commitSave() {
   if (!pendingInput.value) return
   saving.value = true
-  try {
+  await runAction(async () => {
     await api.db.putCollectionSchema(props.projectId, props.databaseId, pendingInput.value)
     pendingInput.value = null
     toast.success(t('components.collectionPanel.schemaSaved'))
     emit('saved')
     emit('update:open', false)
-  } catch (error) {
-    toast.error(errorMessage(error, t('components.collectionPanel.schemaSaveFailed')))
-  } finally {
+  }, t('components.collectionPanel.schemaSaveFailed'))
     saving.value = false
-  }
 }
 async function unregister() {
-  try {
+  await runAction(async () => {
     await api.db.deleteCollectionSchema(props.projectId, props.databaseId, props.collection)
     toast.success(t('components.collectionPanel.unregistered'))
     emit('saved')
     emit('update:open', false)
-  } catch (error) {
-    toast.error(errorMessage(error, t('components.collectionPanel.schemaSaveFailed')))
-  }
+  }, t('components.collectionPanel.schemaSaveFailed'))
 }
 watch(() => [props.open, props.collection], load, { immediate: true })
 </script>

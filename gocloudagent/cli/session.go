@@ -16,7 +16,7 @@
 //	         │
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] command.go, repl.go, group_runner.go
+//	[同包] command.go, repl.go
 //
 // 主要符号
 //

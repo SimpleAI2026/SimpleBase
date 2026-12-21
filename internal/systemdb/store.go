@@ -92,8 +92,14 @@ type Store struct {
 	asyncStop  func(ctx context.Context)
 	droppedLog int64
 
+	// 故障注入仅由包内测试设置；生产装配保持 nil。
+	flushCommitHook func(context.Context) error
+	notifyWriteHook func(context.Context)
+
 	// 仪表盘读缓存（perf §1 P1-D：10s TTL + 单飞）。
 	summaryCache *queryCache[MetricsSummary]
+	settingCache *queryCache[SettingKV]
+	triggerCache *queryCache[[]FunctionTrigger]
 	trendCache   *queryCache[[]TrendPoint]
 
 	defaultKeepDays int
@@ -137,7 +143,14 @@ func (s *Store) AuthRepo() auth.Repository {
 }
 
 func (s *Store) notifyWrite(ctx context.Context) {
-	if s == nil || s.factory == nil {
+	if s == nil {
+		return
+	}
+	if s.notifyWriteHook != nil {
+		s.notifyWriteHook(ctx)
+		return
+	}
+	if s.factory == nil {
 		return
 	}
 	_ = s.factory.AfterWrite(ctx, dbbridge.SpecOf(s.meta), s.db)
@@ -166,8 +179,7 @@ func (s *Store) Ping(ctx context.Context) error {
 		if err := sqlDB.PingContext(ctx); err != nil {
 			return fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
-		var n int64
-		if err := sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys_tenants`).Scan(&n); err != nil {
+		if _, err := queryScalar[int64](ctx, s, `SELECT COUNT(*) FROM sys_tenants`); err != nil {
 			return fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
 		return nil
@@ -234,29 +246,23 @@ func (s *Store) SetDefaultLogKeepDays(days int) {
 
 // SeedGlobalRetention inserts a global sys_log_retention row when missing.
 func (s *Store) SeedGlobalRetention(ctx context.Context, keepDays int) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		if keepDays <= 0 {
-			keepDays = 14
-		}
-		var existing int64
-		err := sqlDB.QueryRowContext(ctx,
-			`SELECT keep_days FROM sys_log_retention WHERE scope = 'global' LIMIT 1`).Scan(&existing)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		_, err = sqlDB.ExecContext(ctx,
-			`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('global', NULL, ?, ?)`,
-			int64(keepDays), time.Now().UTC())
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
+	if _, err := s.conn(); err != nil {
+		return err
+	}
+	if keepDays <= 0 {
+		keepDays = 14
+	}
+	_, err := queryScalar[int64](ctx, s,
+		`SELECT keep_days FROM sys_log_retention WHERE scope = 'global' LIMIT 1`)
+	if err == nil {
 		return nil
-	})
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.execNotify(ctx,
+		`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('global', NULL, ?, ?)`,
+		int64(keepDays), time.Now().UTC())
 }
 
 // StartPeriodicFlush starts tickers that flush log/metric buffers in addition to the size-64 path.
@@ -376,4 +382,22 @@ func (s *Store) flushLoop(ctx context.Context, every time.Duration, fn func(cont
 			_ = fn(ctx)
 		}
 	}
+}
+
+func (s *Store) settingsCache() *queryCache[SettingKV] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settingCache == nil {
+		s.settingCache = newQueryCache[SettingKV](5 * time.Second)
+	}
+	return s.settingCache
+}
+
+func (s *Store) triggersCache() *queryCache[[]FunctionTrigger] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.triggerCache == nil {
+		s.triggerCache = newQueryCache[[]FunctionTrigger](5 * time.Second)
+	}
+	return s.triggerCache
 }

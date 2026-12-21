@@ -26,6 +26,24 @@ export function errorCode(e: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
+/**
+ * 「能力未启用」类稳定错误码：后端用它表达「实例没开这项能力」（备份 / MCP 运行时），
+ * 控制台据此展示本地化说明，而不是裸 Not Found、重试按钮或英文内部消息。
+ *
+ * 只按错误码判断，不匹配英文文案；新增码时同步 locales 里对应的说明文案。
+ */
+export const FEATURE_DISABLED_CODES = ['backup_disabled', 'mcp_disabled'] as const
+
+export type FeatureDisabledCode = (typeof FEATURE_DISABLED_CODES)[number]
+
+/** 是否为「能力未启用」错误；传 code 时只认该码，不传则认登记表内任一码。 */
+export function isFeatureDisabled(e: unknown, code?: FeatureDisabledCode): boolean {
+  const c = errorCode(e)
+  if (!c) return false
+  if (code) return c === code
+  return (FEATURE_DISABLED_CODES as readonly string[]).includes(c)
+}
+
 /** 普通用户项目数量已达到上限。 */
 export function isProjectQuotaExceeded(e: unknown): boolean {
   return errorCode(e) === 'project_quota_exceeded'

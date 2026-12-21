@@ -74,8 +74,6 @@ type PutOptions struct {
 	ContentType string
 	// KMSKeyID 为空则使用 bucket 默认加密
 	KMSKeyID string
-	// IfNotMatch 为 true 时以条件写入实现 create-if-absent（首期可选）
-	IfNotMatch bool
 }
 
 // ObjectInfo 描述对象元数据。禁止包含 body 或预签名 URL。

@@ -149,11 +149,6 @@ func scanLogEvent(rows rowScanner) (LogEvent, error) {
 // perf §1 P1-D：From 为空时默认取最近 24h（不超过 retention），
 // 让 DuckLake 有机会按 occurred_at 做文件剪枝，避免全表扫描。
 func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogEvent, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	q.Limit = limit.Normalize(q.Limit, 100, 500)
 	if q.From.IsZero() {
 		q.From = time.Now().UTC().Add(-24 * time.Hour)
@@ -164,29 +159,7 @@ func (s *Store) QueryLogs(ctx context.Context, q LogQuery) ([]LogEvent, error) {
 	sqlStr, args = addTimeRange(sqlStr, args, "occurred_at", q.From, q.To, nil)
 	sqlStr += " ORDER BY occurred_at DESC LIMIT ?"
 	args = append(args, int64(q.Limit))
-	start := time.Now()
-	rows, err := sqlDB.QueryContext(ctx, sqlStr, args...)
-	s.observeReadPart("query_logs", "query", time.Since(start), err)
-	if err != nil {
-		s.observeRead("query_logs", time.Since(start), 0, err)
-		return nil, err
-	}
-	defer rows.Close()
-	scanStart := time.Now()
-	out := make([]LogEvent, 0)
-	for rows.Next() {
-		e, err := scanLogEvent(rows)
-		if err != nil {
-			s.observeReadPart("query_logs", "scan", time.Since(scanStart), err)
-			s.observeRead("query_logs", time.Since(start), len(out), err)
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	rerr := rows.Err()
-	s.observeReadPart("query_logs", "scan", time.Since(scanStart), rerr)
-	s.observeRead("query_logs", time.Since(start), len(out), rerr)
-	return out, rerr
+	return observeList(ctx, s, "query_logs", scanLogEvent, sqlStr, args...)
 }
 
 // LogLevelCount 是按级别聚合的条数。
@@ -208,56 +181,42 @@ func (s *Store) LogLevelStats(ctx context.Context, projectID string) ([]LogLevel
 
 // GetRetention 读取保留策略；缺省 14 天。
 func (s *Store) GetRetention(ctx context.Context, projectID string) (Retention, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return Retention{}, connErr
-	}
-
-	var r Retention
-	var keep int64
-	var project sql.NullString
-	err := sqlDB.QueryRowContext(ctx,
-		`SELECT scope, project_id, keep_days, updated_at FROM sys_log_retention
+	r, err := queryOne(ctx, s, func(row rowScanner) (Retention, error) {
+		var r Retention
+		var keep int64
+		var project sql.NullString
+		err := row.Scan(&r.Scope, &project, &keep, &r.UpdatedAt)
+		if err == nil {
+			if project.Valid {
+				r.ProjectID = project.String
+			}
+			r.KeepDays = int(keep)
+		}
+		return r, err
+	}, `SELECT scope, project_id, keep_days, updated_at FROM sys_log_retention
 		 WHERE (scope = 'project' AND project_id = ?) OR scope = 'global'
-		 ORDER BY CASE WHEN scope = 'project' THEN 0 ELSE 1 END LIMIT 1`,
-		projectID).Scan(&r.Scope, &project, &keep, &r.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Retention{Scope: "global", KeepDays: s.defaultKeep()}, nil
-	}
-	if err != nil {
-		return Retention{}, err
-	}
-	if project.Valid {
-		r.ProjectID = project.String
-	}
-	r.KeepDays = int(keep)
-	return r, nil
+		 ORDER BY CASE WHEN scope = 'project' THEN 0 ELSE 1 END LIMIT 1`, projectID)
+	return mapNoRows(r, err, Retention{Scope: "global", KeepDays: s.defaultKeep()}, nil)
 }
 
 // PutRetention 写入项目保留天数。
 func (s *Store) PutRetention(ctx context.Context, projectID string, keepDays int) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		if keepDays <= 0 {
-			keepDays = s.defaultKeep()
-		}
-		now := time.Now().UTC()
-		var existing string
-		err := sqlDB.QueryRowContext(ctx,
-			`SELECT scope FROM sys_log_retention WHERE scope = 'project' AND project_id = ?`, projectID).Scan(&existing)
-		if err == nil {
-			_, err = sqlDB.ExecContext(ctx,
-				`UPDATE sys_log_retention SET keep_days=?, updated_at=? WHERE scope='project' AND project_id=?`,
-				int64(keepDays), now, projectID)
-		} else if errors.Is(err, sql.ErrNoRows) {
-			_, err = sqlDB.ExecContext(ctx,
-				`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('project', ?, ?, ?)`,
-				projectID, int64(keepDays), now)
-		}
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+	if keepDays <= 0 {
+		keepDays = s.defaultKeep()
+	}
+	now := time.Now().UTC()
+	_, err := queryScalar[string](ctx, s,
+		`SELECT scope FROM sys_log_retention WHERE scope = 'project' AND project_id = ?`, projectID)
+	switch {
+	case err == nil:
+		return s.execNotify(ctx,
+			`UPDATE sys_log_retention SET keep_days=?, updated_at=? WHERE scope='project' AND project_id=?`,
+			int64(keepDays), now, projectID)
+	case errors.Is(err, sql.ErrNoRows):
+		return s.execNotify(ctx,
+			`INSERT INTO sys_log_retention(scope, project_id, keep_days, updated_at) VALUES('project', ?, ?, ?)`,
+			projectID, int64(keepDays), now)
+	default:
+		return err
+	}
 }

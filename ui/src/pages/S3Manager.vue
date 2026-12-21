@@ -9,7 +9,7 @@
     >
       <template #actions>
         <SbRefreshButton :pending="pending" @click="load" />
-        <input ref="fileInput" type="file" class="hidden" @change="onFileChange" />
+        <input ref="fileInput" type="file" multiple class="hidden" @change="onFileChange" />
         <input ref="folderInput" type="file" webkitdirectory multiple class="hidden" @change="onFolderChange" />
         <span class="flex items-center gap-2" data-tour="s3-upload">
         <Button size="sm" :disabled="uploading" @click="triggerUpload">
@@ -186,6 +186,7 @@ import SbRefreshButton from '@/components/SbRefreshButton.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
 import S3PreviewModal from '@/components/s3/S3PreviewModal.vue'
+import { runAction } from '@/utils/action'
 
 const { t } = useI18n()
 const projectStore = useProjectStore()
@@ -224,28 +225,11 @@ function validateKey(key: string): string {
 
 function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files ?? [])
   input.value = ''
-  if (file) handleBeforeUpload(file)
-}
-
-function handleBeforeUpload(file: File) {
-  if (file.size > MAX_UPLOAD_BYTES) {
-    toast.warning(
-      t('pages.s3.fileTooLarge', {
-        size: (file.size / 1024 / 1024).toFixed(1),
-        max: MAX_UPLOAD_BYTES / 1024 / 1024
-      })
-    )
-    return
-  }
-  const key = uploadKey(file.name)
-  const err = validateKey(key)
-  if (err) {
-    toast.warning(t('pages.s3.keyRuleViolation', { reason: err }))
-    return
-  }
-  doUpload(file, key)
+  if (!files.length) return
+  // 单文件与多选、目录共用同一条上传流水线：进度、取消、逐文件失败原因都一致。
+  void uploadTargets(files.map((file) => ({ file, key: uploadKey(file.name) })), 'files')
 }
 
 /**
@@ -257,24 +241,6 @@ function uploadKey(name: string): string {
   return dir.endsWith('/') ? dir + name : name
 }
 
-function doUpload(file: File, key: string) {
-  const pid = projectStore.id
-  uploading.value = true
-  uploadPercent.value = 0
-  api.s3
-    .upload(pid, key, file, (pct) => {
-      uploadPercent.value = pct
-    })
-    .then(async () => {
-      toast.success(t('pages.s3.uploadSuccess', { name: key }))
-      await load()
-    })
-    .catch((e) => toast.error(errorMessage(e, t('pages.s3.uploadFailed'))))
-    .finally(() => {
-      uploading.value = false
-    })
-}
-
 function triggerUpload() {
   fileInput.value?.click()
 }
@@ -283,14 +249,16 @@ function triggerFolderUpload() {
   folderInput.value?.click()
 }
 
-interface FolderUploadTarget {
+interface UploadTarget {
   file: File
   key: string
 }
 
-interface FolderUploadFailure {
+/** size / key 是上传前的本地校验失败，upload 是请求失败；单文件时据此选用 warning 或 error。 */
+interface UploadFailure {
   key: string
   reason: string
+  kind: 'size' | 'key' | 'upload'
 }
 
 function folderUploadKey(file: File): string {
@@ -302,7 +270,7 @@ function folderUploadKey(file: File): string {
   return dir.endsWith('/') ? dir + name : name
 }
 
-function folderTargets(files: File[]): FolderUploadTarget[] {
+function folderTargets(files: File[]): UploadTarget[] {
   return files
     .filter((file) => {
       const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
@@ -316,17 +284,22 @@ function onFolderChange(e: Event) {
   const files = Array.from(input.files ?? [])
   input.value = ''
   if (!files.length) return
-  void uploadFolder(files)
-}
-
-async function uploadFolder(files: File[]) {
   const targets = folderTargets(files)
   if (!targets.length) {
     toast.warning(t('pages.s3.folderEmpty'))
     return
   }
+  void uploadTargets(targets, 'folder')
+}
+
+/**
+ * 统一上传流水线（多选文件、单文件、目录共用）：顺序上传，整体进度，可经 AbortController 取消。
+ * 超限 / 键校验失败只记录原因并继续；取消后未开始的文件不再上传，进行中的请求被中止。
+ * 单个文件（mode='files' 且只选了一个）沿用此前的提示口径：本地校验失败 warning，请求失败 error 原文。
+ */
+async function uploadTargets(targets: UploadTarget[], mode: 'files' | 'folder') {
   const pid = projectStore.id
-  const failures: FolderUploadFailure[] = []
+  const failures: UploadFailure[] = []
   const controller = new AbortController()
   uploadAbort.value = controller
   let done = 0
@@ -340,6 +313,7 @@ async function uploadFolder(files: File[]) {
     if (target.file.size > MAX_UPLOAD_BYTES) {
       failures.push({
         key: target.key,
+        kind: 'size',
         reason: t('pages.s3.fileTooLarge', {
           size: (target.file.size / 1024 / 1024).toFixed(1),
           max: MAX_UPLOAD_BYTES / 1024 / 1024
@@ -351,7 +325,7 @@ async function uploadFolder(files: File[]) {
     }
     const keyError = validateKey(target.key)
     if (keyError) {
-      failures.push({ key: target.key, reason: keyError })
+      failures.push({ key: target.key, kind: 'key', reason: keyError })
       done += 1
       advance()
       continue
@@ -362,7 +336,7 @@ async function uploadFolder(files: File[]) {
       advance()
     } catch (e) {
       if (controller.signal.aborted) break
-      failures.push({ key: target.key, reason: errorMessage(e, t('pages.s3.uploadFailed')) })
+      failures.push({ key: target.key, kind: 'upload', reason: errorMessage(e, t('pages.s3.uploadFailed')) })
       done += 1
       advance()
     }
@@ -372,7 +346,25 @@ async function uploadFolder(files: File[]) {
   uploading.value = false
   await load()
   if (cancelled) {
-    toast.info(t('pages.s3.uploadCancelled', { count: done }))
+    // done 含失败项；对用户说「已完成」只数真正成功的。
+    toast.info(t('pages.s3.uploadCancelled', { count: Math.max(0, done - failures.length) }))
+    return
+  }
+  reportUpload(targets, failures, mode)
+}
+
+function reportUpload(targets: UploadTarget[], failures: UploadFailure[], mode: 'files' | 'folder') {
+  if (mode === 'files' && targets.length === 1) {
+    const only = failures[0]
+    if (!only) {
+      toast.success(t('pages.s3.uploadSuccess', { name: targets[0].key }))
+    } else if (only.kind === 'size') {
+      toast.warning(only.reason)
+    } else if (only.kind === 'key') {
+      toast.warning(t('pages.s3.keyRuleViolation', { reason: only.reason }))
+    } else {
+      toast.error(only.reason)
+    }
     return
   }
   const ok = targets.length - failures.length
@@ -480,17 +472,14 @@ async function togglePublic(key: string, kind: 'file' | 'folder', value: boolean
   const next = new Set(toggling.value)
   next.add(key)
   toggling.value = next
-  try {
+  await runAction(async () => {
     await api.s3.setPublic(projectStore.id, key, kind, value)
     toast.success(t(value ? 'pages.s3.publicOn' : 'pages.s3.publicOff'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.s3.publicFailed')))
-  } finally {
+  }, t('pages.s3.publicFailed'))
     const rest = new Set(toggling.value)
     rest.delete(key)
     toggling.value = rest
-  }
 }
 
 async function copyUrl(url?: string) {
@@ -506,13 +495,11 @@ function openFolder(folder: string) {
 }
 
 async function remove(key: string) {
-  try {
+  await runAction(async () => {
     await api.s3.remove(projectStore.id, key)
     toast.success(t('pages.s3.deleteSuccess'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.s3.deleteFailed')))
-  }
+  }, t('pages.s3.deleteFailed'))
 }
 
 function openPreview(record: S3Object) {

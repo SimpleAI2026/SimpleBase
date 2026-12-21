@@ -1,0 +1,32 @@
+{
+  "case": "DB-DOC-UPDATE-DELETE",
+  "scenario": "c8_n500",
+  "endpoint": "data.update_delete",
+  "concurrency": 8,
+  "samples": 496,
+  "errors": 1,
+  "error_codes": {
+    "http_500": 1
+  },
+  "duration": "15.973989792s",
+  "rps": 31.050476835061197,
+  "latency_ms": {
+    "p50": 258.732084,
+    "p90": 266.8535,
+    "p95": 270.995792,
+    "p99": 278.03775,
+    "max": 287.772084,
+    "mean": 256.6444936975806
+  },
+  "stage_share_percent": {
+    "total": 17537.6,
+    "unattributed_ms": 17537.6
+  },
+  "requests_per_sample": 4,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

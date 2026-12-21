@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -142,8 +141,6 @@ func (r *memOAuth2Repo) DeleteExpiredFlows(_ context.Context, before time.Time) 
 // fakeExchanger 是 provider token / 用户信息端点的替身。
 type fakeExchanger struct {
 	subject string
-	mu      sync.Mutex
-	calls   int
 }
 
 func (f *fakeExchanger) Exchange(context.Context, ProviderEndpoint, string, string, string, string, string) (OAuth2Token, error) {

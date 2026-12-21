@@ -28,7 +28,7 @@ import "testing"
 func TestSystemSensitiveColumns(t *testing.T) {
 	for _, name := range []string{
 		"password_hash", "key_hash", "refresh_token_hash", "access_jti",
-		"credentials_json", "credential_ref", "PASSWORD_HASH",
+		"credentials_json", "credential_ref", "api_key", "headers_json", "client_secret", "secret", "PASSWORD_HASH",
 	} {
 		if !isSystemSensitiveColumn(name) {
 			t.Fatalf("%s should be sensitive", name)

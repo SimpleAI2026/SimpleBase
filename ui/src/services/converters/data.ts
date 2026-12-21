@@ -12,6 +12,7 @@ import type {
   DocumentPage,
   ExternalDataSource,
   ExternalDataSourceTable,
+  DbRow,
   SchemaColumn,
   SchemaDryRunResult,
   SchemaTable,
@@ -21,7 +22,18 @@ import type {
   SqlQueryResult,
   SqlRequest
 } from '@/services/types'
-import { listOf, objectOf, orDefault, pick, type WireRecord } from '@/services/wire'
+import {
+  isTrue,
+  listOf,
+  num,
+  objectOf,
+  optNumTruthy,
+  optStr,
+  orDefault,
+  pick,
+  str,
+  type WireRecord
+} from '@/services/wire'
 
 /** DatabaseItem：后端 snake_case → UI camelCase */
 export function toDatabaseItem(d: WireRecord): DatabaseItem {
@@ -45,7 +57,7 @@ function schemaText(value: unknown): string {
 }
 
 export function toSchemaColumn(raw: unknown): SchemaColumn {
-  const column = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined
+  const column = objectOf(raw)
   const mapped: SchemaColumn = {
     name: schemaText(column?.name),
     type: schemaText(column?.type),
@@ -56,32 +68,36 @@ export function toSchemaColumn(raw: unknown): SchemaColumn {
 }
 
 export function toSchemaTableRows(raw: unknown): SchemaTableRows {
-  const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined
+  const body = objectOf(raw)
   const columns = listOf(body?.columns, toSchemaColumn)
   const rows: unknown[][] = []
-  if (Array.isArray(body?.rows)) {
-    for (const row of body.rows) {
+  const rawRows = body?.rows
+  if (Array.isArray(rawRows)) {
+    for (const row of rawRows) {
       rows.push(Array.isArray(row) ? Array.from(row) : [])
     }
   }
+  const limit = body?.limit
+  const offset = body?.offset
+  const total = body?.total
   return {
     table: schemaText(body?.table),
     columns,
     rows,
-    limit: typeof body?.limit === 'number' ? body.limit : 0,
-    offset: typeof body?.offset === 'number' ? body.offset : 0,
-    total: typeof body?.total === 'number' ? body.total : 0
+    limit: typeof limit === 'number' ? limit : 0,
+    offset: typeof offset === 'number' ? offset : 0,
+    total: typeof total === 'number' ? total : 0
   }
 }
 
 export function toSchemaTable(raw: unknown): SchemaTable {
-  const table = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined
+  const table = objectOf(raw)
   const columns = listOf(table?.columns, toSchemaColumn)
   return { name: schemaText(table?.name), columns }
 }
 
 export function toDatabaseSchema(raw: unknown): DatabaseSchema {
-  const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined
+  const body = objectOf(raw)
   const tables = listOf(body?.tables, toSchemaTable)
   return { tables }
 }
@@ -113,7 +129,7 @@ export function toExecuteResult(r: WireRecord): SqlExecuteResult {
 
 export function toBatchResult(r: WireRecord): SqlBatchResult {
   const items = orDefault<WireRecord[]>(r, 'results', []).map((it) => ({
-    index: orDefault(it, 'index', 0),
+    index: num(it, 'index'),
     rowsAffected: pick<number>(it, 'rows_affected'),
     durationMs: pick<number>(it, 'duration_ms'),
     errorCode: pick<string>(it, 'error_code'),
@@ -125,25 +141,25 @@ export function toBatchResult(r: WireRecord): SqlBatchResult {
     : undefined
   return {
     results: items,
-    durability: orDefault(r, 'durability', ''),
-    durationMs: orDefault(r, 'duration_ms', 0),
-    requestId: orDefault(r, 'request_id', ''),
+    durability: str(r, 'durability'),
+    durationMs: num(r, 'duration_ms'),
+    requestId: str(r, 'request_id'),
     error: err
   }
 }
 
 export function collectionWire(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+  return objectOf(value) ?? {}
 }
 
 export function toCollectionInfo(value: unknown): CollectionInfo {
   const raw = collectionWire(value)
   return {
-    name: String(raw.name ?? ''),
+    name: str(raw, 'name'),
     schemaMode: raw.schema_mode === 'view' ? 'view' : 'json',
-    fieldCount: Number(raw.field_count ?? 0),
-    documentCount: Number(raw.document_count ?? 0),
-    registered: raw.registered === true
+    fieldCount: num(raw, 'field_count'),
+    documentCount: num(raw, 'document_count'),
+    registered: isTrue(raw, 'registered')
   }
 }
 
@@ -158,9 +174,9 @@ export function toCollectionAccessRule(value: unknown): CollectionAccessRule {
   }
   return {
     mode,
-    ownerField: String(raw.owner_field ?? 'owner_id'),
+    ownerField: str(raw, 'owner_field', 'owner_id'),
     rules: Object.keys(rules).length ? rules : undefined,
-    enforced: raw.enforced === true
+    enforced: isTrue(raw, 'enforced')
   }
 }
 
@@ -168,31 +184,31 @@ export function toCollectionSchema(value: unknown): CollectionSchema {
   const raw = collectionWire(value)
   const fields = listOf(raw.fields)
   return {
-    id: raw.id ? String(raw.id) : undefined,
-    projectId: raw.project_id ? String(raw.project_id) : undefined,
-    name: String(raw.name ?? ''),
+    id: optStr(raw, 'id'),
+    projectId: optStr(raw, 'project_id'),
+    name: str(raw, 'name'),
     schemaMode: raw.schema_mode === 'view' ? 'view' : 'json',
-    viewQuery: raw.view_query ? String(raw.view_query) : undefined,
+    viewQuery: optStr(raw, 'view_query'),
     fields: fields.map((entry) => {
       const field = collectionWire(entry)
       const options = collectionWire(field.options)
-      const type = String(field.type ?? 'text') as CollectionSchema['fields'][number]['type']
+      const type = str(field, 'type', 'text') as CollectionSchema['fields'][number]['type']
       return {
-        name: String(field.name ?? ''),
+        name: str(field, 'name'),
         type,
-        required: field.required === true,
-        unique: field.unique === true,
+        required: isTrue(field, 'required'),
+        unique: isTrue(field, 'unique'),
         default: field.default,
-        hidden: field.hidden === true,
-        readonly: field.readonly === true,
+        hidden: isTrue(field, 'hidden'),
+        readonly: isTrue(field, 'readonly'),
         options: {
           min: typeof options.min === 'number' || typeof options.min === 'string' ? options.min : undefined,
           max: typeof options.max === 'number' || typeof options.max === 'string' ? options.max : undefined,
-          pattern: options.pattern ? String(options.pattern) : undefined,
+          pattern: optStr(options, 'pattern'),
           values: Array.isArray(options.values) ? options.values.map(String) : undefined,
-          maxSelect: options.max_select ? Number(options.max_select) : undefined,
-          maxSize: options.max_size ? Number(options.max_size) : undefined,
-          onlyInt: options.only_int === true,
+          maxSelect: optNumTruthy(options, 'max_select'),
+          maxSize: optNumTruthy(options, 'max_size'),
+          onlyInt: isTrue(options, 'only_int'),
           exceptDomains: Array.isArray(options.except_domains) ? options.except_domains.map(String) : undefined,
           onlyDomains: Array.isArray(options.only_domains) ? options.only_domains.map(String) : undefined,
           dimensions: options.dimensions === undefined ? undefined : Number(options.dimensions)
@@ -205,20 +221,21 @@ export function toCollectionSchema(value: unknown): CollectionSchema {
 export function toDocumentItem(value: unknown): DocumentItem {
   const raw = collectionWire(value)
   return {
-    id: String(raw.id ?? ''),
-    createdAt: String(raw.created_at ?? ''),
-    updatedAt: String(raw.updated_at ?? raw.created_at ?? ''),
+    id: str(raw, 'id'),
+    createdAt: str(raw, 'created_at'),
+    updatedAt: str(raw, ['updated_at', 'created_at']),
     data: collectionWire(raw.data)
   }
 }
 
 export function toDocumentPage(value: unknown): DocumentPage {
   const raw = collectionWire(value)
+  const total = raw.total
   return {
-    rows: Array.isArray(raw.rows) ? (raw.rows as DocumentPage['rows']) : [],
+    rows: listOf<DbRow>(raw.rows),
     items: listOf(raw.items, toDocumentItem),
-    nextCursor: raw.next_cursor ? String(raw.next_cursor) : undefined,
-    total: typeof raw.total === 'number' ? raw.total : undefined
+    nextCursor: optStr(raw, 'next_cursor'),
+    total: typeof total === 'number' ? total : undefined
   }
 }
 
@@ -248,13 +265,13 @@ export function toAggregateResult(value: unknown): AggregateResult {
   const total = Number(raw.total)
   return {
     columns: listOf(raw.columns, String),
-    rows: Array.isArray(raw.rows) ? (raw.rows as unknown[][]) : [],
+    rows: listOf<unknown[]>(raw.rows),
     // 后端不提供时是 undefined（不是 0）：调用方要区分「总量为 0」与「没有总量」。
     ...(raw.total === undefined || raw.total === null || !Number.isFinite(total) ? {} : { total }),
-    truncated: raw.truncated === true,
-    scanned: Number(raw.scanned ?? 0),
-    durationMs: Number(raw.duration_ms ?? 0),
-    requestId: String(raw.request_id ?? '')
+    truncated: isTrue(raw, 'truncated'),
+    scanned: num(raw, 'scanned'),
+    durationMs: num(raw, 'duration_ms'),
+    requestId: str(raw, 'request_id')
   }
 }
 
@@ -264,30 +281,30 @@ export function toSchemaDryRun(value: unknown): SchemaDryRunResult {
   return {
     invalid: invalid.map((entry) => {
       const item = collectionWire(entry)
-      return { id: String(item.id ?? ''), field: String(item.field ?? ''), reason: String(item.reason ?? '') }
+      return { id: str(item, 'id'), field: str(item, 'field'), reason: str(item, 'reason') }
     }),
-    scanned: Number(raw.scanned ?? 0),
-    truncated: raw.truncated === true
+    scanned: num(raw, 'scanned'),
+    truncated: isTrue(raw, 'truncated')
   }
 }
 
 export function toExternalDataSource(raw: WireRecord): ExternalDataSource {
   return {
-    id: String(raw.id ?? ''),
+    id: str(raw, 'id'),
     kind: raw.kind === 'mysql' ? 'mysql' : 'postgres',
-    host: String(raw.host ?? ''),
-    port: Number(raw.port ?? 0),
-    database: String(raw.database ?? ''),
-    username: String(raw.username ?? ''),
-    readOnly: raw.read_only === true,
-    status: String(raw.status ?? '')
+    host: str(raw, 'host'),
+    port: num(raw, 'port'),
+    database: str(raw, 'database'),
+    username: str(raw, 'username'),
+    readOnly: isTrue(raw, 'read_only'),
+    status: str(raw, 'status')
   }
 }
 
 export function toExternalDataSourceTables(raw: unknown): ExternalDataSourceTable[] {
   const root = objectOf(raw) ?? {}
   return listOf(root.tables, (table: WireRecord) => ({
-    name: String(table.name ?? ''),
-    columns: listOf(table.columns, (column: WireRecord) => ({ name: String(column.name ?? ''), dataType: String(column.data_type ?? '') }))
+    name: str(table, 'name'),
+    columns: listOf(table.columns, (column: WireRecord) => ({ name: str(column, 'name'), dataType: str(column, 'data_type') }))
   }))
 }

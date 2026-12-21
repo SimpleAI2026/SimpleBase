@@ -5,8 +5,6 @@ import type {
   CronJobCreate,
   CronJobItem,
   CronJobRunItem,
-  CronJobRunWire,
-  CronJobWire,
   GoFunctionItem,
   LlmSettings,
   LLMTrace,
@@ -14,17 +12,12 @@ import type {
   LLMTraceGroupListResult,
   LlmTraceGroupQuery,
   LogEvent,
-  LogEventWire,
   LogQuery,
   LogRetention,
-  LogRetentionWire,
   MetricsSummary,
-  MetricsSummaryWire,
   ProjectItem,
   RateLimitRule,
-  RateLimitRuleWire,
   RateLimitSettings,
-  RateLimitSettingsWire,
   SandboxFileEntry,
   SandboxItem,
   S3FolderMeta,
@@ -32,7 +25,6 @@ import type {
   S3SiteInfo,
   TokenPair,
   TrendPoint,
-  TrendPointWire,
   UserItem,
   ApiKeyItem,
   AuthUser,
@@ -44,43 +36,66 @@ import type {
   EndUserListResult
 } from '@/services/types'
 import { http } from '@/services/http'
-import { listOf, objectOf, orDefault, orElse, orUndefined, pick, type WireRecord } from '@/services/wire'
+import {
+  bool,
+  finiteNum,
+  isTrue,
+  listOf,
+  num as numOf,
+  objectOf,
+  optNum,
+  optStr,
+  orDefault,
+  orElse,
+  orUndefined,
+  pick,
+  str,
+  type WireRecord
+} from '@/services/wire'
 import { collectionWire } from '@/services/converters/data'
+
+function textOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined
+}
 
 /** 站点状态（S3 域后端已是 camelCase，这里只做类型收敛与兜底）。 */
 export function toS3SiteInfo(raw: unknown): S3SiteInfo {
-  const r = (raw ?? {}) as Partial<S3SiteInfo>
+  const r = objectOf(raw) ?? {}
   return {
-    baseUrl: typeof r.baseUrl === 'string' && r.baseUrl ? r.baseUrl : undefined,
-    publishable: r.publishable === true,
-    reason: typeof r.reason === 'string' && r.reason ? r.reason : undefined,
+    baseUrl: textOrUndefined(r.baseUrl),
+    publishable: isTrue(r, 'publishable'),
+    reason: textOrUndefined(r.reason),
     mode: r.mode === 'path' || r.mode === 'subdomain' ? r.mode : undefined
   }
 }
 
-export function toS3FolderMeta(raw: unknown): S3FolderMeta {
-  const r = (raw ?? {}) as Partial<S3FolderMeta>
+/** 文件 / 文件夹共用的外部访问字段。 */
+function toS3Visibility(raw: unknown): S3PublicResult {
+  const r = objectOf(raw) ?? {}
   return {
-    key: String(r.key ?? ''),
-    public: r.public === true,
-    publicUrl: r.publicUrl || undefined,
-    publicInherited: r.publicInherited || undefined
+    public: isTrue(r, 'public'),
+    publicUrl: orUndefined(r, 'publicUrl'),
+    publicInherited: orUndefined(r, 'publicInherited')
   }
 }
 
+export function toS3FolderMeta(raw: unknown): S3FolderMeta {
+  const r = objectOf(raw) ?? {}
+  return { key: str(r, 'key'), ...toS3Visibility(r) }
+}
+
 export function toS3PublicResult(raw: unknown): S3PublicResult {
-  const r = (raw ?? {}) as Partial<S3PublicResult>
-  return { public: r.public === true, publicUrl: r.publicUrl || undefined, publicInherited: r.publicInherited || undefined }
+  return toS3Visibility(raw)
 }
 
 /* v8 ignore start -- 防御性字段映射：空/满 payload 双向已有 sparse 测试 */
 export function toGoFuncVersion(raw: WireRecord) {
   return {
-    version: Number(raw?.version ?? 0),
-    exports: listOf(raw?.exports, String),
-    note: String(raw?.note ?? ''),
-    createdAt: String(raw?.created_at ?? ''),
-    active: Boolean(raw?.active),
+    version: numOf(raw, 'version'),
+    exports: listOf(raw.exports, String),
+    note: str(raw, 'note'),
+    createdAt: str(raw, 'created_at'),
+    active: bool(raw, 'active'),
     source: orUndefined(raw, 'source')
   }
 }
@@ -88,18 +103,18 @@ export function toGoFuncVersion(raw: WireRecord) {
 /** GoFunctionItem：后端 snake_case → UI camelCase */
 export function toGoFunctionItem(raw: WireRecord): GoFunctionItem {
   return {
-    id: String(raw?.id ?? ''),
-    name: String(raw?.name ?? ''),
-    file: String(raw?.file ?? ''),
-    description: String(raw?.description ?? ''),
-    activeVersion: Number(raw?.active_version ?? 0),
-    latestVersion: Number(raw?.latest_version ?? 0),
-    published: Boolean(raw?.published),
-    exports: listOf(raw?.exports, String),
-    versions: Array.isArray(raw?.versions) ? raw.versions.map(toGoFuncVersion) : undefined,
+    id: str(raw, 'id'),
+    name: str(raw, 'name'),
+    file: str(raw, 'file'),
+    description: str(raw, 'description'),
+    activeVersion: numOf(raw, 'active_version'),
+    latestVersion: numOf(raw, 'latest_version'),
+    published: bool(raw, 'published'),
+    exports: listOf(raw.exports, String),
+    versions: Array.isArray(raw.versions) ? raw.versions.map((v: WireRecord) => toGoFuncVersion(v)) : undefined,
     source: orUndefined(raw, 'source'),
-    createdAt: String(raw?.created_at ?? ''),
-    updatedAt: String(raw?.updated_at ?? '')
+    createdAt: str(raw, 'created_at'),
+    updatedAt: str(raw, 'updated_at')
   }
 }
 /* v8 ignore stop */
@@ -122,48 +137,50 @@ export function sandboxPath(id: string, suffix = ''): string {
 }
 
 export function num(v: unknown): number {
-  const n = Number(v)
-  return Number.isFinite(n) ? n : 0
+  return finiteNum(v)
 }
 
 /** 单条限频覆盖规则 wire → UI。 */
-export function rateLimitRule(raw: RateLimitRuleWire): RateLimitRule {
+export function rateLimitRule(raw: WireRecord): RateLimitRule {
   return {
-    method: String(raw.method ?? ''),
-    path: String(raw.path ?? ''),
+    method: str(raw, 'method'),
+    path: str(raw, 'path'),
     perSecond: num(raw.per_second),
     perMinute: num(raw.per_minute),
-    updatedAt: String(raw.updated_at ?? '')
+    updatedAt: str(raw, 'updated_at')
   }
 }
 
 /** 项目限频配置 wire → UI。 */
-export function rateLimitSettings(raw: RateLimitSettingsWire): RateLimitSettings {
+export function rateLimitSettings(raw: WireRecord): RateLimitSettings {
+  const defaults = objectOf(raw.defaults) ?? {}
+  const max = objectOf(raw.max) ?? {}
   return {
-    enabled: Boolean(raw.enabled),
-    defaults: { perSecond: num(raw.defaults?.per_second), perMinute: num(raw.defaults?.per_minute) },
-    max: { perSecond: num(raw.max?.per_second), perMinute: num(raw.max?.per_minute) },
-    rules: Array.isArray(raw.rules) ? raw.rules.map(rateLimitRule) : [],
-    canManage: Boolean(raw.can_manage)
+    enabled: bool(raw, 'enabled'),
+    defaults: { perSecond: num(defaults.per_second), perMinute: num(defaults.per_minute) },
+    max: { perSecond: num(max.per_second), perMinute: num(max.per_minute) },
+    rules: listOf(raw.rules, (rule: WireRecord) => rateLimitRule(rule)),
+    canManage: bool(raw, 'can_manage')
   }
 }
 
 export function toSandboxItem(raw: Record<string, unknown>): SandboxItem {
-  const ext = (raw.x_simplebase || {}) as Record<string, unknown>
-  const metadata = (raw.metadata || {}) as Record<string, string>
+  const ext = objectOf(raw.x_simplebase) ?? {}
+  const metadata = (objectOf(raw.metadata) ?? {}) as Record<string, string>
+  const source = ext.source ?? metadata[SB_META_SOURCE] ?? ''
   return {
-    id: String(raw.sandboxID ?? ''),
-    name: String(metadata[SB_META_NAME] ?? ''),
-    templateId: String(raw.alias || raw.templateID || ''),
+    id: str(raw, 'sandboxID'),
+    name: str(metadata, SB_META_NAME),
+    templateId: str(raw, ['alias', 'templateID']),
     state: raw.state === 'running' ? 'running' : 'paused',
-    status: String(ext.status ?? ''),
-    source: String(ext.source ?? metadata[SB_META_SOURCE] ?? ''),
+    status: str(ext, 'status'),
+    source: String(source),
     cpuCount: num(raw.cpuCount),
     memoryMB: num(raw.memoryMB),
-    startedAt: raw.startedAt ? String(raw.startedAt) : undefined,
-    endAt: raw.endAt ? String(raw.endAt) : undefined,
-    lastActiveAt: ext.lastActiveAt ? String(ext.lastActiveAt) : undefined,
-    lastError: ext.lastError ? String(ext.lastError) : undefined,
+    startedAt: optStr(raw, 'startedAt'),
+    endAt: optStr(raw, 'endAt'),
+    lastActiveAt: optStr(ext, 'lastActiveAt'),
+    lastError: optStr(ext, 'lastError'),
     idleTimeoutS: num(ext.idleTimeoutS),
     metadata
   }
@@ -172,12 +189,12 @@ export function toSandboxItem(raw: Record<string, unknown>): SandboxItem {
 /** envd 的 EntryInfo：type 是枚举字符串，size 是字符串形式的 int64。 */
 export function toSandboxFileEntry(raw: Record<string, unknown>): SandboxFileEntry {
   return {
-    name: String(raw.name ?? ''),
-    path: String(raw.path ?? ''),
+    name: str(raw, 'name'),
+    path: str(raw, 'path'),
     kind: raw.type === 'FILE_TYPE_DIRECTORY' ? 'directory' : 'file',
     size: num(raw.size),
-    permissions: String(raw.permissions ?? ''),
-    modifiedTime: raw.modifiedTime ? String(raw.modifiedTime) : undefined
+    permissions: str(raw, 'permissions'),
+    modifiedTime: optStr(raw, 'modifiedTime')
   }
 }
 
@@ -196,46 +213,46 @@ function toCronScheduleKind(raw: unknown): CronJobItem['scheduleKind'] {
 }
 
 /** CronJobItem：后端 snake_case → UI camelCase。raw 可能缺失（响应体为空）。 */
-export function toCronJobItem(raw: CronJobWire | null | undefined): CronJobItem {
+export function toCronJobItem(raw: WireRecord | null | undefined): CronJobItem {
   return {
-    id: String(raw?.id ?? ''),
-    name: String(raw?.name ?? ''),
-    description: String(raw?.description ?? ''),
+    id: str(raw, 'id'),
+    name: str(raw, 'name'),
+    description: str(raw, 'description'),
     targetKind: raw?.target_kind === 'agent' ? 'agent' : 'function',
-    agentId: raw?.agent_id ? String(raw.agent_id) : undefined,
-    agentThreadId: raw?.agent_thread_id ? String(raw.agent_thread_id) : undefined,
-    agentPrompt: raw?.agent_prompt ? String(raw.agent_prompt) : undefined,
+    agentId: optStr(raw, 'agent_id'),
+    agentThreadId: optStr(raw, 'agent_thread_id'),
+    agentPrompt: optStr(raw, 'agent_prompt'),
     scheduleKind: toCronScheduleKind(raw?.schedule_kind),
-    cronExpr: String(raw?.cron_expr ?? ''),
-    intervalSeconds: raw?.interval_seconds != null ? Number(raw.interval_seconds) : undefined,
-    runAt: raw?.run_at || undefined,
-    funcFile: String(raw?.func_file ?? ''),
-    funcExport: String(raw?.func_export ?? ''),
-    inputJson: String(raw?.input_json ?? '{}'),
-    enabled: Boolean(raw?.enabled),
-    lastRunAt: raw?.last_run_at || undefined,
-    nextRunAt: raw?.next_run_at || undefined,
-    lastStatus: String(raw?.last_status ?? ''),
-    lastError: String(raw?.last_error ?? ''),
-    runCount: Number(raw?.run_count ?? 0),
-    targetMissing: Boolean(raw?.target_missing),
-    createdAt: String(raw?.created_at ?? ''),
-    updatedAt: String(raw?.updated_at ?? '')
+    cronExpr: str(raw, 'cron_expr'),
+    intervalSeconds: optNum(raw, 'interval_seconds'),
+    runAt: orUndefined(raw, 'run_at'),
+    funcFile: str(raw, 'func_file'),
+    funcExport: str(raw, 'func_export'),
+    inputJson: str(raw, 'input_json', '{}'),
+    enabled: bool(raw, 'enabled'),
+    lastRunAt: orUndefined(raw, 'last_run_at'),
+    nextRunAt: orUndefined(raw, 'next_run_at'),
+    lastStatus: str(raw, 'last_status'),
+    lastError: str(raw, 'last_error'),
+    runCount: numOf(raw, 'run_count'),
+    targetMissing: bool(raw, 'target_missing'),
+    createdAt: str(raw, 'created_at'),
+    updatedAt: str(raw, 'updated_at')
   }
 }
 
-export function toCronJobRunItem(raw: CronJobRunWire | null | undefined): CronJobRunItem {
+export function toCronJobRunItem(raw: WireRecord | null | undefined): CronJobRunItem {
   return {
-    id: String(raw?.id ?? ''),
-    jobId: String(raw?.job_id ?? ''),
+    id: str(raw, 'id'),
+    jobId: str(raw, 'job_id'),
     trigger: raw?.trigger === 'manual' ? 'manual' : 'scheduled',
-    status: String(raw?.status ?? '') as CronJobRunItem['status'],
-    error: String(raw?.error ?? ''),
-    durationMs: Number(raw?.duration_ms ?? 0),
-    responseJson: String(raw?.response_json ?? ''),
-    startedAt: raw?.started_at || undefined,
-    finishedAt: raw?.finished_at || undefined,
-    createdAt: String(raw?.created_at ?? '')
+    status: str(raw, 'status') as CronJobRunItem['status'],
+    error: str(raw, 'error'),
+    durationMs: numOf(raw, 'duration_ms'),
+    responseJson: str(raw, 'response_json'),
+    startedAt: orUndefined(raw, 'started_at'),
+    finishedAt: orUndefined(raw, 'finished_at'),
+    createdAt: str(raw, 'created_at')
   }
 }
 
@@ -269,17 +286,17 @@ export function optionalNumber(v: unknown): number | null {
 }
 
 export function toMetricsSummary(d: unknown): MetricsSummary {
-  const raw: MetricsSummaryWire = d && typeof d === 'object' ? d : {}
+  const raw = objectOf(d) ?? {}
   return {
-    totalRequests: Number(raw.total_requests ?? raw.totalRequests ?? 0),
-    errorRate: Number(raw.error_rate ?? raw.errorRate ?? 0),
-    avgLatencyMs: Number(raw.avg_latency_ms ?? raw.avgLatencyMs ?? 0),
-    activeDatabases: Number(raw.active_databases ?? raw.activeDatabases ?? 0),
-    latencyP50Ms: optionalNumber(raw.latency_p50_ms ?? raw.latencyP50Ms),
-    latencyP90Ms: optionalNumber(raw.latency_p90_ms ?? raw.latencyP90Ms),
-    latencyP99Ms: optionalNumber(raw.latency_p99_ms ?? raw.latencyP99Ms),
-    latencySampleCount: Number(raw.latency_sample_count ?? raw.latencySampleCount ?? 0),
-    latencyOverflowMs: Number(raw.latency_overflow_ms ?? raw.latencyOverflowMs ?? 30000)
+    totalRequests: numOf(raw, ['total_requests', 'totalRequests']),
+    errorRate: numOf(raw, ['error_rate', 'errorRate']),
+    avgLatencyMs: numOf(raw, ['avg_latency_ms', 'avgLatencyMs']),
+    activeDatabases: numOf(raw, ['active_databases', 'activeDatabases']),
+    latencyP50Ms: optionalNumber(pick(raw, ['latency_p50_ms', 'latencyP50Ms'])),
+    latencyP90Ms: optionalNumber(pick(raw, ['latency_p90_ms', 'latencyP90Ms'])),
+    latencyP99Ms: optionalNumber(pick(raw, ['latency_p99_ms', 'latencyP99Ms'])),
+    latencySampleCount: numOf(raw, ['latency_sample_count', 'latencySampleCount']),
+    latencyOverflowMs: numOf(raw, ['latency_overflow_ms', 'latencyOverflowMs'], 30000)
   }
 }
 
@@ -292,11 +309,11 @@ function trendPointList(d: unknown): unknown[] {
 
 export function toTrendPoints(d: unknown): TrendPoint[] {
   return trendPointList(d).map((item) => {
-    const p = item as TrendPointWire | null | undefined
+    const p = objectOf(item)
     return {
-      date: String(p?.date ?? ''),
-      requests: Number(p?.requests ?? 0),
-      errors: Number(p?.errors ?? 0)
+      date: str(p, 'date'),
+      requests: numOf(p, 'requests'),
+      errors: numOf(p, 'errors')
     }
   })
 }
@@ -312,174 +329,65 @@ export function logQueryParams(q?: LogQuery) {
   return params
 }
 
-export function toLogEvent(raw: LogEventWire | null | undefined): LogEvent {
+export function toLogEvent(raw: WireRecord | null | undefined): LogEvent {
   return {
-    id: String(raw?.id ?? raw?.ID ?? ''),
-    projectId: String(raw?.project_id ?? raw?.projectId ?? raw?.ProjectID ?? ''),
-    level: String(raw?.level ?? raw?.Level ?? ''),
-    logger: String(raw?.logger ?? raw?.Logger ?? ''),
-    message: String(raw?.message ?? raw?.Message ?? ''),
-    fieldsJson: raw?.fields_json ?? raw?.fieldsJson ?? raw?.FieldsJSON ?? undefined,
-    requestId: raw?.request_id ?? raw?.requestId ?? raw?.RequestID ?? undefined,
-    occurredAt: String(raw?.occurred_at ?? raw?.occurredAt ?? raw?.OccurredAt ?? '')
+    id: str(raw, ['id', 'ID']),
+    projectId: str(raw, ['project_id', 'projectId', 'ProjectID']),
+    level: str(raw, ['level', 'Level']),
+    logger: str(raw, ['logger', 'Logger']),
+    message: str(raw, ['message', 'Message']),
+    fieldsJson: pick<string | null | undefined>(raw, ['fields_json', 'fieldsJson', 'FieldsJSON']) ?? undefined,
+    requestId: pick<string | null | undefined>(raw, ['request_id', 'requestId', 'RequestID']) ?? undefined,
+    occurredAt: str(raw, ['occurred_at', 'occurredAt', 'OccurredAt'])
   }
 }
 
 export function toLogRetention(raw: unknown): LogRetention {
-  const d: LogRetentionWire = raw && typeof raw === 'object' ? raw : {}
+  const d = objectOf(raw) ?? {}
   return {
-    scope: String(d.scope ?? d.Scope ?? ''),
-    keepDays: Number(d.keep_days ?? d.keepDays ?? d.KeepDays ?? 14),
-    updatedAt: String(d.updated_at ?? d.updatedAt ?? d.UpdatedAt ?? '')
+    scope: str(d, ['scope', 'Scope']),
+    keepDays: numOf(d, ['keep_days', 'keepDays', 'KeepDays'], 14),
+    updatedAt: str(d, ['updated_at', 'updatedAt', 'UpdatedAt'])
   }
 }
 
 export function toLlmSettings(raw: WireRecord | undefined): LlmSettings {
-  const d = raw && typeof raw === 'object' ? raw : {}
+  const d = objectOf(raw) ?? {}
   return {
-    defaultProvider: orUndefined(d, 'default_provider') || orUndefined(d, 'defaultProvider'),
-    defaultModel: orUndefined(d, 'default_model') || orUndefined(d, 'defaultModel'),
-    baseUrl: orUndefined(d, 'base_url') || orUndefined(d, 'baseUrl'),
-    apiKeyMasked: orUndefined(d, 'api_key_masked') || orUndefined(d, 'apiKeyMasked'),
-    hasApiKey: Boolean(d.has_api_key ?? d.hasApiKey),
+    defaultProvider: orUndefined(d, ['default_provider', 'defaultProvider']),
+    defaultModel: orUndefined(d, ['default_model', 'defaultModel']),
+    baseUrl: orUndefined(d, ['base_url', 'baseUrl']),
+    apiKeyMasked: orUndefined(d, ['api_key_masked', 'apiKeyMasked']),
+    hasApiKey: bool(d, ['has_api_key', 'hasApiKey']),
     temperature: pick<number | undefined>(d, 'temperature') ?? undefined,
-    maxTokens: pick<number | undefined>(d, 'max_tokens') ?? pick<number | undefined>(d, 'maxTokens') ?? undefined
+    maxTokens: pick<number | undefined>(d, ['max_tokens', 'maxTokens']) ?? undefined
   }
 }
 
-export interface LLMTraceWire {
-  id?: unknown
-  ID?: unknown
-  project_id?: unknown
-  projectId?: unknown
-  ProjectID?: unknown
-  request_id?: unknown
-  requestId?: unknown
-  RequestID?: unknown
-  source?: unknown
-  Source?: unknown
-  provider?: unknown
-  Provider?: unknown
-  model?: unknown
-  Model?: unknown
-  status?: unknown
-  Status?: unknown
-  stream?: unknown
-  Stream?: unknown
-  duration_ms?: unknown
-  durationMs?: unknown
-  DurationMs?: unknown
-  input_tokens?: unknown
-  inputTokens?: unknown
-  InputTokens?: unknown
-  output_tokens?: unknown
-  outputTokens?: unknown
-  OutputTokens?: unknown
-  error_code?: string
-  errorCode?: string
-  ErrorCode?: string
-  error_message?: string
-  errorMessage?: string
-  ErrorMessage?: string
-  trace_id?: unknown
-  traceId?: unknown
-  TraceID?: unknown
-  caller?: unknown
-  Caller?: unknown
-  span_kind?: unknown
-  spanKind?: unknown
-  SpanKind?: unknown
-  name?: unknown
-  Name?: unknown
-  input_json?: string
-  inputJson?: string
-  InputJSON?: string
-  output_json?: string
-  outputJson?: string
-  OutputJSON?: string
-  tools_json?: string
-  toolsJson?: string
-  ToolsJSON?: string
-  created_at?: unknown
-  createdAt?: unknown
-  CreatedAt?: unknown
-}
-
-interface LLMTraceGroupWire {
-  trace_id?: unknown
-  traceId?: unknown
-  TraceID?: unknown
-  caller?: unknown
-  Caller?: unknown
-  model?: unknown
-  Model?: unknown
-  provider?: unknown
-  Provider?: unknown
-  status?: unknown
-  Status?: unknown
-  stream?: unknown
-  Stream?: unknown
-  started_at?: unknown
-  startedAt?: unknown
-  StartedAt?: unknown
-  finished_at?: unknown
-  finishedAt?: unknown
-  FinishedAt?: unknown
-  span_count?: unknown
-  spanCount?: unknown
-  SpanCount?: unknown
-  tool_count?: unknown
-  toolCount?: unknown
-  ToolCount?: unknown
-  llm_count?: unknown
-  llmCount?: unknown
-  LLMCount?: unknown
-  input_tokens?: unknown
-  inputTokens?: unknown
-  InputTokens?: unknown
-  output_tokens?: unknown
-  outputTokens?: unknown
-  OutputTokens?: unknown
-  duration_ms?: unknown
-  durationMs?: unknown
-  DurationMs?: unknown
-  error_code?: string
-  errorCode?: string
-  ErrorCode?: string
-  request_id?: unknown
-  requestId?: unknown
-  RequestID?: unknown
-}
-
-interface LLMTraceGroupListWire {
-  groups?: LLMTraceGroupWire[]
-  total?: unknown
-}
-
-export function toLLMTrace(raw: LLMTraceWire | null | undefined): LLMTrace {
-  const d: LLMTraceWire = raw && typeof raw === 'object' ? raw : {}
+export function toLLMTrace(raw: WireRecord | null | undefined): LLMTrace {
+  const d = objectOf(raw) ?? {}
   return {
-    id: String(d.id ?? d.ID ?? ''),
-    projectId: String(d.project_id ?? d.projectId ?? d.ProjectID ?? ''),
-    requestId: String(d.request_id ?? d.requestId ?? d.RequestID ?? ''),
-    source: String(d.source ?? d.Source ?? ''),
-    provider: String(d.provider ?? d.Provider ?? ''),
-    model: String(d.model ?? d.Model ?? ''),
-    status: String(d.status ?? d.Status ?? ''),
-    stream: Boolean(d.stream ?? d.Stream),
-    durationMs: Number(d.duration_ms ?? d.durationMs ?? d.DurationMs ?? 0),
-    inputTokens: Number(d.input_tokens ?? d.inputTokens ?? d.InputTokens ?? 0),
-    outputTokens: Number(d.output_tokens ?? d.outputTokens ?? d.OutputTokens ?? 0),
-    errorCode: d.error_code || d.errorCode || d.ErrorCode || undefined,
-    errorMessage: d.error_message || d.errorMessage || d.ErrorMessage || undefined,
-    traceId: String(d.trace_id ?? d.traceId ?? d.TraceID ?? ''),
-    caller: String(d.caller ?? d.Caller ?? ''),
-    spanKind: String(d.span_kind ?? d.spanKind ?? d.SpanKind ?? ''),
-    name: String(d.name ?? d.Name ?? ''),
-    inputJson: d.input_json || d.inputJson || d.InputJSON || undefined,
-    outputJson: d.output_json || d.outputJson || d.OutputJSON || undefined,
-    toolsJson: d.tools_json || d.toolsJson || d.ToolsJSON || undefined,
-    createdAt: String(d.created_at ?? d.createdAt ?? d.CreatedAt ?? '')
+    id: str(d, ['id', 'ID']),
+    projectId: str(d, ['project_id', 'projectId', 'ProjectID']),
+    requestId: str(d, ['request_id', 'requestId', 'RequestID']),
+    source: str(d, ['source', 'Source']),
+    provider: str(d, ['provider', 'Provider']),
+    model: str(d, ['model', 'Model']),
+    status: str(d, ['status', 'Status']),
+    stream: bool(d, ['stream', 'Stream']),
+    durationMs: numOf(d, ['duration_ms', 'durationMs', 'DurationMs']),
+    inputTokens: numOf(d, ['input_tokens', 'inputTokens', 'InputTokens']),
+    outputTokens: numOf(d, ['output_tokens', 'outputTokens', 'OutputTokens']),
+    errorCode: optStr(d, ['error_code', 'errorCode', 'ErrorCode']),
+    errorMessage: optStr(d, ['error_message', 'errorMessage', 'ErrorMessage']),
+    traceId: str(d, ['trace_id', 'traceId', 'TraceID']),
+    caller: str(d, ['caller', 'Caller']),
+    spanKind: str(d, ['span_kind', 'spanKind', 'SpanKind']),
+    name: str(d, ['name', 'Name']),
+    inputJson: optStr(d, ['input_json', 'inputJson', 'InputJSON']),
+    outputJson: optStr(d, ['output_json', 'outputJson', 'OutputJSON']),
+    toolsJson: optStr(d, ['tools_json', 'toolsJson', 'ToolsJSON']),
+    createdAt: str(d, ['created_at', 'createdAt', 'CreatedAt'])
   }
 }
 
@@ -497,66 +405,65 @@ export function llmTraceGroupParams(q?: LlmTraceGroupQuery): Record<string, stri
   return out
 }
 
-function toLLMTraceGroup(raw: LLMTraceGroupWire | null | undefined): LLMTraceGroup {
-  const d: LLMTraceGroupWire = raw && typeof raw === 'object' ? raw : {}
+function toLLMTraceGroup(raw: WireRecord | null | undefined): LLMTraceGroup {
+  const d = objectOf(raw) ?? {}
   return {
-    traceId: String(d.trace_id ?? d.traceId ?? d.TraceID ?? ''),
-    caller: String(d.caller ?? d.Caller ?? ''),
-    model: String(d.model ?? d.Model ?? ''),
-    provider: String(d.provider ?? d.Provider ?? ''),
-    status: String(d.status ?? d.Status ?? ''),
-    stream: Boolean(d.stream ?? d.Stream),
-    startedAt: String(d.started_at ?? d.startedAt ?? d.StartedAt ?? ''),
-    finishedAt: String(d.finished_at ?? d.finishedAt ?? d.FinishedAt ?? ''),
-    spanCount: Number(d.span_count ?? d.spanCount ?? d.SpanCount ?? 0),
-    toolCount: Number(d.tool_count ?? d.toolCount ?? d.ToolCount ?? 0),
-    llmCount: Number(d.llm_count ?? d.llmCount ?? d.LLMCount ?? 0),
-    inputTokens: Number(d.input_tokens ?? d.inputTokens ?? d.InputTokens ?? 0),
-    outputTokens: Number(d.output_tokens ?? d.outputTokens ?? d.OutputTokens ?? 0),
-    durationMs: Number(d.duration_ms ?? d.durationMs ?? d.DurationMs ?? 0),
-    errorCode: d.error_code || d.errorCode || d.ErrorCode || undefined,
-    requestId: String(d.request_id ?? d.requestId ?? d.RequestID ?? '')
+    traceId: str(d, ['trace_id', 'traceId', 'TraceID']),
+    caller: str(d, ['caller', 'Caller']),
+    model: str(d, ['model', 'Model']),
+    provider: str(d, ['provider', 'Provider']),
+    status: str(d, ['status', 'Status']),
+    stream: bool(d, ['stream', 'Stream']),
+    startedAt: str(d, ['started_at', 'startedAt', 'StartedAt']),
+    finishedAt: str(d, ['finished_at', 'finishedAt', 'FinishedAt']),
+    spanCount: numOf(d, ['span_count', 'spanCount', 'SpanCount']),
+    toolCount: numOf(d, ['tool_count', 'toolCount', 'ToolCount']),
+    llmCount: numOf(d, ['llm_count', 'llmCount', 'LLMCount']),
+    inputTokens: numOf(d, ['input_tokens', 'inputTokens', 'InputTokens']),
+    outputTokens: numOf(d, ['output_tokens', 'outputTokens', 'OutputTokens']),
+    durationMs: numOf(d, ['duration_ms', 'durationMs', 'DurationMs']),
+    errorCode: optStr(d, ['error_code', 'errorCode', 'ErrorCode']),
+    requestId: str(d, ['request_id', 'requestId', 'RequestID'])
   }
 }
 
-export function toLLMTraceGroupListResult(raw: LLMTraceGroupListWire | undefined): LLMTraceGroupListResult {
-  const d: LLMTraceGroupListWire = raw && typeof raw === 'object' ? raw : {}
-  const list = listOf(d.groups)
+export function toLLMTraceGroupListResult(raw: WireRecord | undefined): LLMTraceGroupListResult {
+  const d = objectOf(raw) ?? {}
   return {
-    groups: list.map((r) => toLLMTraceGroup(r)),
-    total: Number(d.total ?? 0)
+    groups: listOf<WireRecord>(d.groups).map((r) => toLLMTraceGroup(r)),
+    total: numOf(d, 'total')
   }
 }
 
 export function toBackupItem(value: unknown): BackupItem {
   const raw = collectionWire(value)
   return {
-    id: String(raw.id ?? ''),
-    projectId: String(raw.project_id ?? ''),
-    sizeBytes: Number(raw.size_bytes ?? 0),
-    sha256: String(raw.sha256 ?? ''),
-    engine: String(raw.engine ?? ''),
-    formatVersion: Number(raw.format_version ?? 0),
-    status: String(raw.status ?? ''),
-    createdAt: String(raw.created_at ?? ''),
-    expiresAt: raw.expires_at ? String(raw.expires_at) : undefined
+    id: str(raw, 'id'),
+    projectId: str(raw, 'project_id'),
+    sizeBytes: num(raw.size_bytes),
+    sha256: str(raw, 'sha256'),
+    engine: str(raw, 'engine'),
+    formatVersion: num(raw.format_version),
+    status: str(raw, 'status'),
+    createdAt: str(raw, 'created_at'),
+    expiresAt: optStr(raw, 'expires_at')
   }
 }
 
 export function toFunctionTrigger(value: unknown): FunctionTrigger {
   const raw = collectionWire(value)
   return {
-    id: String(raw.id ?? ''),
-    projectId: String(raw.project_id ?? ''),
+    id: str(raw, 'id'),
+    projectId: str(raw, 'project_id'),
     kind: raw.kind === 'http' || raw.kind === 'object_event' ? raw.kind : 'record_change',
-    target: String(raw.target ?? ''),
+    target: str(raw, 'target'),
     events: listOf(raw.events, String),
-    funcFile: String(raw.func_file ?? ''),
-    funcExport: String(raw.func_export ?? ''),
-    filter: raw.filter ? String(raw.filter) : undefined,
-    enabled: raw.enabled === true,
-    createdAt: String(raw.created_at ?? ''),
-    updatedAt: String(raw.updated_at ?? '')
+    funcFile: str(raw, 'func_file'),
+    funcExport: str(raw, 'func_export'),
+    filter: optStr(raw, 'filter'),
+    enabled: isTrue(raw, 'enabled'),
+    createdAt: str(raw, 'created_at'),
+    updatedAt: str(raw, 'updated_at')
   }
 }
 
@@ -574,21 +481,21 @@ export function toTriggerWire(input: Partial<FunctionTriggerInput>) {
 
 export function toProjectItem(raw: WireRecord): ProjectItem {
   return {
-    id: String(raw?.id ?? ''),
-    name: String(raw?.name ?? ''),
-    engine: raw?.engine === 'sqlite' ? 'sqlite' : raw?.engine === 'duckdb' ? 'duckdb' : undefined,
-    personal: raw?.personal === true,
-    createdAt: String(raw?.created_at ?? raw?.createdAt ?? '')
+    id: str(raw, 'id'),
+    name: str(raw, 'name'),
+    engine: raw.engine === 'sqlite' ? 'sqlite' : raw.engine === 'duckdb' ? 'duckdb' : undefined,
+    personal: isTrue(raw, 'personal'),
+    createdAt: str(raw, ['created_at', 'createdAt'])
   }
 }
 
 /** ApiKeyItem：后端 snake_case → UI camelCase */
 export function toApiKeyItem(raw: WireRecord): ApiKeyItem {
   return {
-    id: String(raw?.id ?? ''),
-    projectId: String(raw?.project_id ?? ''),
-    permissions: listOf(raw?.permissions, String),
-    createdAt: String(raw?.created_at ?? ''),
+    id: str(raw, 'id'),
+    projectId: str(raw, 'project_id'),
+    permissions: listOf(raw.permissions, String),
+    createdAt: str(raw, 'created_at'),
     revokedAt: orUndefined(raw, 'revoked_at')
   }
 }
@@ -602,7 +509,7 @@ export function toAuthUser(d: WireRecord): AuthUser {
     displayName: orElse(d, 'display_name', ''),
     email: orElse(d, 'email', ''),
     status: pick(d, 'status'),
-    mustChangePassword: Boolean(d.must_change_password),
+    mustChangePassword: bool(d, 'must_change_password'),
     createdBy: orElse(d, 'created_by', ''),
     createdAt: orElse(d, 'created_at', ''),
     lastLoginAt: orElse(d, 'last_login_at', '')
@@ -625,36 +532,36 @@ export function toUserItem(d: WireRecord): UserItem {
 
 export function toOAuthProviderItem(raw: WireRecord): OAuthProviderItem {
   return {
-    name: String(raw.name ?? ''),
-    displayName: String(raw.display_name ?? raw.name ?? ''),
-    enabled: Boolean(raw.enabled),
-    configured: Boolean(raw.configured),
-    clientId: String(raw.client_id ?? ''),
-    secretConfigured: Boolean(raw.secret_configured)
+    name: str(raw, 'name'),
+    displayName: str(raw, ['display_name', 'name']),
+    enabled: bool(raw, 'enabled'),
+    configured: bool(raw, 'configured'),
+    clientId: str(raw, 'client_id'),
+    secretConfigured: bool(raw, 'secret_configured')
   }
 }
 
 export function toOAuthProviderConfig(raw: WireRecord): OAuthProviderConfig {
   return {
     providers: listOf(raw.providers, toOAuthProviderItem),
-    callbackUrl: String(raw.callback_url ?? ''),
+    callbackUrl: str(raw, 'callback_url'),
     returnOrigins: listOf(raw.return_origins, String),
-    autoSignup: Boolean(raw.auto_signup)
+    autoSignup: bool(raw, 'auto_signup')
   }
 }
 
 export function toEndUserItem(raw: WireRecord): EndUserItem {
   return {
-    id: String(raw.id ?? ''),
-    externalId: String(raw.external_id ?? ''),
-    displayName: String(raw.display_name ?? ''),
-    email: String(raw.email ?? ''),
-    status: String(raw.status ?? ''),
-    createdAt: String(raw.created_at ?? ''),
+    id: str(raw, 'id'),
+    externalId: str(raw, 'external_id'),
+    displayName: str(raw, 'display_name'),
+    email: str(raw, 'email'),
+    status: str(raw, 'status'),
+    createdAt: str(raw, 'created_at'),
     identities: listOf(raw.identities, (identity: WireRecord) => ({
-      provider: String(identity.provider ?? ''),
-      providerUserId: String(identity.provider_user_id ?? ''),
-      createdAt: String(identity.created_at ?? '')
+      provider: str(identity, 'provider'),
+      providerUserId: str(identity, 'provider_user_id'),
+      createdAt: str(identity, 'created_at')
     }))
   }
 }
@@ -662,8 +569,8 @@ export function toEndUserItem(raw: WireRecord): EndUserItem {
 export function toEndUserList(raw: WireRecord): EndUserListResult {
   return {
     items: listOf(raw.items, toEndUserItem),
-    page: Number(raw.page ?? 1),
-    pageSize: Number(raw.page_size ?? 50),
-    total: Number(raw.total ?? 0)
+    page: numOf(raw, 'page', 1),
+    pageSize: numOf(raw, 'page_size', 50),
+    total: numOf(raw, 'total')
   }
 }

@@ -55,6 +55,22 @@ func withCollabGroupIdentity(ctx context.Context, principal auth.Principal, huma
 	})
 }
 
+type collabLocaleKey struct{}
+
+// withCollabLocale 把调用方回复语言放进 ctx：引擎后台执行时只保留 ctx 的值（WithoutCancel），
+// 子 run 在 RunTask 里取回，与发起人 / headless 标记同一条通道。
+func withCollabLocale(ctx context.Context, locale string) context.Context {
+	if locale == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, collabLocaleKey{}, locale)
+}
+
+func collabLocaleFrom(ctx context.Context) string {
+	locale, _ := ctx.Value(collabLocaleKey{}).(string)
+	return locale
+}
+
 func collabGroupIdentityFrom(ctx context.Context) collabGroupIdentity {
 	identity, _ := ctx.Value(collabGroupIdentityKey{}).(collabGroupIdentity)
 	return identity

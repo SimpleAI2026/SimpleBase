@@ -1,0 +1,46 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/linkxzhou/SimpleBase/gofunction/bench
+cpu: Apple M4 Pro
+BenchmarkNativeFib22-14        	   58912	     40253 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeFib22-14        	   60090	     39621 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeFib22-14        	   61358	     39439 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeFib22-14        	   60542	     39676 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeFib22-14        	   60548	     39200 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScriptFib22-14        	     794	   3031913 ns/op	    1432 B/op	      27 allocs/op
+BenchmarkScriptFib22-14        	     792	   3061501 ns/op	    1432 B/op	      27 allocs/op
+BenchmarkScriptFib22-14        	     784	   3069104 ns/op	    1448 B/op	      27 allocs/op
+BenchmarkScriptFib22-14        	     786	   3069593 ns/op	    1434 B/op	      27 allocs/op
+BenchmarkScriptFib22-14        	     782	   3135832 ns/op	    1434 B/op	      27 allocs/op
+BenchmarkRunJSONFib22-14       	     792	   3063552 ns/op	    7883 B/op	      57 allocs/op
+BenchmarkRunJSONFib22-14       	     783	   3056821 ns/op	    6350 B/op	      38 allocs/op
+BenchmarkRunJSONFib22-14       	     778	   3048943 ns/op	    6259 B/op	      38 allocs/op
+BenchmarkRunJSONFib22-14       	     781	   3087942 ns/op	    6351 B/op	      38 allocs/op
+BenchmarkRunJSONFib22-14       	     772	   3086387 ns/op	    6352 B/op	      38 allocs/op
+BenchmarkNativeJSON-14         	16865346	       140.2 ns/op	      56 B/op	       3 allocs/op
+BenchmarkNativeJSON-14         	16791640	       141.8 ns/op	      56 B/op	       3 allocs/op
+BenchmarkNativeJSON-14         	17184493	       144.2 ns/op	      56 B/op	       3 allocs/op
+BenchmarkNativeJSON-14         	17149844	       144.2 ns/op	      56 B/op	       3 allocs/op
+BenchmarkNativeJSON-14         	15848719	       146.4 ns/op	      56 B/op	       3 allocs/op
+BenchmarkScriptJSON-14         	   37704	     61556 ns/op	   60207 B/op	    1621 allocs/op
+BenchmarkScriptJSON-14         	   38583	     62732 ns/op	   60181 B/op	    1621 allocs/op
+BenchmarkScriptJSON-14         	   38535	     63838 ns/op	   60164 B/op	    1621 allocs/op
+BenchmarkScriptJSON-14         	   37795	     61833 ns/op	   60148 B/op	    1621 allocs/op
+BenchmarkScriptJSON-14         	   40405	     59047 ns/op	   60174 B/op	    1621 allocs/op
+BenchmarkNativeText-14         	  145899	     16422 ns/op	    9534 B/op	     258 allocs/op
+BenchmarkNativeText-14         	  148617	     16715 ns/op	    9534 B/op	     258 allocs/op
+BenchmarkNativeText-14         	  143514	     17122 ns/op	    9534 B/op	     258 allocs/op
+BenchmarkNativeText-14         	  133272	     17139 ns/op	    9534 B/op	     258 allocs/op
+BenchmarkNativeText-14         	  137211	     17080 ns/op	    9534 B/op	     258 allocs/op
+BenchmarkScriptText-14         	   15247	    157198 ns/op	  156075 B/op	    3959 allocs/op
+BenchmarkScriptText-14         	   15312	    156537 ns/op	  156024 B/op	    3959 allocs/op
+BenchmarkScriptText-14         	   15622	    153580 ns/op	  155978 B/op	    3959 allocs/op
+BenchmarkScriptText-14         	   15522	    155220 ns/op	  155993 B/op	    3959 allocs/op
+BenchmarkScriptText-14         	   15202	    159812 ns/op	  156000 B/op	    3959 allocs/op
+BenchmarkRunJSONCacheHit-14    	  155116	     14793 ns/op	   12221 B/op	     383 allocs/op
+BenchmarkRunJSONCacheHit-14    	  163435	     15005 ns/op	   12211 B/op	     383 allocs/op
+BenchmarkRunJSONCacheHit-14    	  160382	     14866 ns/op	   12203 B/op	     383 allocs/op
+BenchmarkRunJSONCacheHit-14    	  163890	     14900 ns/op	   12214 B/op	     383 allocs/op
+BenchmarkRunJSONCacheHit-14    	  160300	     14852 ns/op	   12210 B/op	     383 allocs/op
+PASS
+ok  	github.com/linkxzhou/SimpleBase/gofunction/bench	96.973s

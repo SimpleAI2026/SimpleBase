@@ -87,10 +87,7 @@ func AwaitConfirmation(ctx context.Context, req ConfirmationRequest) (Confirmati
 		req.OnRequested()
 	}
 	approved, timedOut := false, false
-	timeout := req.Timeout
-	if timeout <= 0 {
-		timeout = DefaultConfirmTimeout
-	}
+	timeout := resolveTimeout(req.Timeout, DefaultConfirmTimeout)
 	if req.Waiter != nil && req.CallID != "" {
 		ok, err := req.Waiter.Wait(ctx, req.RunID, req.CallID, req.Subject, timeout)
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
@@ -122,6 +119,13 @@ func AwaitConfirmation(ctx context.Context, req ConfirmationRequest) (Confirmati
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+func resolveTimeout(d, fallback time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return fallback
+}
 
 // canceledError 返回取消错误：优先用 ctx 自身的错误，否则（Wait 报取消而 ctx 仍有效）
 // 回落为 context.Canceled，避免把取消当成「无错误」。

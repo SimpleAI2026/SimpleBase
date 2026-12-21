@@ -1,0 +1,38 @@
+diff --git a/cmd/perfbench/main.go b/cmd/perfbench/main.go
+--- a/cmd/perfbench/main.go
++++ b/cmd/perfbench/main.go
+@@ -19,6 +19,9 @@
+ 	"flag"
+ 	"fmt"
+ 	"os"
++	"path/filepath"
++	"runtime"
++	"runtime/pprof"
+ 
+ 	"github.com/linkxzhou/SimpleBase/bench/perfbench"
+ )
+@@ -37,6 +40,24 @@
+ 	)
+ 	flag.Parse()
+ 
++	if dir := os.Getenv("PERFBENCH_PROFILE_DIR"); dir != "" {
++		_ = os.MkdirAll(dir, 0o755)
++		cpuFile, _ := os.Create(filepath.Join(dir, "cpu.pprof"))
++		_ = pprof.StartCPUProfile(cpuFile)
++		runtime.SetBlockProfileRate(1)
++		runtime.SetMutexProfileFraction(1)
++		defer func() {
++			pprof.StopCPUProfile()
++			_ = cpuFile.Close()
++			for _, name := range []string{"block", "mutex"} {
++				if w, err := os.Create(filepath.Join(dir, name+".pprof")); err == nil {
++					_ = pprof.Lookup(name).WriteTo(w, 0)
++					_ = w.Close()
++				}
++			}
++		}()
++	}
++
+ 	if err := perfbench.Run(context.Background(), perfbench.RunOptions{
+ 		Suite:       *suite,
+ 		Concurrency: *conc,

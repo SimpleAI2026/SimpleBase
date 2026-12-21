@@ -10,56 +10,11 @@
     @update:open="emit('update:open', $event)"
   >
     <FieldGroup>
-      <Field>
-        <FieldLabel for="uf-username">{{ t('components.userForm.username') }}</FieldLabel>
-        <Input
-          id="uf-username"
-          v-model="username"
-          :disabled="Boolean(user)"
-          :placeholder="t('components.userForm.usernamePlaceholder')"
-          autocomplete="off"
-        />
-        <FieldDescription>{{ user ? t('components.userForm.usernameImmutable') : t('components.userForm.usernameDesc') }}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel for="uf-display">{{ t('components.userForm.displayName') }}</FieldLabel>
-        <Input id="uf-display" v-model="displayName" :disabled="readonly" :placeholder="t('common.optional')" />
-      </Field>
-      <Field>
-        <FieldLabel for="uf-role">{{ t('components.userForm.role') }}</FieldLabel>
-        <Select v-model="role" :disabled="readonly || isProtected">
-          <SelectTrigger id="uf-role" class="w-full">
-            <SelectValue :placeholder="t('components.userForm.rolePlaceholder')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="admin">{{ t('components.userForm.roleAdmin') }}</SelectItem>
-            <SelectItem value="user">{{ t('components.userForm.roleUser') }}</SelectItem>
-          </SelectContent>
-        </Select>
-        <FieldDescription v-if="isProtected">{{ t('components.userForm.protectedHint') }}</FieldDescription>
-      </Field>
-      <Field v-if="!user">
-        <FieldLabel for="uf-password">{{ t('components.userForm.initialPassword') }}</FieldLabel>
-        <Input
-          id="uf-password"
-          v-model="password"
-          type="password"
-          :placeholder="t('components.userForm.initialPasswordPlaceholder')"
-          autocomplete="new-password"
-        />
-        <FieldDescription>{{ t('components.userForm.initialPasswordDesc') }}</FieldDescription>
-      </Field>
-      <Field v-else-if="!readonly && !isProtected">
-        <FieldLabel for="uf-reset">{{ t('components.userForm.resetPassword') }}</FieldLabel>
-        <Input
-          id="uf-reset"
-          v-model="password"
-          type="password"
-          :placeholder="t('components.userForm.resetPasswordPlaceholder')"
-          autocomplete="new-password"
-        />
-        <FieldDescription>{{ t('components.userForm.resetPasswordDesc') }}</FieldDescription>
-      </Field>
+      <TextField id="uf-username" v-model="username" :label="t('components.userForm.username')" :hint="user ? t('components.userForm.usernameImmutable') : t('components.userForm.usernameDesc')" :error="usernameError" :disabled="Boolean(user)" :placeholder="t('components.userForm.usernamePlaceholder')" autocomplete="off" />
+      <TextField :label="t('components.userForm.displayName')" id="uf-display" v-model="displayName" :disabled="readonly" :placeholder="t('common.optional')" />
+      <SelectField v-model="role" id="uf-role" class="w-full" :label="t('components.userForm.role')" :hint="isProtected ? t('components.userForm.protectedHint') : ''" :disabled="readonly || isProtected" :placeholder="t('components.userForm.rolePlaceholder')" :options="roleOptions" />
+      <TextField v-if="!user" id="uf-password" v-model="password" :label="t('components.userForm.initialPassword')" :hint="t('components.userForm.initialPasswordDesc')" type="password" :placeholder="t('components.userForm.initialPasswordPlaceholder')" autocomplete="new-password" />
+      <TextField v-else-if="!readonly && !isProtected" id="uf-reset" v-model="password" :label="t('components.userForm.resetPassword')" :hint="t('components.userForm.resetPasswordDesc')" type="password" :placeholder="t('components.userForm.resetPasswordPlaceholder')" autocomplete="new-password" />
       <Field v-if="user">
         <FieldLabel>{{ t('common.status') }}</FieldLabel>
         <Input :model-value="user.status === 'active' ? t('common.enabledState') : t('common.disabledState')" disabled />
@@ -76,6 +31,7 @@
   </SbModal>
 </template>
 <script setup lang="ts">
+import TextField from '@/components/TextField.vue'
 import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -83,7 +39,7 @@ import { toast } from 'vue-sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import SbModal from '@/components/modal/SbModal.vue'
 import { api } from '@/services/api'
 import type { UserItem, UserRole } from '@/services/types'
@@ -113,14 +69,31 @@ const title = computed(() => {
 const username = ref('')
 const displayName = ref('')
 const role = ref<UserRole | ''>('')
+const roleOptions = computed(() => [
+  { value: 'admin', label: t('components.userForm.roleAdmin') },
+  { value: 'user', label: t('components.userForm.roleUser') }
+])
 const password = ref('')
 const error = ref('')
 const submitting = ref(false)
 
+/**
+ * 新建账号的用户名格式，须与后端 `auth.usernamePattern` 同口径：
+ * 先 trim 并转小写（后端会规整），再要求以字母或数字开头，其余只含字母、数字、`_`、`.`、`-`，总长 1–64。
+ * 只在新建时校验：编辑态用户名不可改，历史账号可能含其它字符，不能因此无法保存。
+ */
+const USERNAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,63}$/
+const usernameValid = computed(() => USERNAME_PATTERN.test(username.value.trim().toLowerCase()))
+// 未填写只表现为「创建」按钮禁用，不提前报格式错误。
+const usernameError = computed(() => {
+  if (props.user || username.value.trim() === '' || usernameValid.value) return ''
+  return t('components.userForm.usernameInvalid')
+})
+
 const canSubmit = computed(() => {
   if (readonly.value) return false
   if (props.user) return true
-  return username.value.trim().length > 0 && password.value.length >= 8 && role.value !== ''
+  return usernameValid.value && password.value.length >= 8 && role.value !== ''
 })
 
 watch(

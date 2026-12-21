@@ -123,7 +123,7 @@ def now_iso() -> str:
 
 
 def seed_doc_marker(collection: str, doc_id: str) -> str:
-    """集合种子文档在 _migrations 里的记账名（与 dev.go 的 devSeedDocMarker 一致）。"""
+    """集合种子文档在 _migrations 里的记账名（格式固定，重跑时据此跳过）。"""
     return f"seed-doc:{collection}/{doc_id}"
 
 
@@ -251,7 +251,7 @@ def safe_path(ws: Path, rel, what: str, errors: list):
 
 
 def quote(value) -> str:
-    """按 Go 的 %q 输出双引号字符串，保证两端提示文本逐字一致。"""
+    """按 Go 的 %q 风格输出双引号字符串，保证提示文本稳定。"""
     out = ['"']
     for ch in str(value):
         if ch == '"':
@@ -304,7 +304,7 @@ class Workspace:
         if not isinstance(m, dict):
             raise Fail(f"{MANIFEST} 顶层必须是对象")
         scan_secrets(MANIFEST, text, self.errors)
-        # 按 key 排序，与 Go 端一致（两端提示的顺序也要可比）。
+        # 按 key 排序，保证校验提示顺序稳定。
         for key in sorted(IGNORED_KEYS):
             if key in m:
                 self.warnings.append(f"忽略 `{key}`：{IGNORED_KEYS[key]}")

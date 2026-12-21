@@ -14,10 +14,7 @@
       <Button size="xs" variant="outline" class="ml-2" @click="emit('reload')">{{ t('components.agentTagModal.reload') }}</Button>
     </div>
     <FieldGroup>
-      <Field>
-        <FieldLabel for="agent-tag-name">{{ t('components.agentTagModal.name') }}</FieldLabel>
-        <Input id="agent-tag-name" v-model="name" placeholder="alerts" data-tag-name-input />
-      </Field>
+      <TextField id="agent-tag-name" v-model="name" :label="t('components.agentTagModal.name')" placeholder="alerts" data-tag-name-input />
       <Field>
         <FieldLabel>{{ t('components.agentTagModal.agents') }}</FieldLabel>
         <div class="flex flex-col gap-1 rounded-md border border-border p-2" data-tag-agent-list>
@@ -57,30 +54,8 @@
 
       <!-- 兜底助手与人工策略。 -->
       <div class="grid gap-3 sm:grid-cols-2">
-        <Field>
-          <FieldLabel for="agent-tag-fallback">{{ t('components.agentTagModal.fallback') }}</FieldLabel>
-          <Select :model-value="fallbackAgentId || NONE" @update:model-value="setFallback">
-            <SelectTrigger id="agent-tag-fallback" class="w-full" size="sm" data-tag-fallback>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="NONE">{{ t('components.agentTagModal.fallbackNone') }}</SelectItem>
-              <SelectItem v-for="a in memberAgents" :key="a.id" :value="a.id">{{ a.name }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field>
-          <FieldLabel for="agent-tag-human">{{ t('components.agentTagModal.humanPolicy') }}</FieldLabel>
-          <Select :model-value="humanPolicy || NONE" @update:model-value="setHumanPolicy">
-            <SelectTrigger id="agent-tag-human" class="w-full" size="sm" data-tag-human-policy>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="NONE">{{ t('components.agentTagModal.humanAllowed') }}</SelectItem>
-              <SelectItem value="disabled">{{ t('components.agentTagModal.humanDisabled') }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
+        <SelectField id="agent-tag-fallback" :label="t('components.agentTagModal.fallback')" :model-value="fallbackAgentId || NONE" :options="fallbackOptions" class="w-full" size="sm" data-tag-fallback @update:model-value="setFallback" />
+        <SelectField id="agent-tag-human" :label="t('components.agentTagModal.humanPolicy')" :model-value="humanPolicy || NONE" :options="humanOptions" class="w-full" size="sm" data-tag-human-policy @update:model-value="setHumanPolicy" />
       </div>
 
       <Field>
@@ -127,7 +102,8 @@ import { ChevronDownIcon, ChevronUpIcon, PlusIcon, Trash2Icon } from '@lucide/vu
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import SbModal from '@/components/modal/SbModal.vue'
 import { iconForAgentModule } from '@/components/nav-icons'
 import type { AgentTag, AgentTagInput, MentionAgentLike } from '@/services/types'
@@ -167,6 +143,14 @@ const editing = ref(false)
 
 /** 兜底下拉只列当前已选成员：兜底越出成员范围等于绕过成员控制。 */
 const memberAgents = computed(() => props.agents.filter((a) => agentIds.value.includes(a.id)))
+const fallbackOptions = computed(() => [
+  { value: NONE, label: t('components.agentTagModal.fallbackNone') },
+  ...memberAgents.value.map((a) => ({ value: a.id, label: a.name }))
+])
+const humanOptions = computed(() => [
+  { value: NONE, label: t('components.agentTagModal.humanAllowed') },
+  { value: 'disabled', label: t('components.agentTagModal.humanDisabled') }
+])
 
 watch(
   () => [props.open, props.tag] as const,

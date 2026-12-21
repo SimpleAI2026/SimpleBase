@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "suite": "http",
+  "concurrency": 8,
+  "samples": 500,
+  "min_duration": "2s",
+  "warmup": 50,
+  "environment": {
+    "go": "go1.26.1",
+    "os": "darwin",
+    "arch": "arm64",
+    "num_cpu": 14,
+    "gomaxprocs": 14
+  },
+  "cases": [
+    {
+      "case": "HTTP-SELECT1",
+      "scenario": "c8_n500",
+      "endpoint": "sql.query",
+      "concurrency": 8,
+      "samples": 4464,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.528937249s",
+      "rps": 2919.675089948704,
+      "latency_ms": {
+        "p50": 2.637875,
+        "p90": 3.349041,
+        "p95": 3.71975,
+        "p99": 4.423834,
+        "max": 6.918375,
+        "mean": 2.725295867383509
+      },
+      "stage_share_percent": {
+        "acquire": 0.01,
+        "auth": 0.09,
+        "catalog_lookup": 97.15,
+        "db_exec": 2.14,
+        "decode_validate": 0.15,
+        "project_resolve": 0.01,
+        "semaphore": 0.01,
+        "serialize": 0,
+        "total": 11598.85,
+        "unattributed": 0.43,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "HTTP-LISTDB",
+      "scenario": "c8_n500",
+      "endpoint": "databases.list",
+      "concurrency": 8,
+      "samples": 1752,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "2.7761545s",
+      "rps": 631.0887956704139,
+      "latency_ms": {
+        "p50": 12.694042,
+        "p90": 13.821084,
+        "p95": 14.075792,
+        "p99": 14.507958,
+        "max": 15.11925,
+        "mean": 12.615657386415526
+      },
+      "stage_share_percent": {
+        "auth": 0.02,
+        "catalog_lookup": 99.89,
+        "project_resolve": 0,
+        "total": 21866.57,
+        "unattributed": 0.08,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "HTTP-HEALTH",
+      "scenario": "c8_n500",
+      "endpoint": "health.ready",
+      "concurrency": 8,
+      "samples": 4464,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "961.24875ms",
+      "rps": 4643.959224914467,
+      "latency_ms": {
+        "p50": 1.696084,
+        "p90": 1.81825,
+        "p95": 1.910125,
+        "p99": 2.139875,
+        "max": 4.323958,
+        "mean": 1.716069727150536
+      },
+      "stage_share_percent": {
+        "total": 7230.92,
+        "unattributed_ms": 7230.92
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    }
+  ],
+  "setup_failures": []
+}

@@ -1,0 +1,30 @@
+{
+  "case": "HTTP-HEALTH",
+  "scenario": "c8_n500",
+  "endpoint": "health.ready",
+  "concurrency": 8,
+  "samples": 4464,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "961.24875ms",
+  "rps": 4643.959224914467,
+  "latency_ms": {
+    "p50": 1.696084,
+    "p90": 1.81825,
+    "p95": 1.910125,
+    "p99": 2.139875,
+    "max": 4.323958,
+    "mean": 1.716069727150536
+  },
+  "stage_share_percent": {
+    "total": 7230.92,
+    "unattributed_ms": 7230.92
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

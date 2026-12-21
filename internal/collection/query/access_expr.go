@@ -56,13 +56,13 @@ func CompileAccessExpression(expr string, subject collection.AccessSubject, sche
 	if err != nil {
 		return AccessExpressionSQL{}, err
 	}
-	p := &accessExprParser{tokens: tokens, schema: schema, dialect: dialect, subject: subject}
-	sql, err := p.parseOr()
+	p := &accessExprParser{tokenStream: tokenStream{tokens: tokens}, schema: schema, dialect: dialect, subject: subject}
+	sql, err := p.parseOr(p.parseTerm)
 	if err != nil {
 		return AccessExpressionSQL{}, err
 	}
 	if p.pos != len(p.tokens) {
-		return AccessExpressionSQL{}, accessExprError("unexpected token")
+		return AccessExpressionSQL{}, invalidFilter("unexpected token")
 	}
 	return AccessExpressionSQL{SQL: sql, Args: p.args}, nil
 }
@@ -73,58 +73,25 @@ const (
 	accessBindingRoleToken = "sbAccessAuthRole"
 )
 
-func accessExprError(message string) error {
-	return &collection.ValidationError{Code: "invalid_filter", Message: message}
-}
+func accessExprError(message string) error { return invalidFilter(message) }
 
 // accessExprParser 是行级表达式的递归下降解析器。
 type accessExprParser struct {
-	tokens  []filterToken
-	pos     int
+	tokenStream
 	schema  *collection.Collection
 	dialect godatabase.Dialect
 	subject collection.AccessSubject
 	args    []any
 }
 
-func (p *accessExprParser) parseOr() (string, error) {
-	left, err := p.parseAnd()
-	if err != nil {
-		return "", err
-	}
-	for p.take("||") {
-		right, err := p.parseAnd()
-		if err != nil {
-			return "", err
-		}
-		left = "(" + left + " OR " + right + ")"
-	}
-	return left, nil
-}
-
-func (p *accessExprParser) parseAnd() (string, error) {
-	left, err := p.parseTerm()
-	if err != nil {
-		return "", err
-	}
-	for p.take("&&") {
-		right, err := p.parseTerm()
-		if err != nil {
-			return "", err
-		}
-		left = "(" + left + " AND " + right + ")"
-	}
-	return left, nil
-}
-
 func (p *accessExprParser) parseTerm() (string, error) {
 	if p.take("(") {
-		expr, err := p.parseOr()
+		expr, err := p.parseOr(p.parseTerm)
 		if err != nil {
 			return "", err
 		}
 		if !p.take(")") {
-			return "", accessExprError("missing closing parenthesis")
+			return "", invalidFilter("missing closing parenthesis")
 		}
 		return "(" + expr + ")", nil
 	}
@@ -140,7 +107,7 @@ func (p *accessExprParser) parseTerm() (string, error) {
 	if p.take("is") {
 		not := p.take("not")
 		if !p.take("null") {
-			return "", accessExprError("expected null")
+			return "", invalidFilter("expected null")
 		}
 		if not {
 			return leftSQL + " IS NOT NULL", nil
@@ -154,7 +121,7 @@ func (p *accessExprParser) parseTerm() (string, error) {
 	switch op.text {
 	case "=", "!=", ">", ">=", "<", "<=":
 	default:
-		return "", accessExprError("unsupported operator in access expression")
+		return "", invalidFilter("unsupported operator in access expression")
 	}
 	// 右侧：主体绑定、常量或 null。
 	if p.pos < len(p.tokens) && p.tokens[p.pos].kind == "field" && isAccessBinding(p.tokens[p.pos].text) {
@@ -162,12 +129,12 @@ func (p *accessExprParser) parseTerm() (string, error) {
 		p.pos++
 		value := p.bindingValue(binding)
 		if value == "" {
-			return "", accessExprError("auth binding is unavailable")
+			return "", invalidFilter("auth binding is unavailable")
 		}
 		p.args = append(p.args, value)
 		return leftSQL + " " + op.text + " ?", nil
 	}
-	value, err := p.value()
+	value, err := p.parseValue(jsonUnmarshalToken)
 	if err != nil {
 		return "", err
 	}
@@ -178,7 +145,7 @@ func (p *accessExprParser) parseTerm() (string, error) {
 		if op.text == "!=" {
 			return leftSQL + " IS NOT NULL", nil
 		}
-		return "", accessExprError("null requires = or !=")
+		return "", invalidFilter("null requires = or !=")
 	}
 	arg, err := filterArg(p.documentField(fieldToken.text), value)
 	if err != nil {
@@ -194,7 +161,7 @@ func (p *accessExprParser) leftOperandSQL(name string) (string, error) {
 	if isAccessBinding(name) {
 		value := p.bindingValue(name)
 		if value == "" {
-			return "", accessExprError("auth binding is unavailable")
+			return "", invalidFilter("auth binding is unavailable")
 		}
 		p.args = append(p.args, value)
 		return "?", nil
@@ -219,19 +186,8 @@ func (p *accessExprParser) documentFieldSQL(name string) (string, error) {
 		return "", &collection.ValidationError{Code: "schema_not_registered", Field: name, Message: "schema required for access expression"}
 	}
 	for _, f := range p.schema.Fields {
-		if f.Name != name {
-			continue
-		}
-		path := "$." + name
-		switch f.Type {
-		case "number":
-			return p.dialect.JSONExtractNumber(path), nil
-		case "bool":
-			return p.dialect.JSONExtractBool(path), nil
-		case "date":
-			return p.dialect.CastTimestamp(p.dialect.JSONExtractText(path)), nil
-		default:
-			return p.dialect.JSONExtractText(path), nil
+		if f.Name == name {
+			return jsonExtractFieldSQL(p.dialect, name, f.Type), nil
 		}
 	}
 	return "", &collection.ValidationError{Code: "unknown_field", Field: name, Message: "field is not registered"}
@@ -242,44 +198,6 @@ func (p *accessExprParser) bindingValue(name string) string {
 		return p.subject.ID
 	}
 	return p.subject.Role
-}
-
-func (p *accessExprParser) value() (any, error) {
-	if p.take("null") {
-		return nil, nil
-	}
-	if p.take("true") {
-		return true, nil
-	}
-	if p.take("false") {
-		return false, nil
-	}
-	token, err := p.expect("value")
-	if err != nil {
-		return nil, err
-	}
-	var value any
-	if err := jsonUnmarshalToken(token.text, &value); err != nil {
-		return nil, accessExprError("invalid value")
-	}
-	return value, nil
-}
-
-func (p *accessExprParser) take(kind string) bool {
-	if p.pos < len(p.tokens) && p.tokens[p.pos].kind == kind {
-		p.pos++
-		return true
-	}
-	return false
-}
-
-func (p *accessExprParser) expect(kind string) (filterToken, error) {
-	if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != kind {
-		return filterToken{}, accessExprError("expected " + kind)
-	}
-	token := p.tokens[p.pos]
-	p.pos++
-	return token, nil
 }
 
 func isAccessBinding(name string) bool {

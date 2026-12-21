@@ -30,53 +30,16 @@
 
       <!-- ① 身份 -->
       <section v-if="builder.step.value === 'identity'" class="flex flex-col gap-4">
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-builder-name">{{ t('components.agentGroupMembers.agentName') }}</label>
-          <Input id="sb-builder-name" v-model="builder.form.name" :placeholder="t('pages.agentFleet.builderNamePlaceholder')" />
-        </div>
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-builder-module">{{ t('components.agentGroupMembers.agentModule') }}</label>
-          <Select :model-value="builder.form.module" @update:model-value="builder.form.module = String($event ?? '')">
-            <SelectTrigger id="sb-builder-module" class="w-full sm:w-72" size="sm">
-              <SelectValue :placeholder="t('components.agentGroupMembers.agentModule')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="item in modules" :key="item.id" :value="item.id">
-                {{ item.name }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-builder-identity">{{ t('pages.agentDetail.identityMode') }}</label>
-          <Select :model-value="builder.form.identityMode" @update:model-value="builder.setIdentityMode($event === 'autonomous' ? 'autonomous' : 'delegated')">
-            <SelectTrigger id="sb-builder-identity" class="w-full sm:w-72" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="autonomous">{{ t('pages.agentFleet.identityAutonomous') }}</SelectItem>
-              <SelectItem value="delegated">{{ t('pages.agentFleet.identityDelegated') }}</SelectItem>
-            </SelectContent>
-          </Select>
-          <p class="text-xs text-muted-foreground">{{ t('pages.agentDetail.identityHint') }}</p>
-        </div>
+        <TextField id="sb-builder-name" v-model="builder.form.name" :label="t('components.agentGroupMembers.agentName')" :placeholder="t('pages.agentFleet.builderNamePlaceholder')" />
+        <SelectField :label="t('components.agentGroupMembers.agentModule')" :model-value="builder.form.module" @update:model-value="onModuleChange" id="sb-builder-module" class="w-full sm:w-72" size="sm" :placeholder="t('components.agentGroupMembers.agentModule')" :options="moduleOptions" />
+        <SelectField :label="t('pages.agentDetail.identityMode')" :hint="t('pages.agentDetail.identityHint')" :model-value="builder.form.identityMode" @update:model-value="builder.setIdentityMode($event === 'autonomous' ? 'autonomous' : 'delegated')" id="sb-builder-identity" class="w-full sm:w-72" size="sm" :options="identityOptions" />
       </section>
 
       <!-- ② 模型与指令 -->
       <section v-else-if="builder.step.value === 'model'" class="flex flex-col gap-4">
+        <SelectField :label="t('pages.agentDetail.model')" :model-value="builder.form.model" @update:model-value="builder.form.model = String($event ?? '')" id="sb-builder-model" class="w-full sm:w-72" size="sm" :placeholder="t('pages.agentDetail.model')" :options="modelOptions" />
         <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-builder-model">{{ t('pages.agentDetail.model') }}</label>
-          <Select :model-value="builder.form.model" @update:model-value="builder.form.model = String($event ?? '')">
-            <SelectTrigger id="sb-builder-model" class="w-full sm:w-72" size="sm">
-              <SelectValue :placeholder="t('pages.agentDetail.model')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="item in models" :key="item" :value="item">{{ item }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div class="flex flex-col gap-2">
-          <label class="text-sm font-medium" for="sb-builder-instruction">{{ t('components.agentGroupMembers.agentDesc') }}</label>
+          <label class="text-sm font-medium" for="sb-builder-instruction">{{ t('pages.agentFleet.builderSystemPrompt') }}</label>
           <Textarea id="sb-builder-instruction" v-model="builder.form.instruction" :rows="6" :placeholder="t('pages.agentFleet.builderInstructionPlaceholder')" />
         </div>
       </section>
@@ -111,26 +74,7 @@
       <!-- ④ 护栏与并发 -->
       <section v-else-if="builder.step.value === 'guardrails'" class="flex flex-col gap-4">
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div class="flex flex-col gap-2">
-            <label class="text-sm font-medium" for="sb-builder-warn">{{ t('pages.agentDetail.repeatWarn') }}</label>
-            <Input id="sb-builder-warn" type="number" min="1" :model-value="builder.form.guardrails.repeatWarn" @update:model-value="builder.setGuardrails({ repeatWarn: Number($event) })" />
-          </div>
-          <div class="flex flex-col gap-2">
-            <label class="text-sm font-medium" for="sb-builder-pause">{{ t('pages.agentDetail.repeatPause') }}</label>
-            <Input id="sb-builder-pause" type="number" min="1" :model-value="builder.form.guardrails.repeatPause" @update:model-value="builder.setGuardrails({ repeatPause: Number($event) })" />
-          </div>
-          <div class="flex flex-col gap-2">
-            <label class="text-sm font-medium" for="sb-builder-concurrency">{{ t('pages.agentDetail.maxConcurrency') }}</label>
-            <Input id="sb-builder-concurrency" type="number" min="1" :model-value="builder.form.guardrails.maxConcurrency" @update:model-value="builder.setGuardrails({ maxConcurrency: Number($event) })" />
-          </div>
-          <div class="flex flex-col gap-2">
-            <label class="text-sm font-medium" for="sb-builder-idle">{{ t('pages.agentDetail.idleTimeout') }}</label>
-            <Input id="sb-builder-idle" type="number" min="1" :model-value="builder.form.guardrails.idleTimeoutSeconds" @update:model-value="builder.setGuardrails({ idleTimeoutSeconds: Number($event) })" />
-          </div>
-          <div class="flex flex-col gap-2">
-            <label class="text-sm font-medium" for="sb-builder-hard">{{ t('pages.agentDetail.hardTimeout') }}</label>
-            <Input id="sb-builder-hard" type="number" min="1" :model-value="builder.form.guardrails.hardTimeoutSeconds" @update:model-value="builder.setGuardrails({ hardTimeoutSeconds: Number($event) })" />
-          </div>
+          <TextField v-for="f in guardrailFields" :key="f.key" :id="`sb-builder-${f.id}`" type="number" min="1" :label="f.label" :model-value="builder.form.guardrails[f.key]" @update:model-value="builder.setGuardrails({ [f.key]: Number($event) })" />
         </div>
       </section>
 
@@ -154,7 +98,7 @@
             <dd class="sb-mono">{{ builder.form.model || '-' }}</dd>
           </div>
           <div class="flex flex-col gap-0.5 sm:col-span-2">
-            <dt class="text-xs text-muted-foreground">{{ t('components.agentGroupMembers.agentDesc') }}</dt>
+            <dt class="text-xs text-muted-foreground">{{ t('pages.agentFleet.builderSystemPrompt') }}</dt>
             <dd class="whitespace-pre-wrap text-xs">{{ builder.form.instruction || '-' }}</dd>
           </div>
         </dl>
@@ -186,16 +130,18 @@
  *
  * 状态与校验在 useAgentBuilder 里；本组件只渲染每一步的表单并转发提交。
  */
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import SbModal from '@/components/modal/SbModal.vue'
 import AgentMcpToolTree from '@/components/agent/detail/AgentMcpToolTree.vue'
 import { useAgentBuilder } from '@/composables/useAgentBuilder'
+import { i18n, type LocaleCode } from '@/locales'
+import { defaultAgentName } from '@/utils/agent-names'
 import type { AgentModuleInfo } from '@/services/types'
 import type { McpBuiltinServer, McpServer } from '@/services/types/agent'
 import type { AgentView } from '@/components/agent/agent-view'
@@ -232,15 +178,52 @@ const builder = useAgentBuilder({
   agent: () => props.agent
 })
 
+const lastAutoName = ref('')
+
 /** 打开时灌入目标助手（新建时清空）。 */
 watch(
   () => [props.open, props.agent?.id],
   ([open]) => {
+    lastAutoName.value = ''
     if (open) builder.open(props.agent)
   },
   // 弹窗可能一开始就以 open=true 挂载（父级直接渲染），此时也要灌入目标助手。
   { immediate: true }
 )
+
+const moduleOptions = computed(() => props.modules.map((item) => ({ value: item.id, label: moduleLabel(item) })))
+const identityOptions = computed(() => [
+  { value: 'autonomous', label: t('pages.agentFleet.identityAutonomous') },
+  { value: 'delegated', label: t('pages.agentFleet.identityDelegated') }
+])
+const modelOptions = computed(() => props.models.map((item) => ({ value: item, label: item })))
+const guardrailFields = computed(() => [
+  { key: 'repeatWarn' as const, id: 'warn', label: t('pages.agentDetail.repeatWarn') },
+  { key: 'repeatPause' as const, id: 'pause', label: t('pages.agentDetail.repeatPause') },
+  { key: 'maxConcurrency' as const, id: 'concurrency', label: t('pages.agentDetail.maxConcurrency') },
+  { key: 'idleTimeoutSeconds' as const, id: 'idle', label: t('pages.agentDetail.idleTimeout') },
+  { key: 'hardTimeoutSeconds' as const, id: 'hard', label: t('pages.agentDetail.hardTimeout') }
+])
+
+function moduleLabel(item: AgentModuleInfo): string {
+  const mapped = defaultAgentName(item.id, i18n.global.locale.value as LocaleCode)
+  return mapped && mapped !== item.id ? mapped : item.name
+}
+
+function onModuleChange(value: unknown): void {
+  const nextModule = String(value ?? '')
+  builder.form.module = nextModule
+  if (builder.editing.value || !nextModule) return
+  if (!builder.form.name.trim() || builder.form.name === lastAutoName.value) {
+    const mapped = defaultAgentName(nextModule, i18n.global.locale.value as LocaleCode)
+    const fallback = props.modules.find((item) => item.id === nextModule)?.name ?? ''
+    const nextName = mapped && mapped !== nextModule ? mapped : fallback || mapped
+    if (nextName) {
+      builder.form.name = nextName
+      lastAutoName.value = nextName
+    }
+  }
+}
 
 const stepLabels = computed(() => [
   { value: 'identity', label: t('pages.agentDetail.identityMode') },

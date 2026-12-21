@@ -84,22 +84,7 @@
       @retry="loadServerDefaults"
     >
       <FieldGroup class="w-full">
-        <Field>
-          <FieldLabel>{{ t('components.settingsPanel.defaultProvider') }}</FieldLabel>
-          <Select
-            :model-value="defaults.defaultProvider || undefined"
-            @update:model-value="(v: string) => patchDefaults({ defaultProvider: v })"
-          >
-            <SelectTrigger class="w-full">
-              <SelectValue :placeholder="t('components.settingsPanel.providerPlaceholder')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem v-for="p in presets" :key="p.id" :value="p.id">{{ p.name }}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
+        <SelectField :label="t('components.settingsPanel.defaultProvider')" :placeholder="t('components.settingsPanel.providerPlaceholder')" class="w-full" :model-value="defaults.defaultProvider || undefined" :options="providerOptions" @update:model-value="(v: string) => patchDefaults({ defaultProvider: v })" />
         <Field>
           <FieldLabel for="model-api-key">API Key</FieldLabel>
           <div class="flex flex-wrap gap-2">
@@ -119,16 +104,7 @@
           </div>
           <FieldDescription>{{ t('components.settingsPanel.apiKeyHint') }}</FieldDescription>
         </Field>
-        <Field>
-          <FieldLabel for="model-base-url">Base URL</FieldLabel>
-          <Input
-            id="model-base-url"
-            :model-value="defaults.baseUrl ?? ''"
-            placeholder="https://api.openai.com/v1"
-            @update:model-value="(v) => patchDefaults({ baseUrl: String(v) })"
-          />
-          <FieldDescription>{{ t('components.settingsPanel.baseUrlHint') }}</FieldDescription>
-        </Field>
+        <TextField id="model-base-url" label="Base URL" :hint="t('components.settingsPanel.baseUrlHint')" :model-value="defaults.baseUrl ?? ''" placeholder="https://api.openai.com/v1" @update:model-value="(v) => patchDefaults({ baseUrl: String(v) })" />
         <Field>
           <FieldLabel>{{ t('components.settingsPanel.defaultModel') }}</FieldLabel>
           <Combobox
@@ -163,18 +139,7 @@
             <span class="w-3 text-xs text-muted-foreground">2</span>
           </div>
         </Field>
-        <Field>
-          <FieldLabel for="max-tokens">{{ t('components.settingsPanel.maxTokens') }}</FieldLabel>
-          <Input
-            id="max-tokens"
-            type="number"
-            class="w-40"
-            :model-value="defaults.maxTokens ?? 1024"
-            min="1"
-            max="128000"
-            @update:model-value="(v) => patchDefaults({ maxTokens: Number(v) || 1024 })"
-          />
-        </Field>
+        <TextField id="max-tokens" type="number" class="w-40" :label="t('components.settingsPanel.maxTokens')" :model-value="maxTokensInput" :min="MAX_TOKENS_MIN" :max="MAX_TOKENS_MAX" @update:model-value="onMaxTokensInput" />
       </FieldGroup>
     </SbAsyncRegion>
   </div>
@@ -187,7 +152,7 @@
  * 连接信息（Key、Base URL）与默认参数同属 sys_llm_settings 一行，见 SettingsModal。
  * api_key 只单向写：服务端只回掩码，输入框留空即沿用既有值。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { RouterLink } from 'vue-router'
@@ -209,15 +174,9 @@ import {
 } from '@/components/ui/combobox'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import { api } from '../../services/api'
 import { LLM_PROVIDER_PRESETS, getProviderPreset } from '../../constants/llmProviders'
@@ -234,9 +193,40 @@ const settings = useSettingsStore()
 const auth = useAuthStore()
 const { t } = useI18n()
 
-const presets = LLM_PROVIDER_PRESETS
+const providerOptions = LLM_PROVIDER_PRESETS.map((p) => ({ value: p.id, label: p.name }))
 
 const defaults = computed(() => settings.defaultsFor(project.id))
+
+/** Max Tokens 的合法区间与缺省值；输入框的 min / max 只是提示，浏览器不会替用户钳制手输的值。 */
+const MAX_TOKENS_MIN = 1
+const MAX_TOKENS_MAX = 128000
+const MAX_TOKENS_DEFAULT = 1024
+
+/** 非数字 / 空 → 缺省 1024；其余取整后夹到 [1, 128000]。保存与回填都用这一个出口。 */
+function clampMaxTokens(value: string | number): number {
+  const raw = typeof value === 'string' && value.trim() === '' ? NaN : Number(value)
+  if (!Number.isFinite(raw)) return MAX_TOKENS_DEFAULT
+  return Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.round(raw)))
+}
+
+// 输入框显示值单独持有：服务端值与钳制值相同时（如已是 128000 又输入 999999），
+// 依赖 defaults 的响应式不会触发重绘，输入框会停在用户键入的越界值上，与实际保存的值对不上。
+const maxTokensInput = ref<string | number>(defaults.value.maxTokens ?? MAX_TOKENS_DEFAULT)
+watch(
+  () => defaults.value.maxTokens,
+  (value) => { maxTokensInput.value = value ?? MAX_TOKENS_DEFAULT }
+)
+
+async function onMaxTokensInput(value: string | number) {
+  const clamped = clampMaxTokens(value)
+  if (String(value) !== String(clamped)) {
+    // 先让输入框拿到键入值、渲染一轮，再写回钳制值：两次取值不同，才会强制把输入框改写成钳制结果。
+    maxTokensInput.value = value
+    await nextTick()
+  }
+  maxTokensInput.value = clamped
+  await patchDefaults({ maxTokens: clamped })
+}
 
 /**
  * 默认调用地址：双 /v1 是刻意的——第一段是 SimpleBase API 版本，第二段是 OpenAI SDK 的资源前缀

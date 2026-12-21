@@ -22,6 +22,7 @@
 //	type CodexConfig struct{…}
 //	type codexProfile struct{…}
 //	func NewCodexProfile(cfg CodexConfig) Profile
+//	func (p *codexProfile) SplitNotice(text string) (notice, rest string)
 //	func renderCodexConfig(cfg CodexConfig) string
 //
 // 安全口径：config.toml 里只有 env_key（环境变量名），密钥值只经子进程环境注入，
@@ -32,10 +33,11 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 )
 
@@ -90,7 +92,12 @@ func NewCodexProfile(cfg CodexConfig) Profile {
 	return &codexProfile{cfg: cfg}
 }
 
-func (p *codexProfile) Name() string { return "codex-acp" }
+func (p *codexProfile) Name() string {
+	if cmd := strings.TrimSpace(p.cfg.Command); cmd != "" {
+		return filepath.Base(cmd)
+	}
+	return "codex-acp"
+}
 
 func (p *codexProfile) Command(string) (string, []string) {
 	if p.cfg.Command != "" {
@@ -130,6 +137,42 @@ func (p *codexProfile) Prepare(workDir string) ([]string, error) {
 	return append(env, p.cfg.ExtraEnv...), nil
 }
 
+// IsQuestion 判断一次权限请求是否属于向用户提问。
+// 命中 ask_user / askuser / AskUserQuestion / request_user_input（含 mcp__ 前缀）时返回 true。
+func (p *codexProfile) IsQuestion(u ToolCallUpdate) bool {
+	if isQuestionToolName(u.Title) {
+		return true
+	}
+	if len(u.RawInput) > 0 {
+		var meta struct {
+			Tool     string `json:"tool"`
+			Name     string `json:"name"`
+			ToolName string `json:"toolName"`
+		}
+		if json.Unmarshal(u.RawInput, &meta) == nil {
+			if isQuestionToolName(meta.Tool) || isQuestionToolName(meta.Name) || isQuestionToolName(meta.ToolName) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isQuestionToolName(name string) bool {
+	s := strings.ToLower(strings.TrimSpace(name))
+	if s == "" {
+		return false
+	}
+	if idx := strings.LastIndex(s, "__"); idx >= 0 {
+		s = s[idx+2:]
+	}
+	switch s {
+	case "ask_user", "askuser", "askuserquestion", "request_user_input":
+		return true
+	}
+	return false
+}
+
 // ClientCapabilities 声明 subagents，让 codex-acp 用子会话上报子代理工具调用。
 func (p *codexProfile) ClientCapabilities() map[string]any {
 	return map[string]any{"subagents": map[string]any{}}
@@ -141,6 +184,23 @@ func (p *codexProfile) SessionParams(workDir string) SessionParams {
 		CWD:        workDir,
 		MCPServers: p.cfg.MCPServers,
 	}
+}
+
+// codexMetadataNotice 匹配 codex 对未收录模型的告警：
+//
+//	Model metadata for `deepseek-flash` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.
+//
+// 模型名两侧的反引号可有可无；整句必须以句号收尾，且只允许出现在文本开头，
+// 所以模型正文里恰好含相似字样不会被命中。
+var codexMetadataNotice = regexp.MustCompile("^\\s*Model metadata for `?[^`\\s]{1,128}`? not found\\. Defaulting to fallback metadata[^.\\n]{0,120}\\.")
+
+// SplitNotice 实现 NoticeClassifier：剥离开头的 codex 模型元数据告警，保留其后的正文。
+func (p *codexProfile) SplitNotice(text string) (string, string) {
+	loc := codexMetadataNotice.FindStringIndex(text)
+	if loc == nil {
+		return "", text
+	}
+	return strings.TrimSpace(text[:loc[1]]), text[loc[1]:]
 }
 
 // ClassifyError 从 codex 的 session_info_update 里识别终止错误。
@@ -283,7 +343,7 @@ func codexItemResult(it codexItem, streamed string) (string, bool) {
 // collabResult 返回子代理调用报告的内容。
 func collabResult(it codexItem) string {
 	var parts []string
-	for _, thread := range sortedKeys(it.AgentsStates) {
+	for _, thread := range slices.Sorted(maps.Keys(it.AgentsStates)) {
 		if m := it.AgentsStates[thread].Message; m != nil {
 			parts = append(parts, *m)
 		}
@@ -296,16 +356,16 @@ func collabResult(it codexItem) string {
 
 // defaultToolView 是通用还原：名字取首个 title，结果取 rawOutput 或 content 文本块。
 func defaultToolView(c *ToolCall, u ToolCallUpdate) ToolView {
-	out, failed := toolOutput(u.Content, rawValue(u.RawOutput))
+	out := toolOutput(u.Content, rawValue(u.RawOutput))
 	name := c.Name
 	if name == "" {
 		name = c.Title
 	}
-	return ToolView{Name: name, Input: c.Input, Output: out, IsError: failed, Diffs: c.diffs}
+	return ToolView{Name: name, Input: c.Input, Output: out, Diffs: c.diffs}
 }
 
-// toolOutput 把工具结果拼成文本，并判断是否失败。
-func toolOutput(content []ToolContent, raw any) (string, bool) {
+// toolOutput 把工具结果拼成文本。
+func toolOutput(content []ToolContent, raw any) string {
 	var parts []string
 	for _, c := range content {
 		if c.Type == "content" && c.Text != "" {
@@ -313,13 +373,13 @@ func toolOutput(content []ToolContent, raw any) (string, bool) {
 		}
 	}
 	if len(parts) > 0 {
-		return strings.Join(parts, "\n"), false
+		return strings.Join(parts, "\n")
 	}
 	switch v := raw.(type) {
 	case nil:
-		return "", false
+		return ""
 	case string:
-		return v, false
+		return v
 	case []any:
 		for _, e := range v {
 			if m, ok := e.(map[string]any); ok {
@@ -329,11 +389,11 @@ func toolOutput(content []ToolContent, raw any) (string, bool) {
 			}
 		}
 		if len(parts) > 0 {
-			return strings.Join(parts, "\n"), false
+			return strings.Join(parts, "\n")
 		}
 	}
 	b, _ := json.Marshal(raw)
-	return string(b), false
+	return string(b)
 }
 
 // toolResultText 把 tool_result 的 content 还原成文本（MCP 返回块数组）。
@@ -509,10 +569,10 @@ func renderCodexConfig(cfg CodexConfig) string {
 	}
 	b.WriteString("\n[features]\nshell_tool = true\nunified_exec = false\nshell_snapshot = false\nplugins = false\n")
 	for _, s := range cfg.MCPServers {
-		fmt.Fprintf(&b, "\n[mcp_servers.%s]\n", mcpTableKey(s.Name))
+		fmt.Fprintf(&b, "\n[mcp_servers.%s]\n", tomlKey(s.Name))
 		fmt.Fprintf(&b, "url = %q\n", s.URL)
 		if len(s.Headers) > 0 {
-			fmt.Fprintf(&b, "\n[mcp_servers.%s.headers]\n", mcpTableKey(s.Name))
+			fmt.Fprintf(&b, "\n[mcp_servers.%s.headers]\n", tomlKey(s.Name))
 			for _, h := range s.Headers {
 				fmt.Fprintf(&b, "%s = %q\n", tomlKey(h.Name), h.Value)
 			}
@@ -521,42 +581,13 @@ func renderCodexConfig(cfg CodexConfig) string {
 	return b.String()
 }
 
-// mcpTableKey 归一 MCP Server 名为 TOML 表键。
-func mcpTableKey(name string) string {
-	if isBareTOMLKey(name) {
-		return name
-	}
-	b, _ := json.Marshal(name)
-	return string(b)
-}
-
-// tomlKey 归一 TOML 键（headers 名如 Authorization 需要引号）。
-func tomlKey(name string) string {
-	if isBareTOMLKey(name) {
-		return name
-	}
-	b, _ := json.Marshal(name)
-	return string(b)
-}
-
-// isBareTOMLKey 报告是否为可裸写的 TOML 键。
 var bareTOMLKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-func isBareTOMLKey(s string) bool { return bareTOMLKey.MatchString(s) }
-
-// sortedKeys 返回 map 的键（升序），保证结果不依赖遍历顺序。
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+// tomlKey 归一 TOML 键（bare key 直接输出，否则按引号字面量转义）。
+func tomlKey(name string) string {
+	if bareTOMLKey.MatchString(name) {
+		return name
 	}
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
-	return keys
+	b, _ := json.Marshal(name)
+	return string(b)
 }
-
-// 保持 strconv 在 Profile 的扩展点是显式的（重试计数等后续需求）。
-var _ = strconv.Itoa

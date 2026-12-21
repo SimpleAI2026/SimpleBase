@@ -1,0 +1,658 @@
+diff --git a/gocloudagent/acp/conn.go b/gocloudagent/acp/conn.go
+--- a/gocloudagent/acp/conn.go
++++ b/gocloudagent/acp/conn.go
+@@ -2,7 +2,7 @@
+ //
+ // 用法
+ //
+-//	c := newConn(stdin, stdout, handler, warn, 0)
++//	c := newConn(stdin, stdout, handler, warn)
+ //	c.start()
+ //	res, err := sendRequest[acpsdk.InitializeResponse](c, ctx, MethodInitialize, req)
+ //	c.notify(MethodSessionCancel, acpsdk.CancelNotification{SessionId: sid})
+@@ -23,7 +23,7 @@
+ //
+ //	type Handler func(ctx context.Context, method string, params json.RawMessage) (any, *rpcError)
+ //	type Conn struct{…}
+-//	func newConn(stdin io.Writer, stdout io.Reader, h Handler, warn func(string, error), queueSize int) *Conn
++//	func newConn(stdin io.Writer, stdout io.Reader, h Handler, warn func(string, error)) *Conn
+ //	func sendRequest[T any](c *Conn, ctx context.Context, method string, params any) (T, error)
+ 
+ package acp
+@@ -67,8 +67,8 @@
+ 	overflow atomic.Bool
+ }
+ 
+-// newConn 构造连接。queueSize 参数保留兼容（队列容量由 acp-go-sdk 管理）。
+-func newConn(stdin io.Writer, stdout io.Reader, h Handler, warn func(string, error), _ int) *Conn {
++// newConn 构造连接（通知队列容量由 acp-go-sdk 管理）。
++func newConn(stdin io.Writer, stdout io.Reader, h Handler, warn func(string, error)) *Conn {
+ 	if warn == nil {
+ 		warn = func(string, error) {}
+ 	}
+@@ -120,11 +120,6 @@
+ 	}
+ }
+ 
+-// call 发送一个请求并返回原始 JSON 结果。
+-func (c *Conn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+-	return sendRequest[json.RawMessage](c, ctx, method, params)
+-}
+-
+ // sendRequest 发送类型化 JSON-RPC 请求并等待响应（SDK 保证响应前到达的通知已处理完毕）。
+ func sendRequest[T any](c *Conn, ctx context.Context, method string, params any) (T, error) {
+ 	var zero T
+@@ -171,14 +166,6 @@
+ 	return strings.Contains(string(re.Data), "peer disconnected")
+ }
+ 
+-// flush 校验连接仍未关闭。acp-go-sdk 的 SendRequest 已在返回前等待通知队列排空。
+-func (c *Conn) flush(_ context.Context) error {
+-	if c.disconnected() {
+-		return ErrConnClosed
+-	}
+-	return nil
+-}
+-
+ // notify 发送一条通知（无 id，不等待响应）。
+ func (c *Conn) notify(method string, params any) error {
+ 	if c.closed.Load() || c.sdk == nil {
+diff --git a/gocloudagent/acp/conn_test.go b/gocloudagent/acp/conn_test.go
+--- a/gocloudagent/acp/conn_test.go
++++ b/gocloudagent/acp/conn_test.go
+@@ -50,7 +50,7 @@
+ 	t.Helper()
+ 	inR, inW := io.Pipe()
+ 	outR, outW := io.Pipe()
+-	c := newConn(inW, outR, h, warn, 0)
++	c := newConn(inW, outR, h, warn)
+ 	c.start()
+ 	p := &connPipe{conn: c, inR: inR, inW: inW, outR: outR, outW: outW}
+ 	t.Cleanup(func() {
+@@ -376,3 +376,16 @@
+ 		t.Fatal("invalid JSON line did not warn")
+ 	}
+ }
++
++// call 发送一个请求并返回原始 JSON 结果。
++func (c *Conn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
++	return sendRequest[json.RawMessage](c, ctx, method, params)
++}
++
++// flush 校验连接仍未关闭。acp-go-sdk 的 SendRequest 已在返回前等待通知队列排空。
++func (c *Conn) flush(_ context.Context) error {
++	if c.disconnected() {
++		return ErrConnClosed
++	}
++	return nil
++}
+diff --git a/gocloudagent/acp/events_test.go b/gocloudagent/acp/events_test.go
+--- a/gocloudagent/acp/events_test.go
++++ b/gocloudagent/acp/events_test.go
+@@ -34,7 +34,6 @@
+ 
+ func (c *testClock) now() time.Time          { return c.t }
+ func (c *testClock) advance(d time.Duration) { c.t = c.t.Add(d) }
+-func (c *testClock) set(t time.Time)         { c.t = t }
+ func newTestClock() *testClock               { return &testClock{t: time.Unix(1_700_000_000, 0)} }
+ func collectorFilter(events []Event, typ EventType) []Event {
+ 	var out []Event
+diff --git a/gocloudagent/acp/guardrails.go b/gocloudagent/acp/guardrails.go
+--- a/gocloudagent/acp/guardrails.go
++++ b/gocloudagent/acp/guardrails.go
+@@ -24,7 +24,6 @@
+ //	type guard struct{…}
+ //	func newGuard(limits GuardLimits) *guard
+ //	func (g *guard) observe(name, args string) (GuardEvent, bool)
+-//	func (g *guard) reset()
+ //
+ // 语义：指纹 = 工具名 + 规范化入参（键排序后的 JSON）。只有「与上一次完全相同」
+ // 才计数，任何不同调用立刻清零——这正是失控循环的形状，也不会误伤正常重复查询。
+@@ -114,13 +113,6 @@
+ 	return GuardEvent{}, false
+ }
+ 
+-// reset 在新一轮开始时清零（run 内多轮 prompt 时使用）。
+-func (g *guard) reset() {
+-	g.mu.Lock()
+-	defer g.mu.Unlock()
+-	g.last, g.count, g.warned = "", 0, false
+-}
+-
+ // fingerprint 是「工具名 + 规范化入参」的 SHA-256。
+ func fingerprint(name, args string) string {
+ 	sum := sha256.Sum256([]byte(name + "\x00" + canonicalJSON(args)))
+diff --git a/gocloudagent/acp/guardrails_test.go b/gocloudagent/acp/guardrails_test.go
+--- a/gocloudagent/acp/guardrails_test.go
++++ b/gocloudagent/acp/guardrails_test.go
+@@ -124,3 +124,10 @@
+ 		t.Fatalf("canonicalJSON(invalid) = %q", got)
+ 	}
+ }
++
++// reset 在新一轮开始时清零（run 内多轮 prompt 时使用）。
++func (g *guard) reset() {
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	g.last, g.count, g.warned = "", 0, false
++}
+diff --git a/gocloudagent/acp/process.go b/gocloudagent/acp/process.go
+--- a/gocloudagent/acp/process.go
++++ b/gocloudagent/acp/process.go
+@@ -28,7 +28,6 @@
+ //	func (p *proc) stderr() io.Reader
+ //	func (p *proc) pid() int
+ //	func (p *proc) kill()
+-//	func (p *proc) wait() error
+ //	func LiveAgents() int
+ //	func LiveAgentPIDs() []int
+ //
+@@ -207,8 +206,3 @@
+ 		return false
+ 	}
+ }
+-
+-// wait 等待进程退出。调用方必须先读完 stdout，或先 kill。
+-func (p *proc) wait() error {
+-	return <-p.waited
+-}
+diff --git a/gocloudagent/acp/runner.go b/gocloudagent/acp/runner.go
+--- a/gocloudagent/acp/runner.go
++++ b/gocloudagent/acp/runner.go
+@@ -201,7 +201,7 @@
+ 	}
+ 	r.cfg.Trace("acp: agent started", "pid", p.pid())
+ 	filter := newLineFilter(p.stdoutReader(), r.cfg.Warn)
+-	conn := newConn(p.stdinWriter(), filter, r.handler, r.cfg.Warn, 0)
++	conn := newConn(p.stdinWriter(), filter, r.handler, r.cfg.Warn)
+ 
+ 	r.mu.Lock()
+ 	r.proc, r.conn = p, conn
+@@ -495,17 +495,6 @@
+ 	return res, nil
+ }
+ 
+-// Exited 报告子进程是否已被回收（进程已退出）。测试与运维观测使用。
+-func (r *Runner) Exited() bool {
+-	r.mu.Lock()
+-	p := r.proc
+-	r.mu.Unlock()
+-	if p == nil {
+-		return true
+-	}
+-	return p.exited()
+-}
+-
+ // Cancel 发送 session/cancel 并取消所有等待中的提问；宽限期后仍不退出则整组强杀。
+ func (r *Runner) Cancel(ctx context.Context) error {
+ 	r.mu.Lock()
+@@ -835,9 +824,7 @@
+ 	r.pendingMu.Unlock()
+ 	defer func() {
+ 		r.pendingMu.Lock()
+-		if _, ok := r.pendingQ[callID]; ok {
+-			delete(r.pendingQ, callID)
+-		}
++		delete(r.pendingQ, callID)
+ 		r.pendingMu.Unlock()
+ 	}()
+ 
+diff --git a/gocloudagent/acp/runner_lifecycle_test.go b/gocloudagent/acp/runner_lifecycle_test.go
+--- a/gocloudagent/acp/runner_lifecycle_test.go
++++ b/gocloudagent/acp/runner_lifecycle_test.go
+@@ -838,3 +838,14 @@
+ 		}
+ 	})
+ }
++
++// Exited 报告子进程是否已被回收（进程已退出）。测试与运维观测使用。
++func (r *Runner) Exited() bool {
++	r.mu.Lock()
++	p := r.proc
++	r.mu.Unlock()
++	if p == nil {
++		return true
++	}
++	return p.exited()
++}
+diff --git a/gocloudagent/acp/runner_test.go b/gocloudagent/acp/runner_test.go
+--- a/gocloudagent/acp/runner_test.go
++++ b/gocloudagent/acp/runner_test.go
+@@ -33,18 +33,6 @@
+ 		t.Fatalf("os.Executable: %v", err)
+ 	}
+ 	return exe
+-}
+-
+-// fakeProfile 把子进程换成测试二进制 + FAKE_ACP_AGENT=1，其余走 codexProfile 的配置渲染。
+-type fakeProfile struct {
+-	Profile
+-	script string
+-}
+-
+-func (p *fakeProfile) Command(string) (string, []string) {
+-	return p.Profile.(interface {
+-		Command(string) (string, []string)
+-	}).Command("")
+ }
+ 
+ // startFakeRunner 起一个连到假 Agent 的 Runner。
+diff --git a/gocloudagent/acp/secret_test.go b/gocloudagent/acp/secret_test.go
+--- a/gocloudagent/acp/secret_test.go
++++ b/gocloudagent/acp/secret_test.go
+@@ -105,3 +105,8 @@
+ 		t.Fatal("subprocess was not reaped")
+ 	}
+ }
++
++// wait 等待进程退出。调用方必须先读完 stdout，或先 kill。
++func (p *proc) wait() error {
++	return <-p.waited
++}
+diff --git a/gocloudagent/agentcore/callgate.go b/gocloudagent/agentcore/callgate.go
+--- a/gocloudagent/agentcore/callgate.go
++++ b/gocloudagent/agentcore/callgate.go
+@@ -101,10 +101,3 @@
+ 		}
+ 	}
+ }
+-
+-// size 返回当前登记数（仅测试）。
+-func (g *ToolCallGate) size() int {
+-	g.mu.Lock()
+-	defer g.mu.Unlock()
+-	return len(g.slots)
+-}
+diff --git a/gocloudagent/agentcore/callgate_test.go b/gocloudagent/agentcore/callgate_test.go
+--- a/gocloudagent/agentcore/callgate_test.go
++++ b/gocloudagent/agentcore/callgate_test.go
+@@ -139,3 +139,10 @@
+ 		t.Fatalf("no-op Wait blocked %s", elapsed)
+ 	}
+ }
++
++// size 返回当前登记数（仅测试）。
++func (g *ToolCallGate) size() int {
++	g.mu.Lock()
++	defer g.mu.Unlock()
++	return len(g.slots)
++}
+diff --git a/gocloudagent/cloudagent/runtime_test.go b/gocloudagent/cloudagent/runtime_test.go
+--- a/gocloudagent/cloudagent/runtime_test.go
++++ b/gocloudagent/cloudagent/runtime_test.go
+@@ -127,15 +127,6 @@
+ 	return f.calls
+ }
+ 
+-func (f *fakeExecutor) lastInput() ExecutorInput {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	if len(f.inputs) == 0 {
+-		return ExecutorInput{}
+-	}
+-	return f.inputs[len(f.inputs)-1]
+-}
+-
+ func defaultPrep() RunPreparation {
+ 	return RunPreparation{
+ 		Model:       "gpt-test",
+diff --git a/gocloudagent/group/engine_state.go b/gocloudagent/group/engine_state.go
+--- a/gocloudagent/group/engine_state.go
++++ b/gocloudagent/group/engine_state.go
+@@ -21,17 +21,6 @@
+ 
+ const maxGroupContentChars = 2000
+ 
+-// transientRunCodes 是「重跑可能成功」的子 run 瞬时错误码。
+-//
+-// 只用于前端标记（提示用户重试可能有用），**不再决定是否再规划**：再规划预算只服务
+-// 计划级缺陷（分工拆错、计划不可执行），与失败的瞬时性无关。
+-var transientRunCodes = map[string]bool{
+-	"run_timeout":        true,
+-	"llm_timeout":        true,
+-	"llm_rate_limited":   true,
+-	"llm_upstream_error": true,
+-}
+-
+ // runFailureError 把「子 run 带错误码失败」从 runOne 抛给 step：由 step 统一收尾成轮次失败。
+ //
+ // 任何已登记错误码（不只是瞬时码）都走这里：失败是执行层的事实，再规划改变不了它，
+diff --git a/gocloudagent/mcp/client.go b/gocloudagent/mcp/client.go
+--- a/gocloudagent/mcp/client.go
++++ b/gocloudagent/mcp/client.go
+@@ -7,7 +7,6 @@
+ //	type Session interface{…}  // Session 是一个已连接的 MCP 会话
+ //	type SessionSet interface{…}  // SessionSet 是一轮 run 内可用的会话集合
+ //	type HTTPOptions struct{…}  // HTTPOptions 是 Streamable HTTP 传输的构造参数
+-//	type StdioOptions struct{…}  // StdioOptions 是 stdio 传输的构造参数（仅 CLI）
+ //	同包调用：connect() → server.go
+ //
+ // 调用架构
+@@ -29,9 +28,7 @@
+ //	type Session interface{…}
+ //	type SessionSet interface{…}
+ //	type HTTPOptions struct{…}
+-//	type StdioOptions struct{…}
+ //	ConnectHTTP(ctx context.Context, serverID string, opts HTTPOptions) (Session, error)
+-//	ConnectStdio(ctx context.Context, serverID string, opts StdioOptions) (Session, error)
+ //	... 另有 11 个顶层符号
+ 
+ package mcp
+@@ -42,7 +39,6 @@
+ 	"errors"
+ 	"fmt"
+ 	"net/http"
+-	"os/exec"
+ 	"strings"
+ 	"time"
+ 
+@@ -102,15 +98,6 @@
+ 	ConnectTimeout time.Duration
+ }
+ 
+-// StdioOptions 是 stdio 传输的构造参数（仅 CLI）。
+-type StdioOptions struct {
+-	// Command 是已构造但未启动的子进程。环境变量必须由调用方显式构造，
+-	// 不继承父进程（§5.1）。
+-	Command *exec.Cmd
+-	// ConnectTimeout 为零时用 DefaultConnectTimeout。
+-	ConnectTimeout time.Duration
+-}
+-
+ // ConnectHTTP 建立 Streamable HTTP 会话。
+ func ConnectHTTP(ctx context.Context, serverID string, opts HTTPOptions) (Session, error) {
+ 	if strings.TrimSpace(opts.Endpoint) == "" {
+@@ -133,18 +120,6 @@
+ 	return connect(ctx, serverID, transport, opts.ConnectTimeout)
+ }
+ 
+-// ConnectStdio 建立 stdio 会话（仅 CLI）。
+-func ConnectStdio(ctx context.Context, serverID string, opts StdioOptions) (Session, error) {
+-	if opts.Command == nil {
+-		return nil, errors.New("mcp: command is required")
+-	}
+-	transport := &sdkmcp.CommandTransport{
+-		Command:           opts.Command,
+-		TerminateDuration: DefaultTerminateDuration,
+-	}
+-	return connect(ctx, serverID, transport, opts.ConnectTimeout)
+-}
+-
+ func connect(ctx context.Context, serverID string, transport sdkmcp.Transport, timeout time.Duration) (Session, error) {
+ 	if timeout <= 0 {
+ 		timeout = DefaultConnectTimeout
+diff --git a/gocloudagent/mcp/client_test.go b/gocloudagent/mcp/client_test.go
+--- a/gocloudagent/mcp/client_test.go
++++ b/gocloudagent/mcp/client_test.go
+@@ -2,7 +2,7 @@
+ //
+ // 用法
+ //
+-//	GOWORK=off go test ./mcp -run 'TestConnectHTTP|TestConnectStdio|TestSDKSessionClosed|TestSessionSetClose'
++//	GOWORK=off go test ./mcp -run 'TestConnectHTTP|TestSDKSessionClosed|TestSessionSetClose'
+ //
+ // 调用架构
+ //
+@@ -31,12 +31,6 @@
+ 	}
+ }
+ 
+-func TestConnectStdioRequiresCommand(t *testing.T) {
+-	if _, err := ConnectStdio(context.Background(), "srv", StdioOptions{}); err == nil || !strings.Contains(err.Error(), "command is required") {
+-		t.Fatalf("nil command = %v", err)
+-	}
+-}
+-
+ func TestSDKSessionClosedErrors(t *testing.T) {
+ 	var nilSession *sdkSession
+ 	if err := nilSession.Close(); err != nil {
+diff --git a/gocloudagent/mcp/limits.go b/gocloudagent/mcp/limits.go
+--- a/gocloudagent/mcp/limits.go
++++ b/gocloudagent/mcp/limits.go
+@@ -2,7 +2,7 @@
+ //
+ // 用法
+ //
+-//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout / DefaultTerminateDuration
++//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout
+ //	const CodeUnavailable / CodeTimeout / CodeToolError / CodeInputRequired / CodePolicyUnavailable / CodeWriteNotAllowed / CodeConfirmationDenied / CodeConfirmationUnavailable  // 稳定错误码：与 skillFail 的信封同形，前端与模型都按 code 分支
+ //
+ // 调用架构
+@@ -18,7 +18,7 @@
+ //
+ // 主要符号
+ //
+-//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout / DefaultTerminateDuration
++//	const MaxToolsPerServer / MaxToolsPerRun / MaxListPages / MaxSchemaBytes / MaxDescriptionRunes / MaxResultBytes / MaxEventBytes / DefaultConnectTimeout / DefaultCallTimeout / MaxCallTimeout
+ //	const CodeUnavailable / CodeTimeout / CodeToolError / CodeInputRequired / CodePolicyUnavailable / CodeWriteNotAllowed / CodeConfirmationDenied / CodeConfirmationUnavailable
+ 
+ // Package mcp 是 gocloudagent 的 MCP 客户端封装（planv6.2 §3.1）。
+@@ -55,8 +55,6 @@
+ 	DefaultCallTimeout = 60 * time.Second
+ 	// MaxCallTimeout 是 Server 级可配超时的上限（§3.4）。
+ 	MaxCallTimeout = 300 * time.Second
+-	// DefaultTerminateDuration 是 stdio 子进程的优雅退出窗口（§3.1.1）。
+-	DefaultTerminateDuration = 3 * time.Second
+ )
+ 
+ // 稳定错误码：与 skillFail 的信封同形，前端与模型都按 code 分支。
+diff --git a/gocloudagent/mcp/naming.go b/gocloudagent/mcp/naming.go
+--- a/gocloudagent/mcp/naming.go
++++ b/gocloudagent/mcp/naming.go
+@@ -1,11 +1,8 @@
+-// 文件说明：naming.go — gocloudagent/mcp 中 ToolName、DisplayName 等符号的实现
++// 文件说明：naming.go — gocloudagent/mcp 中 MCP 工具引用（tool_ids 条目）的解析
+ //
+ // 用法
+ //
+-//	ToolName(serverID, tool string) string  // ToolName 生成暴露给模型的工具名：mcp__<server>__<tool>（§3.2）
+-//	DisplayName(name string) string  // DisplayName 把 mcp__server__tool 还原成「server · tool」供前端展示（§4.4）
+-//	IsMCPToolID(id string) bool  // IsMCPToolID 报告 Agent 的 tool_ids 条目是否为 MCP 引用（§3.2）
+-//	ParseToolID(id string) (serverID, tool string, ok bool)  // ParseToolID 拆解 mcp:<server>[/<tool>]
++//	ParseToolID(id string) (serverID, tool string, ok bool)  // 拆解 mcp:<server>[/<tool>]
+ //
+ // 调用架构
+ //
+@@ -17,88 +14,15 @@
+ //	         ▼
+ //	[下游] 仅标准库
+ //	[同包] adapter.go, adapter_test.go, client.go, http_transport.go, http_transport_test.go 等 10 个
+-//	[关键引用] ToolName ← naming_test.go；DisplayName ← naming_test.go；IsMCPToolID ← naming_test.go
+ //
+ // 主要符号
+ //
+-//	ToolName(serverID, tool string) string
+-//	sanitizeSegment(v string) string
+-//	DisplayName(name string) string
+-//	IsMCPToolID(id string) bool
+ //	ParseToolID(id string) (serverID, tool string, ok bool)
+ 
+ package mcp
+ 
+-import (
+-	"crypto/sha256"
+-	"encoding/hex"
+-	"strings"
+-	"unicode"
+-)
++import "strings"
+ 
+-// ToolName 生成暴露给模型的工具名：mcp__<server>__<tool>（§3.2）。
+-//
+-// 两段都清洗为 [a-zA-Z0-9_-]，整体 ≤ 64 字符；超长时截断并追加 6 位 hash，
+-// 保证同名不同源的工具不会互相覆盖。
+-func ToolName(serverID, tool string) string {
+-	s := sanitizeSegment(serverID)
+-	t := sanitizeSegment(tool)
+-	if s == "" {
+-		s = "server"
+-	}
+-	if t == "" {
+-		t = "tool"
+-	}
+-	name := "mcp__" + s + "__" + t
+-	if len(name) <= 64 {
+-		return name
+-	}
+-	sum := sha256.Sum256([]byte(serverID + "\x00" + tool))
+-	suffix := "__" + hex.EncodeToString(sum[:])[:6]
+-	keep := 64 - len(suffix)
+-	if keep < len("mcp__") {
+-		keep = len("mcp__")
+-	}
+-	return name[:keep] + suffix
+-}
+-
+-// sanitizeSegment 把任意标识清洗为 [a-zA-Z0-9_-]，其余字符替换为下划线。
+-func sanitizeSegment(v string) string {
+-	var b strings.Builder
+-	b.Grow(len(v))
+-	for _, r := range v {
+-		switch {
+-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+-			b.WriteRune(r)
+-		case unicode.IsSpace(r):
+-			b.WriteByte('_')
+-		default:
+-			b.WriteByte('_')
+-		}
+-	}
+-	return strings.Trim(b.String(), "_")
+-}
+-
+-// DisplayName 把 mcp__server__tool 还原成「server · tool」供前端展示（§4.4）。
+-// 非 MCP 工具名原样返回。
+-func DisplayName(name string) string {
+-	if !strings.HasPrefix(name, "mcp__") {
+-		return name
+-	}
+-	rest := strings.TrimPrefix(name, "mcp__")
+-	idx := strings.Index(rest, "__")
+-	if idx <= 0 {
+-		return name
+-	}
+-	return rest[:idx] + " · " + rest[idx+2:]
+-}
+-
+-// IsMCPToolID 报告 Agent 的 tool_ids 条目是否为 MCP 引用（§3.2）。
+-// 形如 mcp:<server_id> 或 mcp:<server_id>/<tool>。
+-func IsMCPToolID(id string) bool {
+-	return strings.HasPrefix(strings.TrimSpace(id), "mcp:")
+-}
+-
+ // ParseToolID 拆解 mcp:<server>[/<tool>]。
+ // tool 为空表示启用整个 Server。
+ func ParseToolID(id string) (serverID, tool string, ok bool) {
+diff --git a/gocloudagent/mcp/naming_test.go b/gocloudagent/mcp/naming_test.go
+--- a/gocloudagent/mcp/naming_test.go
++++ b/gocloudagent/mcp/naming_test.go
+@@ -1,8 +1,8 @@
+-// 文件说明：naming_test.go — gocloudagent/mcp 的单元测试（TestToolNameSanitizesAndPrefixes、TestToolNameTruncatesWithHashSuffix 等）
++// 文件说明：naming_test.go — gocloudagent/mcp 的单元测试（TestParseToolID）
+ //
+ // 用法
+ //
+-//	go test ./gocloudagent/mcp -run 'TestToolNameSanitizesAndPrefixes|TestToolNameTruncatesWithHashSuffix|TestDisplayName|TestParseToolID'
++//	go test ./gocloudagent/mcp -run 'TestParseToolID'
+ //
+ // 调用架构
+ //
+@@ -17,64 +17,12 @@
+ //
+ // 主要符号
+ //
+-//	TestToolNameSanitizesAndPrefixes(t *testing.T)
+-//	TestToolNameTruncatesWithHashSuffix(t *testing.T)
+-//	TestDisplayName(t *testing.T)
+ //	TestParseToolID(t *testing.T)
+ 
+ package mcp
+ 
+-import (
+-	"strings"
+-	"testing"
+-)
++import "testing"
+ 
+-func TestToolNameSanitizesAndPrefixes(t *testing.T) {
+-	got := ToolName("github", "create_issue")
+-	if got != "mcp__github__create_issue" {
+-		t.Fatalf("name=%q", got)
+-	}
+-	// 非法字符替换为下划线，首尾下划线被裁掉。
+-	got = ToolName("my server!", "do/thing")
+-	if got != "mcp__my_server__do_thing" {
+-		t.Fatalf("sanitized name=%q", got)
+-	}
+-	// 空段回落到默认值，避免生成 mcp____x 这类名字。
+-	if got = ToolName("", ""); got != "mcp__server__tool" {
+-		t.Fatalf("empty name=%q", got)
+-	}
+-}
+-
+-func TestToolNameTruncatesWithHashSuffix(t *testing.T) {
+-	long := strings.Repeat("a", 80)
+-	got := ToolName("server", long)
+-	if len(got) > 64 {
+-		t.Fatalf("name too long: %d", len(got))
+-	}
+-	if !strings.HasPrefix(got, "mcp__server__") {
+-		t.Fatalf("prefix lost: %q", got)
+-	}
+-	// 同名不同源必须得到不同结果（hash 后缀消歧）。
+-	other := ToolName("server2", long)
+-	if got == other {
+-		t.Fatal("truncated names collided")
+-	}
+-}
+-
+-func TestDisplayName(t *testing.T) {
+-	if got := DisplayName("mcp__github__create_issue"); got != "github · create_issue" {
+-		t.Fatalf("display=%q", got)
+-	}
+-	// 非 MCP 工具名原样返回。
+-	if got := DisplayName("custom"); got != "custom" {
+-		t.Fatalf("display=%q", got)
+-	}
+-	// 缺分隔符时原样返回，不 panic。
+-	if got := DisplayName("mcp__broken"); got != "mcp__broken" {
+-		t.Fatalf("display=%q", got)
+-	}
+-}
+-
+ func TestParseToolID(t *testing.T) {
+ 	cases := []struct {
+ 		id     string
+@@ -95,7 +43,4 @@
+ 			t.Fatalf("ParseToolID(%q) = (%q,%q,%v), want (%q,%q,%v)", c.id, server, tool, ok, c.server, c.tool, c.ok)
+ 		}
+ 	}
+-	if !IsMCPToolID("mcp:x") || IsMCPToolID("custom") {
+-		t.Fatal("IsMCPToolID mismatch")
+-	}
+ }
+diff --git a/gocloudagent/plan/schema.go b/gocloudagent/plan/schema.go
+--- a/gocloudagent/plan/schema.go
++++ b/gocloudagent/plan/schema.go
+@@ -160,9 +160,6 @@
+ 	return toolSpec(ToolReflect, reflectDescription, reflectSchema)
+ }
+ 
+-// PlanSchemaJSON 返回 plan 工具参数的原始 JSON Schema。
+-func PlanSchemaJSON() json.RawMessage { return json.RawMessage(planSchema) }
+-
+ // ParseDecision 解析 plan 工具参数（宽容：容忍代码块包裹与首尾杂文）。
+ func ParseDecision(raw string) (Decision, error) {
+ 	body := extractJSONObject(raw)
+diff --git a/gocloudagent/plan/tool_test.go b/gocloudagent/plan/tool_test.go
+--- a/gocloudagent/plan/tool_test.go
++++ b/gocloudagent/plan/tool_test.go
+@@ -295,7 +295,7 @@
+ 	}
+ 	// schema 可解析且 required 含 action。
+ 	var js map[string]any
+-	if err := json.Unmarshal(PlanSchemaJSON(), &js); err != nil {
++	if err := json.Unmarshal([]byte(planSchema), &js); err != nil {
+ 		t.Fatalf("plan schema: %v", err)
+ 	}
+ 	if req, ok := js["required"].([]any); !ok || len(req) == 0 {

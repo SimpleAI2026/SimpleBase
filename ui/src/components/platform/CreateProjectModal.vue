@@ -11,44 +11,9 @@
       {{ t(quotaExceeded ? 'components.createProject.quotaExceeded' : 'components.createProject.quotaUsage', { used: quotaUsed, limit: USER_PROJECT_LIMIT }) }}
     </p>
     <FieldGroup>
-      <Field :data-invalid="nameError ? true : undefined">
-        <FieldLabel for="project-name">{{ t('components.createProject.name') }}</FieldLabel>
-        <Input
-          id="project-name"
-          v-model="name"
-          :placeholder="t('components.createProject.namePlaceholder')"
-          maxlength="128"
-          :aria-invalid="nameError ? true : undefined"
-          @keydown.enter="submit"
-        />
-        <FieldDescription v-if="nameError">{{ nameError }}</FieldDescription>
-      </Field>
-      <Field :data-invalid="idError ? true : undefined">
-        <FieldLabel for="project-id">{{ t('components.createProject.projectId') }}</FieldLabel>
-        <Input
-          id="project-id"
-          v-model="customId"
-          :placeholder="t('components.createProject.projectIdPlaceholder')"
-          class="font-mono"
-          maxlength="8"
-          :aria-invalid="idError ? true : undefined"
-          @keydown.enter="submit"
-        />
-        <FieldDescription>{{ idError || t('components.createProject.projectIdHint') }}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel for="project-engine">{{ t('components.createProject.engine') }}</FieldLabel>
-        <Select v-model="engine">
-          <SelectTrigger id="project-engine" class="w-full" data-project-engine>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="duckdb">DuckDB</SelectItem>
-            <SelectItem value="sqlite">SQLite</SelectItem>
-          </SelectContent>
-        </Select>
-        <FieldDescription>{{ t('components.createProject.engineHint') }}</FieldDescription>
-      </Field>
+      <TextField id="project-name" v-model="name" :label="t('components.createProject.name')" :placeholder="t('components.createProject.namePlaceholder')" maxlength="128" :error="nameError" :aria-invalid="nameError ? true : undefined" @keydown.enter="submit" />
+      <TextField id="project-id" v-model="customId" :label="t('components.createProject.projectId')" :placeholder="t('components.createProject.projectIdPlaceholder')" class="font-mono" maxlength="8" :hint="idError || t('components.createProject.projectIdHint')" :aria-invalid="idError ? true : undefined" @keydown.enter="submit" />
+      <SelectField v-model="engine" id="project-engine" class="w-full" data-project-engine :label="t('components.createProject.engine')" :hint="t('components.createProject.engineHint')" :options="engineOptions" />
     </FieldGroup>
   </SbModal>
 </template>
@@ -59,13 +24,14 @@ import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { FieldGroup } from '@/components/ui/field'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { api } from '@/services/api'
 import type { ProjectItem } from '@/services/types'
 import SbModal from '@/components/modal/SbModal.vue'
 import { USER_PROJECT_LIMIT, useProjectQuota } from '@/composables/useProjectQuota'
+import { validateProjectName } from '@/utils/project-id'
 
 const PROJECT_ID_RE = /^[A-Za-z0-9-]{8}$/
 
@@ -90,15 +56,13 @@ const {
 const name = ref('')
 const customId = ref('')
 const engine = ref<'duckdb' | 'sqlite'>('duckdb')
+const engineOptions = [
+  { value: 'duckdb', label: 'DuckDB' },
+  { value: 'sqlite', label: 'SQLite' }
+]
 const submitting = ref(false)
 
-const nameError = computed(() => {
-  const n = name.value.trim()
-  if (!n) return ''
-  if (n.length > 128) return t('components.createProject.nameTooLong')
-  if (/[/\\]/.test(n) || /[\x00-\x1f]/.test(n)) return t('components.createProject.nameInvalid')
-  return ''
-})
+const nameError = computed(() => validateProjectName(name.value, t))
 
 const idError = computed(() => {
   const id = customId.value.trim()

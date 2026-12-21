@@ -149,6 +149,79 @@ describe('ModelDefaultsPanel', () => {
     wrapper.unmount()
   })
 
+  describe('Max Tokens 钳制与回填（A-16）', () => {
+    const maxInput = (w: Awaited<ReturnType<typeof mountPanel>>) => w.get('#max-tokens').element as HTMLInputElement
+
+    beforeEach(() => {
+      // 服务端回的是已保存的值：put 回显请求体，才能观察「保存值」与「输入框显示值」是否一致
+      api.llmSettings.put.mockImplementation(async (_pid: string, body: Record<string, unknown>) => ({ ...body }))
+    })
+
+    it.each([
+      ['0', 1],
+      ['-5', 1],
+      ['999999', 128000],
+      ['128001', 128000],
+      ['2048', 2048],
+      ['1', 1],
+      ['128000', 128000],
+      ['1.6', 2]
+    ])('输入 %s → 保存并回填 %d', async (typed, expected) => {
+      const w = await mountPanel()
+      await w.get('#max-tokens').setValue(typed)
+      await flushPromises()
+      expect(lastPut()).toMatchObject({ maxTokens: expected })
+      expect(maxInput(w).value).toBe(String(expected))
+      w.unmount()
+    })
+
+    it('清空输入框 → 缺省 1024，输入框同步显示 1024', async () => {
+      const w = await mountPanel()
+      await w.get('#max-tokens').setValue('4096')
+      await flushPromises()
+      expect(maxInput(w).value).toBe('4096')
+
+      await w.get('#max-tokens').setValue('')
+      await flushPromises()
+      expect(lastPut()).toMatchObject({ maxTokens: 1024 })
+      expect(maxInput(w).value).toBe('1024')
+      w.unmount()
+    })
+
+    it('已保存值就是上限时再输入越界值：钳制结果与当前值相同，输入框仍被改回 128000', async () => {
+      const w = await mountPanel()
+      await w.get('#max-tokens').setValue('128000')
+      await flushPromises()
+      expect(maxInput(w).value).toBe('128000')
+
+      // 钳制后仍是 128000：依赖保存值的响应式不会变化，输入框必须由本地显示值强制重绘
+      await w.get('#max-tokens').setValue('999999')
+      await flushPromises()
+      expect(lastPut()).toMatchObject({ maxTokens: 128000 })
+      expect(maxInput(w).value).toBe('128000')
+
+      // 下限同理
+      await w.get('#max-tokens').setValue('1')
+      await flushPromises()
+      await w.get('#max-tokens').setValue('0')
+      await flushPromises()
+      expect(lastPut()).toMatchObject({ maxTokens: 1 })
+      expect(maxInput(w).value).toBe('1')
+      w.unmount()
+    })
+
+    it('服务端值变化（如重新加载）时输入框跟随；输入框的 min / max 提示与钳制区间一致', async () => {
+      const w = await mountPanel()
+      expect(maxInput(w).value).toBe('1024')
+      expect(maxInput(w).min).toBe('1')
+      expect(maxInput(w).max).toBe('128000')
+      await (w.vm as unknown as { patchDefaults: (p: Record<string, unknown>) => Promise<void> }).patchDefaults({ maxTokens: 8192 })
+      await flushPromises()
+      expect(maxInput(w).value).toBe('8192')
+      w.unmount()
+    })
+  })
+
   it('handles non-Error responses', async () => {
     const settings = await mountPanel()
     const st = settings.vm as Record<string, any>

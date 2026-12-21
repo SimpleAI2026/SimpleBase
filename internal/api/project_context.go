@@ -63,7 +63,8 @@ func projectContextMiddlewareEcho(cat projectTenantResolver) echo.MiddlewareFunc
 				return httpkit.WriteError(c, auth.ErrMissingCredentials)
 			}
 			if ok && !auth.CheckProjectAccess(principal, projectID, tenantID, catalog.IsSystemProject(projectID)) {
-				return httpkit.WriteError(c, catalog.ErrCrossProject)
+				// 无权项目与不存在项目使用同一拒绝响应，避免跨租户存在性探测。
+				return httpkit.WriteError(c, catalog.ErrNotFound)
 			}
 			// §7.2 P1.1：把解析结果注入 ctx，下游 catalog 校验免重复点查。
 			ctx := catalog.WithResolvedProjectTenant(c.Request().Context(), projectID, tenantID)

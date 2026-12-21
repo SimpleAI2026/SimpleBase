@@ -37,11 +37,9 @@ type LogStat struct {
 }
 
 func (s *Store) LogStats(ctx context.Context, projectID, groupBy string, from, to time.Time) ([]LogStat, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
+	if _, err := s.conn(); err != nil {
+		return nil, err
 	}
-
 	expression := "level"
 	switch groupBy {
 	case "hour":
@@ -59,17 +57,11 @@ func (s *Store) LogStats(ctx context.Context, projectID, groupBy string, from, t
 		args = append(args, projectID)
 	}
 	query += ` GROUP BY ` + expression + ` ORDER BY ` + expression
-	rows, err := sqlDB.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []LogStat{}
-	for rows.Next() {
+	return queryList(ctx, s, func(row rowScanner) (LogStat, error) {
 		var stat LogStat
 		var key any
-		if err := rows.Scan(&key, &stat.Count, &stat.Errors); err != nil {
-			return nil, err
+		if err := row.Scan(&key, &stat.Count, &stat.Errors); err != nil {
+			return LogStat{}, err
 		}
 		switch value := key.(type) {
 		case time.Time:
@@ -81,9 +73,8 @@ func (s *Store) LogStats(ctx context.Context, projectID, groupBy string, from, t
 		default:
 			stat.Key = fmt.Sprint(value)
 		}
-		out = append(out, stat)
-	}
-	return out, rows.Err()
+		return stat, nil
+	}, query, args...)
 }
 
 func (s *Store) ExportLogs(ctx context.Context, query LogQuery) ([]LogEvent, error) {

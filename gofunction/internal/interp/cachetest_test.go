@@ -1,4 +1,4 @@
-// 文件说明：cachetest.go — B2 RunJSON 编译缓存正确性测试：
+// 文件说明：cachetest_test.go — B2 RunJSON 编译缓存正确性测试：
 // fork 隔离（并发请求 globals 互不干扰）、init 重放语义、
 // LRU 淘汰与容量调节、缓存命中/未命中计数。
 package interp

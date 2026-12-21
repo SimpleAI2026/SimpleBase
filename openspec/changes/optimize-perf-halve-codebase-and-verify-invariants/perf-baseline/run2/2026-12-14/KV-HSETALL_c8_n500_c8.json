@@ -1,0 +1,35 @@
+{
+  "case": "KV-HSETALL",
+  "scenario": "c8_n500",
+  "endpoint": "kv.hgetall",
+  "concurrency": 8,
+  "samples": 4464,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "1.645915041s",
+  "rps": 2712.169151384528,
+  "latency_ms": {
+    "p50": 2.792709,
+    "p90": 3.575542,
+    "p95": 4.023667,
+    "p99": 5.030834,
+    "max": 15.71725,
+    "mean": 2.9351000862455123
+  },
+  "stage_share_percent": {
+    "acquire": 0.02,
+    "auth": 0.11,
+    "catalog_lookup": 82.96,
+    "project_resolve": 0.01,
+    "total": 12367.31,
+    "unattributed": 16.89,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

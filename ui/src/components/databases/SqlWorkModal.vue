@@ -89,6 +89,7 @@
  * 本文件保留表单、模式切换、解析器与请求编排 —— 解析器（parseArgs /
  * parseBatch）与 formatCell 是既有测试直接调用的表面，故仍在此暴露。
  */
+import { errorCode } from '@/utils/api-errors'
 import { errorMessage, formatCell } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -268,11 +269,16 @@ async function run() {
   const maxRows = maxRowsText.value ? Number(maxRowsText.value) : undefined
   await runLoad(async () => {
     if (currentMode === 'query') {
-      const result = await api.sql.query(pid, dbId, {
-        sql: sqlText.value.trim(),
-        args,
-        maxRows
-      })
+      let result: SqlQueryResult
+      try {
+        result = await api.sql.query(pid, dbId, {
+          sql: sqlText.value.trim(),
+          args,
+          maxRows
+        })
+      } catch (e) {
+        throw localizeRowLimit(e, maxRows)
+      }
       queryResult.value = result
       return result.columns.length > 0 && result.rowCount > 0
     }
@@ -295,6 +301,19 @@ async function run() {
     }
     return true
   })
+}
+
+/**
+ * 结果超过行数上限（422 row_limit_exceeded）时给出本地化且可操作的提示：
+ * 用户填了上限就带上具体数值，没填说明是服务端默认上限。其他错误原样抛出。
+ */
+function localizeRowLimit(e: unknown, limit: number | undefined): unknown {
+  if (errorCode(e) !== 'row_limit_exceeded') return e
+  return new Error(
+    limit
+      ? t('components.sqlWork.rowLimitExceeded', { limit })
+      : t('components.sqlWork.rowLimitExceededDefault')
+  )
 }
 
 // parseArgs / parseBatch / formatCell 是既有测试直接调用的表面。

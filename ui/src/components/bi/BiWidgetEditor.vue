@@ -9,11 +9,7 @@
     @ok="save"
   >
     <div class="flex flex-col gap-4" data-testid="bi-editor">
-      <Field>
-        <FieldLabel>{{ t('components.bi.editor.name') }}</FieldLabel>
-        <Input v-model="draft.title" maxlength="40" data-field="title" />
-        <FieldError v-if="titleMissing">{{ t('components.bi.editor.titleRequired') }}</FieldError>
-      </Field>
+      <TextField v-model="draft.title" :label="t('components.bi.editor.name')" maxlength="40" data-field="title" :error="titleMissing ? t('components.bi.editor.titleRequired') : ''" />
 
       <Field>
         <FieldLabel>{{ t('components.bi.editor.type') }}</FieldLabel>
@@ -23,42 +19,12 @@
       <!-- 散点：X / Y / 大小 / 系列，不聚合 -->
       <template v-if="scatterMode">
         <div class="flex flex-wrap gap-3">
-          <Field class="min-w-40 flex-1">
-            <FieldLabel>{{ t('components.bi.editor.x') }}</FieldLabel>
-            <Select :model-value="draft.x || undefined" @update:model-value="setField('x', $event)">
-              <SelectTrigger class="w-full" data-field="x"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem v-for="f in numberFields" :key="f.name" :value="f.name">{{ f.name }}</SelectItem></SelectContent>
-            </Select>
-          </Field>
-          <Field class="min-w-40 flex-1">
-            <FieldLabel>{{ t('components.bi.editor.y') }}</FieldLabel>
-            <Select :model-value="draft.y || undefined" @update:model-value="setField('y', $event)">
-              <SelectTrigger class="w-full" data-field="y"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem v-for="f in numberFields" :key="f.name" :value="f.name">{{ f.name }}</SelectItem></SelectContent>
-            </Select>
-          </Field>
+          <SelectField field-class="min-w-40 flex-1" class="w-full" :label="t('components.bi.editor.x')" :model-value="draft.x || undefined" :options="numberOptions" data-field="x" @update:model-value="setField('x', $event)" />
+          <SelectField field-class="min-w-40 flex-1" class="w-full" :label="t('components.bi.editor.y')" :model-value="draft.y || undefined" :options="numberOptions" data-field="y" @update:model-value="setField('y', $event)" />
         </div>
         <div class="flex flex-wrap gap-3">
-          <Field class="min-w-40 flex-1">
-            <FieldLabel>{{ t('components.bi.editor.size') }}</FieldLabel>
-            <Select :model-value="draft.size || NONE" @update:model-value="setField('size', $event)">
-              <SelectTrigger class="w-full" data-field="size"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="NONE">{{ t('components.bi.editor.none') }}</SelectItem>
-                <SelectItem v-for="f in numberFields" :key="f.name" :value="f.name">{{ f.name }}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field class="min-w-40 flex-1">
-            <FieldLabel>{{ t('components.bi.editor.series') }}</FieldLabel>
-            <Select :model-value="draft.series || NONE" @update:model-value="setField('series', $event)">
-              <SelectTrigger class="w-full" data-field="series"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="NONE">{{ t('components.bi.editor.none') }}</SelectItem>
-                <SelectItem v-for="f in categoryFields" :key="f.name" :value="f.name">{{ f.name }}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
+          <SelectField field-class="min-w-40 flex-1" class="w-full" :label="t('components.bi.editor.size')" :model-value="draft.size || NONE" :options="withNone(numberOptions)" data-field="size" @update:model-value="setField('size', $event)" />
+          <SelectField field-class="min-w-40 flex-1" class="w-full" :label="t('components.bi.editor.series')" :model-value="draft.series || NONE" :options="withNone(categoryOptions)" data-field="series" @update:model-value="setField('series', $event)" />
         </div>
       </template>
 
@@ -68,18 +34,8 @@
           <FieldLabel>{{ t('components.bi.editor.metrics') }}</FieldLabel>
           <div class="flex flex-col gap-2">
             <div v-for="(row, i) in metricRows" :key="i" class="flex flex-wrap items-center gap-2" data-testid="metric-row">
-              <Select :model-value="row.kind" @update:model-value="setMetricKind(i, $event)">
-                <SelectTrigger class="w-36 shrink-0" :data-metric-kind="i"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="kind in METRIC_KINDS" :key="kind" :value="kind">{{ t(`components.bi.kind.${kind}`) }}</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select v-if="row.kind !== 'count'" :model-value="row.field || undefined" @update:model-value="setMetricField(i, $event)">
-                <SelectTrigger class="min-w-32 flex-1" :data-metric-field="i"><SelectValue :placeholder="t('components.bi.editor.metricField')" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="f in metricFieldsFor(row.kind)" :key="f.name" :value="f.name">{{ f.name }}</SelectItem>
-                </SelectContent>
-              </Select>
+              <SelectField bare class="w-36 shrink-0" :model-value="row.kind" :options="metricKindOptions" :data-metric-kind="i" @update:model-value="setMetricKind(i, $event)" />
+              <SelectField v-if="row.kind !== 'count'" bare class="min-w-32 flex-1" :model-value="row.field || undefined" :options="metricFieldOptions(row.kind)" :placeholder="t('components.bi.editor.metricField')" :data-metric-field="i" @update:model-value="setMetricField(i, $event)" />
               <Button type="button" size="icon-sm" variant="ghost" :aria-label="t('components.bi.editor.removeMetric')" :disabled="metricRows.length <= 1" :data-remove-metric="i" @click="removeMetric(i)">
                 <XIcon />
               </Button>
@@ -93,92 +49,25 @@
         </Field>
 
         <div class="flex flex-wrap gap-3">
-          <Field class="min-w-40 flex-1">
-            <FieldLabel>{{ t('components.bi.editor.groupBy') }}</FieldLabel>
-            <Select :model-value="groupField || NONE" @update:model-value="setGroupField($event)">
-              <SelectTrigger class="w-full" data-field="group"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="NONE">{{ t('components.bi.editor.none') }}</SelectItem>
-                <SelectItem v-for="f in groupableFields" :key="f.name" :value="f.name">{{ f.name }}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-
-          <Field v-if="groupIsDate" class="min-w-32 sm:w-40 sm:flex-none">
-            <FieldLabel>{{ t('components.bi.editor.timeBucket') }}</FieldLabel>
-            <Select :model-value="parsedGroup?.unit || 'day'" @update:model-value="setUnit($event)">
-              <SelectTrigger class="w-full" data-field="unit"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem v-for="u in TIME_UNITS" :key="u" :value="u">{{ t(`components.bi.unit.${u}`) }}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-
-          <Field v-if="groupIsNumber" class="min-w-32 sm:w-40 sm:flex-none">
-            <FieldLabel>{{ t('components.bi.editor.binStep') }}</FieldLabel>
-            <Input type="number" min="0" step="any" :model-value="binText" data-field="bin" @update:model-value="setBin(String($event))" />
-          </Field>
-
-          <Field class="min-w-40 flex-1">
-            <FieldLabel>{{ t('components.bi.editor.series') }}</FieldLabel>
-            <Select :model-value="draft.series || NONE" :disabled="!groupField" @update:model-value="setField('series', $event)">
-              <SelectTrigger class="w-full" data-field="series"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="NONE">{{ t('components.bi.editor.none') }}</SelectItem>
-                <SelectItem v-for="f in seriesFields" :key="f.name" :value="f.name">{{ f.name }}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
+          <SelectField field-class="min-w-40 flex-1" class="w-full" :label="t('components.bi.editor.groupBy')" :model-value="groupField || NONE" :options="withNone(groupableOptions)" data-field="group" @update:model-value="setGroupField($event)" />
+          <SelectField v-if="groupIsDate" field-class="min-w-32 sm:w-40 sm:flex-none" class="w-full" :label="t('components.bi.editor.timeBucket')" :model-value="parsedGroup?.unit || 'day'" :options="timeUnitOptions" data-field="unit" @update:model-value="setUnit($event)" />
+          <TextField v-if="groupIsNumber" field-class="min-w-32 sm:w-40 sm:flex-none" :label="t('components.bi.editor.binStep')" type="number" min="0" step="any" :model-value="binText" data-field="bin" @update:model-value="setBin(String($event))" />
+          <SelectField field-class="min-w-40 flex-1" class="w-full" :label="t('components.bi.editor.series')" :model-value="draft.series || NONE" :disabled="!groupField" :options="withNone(seriesOptions)" data-field="series" @update:model-value="setField('series', $event)" />
         </div>
       </template>
 
-      <Field>
-        <FieldLabel>{{ t('components.bi.editor.filter') }}</FieldLabel>
-        <Input v-model="draft.filter" :placeholder="t('pages.dataBrowser.filter')" data-field="filter" />
-      </Field>
+      <TextField v-model="draft.filter" :label="t('components.bi.editor.filter')" :placeholder="t('pages.dataBrowser.filter')" data-field="filter" />
 
       <div v-if="!scatterMode" class="flex flex-wrap gap-3">
-        <Field class="min-w-40 flex-1">
-          <FieldLabel>{{ t('components.bi.editor.sort') }}</FieldLabel>
-          <Select :model-value="draft.sort ? sortKey : NONE" @update:model-value="setSortKey">
-            <SelectTrigger class="w-full" data-field="sort"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="NONE">{{ t('components.bi.editor.sortDefault') }}</SelectItem>
-              <SelectItem v-for="o in sortOptions" :key="o.value" :value="o.value">{{ o.label }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field v-if="draft.sort" class="min-w-32 sm:w-40 sm:flex-none">
-          <FieldLabel>{{ t('components.bi.editor.sortDirection') }}</FieldLabel>
-          <Select :model-value="sortDesc ? 'desc' : 'asc'" @update:model-value="setSortDir">
-            <SelectTrigger class="w-full" data-field="sort-dir"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="desc">{{ t('components.bi.editor.sortDesc') }}</SelectItem>
-              <SelectItem value="asc">{{ t('components.bi.editor.sortAsc') }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
+        <SelectField field-class="min-w-40 flex-1" class="w-full" :label="t('components.bi.editor.sort')" :model-value="draft.sort ? sortKey : NONE" :options="sortSelectOptions" data-field="sort" @update:model-value="setSortKey" />
+        <SelectField v-if="draft.sort" field-class="min-w-32 sm:w-40 sm:flex-none" class="w-full" :label="t('components.bi.editor.sortDirection')" :model-value="sortDesc ? 'desc' : 'asc'" :options="sortDirOptions" data-field="sort-dir" @update:model-value="setSortDir" />
       </div>
 
       <div class="flex flex-col gap-3 border-t border-border pt-3">
         <p class="text-xs text-muted-foreground">{{ t('components.bi.editor.displayGroup') }}</p>
       <div class="flex flex-wrap gap-3">
-        <Field class="min-w-32 flex-1">
-          <FieldLabel>{{ t('components.bi.editor.limit') }}</FieldLabel>
-          <Input type="number" min="1" :max="limitMax" :model-value="draft.limit ?? ''" data-field="limit" @update:model-value="patch({ limit: toLimit(String($event)) })" />
-        </Field>
-        <Field class="min-w-32 flex-1">
-          <FieldLabel>{{ t('components.bi.editor.span') }}</FieldLabel>
-          <Select :model-value="String(draft.span)" @update:model-value="patch({ span: Number($event) as BiSpan })">
-            <SelectTrigger class="w-full" data-field="span"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="4">{{ t('components.bi.editor.spanQuarter') }}</SelectItem>
-              <SelectItem value="6">{{ t('components.bi.editor.spanHalf') }}</SelectItem>
-              <SelectItem value="8">{{ t('components.bi.editor.spanTwoThirds') }}</SelectItem>
-              <SelectItem value="12">{{ t('components.bi.editor.spanFull') }}</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
+        <TextField field-class="min-w-32 flex-1" :label="t('components.bi.editor.limit')" type="number" min="1" :max="limitMax" :model-value="draft.limit ?? ''" data-field="limit" @update:model-value="patch({ limit: toLimit(String($event)) })" />
+        <SelectField field-class="min-w-32 flex-1" class="w-full" :label="t('components.bi.editor.span')" :model-value="String(draft.span)" :options="spanOptions" data-field="span" @update:model-value="patch({ span: Number($event) as BiSpan })" />
       </div>
 
       <div v-if="showStyleSwitches" class="flex flex-wrap items-center gap-5">
@@ -209,9 +98,9 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PlusIcon, XIcon } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
-import { Field, FieldError, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Field, FieldLabel } from '@/components/ui/field'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { Switch } from '@/components/ui/switch'
 import SbModal from '@/components/modal/SbModal.vue'
 import BiChartTypePicker from '@/components/bi/BiChartTypePicker.vue'
@@ -271,6 +160,26 @@ const numberFields = computed(() => allFields.value.filter((f) => f.type === 'nu
 const categoryFields = computed(() => allFields.value.filter((f) => ['text', 'select', 'bool', 'email', 'url'].includes(f.type)))
 const groupableFields = computed(() => allFields.value.filter((f) => f.type !== 'json'))
 const seriesFields = computed(() => allFields.value.filter((f) => f.type !== 'json' && f.name !== groupField.value))
+const mapOptions = (list: CollectionField[]) => list.map((f) => ({ value: f.name, label: f.name }))
+const numberOptions = computed(() => mapOptions(numberFields.value))
+const categoryOptions = computed(() => mapOptions(categoryFields.value))
+const groupableOptions = computed(() => mapOptions(groupableFields.value))
+const seriesOptions = computed(() => mapOptions(seriesFields.value))
+const noneOption = computed(() => ({ value: NONE, label: t('components.bi.editor.none') }))
+const withNone = (list: { value: string; label: string }[]) => [noneOption.value, ...list]
+const metricKindOptions = computed(() => METRIC_KINDS.map((kind) => ({ value: kind, label: t(`components.bi.kind.${kind}`) })))
+const metricFieldOptions = (kind: string) => mapOptions(metricFieldsFor(kind))
+const timeUnitOptions = computed(() => TIME_UNITS.map((u) => ({ value: u, label: t(`components.bi.unit.${u}`) })))
+const sortDirOptions = computed(() => [
+  { value: 'desc', label: t('components.bi.editor.sortDesc') },
+  { value: 'asc', label: t('components.bi.editor.sortAsc') }
+])
+const spanOptions = computed(() => [
+  { value: '4', label: t('components.bi.editor.spanQuarter') },
+  { value: '6', label: t('components.bi.editor.spanHalf') },
+  { value: '8', label: t('components.bi.editor.spanTwoThirds') },
+  { value: '12', label: t('components.bi.editor.spanFull') }
+])
 
 const scatterMode = computed(() => draft.type === 'scatter' || Boolean(draft.x || draft.y))
 
@@ -375,6 +284,7 @@ const sortOptions = computed(() => {
   }
   return out
 })
+const sortSelectOptions = computed(() => [{ value: NONE, label: t('components.bi.editor.sortDefault') }, ...sortOptions.value])
 const sortKey = computed(() => (draft.sort ?? '').replace(/^-/, ''))
 const sortDesc = computed(() => (draft.sort ?? '').startsWith('-'))
 

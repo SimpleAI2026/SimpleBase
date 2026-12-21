@@ -48,5 +48,6 @@ func (r *RuntimeProvider) MCPTools(req cloudagent.RunRequest) (MCPToolSet, error
 	if err != nil {
 		return MCPToolSet{}, err
 	}
+	tools = append(tools, askUserTool(r, req))
 	return NewMCPToolSet(tools), nil
 }

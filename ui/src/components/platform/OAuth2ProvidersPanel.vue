@@ -20,14 +20,8 @@
         <SbListCard v-for="provider in providers" :key="provider.name" :title="provider.displayName" :description="t('pages.users.oauth.providerDesc')">
           <CardContent>
             <div class="grid gap-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel>{{ t('pages.users.oauth.clientId') }}</FieldLabel>
-                <Input v-model="drafts[provider.name].clientId" autocomplete="off" />
-              </Field>
-              <Field>
-                <FieldLabel>{{ t('pages.users.oauth.clientSecret') }}</FieldLabel>
-                <Input v-model="drafts[provider.name].secret" type="password" autocomplete="new-password" :placeholder="secretPlaceholder(provider)" />
-              </Field>
+              <TextField :label="t('pages.users.oauth.clientId')" v-model="drafts[provider.name].clientId" autocomplete="off" />
+              <TextField :label="t('pages.users.oauth.clientSecret')" v-model="drafts[provider.name].secret" type="password" autocomplete="new-password" :placeholder="secretPlaceholder(provider)" />
             </div>
             <div class="mt-5 flex flex-wrap items-center justify-between gap-4">
               <div class="flex items-center gap-3">
@@ -66,13 +60,13 @@
 </template>
 
 <script setup lang="ts">
+import TextField from '@/components/TextField.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { CopyIcon } from '@lucide/vue'
 import { api } from '@/services/api'
 import type { OAuthProviderItem } from '@/services/types'
-import { errorMessage } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
 import { useLoadState } from '@/composables/useLoadState'
 import SbListCard from '@/components/SbListCard.vue'
@@ -85,6 +79,7 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{ projectId: string }>()
 const { t } = useI18n()
@@ -128,7 +123,7 @@ async function saveProvider(name: string) {
   const draft = drafts.value[name]
   if (!draft) return
   saving.value = name
-  try {
+  await runAction(async () => {
     await api.oauth2.updateProvider(props.projectId, name, {
       enabled: draft.enabled,
       clientId: draft.clientId,
@@ -137,27 +132,21 @@ async function saveProvider(name: string) {
     draft.secret = ''
     toast.success(t('pages.users.oauth.saved'))
     await load()
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.users.oauth.saveFailed')))
-  } finally {
+  }, t('pages.users.oauth.saveFailed'))
     saving.value = ''
-  }
 }
 
 async function saveSettings() {
   saving.value = 'settings'
-  try {
+  await runAction(async () => {
     await api.oauth2.updateSettings(props.projectId, {
       returnOrigins: originsText.value.split(/\r?\n/).map((origin) => origin.trim()).filter(Boolean),
       autoSignup: autoSignup.value
     })
     toast.success(t('pages.users.oauth.saved'))
     await load()
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.users.oauth.saveFailed')))
-  } finally {
+  }, t('pages.users.oauth.saveFailed'))
     saving.value = ''
-  }
 }
 
 async function copyCallback() {

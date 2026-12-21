@@ -127,7 +127,6 @@ import { api } from '@/services/api'
 import type { McpBuiltinServer } from '@/services/types'
 import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
-import { errorMessage } from '@/utils/format'
 import SbCodeBlock from '@/components/SbCodeBlock.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import SbModal from '@/components/modal/SbModal.vue'
@@ -136,6 +135,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   projectId: string
@@ -184,28 +184,22 @@ function openConnection() {
 async function toggle(item: McpBuiltinServer, enabled: boolean) {
   if (!auth.canWrite || toggling.value.has(item.name)) return
   toggling.value.add(item.name)
-  try {
+  await runAction(async () => {
     await api.mcpServers.setBuiltinEnabled(props.projectId, item.name, enabled)
     toast.success(t('components.mcpServers.saved'))
     emit('changed')
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.mcpServers.saveFailed')))
-  } finally {
+  }, t('components.mcpServers.saveFailed'))
     toggling.value.delete(item.name)
-  }
 }
 
 async function test(item: McpBuiltinServer) {
   if (testing.value.has(item.name)) return
   testing.value.add(item.name)
-  try {
+  await runAction(async () => {
     const res = await api.mcpServers.testBuiltin(props.projectId, item.name)
     if (res.ok) toast.success(t('components.mcpServers.builtin.testOk', { n: res.tools.length }))
     else toast.error(t('components.mcpServers.testFailed'))
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.mcpServers.testFailed')))
-  } finally {
+  }, t('components.mcpServers.testFailed'))
     testing.value.delete(item.name)
-  }
 }
 </script>

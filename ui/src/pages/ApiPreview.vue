@@ -92,15 +92,9 @@
               </template>
               <Input v-else v-model="parameters[parameter.name]" :placeholder="parameter.name" />
             </Field>
-            <Field class="mb-4">
-              <FieldLabel>{{ t('pages.apiPreview.query') }}</FieldLabel>
-              <Input v-model="query" placeholder="limit=20&amp;offset=0" />
-            </Field>
+            <TextField :label="t('pages.apiPreview.query')" field-class="mb-4" v-model="query" placeholder="limit=20&amp;offset=0" />
             <template v-if="selected.operation.requestBody">
-              <Field v-for="field in selected.operation['x-sb-password-fields'] || []" :key="field" class="mb-4">
-                <FieldLabel>{{ field }}</FieldLabel>
-                <Input v-model="passwordValues[field]" type="password" autocomplete="new-password" :placeholder="`<${field}>`" />
-              </Field>
+              <TextField v-for="field in selected.operation['x-sb-password-fields'] || []" :key="field" class="mb-4" :label="field" v-model="passwordValues[field]" type="password" autocomplete="new-password" :placeholder="`<${field}>`" />
               <Field>
                 <FieldLabel>{{ t('pages.apiPreview.body') }}</FieldLabel>
                 <Textarea v-model="body" class="min-h-28 font-mono text-sm" spellcheck="false" />
@@ -136,7 +130,13 @@
 
           <section class="grid gap-6 xl:grid-cols-3">
             <div v-for="snippet in snippets" :key="snippet.label" class="min-w-0 rounded-xl border bg-card p-4 sm:p-5">
-              <p class="mb-3 text-sm font-medium">{{ snippet.label }}</p>
+              <div class="mb-3 flex items-center justify-between gap-2">
+                <p class="text-sm font-medium">{{ snippet.label }}</p>
+                <!-- 可见文字即无障碍名称「复制」，不加 aria-label，以便按名称定位 -->
+                <Button variant="ghost" size="sm" :data-copy-snippet="snippet.label" @click="copySnippet(snippet)">
+                  {{ t('common.copy') }}
+                </Button>
+              </div>
               <SbCodeBlock max-height="20rem">{{ snippet.code }}</SbCodeBlock>
             </div>
           </section>
@@ -155,6 +155,7 @@
 </template>
 
 <script setup lang="ts">
+import TextField from '@/components/TextField.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '@/services/api'
@@ -168,6 +169,7 @@ import type {
 } from '@/services/types'
 import { useApiParamOptions, type ParamOption } from '@/composables/useApiParamOptions'
 import { useProjectStore } from '@/stores/project'
+import { copyText } from '@/utils/clipboard'
 import PageContainer from '@/components/PageContainer.vue'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import SbCodeBlock from '@/components/SbCodeBlock.vue'
@@ -361,6 +363,11 @@ const snippets = computed(() => {
     { label: 'Go', code: `req, _ := http.NewRequest("${method}", os.Getenv("SIMPLEBASE_URL")+"${path}", ${goBody})\nreq.Header.Set("Authorization", "Bearer "+os.Getenv("SIMPLEBASE_TOKEN"))\nreq.Header.Set("Content-Type", "application/json")\nresp, err := http.DefaultClient.Do(req)` }
   ]
 })
+
+/** 复制某段调用示例原文（已代入路径参数与请求体），成功 / 失败均给出提示。 */
+function copySnippet(snippet: { label: string; code: string }) {
+  return copyText(snippet.code, t('pages.apiPreview.snippetCopied', { label: snippet.label }), t('common.copyFailed'))
+}
 
 const REMEMBER_PREFIX = 'sb.apiPreview.params.'
 

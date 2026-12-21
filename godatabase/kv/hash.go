@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/hash.go
@@ -31,7 +31,6 @@ package kv
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -45,16 +44,9 @@ func (r *HashRepo) Get(ctx context.Context, key, field string) ([]byte, error) {
 	if _, err := r.t.Key().getMetaOf(ctx, key, TypeHash); err != nil {
 		return nil, err
 	}
-	var v []byte
-	err := r.t.tx.QueryRowContext(ctx,
-		`SELECT value FROM __sb_kv_hashes WHERE "key" = ? AND field = ?`, key, field).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("kv: hash get: %w", err)
-	}
-	return v, nil
+	return queryScalar(ctx, r.t.tx, "hash get",
+		`SELECT value FROM __sb_kv_hashes WHERE "key" = ? AND field = ?`,
+		scanOne[[]byte], key, field)
 }
 
 // GetMany 批量读取 fields；values/found 与 fields 按下标一一对应。
@@ -107,18 +99,18 @@ func (r *HashRepo) Set(ctx context.Context, key string, fields map[string][]byte
 		v := fields[f]
 		if exists {
 			// K4：已存在的 field 先 UPDATE，非零即完成；剩余路径统一 INSERT。
-			res, err := r.t.tx.ExecContext(ctx,
+			aff, err := execCheckAffected(ctx, r.t.tx, "hash set update",
 				`UPDATE __sb_kv_hashes SET value = ? WHERE "key" = ? AND field = ?`, v, key, f)
 			if err != nil {
-				return 0, fmt.Errorf("kv: hash set update: %w", err)
+				return 0, err
 			}
-			if aff, _ := res.RowsAffected(); aff != 0 {
+			if aff != 0 {
 				continue
 			}
 		}
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "hash set insert",
 			`INSERT INTO __sb_kv_hashes ("key", field, value) VALUES (?, ?, ?)`, key, f, v); err != nil {
-			return 0, fmt.Errorf("kv: hash set insert: %w", err)
+			return 0, err
 		}
 	}
 	if err := kr.writeCollectionMeta(ctx, key, TypeHash, exists, int64(added)); err != nil {
@@ -190,9 +182,9 @@ func (r *HashRepo) Incr(ctx context.Context, key, field string, delta int64) (in
 	}
 	raw := []byte(strconv.FormatInt(next, 10))
 	if fieldExists {
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "hash incr update",
 			`UPDATE __sb_kv_hashes SET value = ? WHERE "key" = ? AND field = ?`, raw, key, field); err != nil {
-			return 0, fmt.Errorf("kv: hash incr update: %w", err)
+			return 0, err
 		}
 		if err := kr.touchAfterWrite(ctx, key, 0); err != nil {
 			return 0, err
@@ -202,9 +194,9 @@ func (r *HashRepo) Incr(ctx context.Context, key, field string, delta int64) (in
 	if err := kr.writeCollectionMeta(ctx, key, TypeHash, exists, 1); err != nil {
 		return 0, err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "hash incr insert",
 		`INSERT INTO __sb_kv_hashes ("key", field, value) VALUES (?, ?, ?)`, key, field, raw); err != nil {
-		return 0, fmt.Errorf("kv: hash incr insert: %w", err)
+		return 0, err
 	}
 	return next, nil
 }

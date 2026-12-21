@@ -6,6 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
+	"github.com/linkxzhou/SimpleBase/internal/agentrun"
 
 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
 )
@@ -42,6 +43,53 @@ func (h *CloudAgentHandler) ConfirmRun(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]any{"ok": true, "approve": body.Approve})
 	})
 }
+
+// AnswerQuestion 回答（或拒绝）run 正在等待的提问（POST /agent-runs/:runID/questions/:callID）。
+//
+// 与 ConfirmRun 同一套准入：写权限 + 发起人或项目管理员；run 归属、终态、重复与过期由
+// agentrun.AnswerQuestion 判定并映射为 404 question_not_found / 409 question_expired / 403。
+// 被拒绝的提交不改变等待状态，发起人仍可回答。
+func (h *CloudAgentHandler) AnswerQuestion(c echo.Context) error {
+	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {
+		p, hasPrincipal := httpkit.PrincipalFromContext(c.Request().Context())
+		if hasPrincipal && !h.canWritePrincipal(p) {
+			return httpkit.WriteError(c, echo.NewHTTPError(http.StatusForbidden, "write permission required"))
+		}
+		var body struct {
+			Action   string `json:"action"`
+			Answer   string `json:"answer"`
+			OptionID string `json:"option_id"`
+		}
+		if err := c.Bind(&body); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		action := body.Action
+		if action == "" {
+			action = questionActionSubmit
+		}
+		if action != questionActionSubmit && action != questionActionDecline {
+			return httpkit.WriteError(c, &agentrun.InvalidError{Message: "action must be submit or decline"})
+		}
+		ans := cloudagent.Answer{Declined: action == questionActionDecline}
+		if !ans.Declined {
+			ans.Text = body.Answer
+			ans.OptionID = body.OptionID
+		}
+		if h.svc == nil {
+			return httpkit.WriteError(c, agentrun.ErrStoreUnavailable)
+		}
+		if err := h.svc.AnswerQuestion(c.Request().Context(), pc.ID, p, c.Param("runID"), c.Param("callID"), ans); err != nil {
+			return httpkit.WriteError(c, err)
+		}
+		return c.JSON(http.StatusOK, map[string]any{"ok": true, "action": action})
+	})
+}
+
+// 提问回答的动作取值：submit 提交答案，decline 表示无法处理 / 拒绝回答。
+const (
+	questionActionSubmit  = "submit"
+	questionActionDecline = "decline"
+)
 
 func (h *CloudAgentHandler) ReplayEvents(c echo.Context) error {
 	return httpkit.WithProject(c, func(pc httpkit.ProjectContext) error {

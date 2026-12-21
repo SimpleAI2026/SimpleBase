@@ -295,7 +295,7 @@ func TestToolsAll(t *testing.T) {
 	}
 	// schema 可解析且 required 含 action。
 	var js map[string]any
-	if err := json.Unmarshal(PlanSchemaJSON(), &js); err != nil {
+	if err := json.Unmarshal([]byte(planSchema), &js); err != nil {
 		t.Fatalf("plan schema: %v", err)
 	}
 	if req, ok := js["required"].([]any); !ok || len(req) == 0 {

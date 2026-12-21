@@ -197,30 +197,17 @@ func (s *Store) FlushTraces(ctx context.Context) error {
 }
 
 // drainTraces 批量取空 trace 缓冲（由 Store.mu 保护调用约定）。
-func (s *Store) drainTraces() []LLMTrace {
-	s.mu.Lock()
-	batch := s.traceBuf
-	s.traceBuf = nil
-	s.mu.Unlock()
-	return batch
-}
+func (s *Store) drainTraces() []LLMTrace { return drainBuffer(s, &s.traceBuf) }
 
 // insertLLMTraces 向 ex 批量插入 trace 行；失败由调用方负责退回缓冲。
 func insertLLMTraces(ctx context.Context, ex execer, batch []LLMTrace) error {
-	var sb strings.Builder
-	sb.WriteString(`INSERT INTO sys_llm_traces(id, project_id, request_id, source, provider, model, status, stream, duration_ms, input_tokens, output_tokens, error_code, error_message, trace_id, caller, span_kind, name, input_json, output_json, tools_json, created_at) VALUES `)
-	args := make([]any, 0, len(batch)*21)
-	for i, t := range batch {
-		if i > 0 {
-			sb.WriteString(",")
-		}
-		sb.WriteString("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-		args = append(args, t.ID, t.ProjectID, t.RequestID, t.Source, t.Provider, t.Model, t.Status,
-			sqlval.BoolInt(t.Stream), t.DurationMs, t.InputTokens, t.OutputTokens, t.ErrorCode, t.ErrorMessage,
-			t.TraceID, t.Caller, t.SpanKind, t.Name, t.InputJSON, t.OutputJSON, t.ToolsJSON, traceTimeArg(t.CreatedAt))
-	}
-	_, err := ex.ExecContext(ctx, sb.String(), args...)
-	return err
+	return insertBatch(ctx, ex,
+		`INSERT INTO sys_llm_traces(id, project_id, request_id, source, provider, model, status, stream, duration_ms, input_tokens, output_tokens, error_code, error_message, trace_id, caller, span_kind, name, input_json, output_json, tools_json, created_at) VALUES `,
+		21, batch, func(args []any, t LLMTrace) []any {
+			return append(args, t.ID, t.ProjectID, t.RequestID, t.Source, t.Provider, t.Model, t.Status,
+				sqlval.BoolInt(t.Stream), t.DurationMs, t.InputTokens, t.OutputTokens, t.ErrorCode, t.ErrorMessage,
+				t.TraceID, t.Caller, t.SpanKind, t.Name, t.InputJSON, t.OutputJSON, t.ToolsJSON, traceTimeArg(t.CreatedAt))
+		})
 }
 
 // flushTracesBatch 单事务批量写 trace；空批 no-op。

@@ -59,6 +59,19 @@ type HTTPHeader = acp.HTTPHeader
 // GuardrailLimits 是运行护栏阈值。
 type GuardrailLimits = acp.GuardLimits
 
+// Question / QuestionOption / Answer 复用 acp 层提问模型。
+type (
+	Question       = acp.Question
+	QuestionOption = acp.QuestionOption
+	Answer         = acp.Answer
+)
+
+// ErrQuestionTimeout / ErrQuestionUnavailable 复用 acp 层提问哨兵错误。
+var (
+	ErrQuestionTimeout     = acp.ErrQuestionTimeout
+	ErrQuestionUnavailable = acp.ErrQuestionUnavailable
+)
+
 // Logger is the structured logging surface used by the runtime.
 type Logger interface {
 	Debug(msg string, fields ...zap.Field)
@@ -80,6 +93,16 @@ type ConfirmationWaiter interface {
 
 // ConfirmationPreparer can reserve a confirmation before its event is emitted.
 type ConfirmationPreparer interface {
+	Prepare(runID, callID, initiator string)
+}
+
+// QuestionWaiter waits for a user's answer when the agent asks a question.
+type QuestionWaiter interface {
+	Ask(ctx context.Context, runID, callID, initiator string, q Question, timeout time.Duration) (Answer, error)
+}
+
+// QuestionPreparer can reserve a question entry before its event is emitted.
+type QuestionPreparer interface {
 	Prepare(runID, callID, initiator string)
 }
 
@@ -127,6 +150,10 @@ type RunPreparation struct {
 	Headless bool
 	// WorkRoot 覆盖隔离工作区的父目录；Runtime 只清理自己创建的子目录。
 	WorkRoot string
+	// QuestionTimeout 是单次提问的等待上限；零值用 Runtime.Options.QuestionTimeout 或 DefaultQuestionTimeout。
+	QuestionTimeout time.Duration
+	// Questions 可按 run 覆盖 Runtime.Questions（可选）。
+	Questions QuestionWaiter
 }
 
 // RunProvider resolves model, instruction and host-specific MCP servers for a run.

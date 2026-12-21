@@ -633,25 +633,11 @@ func (e OAuth2HTTPExchanger) Exchange(ctx context.Context, ep ProviderEndpoint, 
 	form.Set("client_secret", clientSecret)
 	form.Set("redirect_uri", redirectURI)
 	form.Set("code_verifier", codeVerifier)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return OAuth2Token{}, ErrOAuth2ExchangeFailed
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := e.client().Do(req)
-	if err != nil {
-		return OAuth2Token{}, ErrOAuth2ExchangeFailed
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != http.StatusOK {
-		return OAuth2Token{}, ErrOAuth2ExchangeFailed
-	}
 	var payload struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil || payload.AccessToken == "" {
+	err := e.doJSON(ctx, http.MethodPost, ep.TokenURL, strings.NewReader(form.Encode()), "application/x-www-form-urlencoded", "", 64<<10, &payload)
+	if err != nil || payload.AccessToken == "" {
 		return OAuth2Token{}, ErrOAuth2ExchangeFailed
 	}
 	return OAuth2Token{AccessToken: payload.AccessToken}, nil
@@ -659,28 +645,13 @@ func (e OAuth2HTTPExchanger) Exchange(ctx context.Context, ep ProviderEndpoint, 
 
 // UserInfo 用 access token 读取 provider 用户信息并归一化。
 func (e OAuth2HTTPExchanger) UserInfo(ctx context.Context, ep ProviderEndpoint, accessToken string) (OAuth2UserInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.UserInfoURL, nil)
-	if err != nil {
-		return OAuth2UserInfo{}, ErrOAuth2ExchangeFailed
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/json")
-	resp, err := e.client().Do(req)
-	if err != nil {
-		return OAuth2UserInfo{}, ErrOAuth2ExchangeFailed
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if resp.StatusCode != http.StatusOK {
-		return OAuth2UserInfo{}, ErrOAuth2ExchangeFailed
-	}
 	var payload struct {
 		Subject  string `json:"sub"`
 		Email    string `json:"email"`
 		Verified bool   `json:"email_verified"`
 		Name     string `json:"name"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := e.doJSON(ctx, http.MethodGet, ep.UserInfoURL, nil, "", "Bearer "+accessToken, 256<<10, &payload); err != nil {
 		return OAuth2UserInfo{}, ErrOAuth2ExchangeFailed
 	}
 	return OAuth2UserInfo{
@@ -689,6 +660,30 @@ func (e OAuth2HTTPExchanger) UserInfo(ctx context.Context, ep ProviderEndpoint, 
 		EmailVerified: payload.Verified,
 		Name:          payload.Name,
 	}, nil
+}
+
+func (e OAuth2HTTPExchanger) doJSON(ctx context.Context, method, target string, body io.Reader, contentType, authHeader string, maxBytes int64, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if authHeader != "" {
+		req.Header.Set("Authorization", authHeader)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := e.client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	if resp.StatusCode != http.StatusOK {
+		return ErrOAuth2ExchangeFailed
+	}
+	return json.Unmarshal(raw, dst)
 }
 
 func (e OAuth2HTTPExchanger) client() *http.Client {

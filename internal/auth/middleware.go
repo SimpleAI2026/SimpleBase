@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -81,6 +82,19 @@ func RequireDelegable(permission Permission, extract func(ctx context.Context) (
 type SessionAuthenticator interface {
 	VerifyAccess(token string) (JWTClaims, error)
 	PrincipalFromClaims(ctx context.Context, claims JWTClaims) (Principal, error)
+}
+
+func isNilSessionAuthenticator(sessions SessionAuthenticator) bool {
+	if sessions == nil {
+		return true
+	}
+	value := reflect.ValueOf(sessions)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
 }
 
 // AuthMiddlewareWithDelegation 在 JWT 通道里识别助手委托令牌。
@@ -135,7 +149,7 @@ func AuthMiddlewareWithDelegationAndEndUser(sessions SessionAuthenticator, keys 
 					c.SetRequest(c.Request().WithContext(ctx))
 					return next(c)
 				}
-				if sessions == nil {
+				if isNilSessionAuthenticator(sessions) {
 					return echo.NewHTTPError(http.StatusUnauthorized, "invalid or expired token")
 				}
 				claims, err := sessions.VerifyAccess(raw)

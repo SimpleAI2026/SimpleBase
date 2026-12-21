@@ -1,0 +1,33 @@
+# 阶段一度量（任务 2.5）：对照冻结基线 perf-baseline/*.txt
+# 命令：python3 gofunction/bench/compare.py --base <基线 4 个文件> --new stage1/<4 个文件> --gate stage1
+# 环境见 stage1/env.txt；同机、同口径（bench/run_baseline.sh）
+
+benchmark              tier     base ns/op      new ns/op   speedup   allocs0   allocs1
+NativeFib22            -             37981          39621     0.96x         0         0
+NativeJSON             -               143            144     0.99x         3         3
+NativeText             -             15598          17080     0.91x       258       258
+RunJSONFib22           -           7019737        3063552     2.29x        32        38
+ScriptFib22            -           7219210        3069104     2.35x        21        27
+ScriptJSON             -             58629          61833     0.95x      1621      1621
+ScriptText             -            161494         156537     1.03x      4259      3959
+ExecArithLoop          A            148423          85083     1.74x      1829      1835
+ExecCall100            A             17961           7609     2.36x        25        31
+ExecFloatLoop          A            284835         185317     1.54x     10007     10013
+ExecGcdLoop            A            193983         114135     1.70x      1212      1218
+ExecNestedLoop         A            216788         107837     2.01x      2769      2775
+ExecClosure100         B             44752          38442     1.16x       647       646
+ExecFib18              B           1001362         449962     2.23x         7        13
+ExecMethod100          B             33104          23199     1.43x       629       635
+ExecExternal100        C             34923          18532     1.88x       608       314
+ExecMap100             C             33323          23249     1.43x       330       336
+ExecSlice100           C             98124          81423     1.21x      2438      2444
+ExecString100          C             35485          26851     1.32x       705       711
+BuildProgram           D             26926          27480     0.98x       623       639
+RunJSONCacheHit        D             19360          14866     1.30x       377       383
+RunJSONCacheMiss       D             55038          53434     1.03x      1138      1153
+
+ExecFib18 2.23x（进度线 >= 1.5x）
+ExecArithLoop 1.74x（进度线 >= 1.3x）
+噪声警告：BuildProgram 基线 极差 12.6% > 10%
+噪声警告：RunJSONCacheMiss 基线 极差 15.3% > 10%
+门禁 stage1：PASS

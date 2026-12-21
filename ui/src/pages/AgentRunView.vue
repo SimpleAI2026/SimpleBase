@@ -2,21 +2,15 @@
   <ProjectScope>
     <PageContainer :subtitle="t('pages.agentRuns.subtitle')">
       <div class="flex flex-col gap-4">
-        <!-- 版本不匹配 / 引擎不可用 -->
-        <p
-          v-if="versionMismatch"
-          class="rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
-          data-runview-version-mismatch
-        >
-          {{ t('components.agentRun.versionMismatch') }}
-        </p>
-        <p
-          v-else-if="engineUnavailable"
-          class="rounded-xl border border-warning/40 bg-warning/5 p-3 text-sm text-warning"
-          data-runview-engine-unavailable
-        >
-          {{ t('components.agentRun.engineUnavailable') }}
-        </p>
+        <!-- 版本不匹配 / 引擎不可用 / 状态未知（可重试） -->
+        <AgentCapabilityNotice
+          :version-mismatch="capsState.versionMismatch.value"
+          :unavailable="capsState.engineUnavailable.value"
+          :unknown="capsState.state.value.kind === 'unknown'"
+          :detail="capsState.caps.value?.acpDetail"
+          :pending="capsState.pending.value"
+          @reload="capsState.reload"
+        />
 
         <!-- 窄屏：左栏收起为摘要条；右栏走 Sheet。 -->
         <button
@@ -40,10 +34,6 @@
             class="flex min-w-0 flex-col gap-3 p-3"
             data-workspace-nav
           >
-            <Button variant="outline" size="sm" class="w-full" data-runview-new-thread @click="openWorkspace">
-              <PlusIcon data-icon="inline-start" />
-              {{ t('components.agentWorkspace.newThread') }}
-            </Button>
             <div class="flex flex-col gap-2">
               <p class="text-xs font-medium text-muted-foreground">{{ t('components.agentRun.railThreads') }}</p>
               <ul class="flex flex-col gap-1">
@@ -157,7 +147,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronDownIcon, PanelLeftIcon, PanelRightIcon, PlusIcon, UsersIcon } from '@lucide/vue'
+import { ChevronDownIcon, PanelLeftIcon, PanelRightIcon, UsersIcon } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -167,10 +157,14 @@ import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
 import ConversationView from '@/components/agent/ConversationView.vue'
 import AgentRunRail from '@/components/agent/run/AgentRunRail.vue'
+import AgentCapabilityNotice from '@/components/agent/AgentCapabilityNotice.vue'
+import { useAgentCapabilities } from '@/composables/useAgentCapabilities'
 import { useLoadState } from '@/composables/useLoadState'
 import { api } from '@/services/api'
-import type { AgentMessage, AgentThread, ChatMsg } from '@/services/types'
-import { capabilityFlags, toAgentView, toGuardrailWarning, toRunView, type AgentView, type CapabilityFlags, type GuardrailWarning, type RunView } from '@/components/agent/agent-view'
+import type { AgentMessage, AgentThread, ChatMsg, CloudAgent } from '@/services/types'
+import { i18n, type LocaleCode } from '@/locales'
+import { agentDisplayName } from '@/utils/agent-names'
+import { toAgentView, toGuardrailWarning, toRunView, type AgentView, type GuardrailWarning, type RunView } from '@/components/agent/agent-view'
 import { useProjectStore } from '@/stores/project'
 
 const { t } = useI18n()
@@ -190,7 +184,8 @@ const state = useLoadState({ fallback: 'components.agentRun.loadFailed' })
 const threads = ref<AgentThread[]>([])
 const messages = ref<ChatMsg[]>([])
 const runDetail = ref<{ run: RunView; threadId: string; threadTitle: string } | null>(null)
-const capabilities = ref<CapabilityFlags | null>(null)
+const capsState = useAgentCapabilities({ projectId: () => project.id })
+const capabilities = capsState.caps
 const history = ref<RunView[]>([])
 
 const runView = computed<RunView | null>(() => runDetail.value?.run ?? null)
@@ -199,14 +194,8 @@ const headerTitle = computed(() => runDetail.value?.threadTitle || runView.value
 const agentView = computed<AgentView | null>(() => (agentId.value ? toAgentView({ id: agentId.value }) : null))
 const initiatorName = computed(() => runView.value?.initiatorId || '')
 
-const versionMismatch = computed(() => {
-  const caps = capabilities.value
-  return !!caps && caps.protocolVersion > 0 && caps.protocolVersion !== 4
-})
-const engineUnavailable = computed(() => capabilities.value?.acpReady === false)
-
 const rawMessages = ref<unknown[]>([])
-const agentNamesMap = ref<Record<string, string>>({})
+const rawAgents = ref<CloudAgent[]>([])
 
 /** 护栏告警：从消息上读（guardrail_kind / guardrail_count / guardrail_tool）。 */
 const warnings = computed<GuardrailWarning[]>(() => {
@@ -218,7 +207,10 @@ const warnings = computed<GuardrailWarning[]>(() => {
   return list
 })
 
-const agentNames = computed<Record<string, string>>(() => ({ ...agentNamesMap.value }))
+const agentNames = computed<Record<string, string>>(() => {
+  const locale = i18n.global.locale.value as LocaleCode
+  return Object.fromEntries(rawAgents.value.map((agent) => [agent.id, agentDisplayName(agent, locale)]))
+})
 
 /** 服务端消息 → 对话气泡。 */
 function toChatMsg(message: AgentMessage): ChatMsg {
@@ -264,12 +256,7 @@ async function load(): Promise<void> {
 async function loadAuxiliary(): Promise<void> {
   const projectId = project.id
   if (!projectId) return
-  try {
-    const caps = await api.agentThreads.capabilities(projectId)
-    capabilities.value = capabilityFlags(caps)
-  } catch {
-    capabilities.value = { protocolVersion: 0, acpReady: false, llmConfigured: false, runtime: '' }
-  }
+  await capsState.reload()
   if (!agentId.value) return
   try {
     threads.value = await api.agentThreads.list(projectId, agentId.value)
@@ -277,15 +264,15 @@ async function loadAuxiliary(): Promise<void> {
     threads.value = []
   }
   try {
-    const agents = await api.agents.list(projectId)
-    agentNamesMap.value = Object.fromEntries(agents.map((agent) => [agent.id, agent.name]))
+    rawAgents.value = await api.agents.list(projectId)
   } catch {
-    agentNamesMap.value = {}
+    rawAgents.value = []
   }
 }
 
 function openThread(id: string): void {
-  void router.push(`/console/threads/${id}`)
+  if (!id) return
+  void router.push({ name: 'agent-threads', query: { thread: id } })
 }
 
 function openWorkspace(): void {
@@ -296,6 +283,7 @@ watch(
   () => [project.id, agentId.value, runId.value],
   () => {
     if (!project.id) return
+    capsState.reset()
     void load()
     void loadAuxiliary()
   },

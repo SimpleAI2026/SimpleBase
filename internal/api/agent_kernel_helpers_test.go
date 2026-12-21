@@ -33,8 +33,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/labstack/echo/v4"
-	"io"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -77,60 +75,6 @@ func openMemoryDB(t *testing.T) *sql.DB {
 		_ = db.Close()
 	})
 	return db
-}
-
-func pathMatchesProject(path, project string) bool {
-	if strings.HasPrefix(path, "/go/") {
-		parts := strings.Split(strings.Trim(path, "/"), "/")
-		return len(parts) >= 2 && parts[1] == project
-	}
-	return strings.Contains(path, "/projects/"+project+"/") || strings.HasSuffix(path, "/projects/"+project)
-}
-
-func skillWrite(method, path string, body []byte) bool {
-	if method == http.MethodGet || method == http.MethodHead {
-		return false
-	}
-	if strings.Contains(path, "/query") || strings.HasPrefix(path, "/go/") {
-		return false
-	}
-	if strings.Contains(path, "/kv") && strings.Contains(string(body), `"GET"`) {
-		return false
-	}
-	return true
-}
-
-func skillPayload(method, path string) (int, string) {
-	switch {
-	case method == http.MethodPost && strings.HasSuffix(path, "/databases"):
-		return http.StatusCreated, `{"id":"shop","name":"shop","status":"ready"}`
-	case strings.Contains(path, "/schema/tables"):
-		return http.StatusCreated, `{"name":"orders"}`
-	case strings.Contains(path, "/execute"):
-		return http.StatusOK, `{"rows_affected":1}`
-	case strings.Contains(path, "/query"):
-		return http.StatusOK, `{"columns":["amount"],"rows":[[10]],"row_count":1}`
-	case strings.Contains(path, "/kv"):
-		return http.StatusOK, `{"ok":true}`
-	case strings.Contains(path, "/trigger"):
-		return http.StatusAccepted, `{"status":"accepted"}`
-	case strings.Contains(path, "/cron-jobs"):
-		return http.StatusCreated, `{"id":"job1"}`
-	case strings.HasPrefix(path, "/go/"):
-		return http.StatusOK, `{"result":"hi"}`
-	case strings.Contains(path, "/gofunctions"):
-		return http.StatusCreated, `{"name":"hello"}`
-	case strings.Contains(path, "/s3/objects"):
-		return http.StatusCreated, `{"key":"readme","size":5}`
-	default:
-		return http.StatusOK, `{"ok":true}`
-	}
-}
-
-func writeAPI(w http.ResponseWriter, status int, code string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": code}})
 }
 
 // scriptStep 是一步脚本化输出。
@@ -243,176 +187,10 @@ func (e scriptExecutor) Run(ctx context.Context, in cloudagent.ExecutorInput, em
 	}
 }
 
-// mustListAgents 返回某项目的全部助手（测试辅助）。
-func mustListAgents(t *testing.T, store *systemdb.Store) []systemdb.CloudAgent {
-	t.Helper()
-	list, err := store.ListCloudAgents(context.Background(), "testprj1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return list
-}
-
-func hasType(evs []sseEv, typ string) bool {
-	for _, ev := range evs {
-		if ev.Type == typ {
-			return true
-		}
-	}
-	return false
-}
-
-func typesOf(evs []sseEv) string {
-	var b strings.Builder
-	for _, ev := range evs {
-		if b.Len() > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(ev.Type)
-	}
-	return b.String()
-}
-
-func lastReason(evs []sseEv) string {
-	for i := len(evs) - 1; i >= 0; i-- {
-		if evs[i].Type == "end" {
-			reason, _ := evs[i].Raw["reason"].(string)
-			return reason
-		}
-	}
-	return ""
-}
-
-func joinResults(evs []sseEv) string {
-	var b strings.Builder
-	for _, ev := range evs {
-		if ev.Type == "tool_result" || ev.Type == "error" {
-			b.WriteString(ev.Data)
-		}
-	}
-	return b.String()
-}
-
-func resultIsError(evs []sseEv, code string) bool {
-	for _, ev := range evs {
-		if ev.Type != "tool_result" {
-			continue
-		}
-		if ev.Raw["is_error"] != true {
-			continue
-		}
-		if strings.Contains(ev.Data, code) {
-			return true
-		}
-	}
-	return false
-}
-
-func callAndRun(t *testing.T, evs []sseEv) (string, string) {
-	t.Helper()
-	for i := len(evs) - 1; i >= 0; i-- {
-		ev := evs[i]
-		if ev.Type == "confirmation_required" || ev.Type == "tool_start" || ev.Type == "run" {
-			callID, _ := ev.Raw["call_id"].(string)
-			runID, _ := ev.Raw["run_id"].(string)
-			if ev.Type == "run" && runID != "" && callID == "" {
-				continue
-			}
-			if runID != "" {
-				return callID, runID
-			}
-		}
-	}
-	// run id is on every event written by streamRun.
-	for _, ev := range evs {
-		if runID, _ := ev.Raw["run_id"].(string); runID != "" {
-			callID, _ := ev.Raw["call_id"].(string)
-			return callID, runID
-		}
-	}
-	t.Fatalf("no run id in %s", typesOf(evs))
-	return "", ""
-}
-
-type sseEv struct {
-	ID   int64
-	Type string
-	Raw  map[string]any
-	Data string
-}
-
 type skillHit struct {
 	Method string
 	Path   string
 	Status int
-}
-
-type skillData struct {
-	mu     sync.Mutex
-	hits   []skillHit
-	reg    *auth.DelegationRegistry
-	secret string
-}
-
-func (d *skillData) reset() {
-	d.mu.Lock()
-	d.hits = nil
-	d.mu.Unlock()
-}
-func (d *skillData) count(method, pathPart string, only2xx bool) int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	n := 0
-	for _, h := range d.hits {
-		if h.Method == method && strings.Contains(h.Path, pathPart) && (!only2xx || (h.Status >= 200 && h.Status < 300)) {
-			n++
-		}
-	}
-	return n
-}
-func (d *skillData) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
-	_ = r.Body.Close()
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	claims, err := auth.VerifyJWT(d.secret, token, time.Now())
-	if err != nil || d.reg.Revoked(claims.JWTID, time.Now()) {
-		writeAPI(w, http.StatusUnauthorized, "invalid_token")
-		d.record(r.Method, r.URL.Path, http.StatusUnauthorized)
-		return
-	}
-	principal, err := auth.PrincipalFromDelegation(claims)
-	if err != nil || claims.ProjectID == "" || !pathMatchesProject(r.URL.Path, claims.ProjectID) {
-		writeAPI(w, http.StatusForbidden, "forbidden")
-		d.record(r.Method, r.URL.Path, http.StatusForbidden)
-		return
-	}
-	if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "simplebase-system") {
-		writeAPI(w, http.StatusForbidden, "system_database_protected")
-		d.record(r.Method, r.URL.Path, http.StatusForbidden)
-		return
-	}
-	if skillWrite(r.Method, r.URL.Path, body) {
-		if _, ok := principal.Permissions[auth.DatabaseWrite]; !ok {
-			writeAPI(w, http.StatusForbidden, "forbidden")
-			d.record(r.Method, r.URL.Path, http.StatusForbidden)
-			return
-		}
-	}
-	if strings.Contains(string(body), "slow") {
-		d.record(r.Method, r.URL.Path, 0)
-		<-r.Context().Done()
-		return
-	}
-	status, payload := skillPayload(r.Method, r.URL.Path)
-	d.record(r.Method, r.URL.Path, status)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(payload))
-}
-func (d *skillData) record(method, path string, status int) {
-	d.mu.Lock()
-	d.hits = append(d.hits, skillHit{method, path, status})
-	d.mu.Unlock()
 }
 
 // openAgentStore 打开带系统 schema 的内存系统库（单连接；与 agenthttp 测试夹具同形）。

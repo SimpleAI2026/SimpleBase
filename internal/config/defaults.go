@@ -116,19 +116,21 @@ func defaultS3Config() S3Config {
 
 func defaultLLMConfig() LLMConfig {
 	return LLMConfig{
-		Enabled:            true,
-		Providers:          map[string]ProviderConfig{},
-		AgentRunTimeout:    defaultAgentRunTimeout,
-		AgentRunTimeoutMax: defaultAgentRunTimeoutMax,
+		Enabled:                   true,
+		Providers:                 map[string]ProviderConfig{},
+		AgentRunTimeout:           defaultAgentRunTimeout,
+		AgentRunTimeoutMax:        defaultAgentRunTimeoutMax,
+		ResponsesDefaultMaxTokens: defaultResponsesDefaultMaxTokens,
 	}
 }
 
 func defaultAgentConfig() AgentConfig {
 	return AgentConfig{
-		SkillsCLI:      true,
-		DelegationTTL:  15 * time.Minute,
-		ConfirmTimeout: 2 * time.Minute,
-		MCP:            MCPConfig{Builtin: true},
+		SkillsCLI:       true,
+		DelegationTTL:   15 * time.Minute,
+		ConfirmTimeout:  2 * time.Minute,
+		QuestionTimeout: 30 * time.Minute,
+		MCP:             MCPConfig{Builtin: true},
 		ACP: ACPConfig{
 			Enabled:              false,
 			Command:              "codex-acp",

@@ -7,7 +7,7 @@
 // 调用架构：useAgentCollaboration → createCollabEvents；agent-collab-plan 复用本层的
 // ensureTurnContainer / ensureRuntime / ensureBubble / syncTasks。
 import { computed, type Ref } from 'vue'
-import type { AgentPlanDecision, AgentTask, AgentTaskEvent, AgentTurn, ChatMsg } from '@/services/types'
+import type { AgentPlanDecision, AgentQuestionEvent, AgentTask, AgentTaskEvent, AgentTurn, ChatMsg } from '@/services/types'
 
 /** 单个任务在界面上的运行态。 */
 export interface TaskRuntime {
@@ -26,6 +26,15 @@ export interface PendingConfirmation {
   callId: string
   argv: string[]
   message: string
+}
+
+/** 群轮次里某个子 run 正在等待回答的提问（run 停下等人，不判轮次失败）。 */
+export interface PendingQuestion {
+  runId: string
+  callId: string
+  /** 轮次任务 ID：气泡按它定位，与 showQuestion 一起决定卡片挂在哪。 */
+  taskId?: string
+  question: AgentQuestionEvent
 }
 
 export interface PendingPlan {
@@ -255,3 +264,7 @@ export function createCollabEvents(deps: CollabEventsDeps) {
     clearRuntimes
   }
 }
+
+
+/** 协作事件应用层的返回类型。 */
+export type CollabEvents = ReturnType<typeof createCollabEvents>

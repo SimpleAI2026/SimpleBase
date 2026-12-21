@@ -150,7 +150,7 @@ func testSQLLimits() SQLLimits {
 	}
 }
 
-func setupSQLTestRouter(t *testing.T, svc *fakeSQLService, writable bool) *echo.Echo {
+func setupSQLTestRouter(t *testing.T, svc SQLService, writable bool) *echo.Echo {
 	t.Helper()
 	e := echo.New()
 	e.HideBanner = true

@@ -37,14 +37,8 @@
 
         <div v-if="editable && inProjectScope" class="flex flex-col gap-5">
           <div class="grid gap-5 sm:grid-cols-2">
-            <Field>
-              <FieldLabel>{{ t('pages.apiPreview.rateLimit.perSecond') }}</FieldLabel>
-              <Input v-model="perSecond" type="number" min="1" :max="settings.max.perSecond" class="font-mono" />
-            </Field>
-            <Field>
-              <FieldLabel>{{ t('pages.apiPreview.rateLimit.perMinute') }}</FieldLabel>
-              <Input v-model="perMinute" type="number" min="1" :max="settings.max.perMinute" class="font-mono" />
-            </Field>
+            <TextField v-model="perSecond" :label="t('pages.apiPreview.rateLimit.perSecond')" type="number" min="1" :max="settings.max.perSecond" class="font-mono" />
+            <TextField v-model="perMinute" :label="t('pages.apiPreview.rateLimit.perMinute')" type="number" min="1" :max="settings.max.perMinute" class="font-mono" />
           </div>
           <div class="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             <Button class="w-full sm:w-auto" size="sm" :disabled="saving || !canSave" @click="save">{{ t('pages.apiPreview.rateLimit.save') }}</Button>
@@ -87,8 +81,8 @@ import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Field, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import TextField from '@/components/TextField.vue'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   projectId: string
@@ -212,15 +206,12 @@ async function save() {
 async function reset() {
   resetOpen.value = false
   saving.value = true
-  try {
+  await runAction(async () => {
     await api.rateLimits.remove(props.projectId, props.method, props.path)
     patchCache((settings.value?.rules ?? []).filter((r) => !(r.method === props.method && r.path === props.path)))
     fillFromSettings()
     toast.success(t('pages.apiPreview.rateLimit.resetDone'))
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.apiPreview.rateLimit.resetFailed')))
-  } finally {
+  }, t('pages.apiPreview.rateLimit.resetFailed'))
     saving.value = false
-  }
 }
 </script>

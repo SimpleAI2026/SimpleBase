@@ -3,14 +3,43 @@ import { api } from '@/services/api'
 import { t } from '@/locales'
 import { toast } from 'vue-sonner'
 import { errorMessage } from '@/utils/format'
-import { agentRunFailureText, isResumableCode, isRetryableCode } from '@/utils/agent-errors'
-import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolProgress, applyToolResult, applyToolStart, settleToolCards } from '@/utils/tool-cards'
-import type { AgentPlanDecision, AgentRunMetrics, AgentStreamHandlers, ChatMsg, LlmStreamConnection } from '@/services/types'
-import { applyToolExtra, toGuardrailWarning, type GuardrailWarning } from '@/components/agent/agent-view'
-import { applyPlanDecision, replayPlanDecisions } from '@/utils/plan-replay'
+import { replayPlanDecisions } from '@/utils/plan-replay'
+import { settleToolCards } from '@/utils/tool-cards'
+import type { AgentPlanDecision, AgentQuestionAnswerRequest, AgentQuestionEvent, AgentRunMetrics, ChatMsg, LlmStreamConnection } from '@/services/types'
+import type { GuardrailWarning } from '@/components/agent/agent-view'
+import {
+  createConversationHandlers,
+  type AgentPhase,
+  type ConversationHandlers,
+  type ConversationHandlerState
+} from '@/composables/agent-conversation-handlers'
 
-/** 运行阶段：前端必须追踪流式回调，工具期间不回落。 */
-export type AgentPhase = 'idle' | 'thinking' | 'streaming' | 'tool' | 'awaiting_confirm' | 'done' | 'error' | 'canceled'
+export type { AgentPhase } from '@/composables/agent-conversation-handlers'
+
+function statusTextFor(
+  phase: AgentPhase,
+  elapsedMs: number,
+  toolName: string,
+  metrics: AgentRunMetrics | null,
+  lastError: { text: string } | null
+): string {
+  const secs = Math.floor(elapsedMs / 1000)
+  if (phase === 'thinking') return t('agentPhase.thinking', { s: secs })
+  if (phase === 'awaiting_confirm') return t('agentPhase.awaitingConfirm')
+  if (phase === 'awaiting_answer') return t('agentPhase.awaitingAnswer')
+  if (phase === 'tool') return t('agentPhase.tool', { name: toolName })
+  if (phase === 'streaming') return t('agentPhase.streaming', { s: secs })
+  if (phase === 'done' && metrics) {
+    return t('agentPhase.done', {
+      secs: (metrics.duration_ms / 1000).toFixed(1),
+      tokens: metrics.prompt_tokens + metrics.completion_tokens,
+      calls: metrics.tool_calls
+    })
+  }
+  if (phase === 'canceled') return t('agentPhase.canceled')
+  if (phase === 'error') return lastError?.text || t('agentPhase.runFailed')
+  return ''
+}
 
 export interface ConversationOptions {
   projectId: () => string
@@ -37,6 +66,8 @@ export function useAgentConversation(opts: ConversationOptions) {
   /** 待重试的失败 run id（空表示无失败 run）。 */
   const failedRunId = ref('')
   const confirmation = ref<{ callId: string; argv: string[]; message: string } | null>(null)
+  /** 等待用户回答的问题（run 停下等人，不判失败；回答后同一 run 继续）。 */
+  const question = ref<AgentQuestionEvent | null>(null)
   /**
    * 当前计划（固定助手会话）：由 plan 帧叠加得到，打开会话时从历史 plan 调用重放。
    * 单助手的 plan 帧不触发整轮确认，也不暂停流。
@@ -49,7 +80,17 @@ export function useAgentConversation(opts: ConversationOptions) {
   let timer: ReturnType<typeof setInterval> | null = null
   let started = 0
 
-  const sending = computed(() => phase.value === 'thinking' || phase.value === 'streaming' || phase.value === 'tool' || phase.value === 'awaiting_confirm')
+  const state: ConversationHandlerState = {
+    phase, elapsedMs, toolName, metrics, runId, lastError, failedRunId, confirmation, question, plan, guardrail
+  }
+  const bindHandlers = createConversationHandlers({
+    state,
+    messages: () => opts.messages(),
+    applySpeaker,
+    cleanup
+  })
+
+  const sending = computed(() => phase.value === 'thinking' || phase.value === 'streaming' || phase.value === 'tool' || phase.value === 'awaiting_confirm' || phase.value === 'awaiting_answer')
 
   /**
    * 末条助手气泡是否可「继续」：可续跑错误。
@@ -62,23 +103,9 @@ export function useAgentConversation(opts: ConversationOptions) {
     return last?.role === 'assistant' && !!last.resumable
   })
 
-  const statusText = computed(() => {
-    const secs = Math.floor(elapsedMs.value / 1000)
-    if (phase.value === 'thinking') return t('agentPhase.thinking', { s: secs })
-    if (phase.value === 'awaiting_confirm') return t('agentPhase.awaitingConfirm')
-    if (phase.value === 'tool') return t('agentPhase.tool', { name: toolName.value })
-    if (phase.value === 'streaming') return t('agentPhase.streaming', { s: secs })
-    if (phase.value === 'done' && metrics.value) {
-      return t('agentPhase.done', {
-        secs: (metrics.value.duration_ms / 1000).toFixed(1),
-        tokens: metrics.value.prompt_tokens + metrics.value.completion_tokens,
-        calls: metrics.value.tool_calls
-      })
-    }
-    if (phase.value === 'canceled') return t('agentPhase.canceled')
-    if (phase.value === 'error') return lastError.value?.text || t('agentPhase.runFailed')
-    return ''
-  })
+  const statusText = computed(() =>
+    statusTextFor(phase.value, elapsedMs.value, toolName.value, metrics.value, lastError.value)
+  )
 
   function begin() {
     phase.value = 'thinking'
@@ -89,16 +116,15 @@ export function useAgentConversation(opts: ConversationOptions) {
     lastError.value = null
     failedRunId.value = ''
     confirmation.value = null
+    question.value = null
     guardrail.value = null
     started = Date.now()
     timer = setInterval(() => { elapsedMs.value = Date.now() - started }, 1000)
   }
 
-  type Handlers = AgentStreamHandlers & { onReply?: (reply: ChatMsg) => void }
-
   function start(
     body: { content: string; mentions: { agent_id: string }[]; module?: string; agentId?: string; retry_of_run_id?: string; continue_of_run_id?: string },
-    handlers: Handlers
+    handlers: ConversationHandlers
   ) {
     stop(false)
     begin()
@@ -129,7 +155,7 @@ export function useAgentConversation(opts: ConversationOptions) {
    * 续接后台仍在运行的 run（切换界面后回到会话）：新建 assistant 气泡，
    * 从头回放事件缓存重建正文 / 工具卡，再跟随到 end。
    */
-  function attach(id: string, handlers: Handlers & { module?: string; agentId?: string } = {}) {
+  function attach(id: string, handlers: ConversationHandlers & { module?: string; agentId?: string } = {}) {
     stop(false)
     begin()
     runId.value = id
@@ -144,123 +170,6 @@ export function useAgentConversation(opts: ConversationOptions) {
     reply.agentId = agentId
     const module = opts.moduleOf?.(agentId)
     if (module) reply.module = module
-  }
-
-  function bindHandlers(reply: ChatMsg, handlers: Handlers, attached: boolean): AgentStreamHandlers {
-    return {
-      onRun: (id, agentId) => {
-        runId.value = id
-        if (agentId) applySpeaker(reply, agentId)
-        handlers.onRun?.(id, agentId)
-      },
-      onThinking: (ms, content) => {
-        elapsedMs.value = ms
-        // 工具执行期间的 thinking 心跳不应把 phase 拉回 thinking。
-        if (phase.value !== 'tool' && phase.value !== 'awaiting_confirm') phase.value = 'thinking'
-        if (content) reply.thinking = (reply.thinking || '') + content
-        handlers.onThinking?.(ms, content)
-      },
-      onToken: (text) => { phase.value = 'streaming'; reply.content += text; handlers.onToken?.(text) },
-      onToolCallDelta: (name, argsDelta, callId) => {
-        toolName.value = name
-        phase.value = 'tool'
-        reply.toolCalls = applyToolDelta(reply.toolCalls || [], name, argsDelta, callId)
-        handlers.onToolCallDelta?.(name, argsDelta, callId)
-      },
-      onToolCall: (name, args, callId) => {
-        toolName.value = name
-        if (phase.value !== 'awaiting_confirm') phase.value = 'tool'
-        reply.toolCalls = applyToolCall(reply.toolCalls || [], name, args, callId)
-        handlers.onToolCall?.(name, args, callId)
-      },
-      onToolStart: (name, callId) => {
-        toolName.value = name
-        phase.value = 'tool'
-        reply.toolCalls = applyToolStart(reply.toolCalls || [], name, callId)
-        handlers.onToolStart?.(name, callId)
-      },
-      onConfirmationRequired: (callId, argv, message) => {
-        phase.value = 'awaiting_confirm'
-        confirmation.value = { callId, argv, message }
-        reply.toolCalls = applyToolConfirmation(reply.toolCalls || [], callId, argv)
-        handlers.onConfirmationRequired?.(callId, argv, message)
-      },
-      onConfirmationResolved: (callId, approved) => {
-        if (confirmation.value?.callId === callId) confirmation.value = null
-        if (phase.value === 'awaiting_confirm') phase.value = 'tool'
-        handlers.onConfirmationResolved?.(callId, approved)
-      },
-      onToolResult: (name, content, callId, durationMs, isError, truncated, extra) => {
-        // 工具结果到达后保持 tool → thinking（等下一个 token），而非立即 streaming。
-        phase.value = 'thinking'
-        confirmation.value = null
-        reply.toolCalls = applyToolResult(reply.toolCalls || [], name, { content, durationMs, isError, truncated }, callId)
-        // SSE v4：子代理归属（parent_call_id）与文件变更块（diffs）。
-        applyToolExtra(reply.toolCalls || [], callId, extra)
-        handlers.onToolResult?.(name, content, callId, durationMs, isError, truncated, extra)
-      },
-      onToolProgress: (name, elapsed, callId) => {
-        // 心跳同步运行时长（长工具期间前端可见进度，不回落 thinking）。
-        elapsedMs.value = elapsed
-        reply.toolCalls = applyToolProgress(reply.toolCalls || [], name, elapsed, callId)
-        handlers.onToolProgress?.(name, elapsed, callId)
-      },
-      onUsage: (value) => { metrics.value = value; handlers.onUsage?.(value) },
-      onGuardrailWarning: (event) => {
-        // 护栏告警：重复调用等阈值触发。只记最新一条，界面显示提示条。
-        const warning = toGuardrailWarning(event)
-        if (warning) guardrail.value = warning
-        handlers.onGuardrailWarning?.(event)
-      },
-      onPlan: (ev) => {
-        plan.value = applyPlanDecision(plan.value, ev.decision)
-        handlers.onPlan?.(ev)
-      },
-      onEnd: (reason, code) => {
-        reply.toolCalls = settleToolCards(reply.toolCalls || [], reason)
-        if (reason === 'timeout') {
-          phase.value = 'error'
-          const errorCode = code || 'llm_timeout'
-          const text = agentRunFailureText({ code: errorCode })
-          lastError.value = { code: errorCode, text }
-          failedRunId.value = runId.value
-          reply.error = text
-          reply.errorCode = errorCode
-          reply.retryable = true
-          reply.resumable = true
-        } else {
-          phase.value = reason === 'canceled' ? 'canceled' : 'done'
-          if (reason === 'canceled') reply.canceled = true
-        }
-        cleanup()
-        handlers.onEnd?.(reason)
-      },
-      onError: (e) => {
-        const err = e as Error & { code?: string; retryable?: boolean; resumable?: boolean }
-        // 续接失败（事件已过期 stream_gap 等）不代表 run 失败：回到空闲，由宿主刷新消息。
-        if (attached) {
-          phase.value = 'idle'
-          const list = opts.messages()
-          const idx = list.indexOf(reply)
-          if (idx >= 0) list.splice(idx, 1)
-          cleanup()
-          handlers.onError?.(e)
-          return
-        }
-        reply.toolCalls = settleToolCards(reply.toolCalls || [], 'error')
-        const text = agentRunFailureText(err)
-        phase.value = 'error'
-        lastError.value = { code: err?.code, text }
-        failedRunId.value = runId.value
-        reply.error = text
-        reply.errorCode = err?.code
-        // 后端 SSE error 帧带 retryable / resumable；缺失时按错误码映射（同一口径）。
-        reply.retryable = typeof err?.retryable === 'boolean' ? err.retryable : isRetryableCode(err?.code)
-        reply.resumable = typeof err?.resumable === 'boolean' ? err.resumable : isResumableCode(err?.code)
-        cleanup()
-        handlers.onError?.(e)
-      }
-    }
   }
 
   /** 打开会话时用历史消息里的 plan 调用重放当前计划（固定助手会话）。 */
@@ -291,6 +200,27 @@ export function useAgentConversation(opts: ConversationOptions) {
       }
     } catch (e) {
       toast.error(errorMessage(e, t('pages.agents.confirmFailed')))
+    }
+  }
+
+  /**
+   * 回答提问：submit 提交答案 / 选项，decline 表示无法处理。
+   *
+   * 失败时保留问题卡让用户重试（与 resolveConfirm 同一口径）：静默清空会让
+   * 用户以为答案已提交，而 run 仍在等待。
+   */
+  async function resolveQuestion(body: AgentQuestionAnswerRequest) {
+    const pending = question.value
+    const currentRunId = runId.value
+    if (!pending || !currentRunId) return
+    try {
+      await api.agentThreads.answerQuestion(opts.projectId(), currentRunId, pending.callId, body)
+      if (runId.value === currentRunId && question.value?.callId === pending.callId) {
+        question.value = null
+        if (phase.value === 'awaiting_answer') phase.value = 'thinking'
+      }
+    } catch (e) {
+      toast.error(errorMessage(e, t('pages.agents.answerFailed')))
     }
   }
 
@@ -330,8 +260,9 @@ export function useAgentConversation(opts: ConversationOptions) {
     lastError.value = null
     failedRunId.value = ''
     confirmation.value = null
+    question.value = null
     guardrail.value = null
   }
 
-  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, plan, guardrail, canContinue, start, attach, stop, clear, clearPlan, seedPlan, resolveConfirm }
+  return { phase, statusText, metrics, runId, sending, lastError, failedRunId, elapsedMs, confirmation, question, plan, guardrail, canContinue, start, attach, stop, clear, clearPlan, seedPlan, resolveConfirm, resolveQuestion }
 }

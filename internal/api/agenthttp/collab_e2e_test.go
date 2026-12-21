@@ -46,7 +46,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"
 	"github.com/linkxzhou/SimpleBase/gocloudagent/group"
+	"github.com/linkxzhou/SimpleBase/internal/agentrun"
 	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
 	"github.com/linkxzhou/SimpleBase/internal/systemdb"
@@ -843,4 +845,64 @@ func TestCollabResumeFailedTurn(t *testing.T) {
 	if len(tasks) != 1 || tasks[0].Status != systemdb.TaskStatusCompleted {
 		t.Fatalf("task after resume: %+v", tasks)
 	}
+}
+
+// TestWorkspaceCapabilitiesReportsACPComposition 断言能力响应把「是否启用」与「内核是否可用」分开：
+// 注入执行器（测试 / 宿主内执行内核）时报告可发起运行，不报「运行引擎不可用」；
+// 未启用与内核缺失给出不同诊断原因，前端据此选择文案。
+func TestWorkspaceCapabilitiesReportsACPComposition(t *testing.T) {
+	readCaps := func(t *testing.T, h *agentHarness) workspaceCapabilitiesDTO {
+		t.Helper()
+		rec := h.req(http.MethodGet, "/agent-workspace-capabilities", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("capabilities: %d %s", rec.Code, rec.Body.String())
+		}
+		var dto workspaceCapabilitiesDTO
+		if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
+			t.Fatal(err)
+		}
+		return dto
+	}
+
+	t.Run("executor injected", func(t *testing.T) {
+		// 默认 harness 注入了剧本执行器、没有外部 codex-acp：必须报告可用。
+		h := newAgentHarnessWithConfig(t, agentrun.Config{LLMConfigured: true, MaxConcurrentDefault: harnessMaxConcurrent}, nil, fakellm.Script{NonStreamContent: "ok"})
+		dto := readCaps(t, h)
+		if !dto.ACPReady || dto.ACPDetail != agentrun.ACPDetailExecutorInjected {
+			t.Fatalf("injected executor must be ready: %+v", dto)
+		}
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		h := newAgentHarnessWithConfig(t, agentrun.Config{LLMConfigured: true, MaxConcurrentDefault: harnessMaxConcurrent}, nil, fakellm.Script{NonStreamContent: "ok"})
+		// 去掉注入执行器，模拟真实部署里 acp.enabled=false：
+		rt := &cloudagent.Runtime{Options: cloudagent.RunOptions{Command: "definitely-not-installed-acp"}}
+		h.handler.svc = agentrun.NewServiceWithStore(
+			agentrun.Config{LLMConfigured: true, MaxConcurrentDefault: harnessMaxConcurrent, ACPEnabled: false}, h.store, rt, nil)
+		t.Cleanup(func() { _ = h.handler.svc.Close(context.Background()) })
+
+		dto := readCaps(t, h)
+		if dto.ACPEnabled || dto.ACPReady {
+			t.Fatalf("disabled must not be ready: %+v", dto)
+		}
+		if dto.ACPDetail != agentrun.ACPDetailDisabled {
+			t.Fatalf("detail = %q", dto.ACPDetail)
+		}
+	})
+
+	t.Run("missing binary", func(t *testing.T) {
+		h := newAgentHarnessWithConfig(t, agentrun.Config{LLMConfigured: true, MaxConcurrentDefault: harnessMaxConcurrent}, nil, fakellm.Script{NonStreamContent: "ok"})
+		rt := &cloudagent.Runtime{Options: cloudagent.RunOptions{Command: "definitely-not-installed-acp"}}
+		h.handler.svc = agentrun.NewServiceWithStore(
+			agentrun.Config{LLMConfigured: true, MaxConcurrentDefault: harnessMaxConcurrent, ACPEnabled: true}, h.store, rt, nil)
+		t.Cleanup(func() { _ = h.handler.svc.Close(context.Background()) })
+
+		dto := readCaps(t, h)
+		if !dto.ACPEnabled || dto.ACPReady {
+			t.Fatalf("enabled without binary must not be ready: %+v", dto)
+		}
+		if !strings.Contains(dto.ACPDetail, "binary not found") {
+			t.Fatalf("detail = %q", dto.ACPDetail)
+		}
+	})
 }

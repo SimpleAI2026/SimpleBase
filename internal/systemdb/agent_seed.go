@@ -100,11 +100,9 @@ func (s *Store) SeedDefaultCloudAgentsWithSandbox(ctx context.Context, projectID
 
 // SeedDefaultCloudAgentsWithCapabilities 仅为已启用的能力播种 CLI 专用助手。
 func (s *Store) SeedDefaultCloudAgentsWithCapabilities(ctx context.Context, projectID string, sandboxAvailable, skillsCLI bool) (err error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return connErr
+	if _, err := s.conn(); err != nil {
+		return err
 	}
-
 	// 单写进程内同项目播种必须串行；每个等待者均可被自己的 context 取消。
 	release, err := s.seedLocks.Lock(ctx, projectID)
 	if err != nil {
@@ -129,13 +127,11 @@ func (s *Store) SeedDefaultCloudAgentsWithCapabilities(ctx context.Context, proj
 		if dismissed[spec.BuiltinKey] || existing[spec.BuiltinKey] {
 			continue
 		}
-		res, err := sqlDB.ExecContext(ctx, `UPDATE sys_cloud_agents SET builtin_key=? WHERE project_id=? AND module=? AND name=? AND builtin_key='' AND archived_at IS NULL`, spec.BuiltinKey, projectID, spec.Module, spec.Name)
+		matched, err := s.execAffectRows(ctx, `UPDATE sys_cloud_agents SET builtin_key=? WHERE project_id=? AND module=? AND name=? AND builtin_key='' AND archived_at IS NULL`, spec.BuiltinKey, projectID, spec.Module, spec.Name)
 		if err != nil {
 			return err
 		}
-		matched, _ := res.RowsAffected()
 		if matched > 0 {
-			s.notifyWrite(ctx)
 			continue
 		}
 		if spec.BuiltinKey == "general" && sandboxAvailable {
@@ -151,21 +147,17 @@ func (s *Store) SeedDefaultCloudAgentsWithCapabilities(ctx context.Context, proj
 
 // agentSeedKeys 只查询当前项目，扫描完成后立即释放连接供播种写入使用。
 func (s *Store) agentSeedKeys(ctx context.Context, query, projectID string) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, query, projectID)
+	rows, err := queryList(ctx, s, func(row rowScanner) (string, error) {
+		var key string
+		err := row.Scan(&key)
+		return key, err
+	}, query, projectID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	keys := make(map[string]bool, len(defaultCloudAgentSpecs))
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return nil, err
-		}
+	for _, key := range rows {
 		keys[key] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return keys, nil
 }

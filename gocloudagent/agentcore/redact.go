@@ -54,7 +54,18 @@ func RedactSecrets(s string) string {
 		key := m[:strings.Index(m, ":")]
 		return key + `:"[REDACTED]"`
 	})
-	out = secretLineRE.ReplaceAllString(out, "$1=[REDACTED]")
+	// JSON 形态已经被上一轮整体替换；非 JSON 规则必须跳过已脱敏的值，
+	// 否则会把 `"api_key":"[REDACTED]"` 再改写成残缺的 `"api_key=[REDACTED]]"`。
+	out = secretLineRE.ReplaceAllStringFunc(out, func(m string) string {
+		if strings.Contains(m, "[REDACTED") {
+			return m
+		}
+		sub := secretLineRE.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		return sub[1] + "=[REDACTED]"
+	})
 	out = awsKeyRE.ReplaceAllString(out, "[REDACTED_AWS_KEY]")
 	out = bearerRE.ReplaceAllString(out, "Bearer [REDACTED]")
 	out = apiTokenRE.ReplaceAllString(out, "[REDACTED_API_KEY]")

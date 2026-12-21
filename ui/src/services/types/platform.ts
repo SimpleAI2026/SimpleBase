@@ -32,38 +32,6 @@ export interface TrendPoint {
   errors: number
 }
 
-/**
- * 监控摘要原始 JSON：后端 snake_case，兼容旧版 camelCase（snake 优先）。
- * 字段全部经 Number / optionalNumber 兜底，故为 unknown。
- */
-export interface MetricsSummaryWire {
-  total_requests?: unknown
-  totalRequests?: unknown
-  error_rate?: unknown
-  errorRate?: unknown
-  avg_latency_ms?: unknown
-  avgLatencyMs?: unknown
-  active_databases?: unknown
-  activeDatabases?: unknown
-  latency_p50_ms?: unknown
-  latencyP50Ms?: unknown
-  latency_p90_ms?: unknown
-  latencyP90Ms?: unknown
-  latency_p99_ms?: unknown
-  latencyP99Ms?: unknown
-  latency_sample_count?: unknown
-  latencySampleCount?: unknown
-  latency_overflow_ms?: unknown
-  latencyOverflowMs?: unknown
-}
-
-/** 趋势点原始 JSON（字段经 String / Number 兜底）。 */
-export interface TrendPointWire {
-  date?: unknown
-  requests?: unknown
-  errors?: unknown
-}
-
 export interface S3Object {
   key: string
   size: number
@@ -137,45 +105,6 @@ export interface LogRetention {
   scope: string
   keepDays: number
   updatedAt: string
-}
-
-/**
- * 日志事件原始 JSON：兼容 snake_case / camelCase / Go 默认 PascalCase（按此优先级）。
- * fields_json / request_id 原样透传（null 归一为 undefined），其余经 String 兜底。
- */
-export interface LogEventWire {
-  id?: unknown
-  ID?: unknown
-  project_id?: unknown
-  projectId?: unknown
-  ProjectID?: unknown
-  level?: unknown
-  Level?: unknown
-  logger?: unknown
-  Logger?: unknown
-  message?: unknown
-  Message?: unknown
-  fields_json?: string | null
-  fieldsJson?: string | null
-  FieldsJSON?: string | null
-  request_id?: string | null
-  requestId?: string | null
-  RequestID?: string | null
-  occurred_at?: unknown
-  occurredAt?: unknown
-  OccurredAt?: unknown
-}
-
-/** 日志保留策略原始 JSON（三种命名风格，字段经 String / Number 兜底）。 */
-export interface LogRetentionWire {
-  scope?: unknown
-  Scope?: unknown
-  keep_days?: unknown
-  keepDays?: unknown
-  KeepDays?: unknown
-  updated_at?: unknown
-  updatedAt?: unknown
-  UpdatedAt?: unknown
 }
 
 /** 项目级模型连接 + 默认对话参数（服务端 sys_llm_settings）。 */
@@ -545,51 +474,6 @@ export interface CronJobRunItem {
   createdAt: string
 }
 
-/**
- * 后端定时任务原始 JSON（snake_case，internal/api/cronjob_handler.go 的 cronJobDTO）。
- * 仅供 http-api 映射使用：经 String/Number/Boolean 兜底的字段标为 unknown；
- * 原样透传（`|| undefined`）的时间字段按后端契约标为字符串。
- */
-export interface CronJobWire {
-  id?: unknown
-  name?: unknown
-  description?: unknown
-  schedule_kind?: unknown
-  cron_expr?: unknown
-  interval_seconds?: unknown
-  run_at?: string | null
-  target_kind?: unknown
-  agent_id?: unknown
-  agent_thread_id?: unknown
-  agent_prompt?: unknown
-  func_file?: unknown
-  func_export?: unknown
-  input_json?: unknown
-  enabled?: unknown
-  last_run_at?: string | null
-  next_run_at?: string | null
-  last_status?: unknown
-  last_error?: unknown
-  run_count?: unknown
-  target_missing?: unknown
-  created_at?: unknown
-  updated_at?: unknown
-}
-
-/** 后端定时任务执行记录原始 JSON（cronJobRunDTO）。 */
-export interface CronJobRunWire {
-  id?: unknown
-  job_id?: unknown
-  trigger?: unknown
-  status?: unknown
-  error?: unknown
-  duration_ms?: unknown
-  response_json?: unknown
-  started_at?: string | null
-  finished_at?: string | null
-  created_at?: unknown
-}
-
 export interface CronJobCreate {
   name: string
   description: string
@@ -722,30 +606,6 @@ export interface OpenAPIDocument {
   /** 有序的模块标签列表：顺序即 API 预览的分组顺序。 */
   tags?: OpenAPITag[]
   paths: Record<string, Record<string, OpenAPIOperation>>
-}
-
-/** GET /v1/projects/:id/rate-limits 响应中的单条覆盖规则（wire 形状）。 */
-export interface RateLimitRuleWire {
-  method: string
-  path: string
-  per_second: number
-  per_minute: number
-  updated_at: string
-}
-
-/** 限频值（wire 形状）。 */
-export interface RateLimitValueWire {
-  per_second: number
-  per_minute: number
-}
-
-/** GET /v1/projects/:id/rate-limits 响应（wire 形状）。 */
-export interface RateLimitSettingsWire {
-  enabled: boolean
-  defaults: RateLimitValueWire
-  max: RateLimitValueWire
-  rules: RateLimitRuleWire[]
-  can_manage: boolean
 }
 
 /** 限频值（UI 形状）。 */

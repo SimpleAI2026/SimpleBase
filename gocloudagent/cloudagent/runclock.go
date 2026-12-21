@@ -36,12 +36,8 @@ import (
 // 「run 太久没有进展」与用户取消（context.Canceled）区分开。
 var errRunIdle = errors.New("cloud agent: run idle timeout")
 
-const (
-	// defaultRunIdleTimeout 是未配置时的空闲超时（与宿主 llm.agent_run_timeout 默认同口径）。
-	defaultRunIdleTimeout = 300 * time.Second
-	// defaultRunTimeoutMax 是未配置时的硬上限。
-	defaultRunTimeoutMax = 30 * time.Minute
-)
+// defaultRunIdleTimeout 是未配置时的空闲超时（与宿主 llm.agent_run_timeout 默认同口径）。
+const defaultRunIdleTimeout = 300 * time.Second
 
 // idleClock 是 run 的空闲计时：定时器到点即触发 fire（取消 run）。
 //
@@ -53,6 +49,7 @@ type idleClock struct {
 	idle     time.Duration
 	deadline time.Time
 	timer    *time.Timer
+	gen      uint64 // 每次重设定时器 +1；onTimer 凭它丢弃已被取代的旧回调
 	inflight int
 	fired    bool
 	stopped  bool
@@ -107,6 +104,12 @@ func (c *idleClock) exitTool() {
 	c.armLocked()
 }
 
+// enterWait 在等待用户回答期间暂停空闲计时（硬上限仍生效）。
+func (c *idleClock) enterWait() { c.enterTool() }
+
+// exitWait 在用户回答或超时后恢复空闲计时。
+func (c *idleClock) exitWait() { c.exitTool() }
+
 // stop 在 run 收尾时停止计时（幂等）。
 func (c *idleClock) stop() {
 	if c == nil {
@@ -132,7 +135,9 @@ func (c *idleClock) armLocked() {
 		c.fireLocked()
 		return
 	}
-	c.timer = time.AfterFunc(wait, c.onTimer)
+	c.gen++
+	gen := c.gen
+	c.timer = time.AfterFunc(wait, func() { c.onTimer(gen) })
 }
 
 func (c *idleClock) stopTimerLocked() {
@@ -150,10 +155,12 @@ func (c *idleClock) fireLocked() {
 	}
 }
 
-func (c *idleClock) onTimer() {
+// onTimer 是定时器回调。Stop 管不住「已到点、正阻塞在 c.mu 上」的旧回调：
+// 它拿到锁时若定时器已被 touch / enterTool 重设，就不是这一轮的到期，必须丢弃。
+func (c *idleClock) onTimer(gen uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.fired || c.stopped {
+	if c.fired || c.stopped || gen != c.gen {
 		return
 	}
 	c.fireLocked()

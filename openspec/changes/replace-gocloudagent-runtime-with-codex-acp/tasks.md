@@ -8,6 +8,7 @@
 - [x] 0.2 `internal/systemdb/{agents.go,agent_runs.go}`：行类型、默认值回填、`guardrails_json` 编解码；新增过滤分页与窗口聚合查询（按助手成功率 / token / 耗时 / 来源）
 - [x] 0.3 `internal/config/config_agent_types.go` 与 `config.example.yaml`：新增 `agent.acp`（`enabled`/`command`/`codex_path`/`llm_mode`/`handshake_timeout`/`close_grace`/`queue_timeout`/`sandbox_mode`/`max_concurrent_default`/`workspace_root`）与默认值函数、校验
 - [x] 0.4 在 `openspec/changes/.../design.md` 已完成；补充实例 reset 操作说明到 `docs/`（升级须知）
+- [x] 0.5 修复 `agent.acp` 的 YAML 映射遗漏：`internal/config/yaml.go` 的 `yamlAgent` 补 `ACP yamlACP`，`applyYAMLAgent` 落 10 个字段（此前 `config.yaml` 的 `agent.acp.*` 被静默忽略，`enabled: true` 不生效，控制台一直报「本实例未启用运行引擎」）；`internal/config/agent_config_test.go` 增 `TestAgentACPYAMLMapping` 锁住映射，`go test ./internal/config` 通过
 
 ## 1. `gocloudagent/acp`：ACP 封装与 Codex Profile
 
@@ -95,7 +96,8 @@
 
 ## 9. 端到端验收
 
-> 9.7 为静态校验，已完成；8.2 的镜像内 ACP 握手已在 GitHub Actions 验收（见上）。9.1–9.6 / 9.8 / 9.9 仍需真实模型凭据与前后端同版本镜像，本机无 `codex-acp` / `codex` 二进制、未执行。
+> 9.7 为静态校验，已完成；8.2 的镜像内 ACP 握手已在 GitHub Actions 验收（见上）。9.1–9.6 / 9.8 / 9.9 仍需真实模型凭据与前后端同版本镜像，未执行。本机现已能发现 `codex-acp` / `codex` 二进制（以实际 PATH 为准），但未完成真实模型/镜像验收；这些未完成项已由 `fix-cloud-agent-console-integration` 接管，本清单保留原记录。
+> 2026-12-15 复核：仍缺少真实模型凭据、可用的同版本镜像与旧 v3 前端产物；9.1–9.6 / 9.8 / 9.9 继续按 SKIP 记录，不伪造勾选。旧路由重定向与 375px 工作台 E2E 的已完成部分记录在 `fix-cloud-agent-console-integration`。
 
 - [ ] 9.1 单助手：direct 与 gateway 两种模型路径各跑通一次流式 run，token 正确落库，`sys_llm_traces` 形态符合模式
 - [ ] 9.2 子代理嵌套与 diff 渲染；护栏告警与暂停

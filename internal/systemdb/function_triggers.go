@@ -30,7 +30,6 @@ package systemdb
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"github.com/linkxzhou/SimpleBase/godatabase/sqlval"
 	"time"
@@ -54,25 +53,49 @@ type FunctionTrigger struct {
 }
 
 func (s *Store) CreateFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return FunctionTrigger{}, connErr
-	}
+	out, err := s.createFunctionTrigger(ctx, trigger)
+	s.dropTriggers(trigger.ProjectID)
+	return out, err
+}
 
+func (s *Store) dropTriggers(projectID string) {
+	if s != nil {
+		s.triggersCache().Delete(projectID)
+	}
+}
+
+func (s *Store) createFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
 	now := time.Now().UTC()
 	if trigger.ID == "" {
 		trigger.ID = uuid.NewString()
 	}
 	trigger.CreatedAt, trigger.UpdatedAt = now, now
 	events, _ := json.Marshal(trigger.Events)
-	_, err := sqlDB.ExecContext(ctx, `INSERT INTO sys_function_triggers(id, project_id, kind, target, events_json, func_file, func_export, filter, enabled, created_by, created_at, updated_at, archived_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`, trigger.ID, trigger.ProjectID, trigger.Kind, trigger.Target, string(events), trigger.FuncFile, trigger.FuncExport, trigger.Filter, sqlval.BoolInt(trigger.Enabled), trigger.CreatedBy, now, now)
-	if err == nil {
-		s.notifyWrite(ctx)
-	}
+	err := s.execNotify(ctx, `INSERT INTO sys_function_triggers(id, project_id, kind, target, events_json, func_file, func_export, filter, enabled, created_by, created_at, updated_at, archived_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`, trigger.ID, trigger.ProjectID, trigger.Kind, trigger.Target, string(events), trigger.FuncFile, trigger.FuncExport, trigger.Filter, sqlval.BoolInt(trigger.Enabled), trigger.CreatedBy, now, now)
 	return trigger, err
 }
 
 func (s *Store) ListFunctionTriggers(ctx context.Context, projectID string) ([]FunctionTrigger, error) {
+	if s == nil {
+		return s.listFunctionTriggers(ctx, projectID)
+	}
+	// 单飞会让并发调用方共享同一次查询：用脱离取消的 ctx，某个调用方断开不得把错误传给其他等待者。
+	v, err := s.triggersCache().Do(projectID, func() ([]FunctionTrigger, error) {
+		return s.listFunctionTriggers(context.WithoutCancel(ctx), projectID)
+	})
+	if err != nil || v == nil {
+		return v, err
+	}
+	// 返回副本（含 Events 切片）：调用方改动不得污染缓存。
+	out := make([]FunctionTrigger, len(v))
+	for i := range v {
+		out[i] = v[i]
+		out[i].Events = append([]string(nil), v[i].Events...)
+	}
+	return out, nil
+}
+
+func (s *Store) listFunctionTriggers(ctx context.Context, projectID string) ([]FunctionTrigger, error) {
 	return queryList(ctx, s, scanFunctionTrigger, `SELECT id, project_id, kind, target, events_json, func_file, func_export, filter, enabled, created_by, created_at, updated_at FROM sys_function_triggers WHERE project_id = ? AND archived_at IS NULL ORDER BY created_at, id`, projectID)
 }
 
@@ -82,25 +105,27 @@ func (s *Store) GetFunctionTrigger(ctx context.Context, projectID, id string) (F
 }
 
 func (s *Store) UpdateFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return FunctionTrigger{}, connErr
-	}
+	out, err := s.updateFunctionTrigger(ctx, trigger)
+	s.dropTriggers(trigger.ProjectID)
+	return out, err
+}
 
+func (s *Store) updateFunctionTrigger(ctx context.Context, trigger FunctionTrigger) (FunctionTrigger, error) {
 	trigger.UpdatedAt = time.Now().UTC()
 	events, _ := json.Marshal(trigger.Events)
-	result, err := sqlDB.ExecContext(ctx, `UPDATE sys_function_triggers SET kind=?, target=?, events_json=?, func_file=?, func_export=?, filter=?, enabled=?, updated_at=? WHERE project_id=? AND id=? AND archived_at IS NULL`, trigger.Kind, trigger.Target, string(events), trigger.FuncFile, trigger.FuncExport, trigger.Filter, sqlval.BoolInt(trigger.Enabled), trigger.UpdatedAt, trigger.ProjectID, trigger.ID)
-	if err != nil {
+	if err := s.execAffectOne(ctx, `UPDATE sys_function_triggers SET kind=?, target=?, events_json=?, func_file=?, func_export=?, filter=?, enabled=?, updated_at=? WHERE project_id=? AND id=? AND archived_at IS NULL`, trigger.Kind, trigger.Target, string(events), trigger.FuncFile, trigger.FuncExport, trigger.Filter, sqlval.BoolInt(trigger.Enabled), trigger.UpdatedAt, trigger.ProjectID, trigger.ID); err != nil {
 		return FunctionTrigger{}, err
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return FunctionTrigger{}, sql.ErrNoRows
-	}
-	s.notifyWrite(ctx)
 	return trigger, nil
 }
 
 func (s *Store) ArchiveFunctionTrigger(ctx context.Context, projectID, id string) error {
+	err := s.archiveFunctionTrigger(ctx, projectID, id)
+	s.dropTriggers(projectID)
+	return err
+}
+
+func (s *Store) archiveFunctionTrigger(ctx context.Context, projectID, id string) error {
 	return s.execAffectOne(ctx,
 		`UPDATE sys_function_triggers SET archived_at=?, updated_at=?, enabled=0 WHERE project_id=? AND id=? AND archived_at IS NULL`,
 		time.Now().UTC(), time.Now().UTC(), projectID, id)

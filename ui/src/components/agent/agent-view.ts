@@ -35,6 +35,10 @@ export interface AgentView {
   name: string
   module: string
   description: string
+  /** 系统提示词：编辑助手时不能被描述覆盖。 */
+  systemPrompt: string
+  toolIds: string[]
+  modelOverride: string
   identityMode: AgentIdentityMode
   framework: string
   guardrails: AgentGuardrails
@@ -65,7 +69,12 @@ export interface RunView {
 /** 运行时能力（后端 agent-workspace-capabilities）。 */
 export interface CapabilityFlags {
   protocolVersion: number
+  /** 是否启用 ACP 运行时（agent.acp.enabled）。 */
+  acpEnabled: boolean
+  /** 当前能否发起运行；false 才是「运行引擎不可用」。 */
   acpReady: boolean
+  /** 不可用原因或可用方式：disabled / executor_injected / 内核探活失败原文。 */
+  acpDetail: string
   llmConfigured: boolean
   runtime: string
 }
@@ -143,11 +152,15 @@ export function toGuardrails(raw: unknown): AgentGuardrails {
 
 /** 助手行归一化。 */
 export function toAgentView(source: unknown): AgentView {
+  const toolIds = field(source, 'toolIds', 'tool_ids')
   return {
     id: text(source, 'id'),
     name: text(source, 'name'),
     module: text(source, 'module'),
     description: text(source, 'description'),
+    systemPrompt: text(source, 'systemPrompt', 'system_prompt'),
+    toolIds: Array.isArray(toolIds) ? toolIds.map(String) : [],
+    modelOverride: text(source, 'modelOverride', 'model_override'),
     identityMode: identityModeOf(source),
     framework: text(source, 'framework') || DEFAULT_FRAMEWORK,
     guardrails: toGuardrails(field(source, 'guardrails', 'guardrails_json')),
@@ -189,7 +202,10 @@ export function toRunView(source: unknown): RunView {
 export function capabilityFlags(source: unknown): CapabilityFlags {
   return {
     protocolVersion: count(source, 'protocolVersion', 'protocol_version'),
+    acpEnabled: flag(source, false, 'acpEnabled', 'acp_enabled'),
+    // 缺省 false 仍是 fail-closed：只有成功响应里明确 true 才算可用。
     acpReady: flag(source, false, 'acpReady', 'acp_ready'),
+    acpDetail: text(source, 'acpDetail', 'acp_detail'),
     llmConfigured: flag(source, true, 'llmConfigured', 'llm_configured'),
     runtime: text(source, 'runtime') || DEFAULT_FRAMEWORK
   }
@@ -333,4 +349,17 @@ export function toolDiffs(source: unknown): ToolDiff[] {
 export function toPercent(ratio: number): string {
   const n = Number.isFinite(ratio) ? ratio : 0
   return `${(n * 100).toFixed(1)}%`
+}
+
+const SOURCE_KEY_MAP: Record<string, string> = {
+  cron: 'pages.agentRuns.sourceCron',
+  trigger: 'pages.agentRuns.sourceTrigger',
+  collab: 'pages.agentRuns.sourceCollab',
+  manual: 'pages.agentRuns.sourceManual'
+}
+
+/** 运行来源展示文案（全局运行列表与运行详情边栏共用）。 */
+export function runSourceLabel(source: string, t: (key: string) => string): string {
+  const key = SOURCE_KEY_MAP[source]
+  return key ? t(key) : '-'
 }

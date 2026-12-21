@@ -1,0 +1,774 @@
+diff --git a/internal/agentbridge/access_test.go b/internal/agentbridge/access_test.go
+--- a/internal/agentbridge/access_test.go
++++ b/internal/agentbridge/access_test.go
+@@ -437,11 +437,6 @@
+ 	return c, nil
+ }
+ func (s *seqStream) Close() error { return nil }
+-
+-type oneNilStream struct{}
+ 
+-func (oneNilStream) Next() (*providers.StreamChunk, error) { return nil, nil }
+-func (oneNilStream) Close() error                          { return nil }
+-
+ func intPtr(v int) *int           { return &v }
+ func floatPtr(v float64) *float64 { return &v }
+diff --git a/internal/agentbridge/failclosed_test.go b/internal/agentbridge/failclosed_test.go
+--- a/internal/agentbridge/failclosed_test.go
++++ b/internal/agentbridge/failclosed_test.go
+@@ -141,13 +141,6 @@
+ 	}
+ }
+ 
+-// plainLLM 直接给出最终回答，不产生工具调用。
+-type plainLLM struct{}
+-
+-func (plainLLM) Chat(context.Context, string, cloudagent.ChatRequest) (cloudagent.ChatResponse, error) {
+-	return cloudagent.ChatResponse{Content: "done"}, nil
+-}
+-
+ // staticSettings 是固定返回一组项目模型设置的 SettingsReader。
+ type staticSettings struct{ settings LLMSettings }
+ 
+diff --git a/internal/api/agent_kernel_helpers_test.go b/internal/api/agent_kernel_helpers_test.go
+--- a/internal/api/agent_kernel_helpers_test.go
++++ b/internal/api/agent_kernel_helpers_test.go
+@@ -33,8 +33,6 @@
+ 	"encoding/json"
+ 	"fmt"
+ 	"github.com/labstack/echo/v4"
+-	"io"
+-	"net/http"
+ 	"net/http/httptest"
+ 	"strings"
+ 	"sync"
+@@ -79,60 +77,6 @@
+ 	return db
+ }
+ 
+-func pathMatchesProject(path, project string) bool {
+-	if strings.HasPrefix(path, "/go/") {
+-		parts := strings.Split(strings.Trim(path, "/"), "/")
+-		return len(parts) >= 2 && parts[1] == project
+-	}
+-	return strings.Contains(path, "/projects/"+project+"/") || strings.HasSuffix(path, "/projects/"+project)
+-}
+-
+-func skillWrite(method, path string, body []byte) bool {
+-	if method == http.MethodGet || method == http.MethodHead {
+-		return false
+-	}
+-	if strings.Contains(path, "/query") || strings.HasPrefix(path, "/go/") {
+-		return false
+-	}
+-	if strings.Contains(path, "/kv") && strings.Contains(string(body), `"GET"`) {
+-		return false
+-	}
+-	return true
+-}
+-
+-func skillPayload(method, path string) (int, string) {
+-	switch {
+-	case method == http.MethodPost && strings.HasSuffix(path, "/databases"):
+-		return http.StatusCreated, `{"id":"shop","name":"shop","status":"ready"}`
+-	case strings.Contains(path, "/schema/tables"):
+-		return http.StatusCreated, `{"name":"orders"}`
+-	case strings.Contains(path, "/execute"):
+-		return http.StatusOK, `{"rows_affected":1}`
+-	case strings.Contains(path, "/query"):
+-		return http.StatusOK, `{"columns":["amount"],"rows":[[10]],"row_count":1}`
+-	case strings.Contains(path, "/kv"):
+-		return http.StatusOK, `{"ok":true}`
+-	case strings.Contains(path, "/trigger"):
+-		return http.StatusAccepted, `{"status":"accepted"}`
+-	case strings.Contains(path, "/cron-jobs"):
+-		return http.StatusCreated, `{"id":"job1"}`
+-	case strings.HasPrefix(path, "/go/"):
+-		return http.StatusOK, `{"result":"hi"}`
+-	case strings.Contains(path, "/gofunctions"):
+-		return http.StatusCreated, `{"name":"hello"}`
+-	case strings.Contains(path, "/s3/objects"):
+-		return http.StatusCreated, `{"key":"readme","size":5}`
+-	default:
+-		return http.StatusOK, `{"ok":true}`
+-	}
+-}
+-
+-func writeAPI(w http.ResponseWriter, status int, code string) {
+-	w.Header().Set("Content-Type", "application/json")
+-	w.WriteHeader(status)
+-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": code}})
+-}
+-
+ // scriptStep 是一步脚本化输出。
+ //
+ // 执行内核已换成 codex-acp（子进程），进程内不再有模型流增量，因此这里用包内
+@@ -240,180 +184,14 @@
+ 		}
+ 		emit(acp.Event{Type: acp.EventToolResult, CallID: callID, Name: callName,
+ 			Content: out, IsError: strings.Contains(out, `"ok":false`)})
+-	}
+-}
+-
+-// mustListAgents 返回某项目的全部助手（测试辅助）。
+-func mustListAgents(t *testing.T, store *systemdb.Store) []systemdb.CloudAgent {
+-	t.Helper()
+-	list, err := store.ListCloudAgents(context.Background(), "testprj1")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	return list
+-}
+-
+-func hasType(evs []sseEv, typ string) bool {
+-	for _, ev := range evs {
+-		if ev.Type == typ {
+-			return true
+-		}
+-	}
+-	return false
+-}
+-
+-func typesOf(evs []sseEv) string {
+-	var b strings.Builder
+-	for _, ev := range evs {
+-		if b.Len() > 0 {
+-			b.WriteByte(',')
+-		}
+-		b.WriteString(ev.Type)
+-	}
+-	return b.String()
+-}
+-
+-func lastReason(evs []sseEv) string {
+-	for i := len(evs) - 1; i >= 0; i-- {
+-		if evs[i].Type == "end" {
+-			reason, _ := evs[i].Raw["reason"].(string)
+-			return reason
+-		}
+-	}
+-	return ""
+-}
+-
+-func joinResults(evs []sseEv) string {
+-	var b strings.Builder
+-	for _, ev := range evs {
+-		if ev.Type == "tool_result" || ev.Type == "error" {
+-			b.WriteString(ev.Data)
+-		}
+-	}
+-	return b.String()
+-}
+-
+-func resultIsError(evs []sseEv, code string) bool {
+-	for _, ev := range evs {
+-		if ev.Type != "tool_result" {
+-			continue
+-		}
+-		if ev.Raw["is_error"] != true {
+-			continue
+-		}
+-		if strings.Contains(ev.Data, code) {
+-			return true
+-		}
+ 	}
+-	return false
+ }
+ 
+-func callAndRun(t *testing.T, evs []sseEv) (string, string) {
+-	t.Helper()
+-	for i := len(evs) - 1; i >= 0; i-- {
+-		ev := evs[i]
+-		if ev.Type == "confirmation_required" || ev.Type == "tool_start" || ev.Type == "run" {
+-			callID, _ := ev.Raw["call_id"].(string)
+-			runID, _ := ev.Raw["run_id"].(string)
+-			if ev.Type == "run" && runID != "" && callID == "" {
+-				continue
+-			}
+-			if runID != "" {
+-				return callID, runID
+-			}
+-		}
+-	}
+-	// run id is on every event written by streamRun.
+-	for _, ev := range evs {
+-		if runID, _ := ev.Raw["run_id"].(string); runID != "" {
+-			callID, _ := ev.Raw["call_id"].(string)
+-			return callID, runID
+-		}
+-	}
+-	t.Fatalf("no run id in %s", typesOf(evs))
+-	return "", ""
+-}
+-
+-type sseEv struct {
+-	ID   int64
+-	Type string
+-	Raw  map[string]any
+-	Data string
+-}
+-
+ type skillHit struct {
+ 	Method string
+ 	Path   string
+ 	Status int
+-}
+-
+-type skillData struct {
+-	mu     sync.Mutex
+-	hits   []skillHit
+-	reg    *auth.DelegationRegistry
+-	secret string
+-}
+-
+-func (d *skillData) reset() {
+-	d.mu.Lock()
+-	d.hits = nil
+-	d.mu.Unlock()
+-}
+-func (d *skillData) count(method, pathPart string, only2xx bool) int {
+-	d.mu.Lock()
+-	defer d.mu.Unlock()
+-	n := 0
+-	for _, h := range d.hits {
+-		if h.Method == method && strings.Contains(h.Path, pathPart) && (!only2xx || (h.Status >= 200 && h.Status < 300)) {
+-			n++
+-		}
+-	}
+-	return n
+-}
+-func (d *skillData) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+-	body, _ := io.ReadAll(r.Body)
+-	_ = r.Body.Close()
+-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+-	claims, err := auth.VerifyJWT(d.secret, token, time.Now())
+-	if err != nil || d.reg.Revoked(claims.JWTID, time.Now()) {
+-		writeAPI(w, http.StatusUnauthorized, "invalid_token")
+-		d.record(r.Method, r.URL.Path, http.StatusUnauthorized)
+-		return
+-	}
+-	principal, err := auth.PrincipalFromDelegation(claims)
+-	if err != nil || claims.ProjectID == "" || !pathMatchesProject(r.URL.Path, claims.ProjectID) {
+-		writeAPI(w, http.StatusForbidden, "forbidden")
+-		d.record(r.Method, r.URL.Path, http.StatusForbidden)
+-		return
+-	}
+-	if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "simplebase-system") {
+-		writeAPI(w, http.StatusForbidden, "system_database_protected")
+-		d.record(r.Method, r.URL.Path, http.StatusForbidden)
+-		return
+-	}
+-	if skillWrite(r.Method, r.URL.Path, body) {
+-		if _, ok := principal.Permissions[auth.DatabaseWrite]; !ok {
+-			writeAPI(w, http.StatusForbidden, "forbidden")
+-			d.record(r.Method, r.URL.Path, http.StatusForbidden)
+-			return
+-		}
+-	}
+-	if strings.Contains(string(body), "slow") {
+-		d.record(r.Method, r.URL.Path, 0)
+-		<-r.Context().Done()
+-		return
+-	}
+-	status, payload := skillPayload(r.Method, r.URL.Path)
+-	d.record(r.Method, r.URL.Path, status)
+-	w.Header().Set("Content-Type", "application/json")
+-	w.WriteHeader(status)
+-	_, _ = w.Write([]byte(payload))
+ }
+-func (d *skillData) record(method, path string, status int) {
+-	d.mu.Lock()
+-	d.hits = append(d.hits, skillHit{method, path, status})
+-	d.mu.Unlock()
+-}
+ 
+ // openAgentStore 打开带系统 schema 的内存系统库（单连接；与 agenthttp 测试夹具同形）。
+ func openAgentStore(t *testing.T) *systemdb.Store {
+diff --git a/internal/api/agenthttp/agent_e2e_harness_test.go b/internal/api/agenthttp/agent_e2e_harness_test.go
+--- a/internal/api/agenthttp/agent_e2e_harness_test.go
++++ b/internal/api/agenthttp/agent_e2e_harness_test.go
+@@ -196,17 +196,7 @@
+ 		return `{"jobs":[{"id":"job1","name":"nightly","schedule":"0 2 * * *","next_run_at":"2026-11-28T02:00:00Z"}],"recent_runs":[{"id":"run1","status":"completed"}]}`, "", 0, nil
+ 	default:
+ 		return `{}`, "", 0, nil
+-	}
+-}
+-
+-func (f *harnessCLI) callSnapshot() [][]string {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	out := make([][]string, 0, len(f.calls))
+-	for _, call := range f.calls {
+-		out = append(out, append([]string(nil), call...))
+ 	}
+-	return out
+ }
+ 
+ // agentHarness 聚合全链路依赖。
+diff --git a/internal/api/agenthttp/helpers_test.go b/internal/api/agenthttp/helpers_test.go
+--- a/internal/api/agenthttp/helpers_test.go
++++ b/internal/api/agenthttp/helpers_test.go
+@@ -3,31 +3,9 @@
+ // helpers_test.go：子包内测试的最小 HTTP 夹具（与 api 同包测试的 doRequest 同形）。
+ 
+ import (
+-	"bytes"
+ 	"context"
+-	"database/sql"
+-	"encoding/json"
+-	"net/http/httptest"
+-	"testing"
+-
+-	"github.com/labstack/echo/v4"
+-	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
+-	"github.com/linkxzhou/SimpleBase/internal/catalog"
+-	"github.com/linkxzhou/SimpleBase/internal/systemdb"
+ )
+ 
+-func doRequest(e *echo.Echo, method, path string, body any) *httptest.ResponseRecorder {
+-	var buf bytes.Buffer
+-	if body != nil {
+-		_ = json.NewEncoder(&buf).Encode(body)
+-	}
+-	req := httptest.NewRequest(method, path, &buf)
+-	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+-	rec := httptest.NewRecorder()
+-	e.ServeHTTP(rec, req)
+-	return rec
+-}
+-
+ // fakeUsage 是配额服务的最小假实现（与 api 同包测试同形）。
+ type fakeUsage struct {
+ 	errLLM error
+@@ -42,34 +20,3 @@
+ 	}
+ 	return f.errDB
+ }
+-
+-// fakeAudit 是审计服务的最小假实现（与 api 同包测试同形）。
+-type fakeAudit struct {
+-	ops    []catalog.Operation
+-	err    error
+-	last   httpkit.AuditEvent
+-	recErr error
+-}
+-
+-func (f *fakeAudit) Record(_ context.Context, e httpkit.AuditEvent) error {
+-	f.last = e
+-	return f.recErr
+-}
+-
+-func (f *fakeAudit) ListOperations(context.Context, string, string, int) ([]catalog.Operation, error) {
+-	return f.ops, f.err
+-}
+-
+-// openSystemAPI 打开一个内存系统库（测试用；与 api 同包测试同形）。
+-func openSystemAPI(t *testing.T) *systemdb.Store {
+-	t.Helper()
+-	db, err := sql.Open("sqlite3", ":memory:")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	t.Cleanup(func() { _ = db.Close() })
+-	if err := systemdb.EnsureSystemSchema(context.Background(), db); err != nil {
+-		t.Fatal(err)
+-	}
+-	return systemdb.NewStoreForTest(db)
+-}
+diff --git a/internal/api/datahttp/helpers_test.go b/internal/api/datahttp/helpers_test.go
+--- a/internal/api/datahttp/helpers_test.go
++++ b/internal/api/datahttp/helpers_test.go
+@@ -3,63 +3,12 @@
+ // helpers_test.go：子包内测试的最小 HTTP 夹具（与 api 同包测试的 doRequest 同形）。
+ 
+ import (
+-	"context"
+-	"database/sql"
+ 	"github.com/labstack/echo/v4"
+ 	"github.com/linkxzhou/SimpleBase/internal/auth"
+-	"testing"
+ 
+ 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
+-	"github.com/linkxzhou/SimpleBase/internal/catalog"
+-	"github.com/linkxzhou/SimpleBase/internal/systemdb"
+ )
+ 
+-// fakeUsage 是配额服务的最小假实现（与 api 同包测试同形）。
+-type fakeUsage struct {
+-	errLLM error
+-	errDB  error
+-	calls  []string
+-}
+-
+-func (f *fakeUsage) CheckQuota(_ context.Context, _ string, kind string) error {
+-	f.calls = append(f.calls, kind)
+-	if kind == "llm" {
+-		return f.errLLM
+-	}
+-	return f.errDB
+-}
+-
+-// fakeAudit 是审计服务的最小假实现（与 api 同包测试同形）。
+-type fakeAudit struct {
+-	ops    []catalog.Operation
+-	err    error
+-	last   httpkit.AuditEvent
+-	recErr error
+-}
+-
+-func (f *fakeAudit) Record(_ context.Context, e httpkit.AuditEvent) error {
+-	f.last = e
+-	return f.recErr
+-}
+-
+-func (f *fakeAudit) ListOperations(context.Context, string, string, int) ([]catalog.Operation, error) {
+-	return f.ops, f.err
+-}
+-
+-// openSystemAPI 打开一个内存系统库（测试用；与 api 同包测试同形）。
+-func openSystemAPI(t *testing.T) *systemdb.Store {
+-	t.Helper()
+-	db, err := sql.Open("sqlite3", ":memory:")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	t.Cleanup(func() { _ = db.Close() })
+-	if err := systemdb.EnsureSystemSchema(context.Background(), db); err != nil {
+-		t.Fatal(err)
+-	}
+-	return systemdb.NewStoreForTest(db)
+-}
+-
+ // setupBareEcho 构造bare Echo 并按需注入主体 / 项目上下文（与 api 同包测试同形）。
+ func setupBareEcho(injectPrincipal, injectProject bool, register func(*echo.Echo)) *echo.Echo {
+ 	e := echo.New()
+diff --git a/internal/api/filehttp/helpers_test.go b/internal/api/filehttp/helpers_test.go
+--- a/internal/api/filehttp/helpers_test.go
++++ b/internal/api/filehttp/helpers_test.go
+@@ -2,74 +2,4 @@
+ 
+ // helpers_test.go：子包内测试的最小 HTTP 夹具（与 api 同包测试的 doRequest 同形）。
+ 
+-import (
+-	"bytes"
+-	"context"
+-	"database/sql"
+-	"encoding/json"
+-	"net/http/httptest"
+-	"testing"
+-
+-	"github.com/labstack/echo/v4"
+-	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
+-	"github.com/linkxzhou/SimpleBase/internal/catalog"
+-	"github.com/linkxzhou/SimpleBase/internal/systemdb"
+-)
+-
+-func doRequest(e *echo.Echo, method, path string, body any) *httptest.ResponseRecorder {
+-	var buf bytes.Buffer
+-	if body != nil {
+-		_ = json.NewEncoder(&buf).Encode(body)
+-	}
+-	req := httptest.NewRequest(method, path, &buf)
+-	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+-	rec := httptest.NewRecorder()
+-	e.ServeHTTP(rec, req)
+-	return rec
+-}
+-
+-// fakeUsage 是配额服务的最小假实现（与 api 同包测试同形）。
+-type fakeUsage struct {
+-	errLLM error
+-	errDB  error
+-	calls  []string
+-}
+-
+-func (f *fakeUsage) CheckQuota(_ context.Context, _ string, kind string) error {
+-	f.calls = append(f.calls, kind)
+-	if kind == "llm" {
+-		return f.errLLM
+-	}
+-	return f.errDB
+-}
+-
+-// fakeAudit 是审计服务的最小假实现（与 api 同包测试同形）。
+-type fakeAudit struct {
+-	ops    []catalog.Operation
+-	err    error
+-	last   httpkit.AuditEvent
+-	recErr error
+-}
+-
+-func (f *fakeAudit) Record(_ context.Context, e httpkit.AuditEvent) error {
+-	f.last = e
+-	return f.recErr
+-}
+-
+-func (f *fakeAudit) ListOperations(context.Context, string, string, int) ([]catalog.Operation, error) {
+-	return f.ops, f.err
+-}
+-
+-// openSystemAPI 打开一个内存系统库（测试用；与 api 同包测试同形）。
+-func openSystemAPI(t *testing.T) *systemdb.Store {
+-	t.Helper()
+-	db, err := sql.Open("sqlite3", ":memory:")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	t.Cleanup(func() { _ = db.Close() })
+-	if err := systemdb.EnsureSystemSchema(context.Background(), db); err != nil {
+-		t.Fatal(err)
+-	}
+-	return systemdb.NewStoreForTest(db)
+-}
++import ()
+diff --git a/internal/api/functionhttp/helpers_test.go b/internal/api/functionhttp/helpers_test.go
+--- a/internal/api/functionhttp/helpers_test.go
++++ b/internal/api/functionhttp/helpers_test.go
+@@ -3,46 +3,12 @@
+ // helpers_test.go：子包内测试的最小 HTTP 夹具（与 api 同包测试的 doRequest 同形）。
+ 
+ import (
+-	"bytes"
+ 	"context"
+-	"database/sql"
+-	"encoding/json"
+-	"net/http/httptest"
+-	"testing"
+ 
+-	"github.com/labstack/echo/v4"
+ 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
+ 	"github.com/linkxzhou/SimpleBase/internal/catalog"
+-	"github.com/linkxzhou/SimpleBase/internal/systemdb"
+ )
+ 
+-func doRequest(e *echo.Echo, method, path string, body any) *httptest.ResponseRecorder {
+-	var buf bytes.Buffer
+-	if body != nil {
+-		_ = json.NewEncoder(&buf).Encode(body)
+-	}
+-	req := httptest.NewRequest(method, path, &buf)
+-	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+-	rec := httptest.NewRecorder()
+-	e.ServeHTTP(rec, req)
+-	return rec
+-}
+-
+-// fakeUsage 是配额服务的最小假实现（与 api 同包测试同形）。
+-type fakeUsage struct {
+-	errLLM error
+-	errDB  error
+-	calls  []string
+-}
+-
+-func (f *fakeUsage) CheckQuota(_ context.Context, _ string, kind string) error {
+-	f.calls = append(f.calls, kind)
+-	if kind == "llm" {
+-		return f.errLLM
+-	}
+-	return f.errDB
+-}
+-
+ // fakeAudit 是审计服务的最小假实现（与 api 同包测试同形）。
+ type fakeAudit struct {
+ 	ops    []catalog.Operation
+@@ -59,17 +25,3 @@
+ func (f *fakeAudit) ListOperations(context.Context, string, string, int) ([]catalog.Operation, error) {
+ 	return f.ops, f.err
+ }
+-
+-// openSystemAPI 打开一个内存系统库（测试用；与 api 同包测试同形）。
+-func openSystemAPI(t *testing.T) *systemdb.Store {
+-	t.Helper()
+-	db, err := sql.Open("sqlite3", ":memory:")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	t.Cleanup(func() { _ = db.Close() })
+-	if err := systemdb.EnsureSystemSchema(context.Background(), db); err != nil {
+-		t.Fatal(err)
+-	}
+-	return systemdb.NewStoreForTest(db)
+-}
+diff --git a/internal/api/handler_validation_test.go b/internal/api/handler_validation_test.go
+--- a/internal/api/handler_validation_test.go
++++ b/internal/api/handler_validation_test.go
+@@ -37,34 +37,9 @@
+ 
+ 	"github.com/labstack/echo/v4"
+ 
+-	"github.com/linkxzhou/SimpleBase/internal/auth"
+ 	"github.com/linkxzhou/SimpleBase/internal/catalog"
+ )
+ 
+-func setupBareEcho(injectPrincipal, injectProject bool, register func(*echo.Echo)) *echo.Echo {
+-	e := echo.New()
+-	e.HideBanner = true
+-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+-		return func(c echo.Context) error {
+-			ctx := c.Request().Context()
+-			if injectPrincipal {
+-				ctx = WithPrincipal(ctx, auth.Principal{
+-					APIKeyID: "key-test", TenantID: "tenant-1",
+-					ProjectIDs:  map[string]struct{}{"proj-1": {}},
+-					Permissions: map[auth.Permission]struct{}{auth.DatabaseRead: {}, auth.DatabaseWrite: {}, auth.DatabaseAdmin: {}},
+-				})
+-			}
+-			if injectProject {
+-				ctx = WithProjectContext(ctx, ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
+-			}
+-			c.SetRequest(c.Request().WithContext(ctx))
+-			return next(c)
+-		}
+-	})
+-	register(e)
+-	return e
+-}
+-
+ func TestProjectsHandler_MoreBranches(t *testing.T) {
+ 	e := setupProjectsRouter(t, &fakeProjectCatalog{})
+ 	if rec := doRequest(e, http.MethodGet, "/v1/projects", nil); rec.Code != http.StatusOK {
+diff --git a/internal/api/kernel_compat_test.go b/internal/api/kernel_compat_test.go
+--- a/internal/api/kernel_compat_test.go
++++ b/internal/api/kernel_compat_test.go
+@@ -29,16 +29,11 @@
+ 
+ import (
+ 	"context"
+-	"encoding/json"
+-	"io"
+-	"net/http"
+ 	"time"
+ 
+ 	"github.com/labstack/echo/v4"
+ 
+ 	"github.com/linkxzhou/SimpleBase/internal/api/httpkit"
+-	"github.com/linkxzhou/SimpleBase/internal/auth"
+-	"github.com/linkxzhou/SimpleBase/internal/llmgateway"
+ )
+ 
+ // 协议载荷、跨域共享端口与上下文类型：类型别名保证同包的字面量与签名零改动。
+@@ -64,9 +59,7 @@
+ 	Stage                  = httpkit.Stage
+ 	StageTimer             = httpkit.StageTimer
+ 	StageScope             = httpkit.StageScope
+-	sseWriter              = httpkit.SSEWriter
+ 	nullWriter             = httpkit.NullWriter
+-	kvInvalidArgError      = httpkit.KVArgumentError
+ 	llmStreamReaderAdapter = httpkit.LLMStreamReaderAdapter
+ )
+ 
+@@ -128,42 +121,12 @@
+ 	SetRequestLogger     = httpkit.SetLogger
+ )
+ 
+-func requestID(c echo.Context) string { return httpkit.RequestID(c) }
+-
+-func badRequest(c echo.Context, msg string) *APIError { return httpkit.BadRequest(c, msg) }
+-
+-func badRequestWithID(msg, rid string) *APIError { return httpkit.BadRequestWithID(msg, rid) }
+-
+-func requireProject(c echo.Context) (ProjectContext, error) { return httpkit.RequireProject(c) }
+-func projectOf(c echo.Context) ProjectContext               { return httpkit.ProjectOf(c) }
+-func projectID(c echo.Context) string                       { return httpkit.ProjectID(c) }
+-func projectIDFrom(ctx context.Context) string              { return httpkit.ProjectIDFrom(ctx) }
+-func principalOf(c echo.Context) auth.Principal             { return httpkit.PrincipalOf(c) }
+-
+-func decodeJSONBody(c echo.Context, dst any, strict bool) error {
+-	return httpkit.DecodeJSONBody(c, dst, strict)
+-}
+-func queryLimit(c echo.Context, def, max int) int { return httpkit.QueryLimit(c, def, max) }
+-func parseQueryLimit(c echo.Context, def, max int) (int, bool) {
+-	return httpkit.ParseQueryLimit(c, def, max)
+-}
+-
+ func recordAudit(c echo.Context, svc AuditService, kind, projectID, status, detail string) {
+ 	httpkit.RecordAudit(c, svc, kind, projectID, status, detail)
+ }
+ 
+-func newSSEWriter(c echo.Context, idHeader, idValue string) *sseWriter {
+-	return httpkit.NewSSEWriter(c, idHeader, idValue)
+-}
+-func writeSSEFrame(dst io.Writer, flusher http.Flusher, id int64, payload any) {
+-	httpkit.WriteSSEFrame(dst, flusher, id, payload)
+-}
+ func beginSSE(c echo.Context) { httpkit.BeginSSE(c) }
+ 
+-func publicBaseURL(c echo.Context, publicURL, override string) string {
+-	return httpkit.PublicBaseURL(c, publicURL, override)
+-}
+-
+ func newStageTimer(ctx context.Context) *StageTimer { return httpkit.NewStageTimer(ctx) }
+ func stageDurationsJSON(spent map[Stage]time.Duration) map[string]float64 {
+ 	return httpkit.StageDurationsJSON(spent)
+@@ -172,22 +135,13 @@
+ func mapEchoError(err error, rid string) *APIError { return httpkit.MapEchoError(err, rid) }
+ func safeMessage(he *echo.HTTPError) string        { return httpkit.SafeMessage(he) }
+ 
+-// kvInvalidArgumentRaw 是 KV 命令表 / 事务内的参数错误（Error 统一映射为 400 kv_invalid_argument）。
+-func kvInvalidArgumentRaw(msg string) error { return httpkit.NewKVArgumentError(msg) }
+-
+-func logUnhandledError(c echo.Context, err error, rid string) { httpkit.LogUnhandledError(c, err, rid) }
+-
+ func httpStatusToCode(status int) string { return httpkit.HTTPStatusToCode(status) }
+ 
+ // 仅供同包测试读取映射表与阶段顺序。
+ var (
+-	sentinelErrorMappings = httpkit.SentinelErrorMappings
+-	perfStages            = httpkit.PerfStages
++	perfStages = httpkit.PerfStages
+ )
+ 
+-func decodeToolChoice(raw json.RawMessage) any           { return httpkit.DecodeToolChoice(raw) }
+-func toGatewayRequest(req LLMRequest) llmgateway.Request { return httpkit.ToGatewayRequest(req) }
+-
+ func perfStageMiddleware(recorder httpkit.StageTimingRecorder, logger httpkit.LoggerLike) echo.MiddlewareFunc {
+ 	return httpkit.PerfStageMiddleware(recorder, logger)
+ }
+diff --git a/internal/api/system_test_helpers_test.go b/internal/api/system_test_helpers_test.go
+--- a/internal/api/system_test_helpers_test.go
++++ b/internal/api/system_test_helpers_test.go
+@@ -3,24 +3,5 @@
+ // system_test_helpers_test.go：留在 api 的路由级用例仍需要的系统库夹具（运维 handler 的测试已迁到 internal/api/opshttp）。
+ 
+ import (
+-	"context"
+-	"database/sql"
+-	"testing"
+-
+-	"github.com/linkxzhou/SimpleBase/internal/systemdb"
+-
+ 	_ "github.com/uglyer/go-sqlite3"
+ )
+-
+-func openSystemAPI(t *testing.T) *systemdb.Store {
+-	t.Helper()
+-	db, err := sql.Open("sqlite3", ":memory:")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	t.Cleanup(func() { _ = db.Close() })
+-	if err := systemdb.EnsureSystemSchema(context.Background(), db); err != nil {
+-		t.Fatal(err)
+-	}
+-	return systemdb.NewStoreForTest(db)
+-}
+diff --git a/internal/auth/oauth2_test.go b/internal/auth/oauth2_test.go
+--- a/internal/auth/oauth2_test.go
++++ b/internal/auth/oauth2_test.go
+@@ -7,7 +7,6 @@
+ 	"errors"
+ 	"net/url"
+ 	"strings"
+-	"sync"
+ 	"testing"
+ 	"time"
+ )
+@@ -142,8 +141,6 @@
+ // fakeExchanger 是 provider token / 用户信息端点的替身。
+ type fakeExchanger struct {
+ 	subject string
+-	mu      sync.Mutex
+-	calls   int
+ }
+ 
+ func (f *fakeExchanger) Exchange(context.Context, ProviderEndpoint, string, string, string, string, string) (OAuth2Token, error) {

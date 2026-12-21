@@ -1,9 +1,9 @@
 import { flushPromises } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { ADMIN_PROJECT_ID } from '@/stores/project'
 import { api, resetApiMocks } from '@/test/api-mock'
-import { clickText, mountWithApp, sampleCron, realDialogStubs, confirmAction, realAlertDialogStubs } from '@/test/helpers'
+import { clickText, inDialog, mountWithApp, sampleCron, realDialogStubs, confirmAction, realAlertDialogStubs } from '@/test/helpers'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')
@@ -198,4 +198,72 @@ describe('CronJobs (定时任务)', () => {
   })
 
 
+})
+
+/** CR-06：运行记录弹窗读列表里的最新一项，而不是打开瞬间的对象。这里用真实的 CronJobRunsModal。 */
+describe('CronJobs 运行记录弹窗数据实时', () => {
+  // 只桩掉编辑弹窗；运行记录弹窗保持真实，才能读到副标题里的执行次数
+  const { CronJobRunsModal: _stubbed, ...realRunsStubs } = extraStubs
+  void _stubbed
+
+  beforeEach(() => {
+    resetApiMocks()
+    vi.useFakeTimers()
+    api.cronjobs.list.mockResolvedValue([{ ...sampleCron, runCount: 3 }])
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('弹窗内立即执行后列表刷新，副标题里的执行次数随之递增', async () => {
+    const { wrapper } = await mountWithApp(CronJobs, { stubs: realRunsStubs })
+    await clickText(wrapper, '记录')
+    await flushPromises()
+    expect(inDialog().text()).toContain('hello.Hello · 已执行 3 次')
+
+    // 真实时序：触发接口立即返回，任务还在 running，run_count 要等执行结束才回写。
+    // 所以紧随触发的那次列表刷新读到的仍是 3；执行收敛（轮询发现不再 running）后才是 4。
+    api.cronjobs.runs.mockResolvedValue([{ id: 'r1', jobId: 'cj-1', trigger: 'manual', status: 'running', durationMs: 0, createdAt: 't' }])
+    await clickText(inDialog(), '立即执行')
+    await flushPromises()
+    expect(api.cronjobs.trigger).toHaveBeenCalledWith('testprj1', 'cj-1')
+    expect(inDialog().text()).toContain('hello.Hello · 已执行 3 次')
+
+    // 执行结束：记录变为 completed，列表里的 runCount 已是 4；下一轮轮询收敛后页面应再刷新一次列表
+    api.cronjobs.runs.mockResolvedValue([{ id: 'r1', jobId: 'cj-1', trigger: 'manual', status: 'completed', durationMs: 11, createdAt: 't' }])
+    api.cronjobs.list.mockResolvedValue([{ ...sampleCron, runCount: 4 }])
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(inDialog().text()).toContain('hello.Hello · 已执行 4 次')
+    expect(inDialog().text()).not.toContain('已执行 3 次')
+    wrapper.unmount()
+  })
+
+  it('任务在弹窗打开期间从列表消失：用打开时的快照兜底，不抛错也不清空标题', async () => {
+    const { wrapper } = await mountWithApp(CronJobs, { stubs: realRunsStubs })
+    await clickText(wrapper, '记录')
+    await flushPromises()
+    expect(inDialog().text()).toContain('运行记录 · nightly')
+
+    api.cronjobs.list.mockResolvedValue([])
+    await clickText(inDialog(), '立即执行')
+    await flushPromises()
+    expect(inDialog().text()).toContain('运行记录 · nightly')
+    expect(inDialog().text()).toContain('已执行 3 次')
+    await vi.advanceTimersByTimeAsync(2000)
+    wrapper.unmount()
+  })
+
+  it('换一个任务再打开记录：显示的是该任务当前的次数', async () => {
+    api.cronjobs.list.mockResolvedValue([
+      { ...sampleCron, runCount: 3 },
+      { ...sampleCron, id: 'cj-2', name: 'hourly', funcFile: 'other', funcExport: 'Run', runCount: 9 }
+    ])
+    const { wrapper } = await mountWithApp(CronJobs, { stubs: realRunsStubs })
+    const recordButtons = () => wrapper.findAll('tbody button').filter((b) => b.text() === '记录')
+    await recordButtons()[1].trigger('click')
+    await flushPromises()
+    expect(inDialog().text()).toContain('other.Run · 已执行 9 次')
+    wrapper.unmount()
+  })
 })

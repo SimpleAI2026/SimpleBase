@@ -22,7 +22,6 @@
 //	unop(instr *ssa.UnOp, x value.Value) value.Value
 //	binop(instr *ssa.BinOp, x, y value.Value) value.Value
 //	binopFast(instr *ssa.BinOp, x, y value.Value) (value.Value, bool)
-//	binopShiftFast(instr *ssa.BinOp, x, y value.Value) (value.Value, bool)
 //	binopCompareFast(instr *ssa.BinOp, x, y value.Value) (value.Value, bool)
 //	... 另有 8 个顶层符号
 
@@ -209,19 +208,13 @@ func binop(instr *ssa.BinOp, x, y value.Value) value.Value {
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 			result = x.Uint() &^ y.Uint()
 		}
-	case token.SHL: // <<
+	case token.SHL, token.SHR: // << >>
+		left := instr.Op == token.SHL
 		switch x.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			result = x.Int() << y.Uint()
+			result = shiftInt(left, x.Int(), y)
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			result = x.Uint() << y.Uint()
-		}
-	case token.SHR: // >>
-		switch x.Kind() {
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			result = x.Int() >> y.Uint()
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			result = x.Uint() >> y.Uint()
+			result = shiftUint(left, x.Uint(), y)
 		}
 	case token.LSS: // <
 		switch x.Kind() {
@@ -287,10 +280,10 @@ func binop(instr *ssa.BinOp, x, y value.Value) value.Value {
 // 仅处理整型/浮点/无符号的四则与位运算及比较，结果类型严格按 instr.Type()
 // 产出；不支持的组合返回 ok=false 交由通用路径。
 func binopFast(instr *ssa.BinOp, x, y value.Value) (value.Value, bool) {
-	// Go 移位语义：左操作数决定结果类型，右操作数可为任意整数类型（int 或 uint），
-	// 因此 SHL/SHR 不能按 x.Kind() 统一取 y，须单独处理
+	// 移位不走这里：左操作数决定结果类型、右操作数可为任意整数类型，由 binop 的通用链处理
+	// （生产路径上移位恒为标量寄存器运算，见 scalarops.go）
 	if instr.Op == token.SHL || instr.Op == token.SHR {
-		return binopShiftFast(instr, x, y)
+		return nil, false
 	}
 	k := x.Kind()
 	rt := typeChangeCached(instr.Type())
@@ -367,37 +360,45 @@ func binopFast(instr *ssa.BinOp, x, y value.Value) (value.Value, bool) {
 	return nil, false
 }
 
-// binopShiftFast 移位快路径：按左操作数类型产出，按右操作数实际类型取移位数
-func binopShiftFast(instr *ssa.BinOp, x, y value.Value) (value.Value, bool) {
-	shiftBy := func() uint64 {
-		switch y.Kind() {
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			return y.Uint() & 63
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			return uint64(y.Int()) & 63
-		}
-		return 0
-	}()
-	rt := typeChangeCached(instr.Type())
-	switch x.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		var r int64
-		if instr.Op == token.SHL {
-			r = x.Int() << shiftBy
-		} else {
-			r = x.Int() >> shiftBy
-		}
-		return convIntTyped(r, rt), true
+// shiftInt 对有符号左操作数按 Go 语义移位（调用方再按结果类型截断/回绕）。
+// 计数可为任意整数类型：无符号计数 >= 64 时左移得 0、右移得符号填充；
+// 有符号计数为负时由 Go 自身触发 "negative shift amount" 的 runtime error，
+// 与原生行为一致，所以这里不对计数做任何掩码。
+func shiftInt(left bool, a int64, y value.Value) int64 {
+	switch y.Kind() {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		var r uint64
-		if instr.Op == token.SHL {
-			r = x.Uint() << shiftBy
-		} else {
-			r = x.Uint() >> shiftBy
+		n := y.Uint()
+		if left {
+			return a << n
 		}
-		return convUintTyped(r, rt), true
+		return a >> n
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n := y.Int()
+		if left {
+			return a << n
+		}
+		return a >> n
 	}
-	return nil, false
+	return a
+}
+
+// shiftUint 同 shiftInt，左操作数为无符号数。
+func shiftUint(left bool, a uint64, y value.Value) uint64 {
+	switch y.Kind() {
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		n := y.Uint()
+		if left {
+			return a << n
+		}
+		return a >> n
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n := y.Int()
+		if left {
+			return a << n
+		}
+		return a >> n
+	}
+	return a
 }
 
 // binopCompareFast 整型/浮点比较快路径（结果必为 bool）
@@ -627,8 +628,14 @@ func goCall(fr *frame, instr *ssa.CallCommon) {
 	gf := *fr
 	gf.env = make([]value.Value, len(fr.env))
 	copy(gf.env, fr.env)
+	gf.regs = append([]uint64(nil), fr.regs...)
 
 	go func(caller *frame, fn ssa.Value, args []value.Value) {
+		// 协程是新的执行入口：取独立的栈，不与父协程共享。
+		st := acquireStack()
+		caller.stack = st
+		caller.pushed = false
+		defer releaseStack(st)
 		defer func() {
 			// 启动协程前添加recover语句，避免协程panic影响其他协程
 			if re := recover(); re != nil {

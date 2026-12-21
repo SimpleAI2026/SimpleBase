@@ -3,7 +3,7 @@ import { toast } from 'vue-sonner'
 import { api } from '@/services/api'
 import type { AgentModuleInfo, CloudAgent } from '@/services/api'
 import { i18n, t } from '@/locales'
-import { displayAgentName } from '@/utils/agent-names'
+import { agentDisplayName } from '@/utils/agent-names'
 import { errorMessage } from '@/utils/format'
 import { useLoadState } from '@/composables/useLoadState'
 
@@ -27,7 +27,7 @@ export function useAgentDirectory(opts: UseAgentDirectoryOptions) {
   const displayedAgents = computed(() => {
     const locale = i18n.global.locale.value
     return agents.value.map((agent) => {
-      const name = displayAgentName(agent, locale)
+      const name = agentDisplayName(agent, locale)
       return name === agent.name ? agent : { ...agent, name }
     })
   })

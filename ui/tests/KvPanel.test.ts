@@ -166,6 +166,89 @@ describe('KvPanel (项目级 Key-Value 列表)', () => {
     w.unmount()
   })
 
+  describe('类型筛选自动重新 SCAN（KV-09）', () => {
+    const scanCalls = () =>
+      api.kv.exec.mock.calls.filter((c: unknown[]) => cmdArg(c[1] as KvExecBody, 0)?.toUpperCase() === 'SCAN')
+    const scanArgv = (i: number) => cmdArgs(scanCalls()[i][1] as KvExecBody)
+
+    it('切换类型后无需回车 / 刷新，自动带 TYPE 重新 SCAN', async () => {
+      mockScanPage(['a'])
+      const w = await mountPanel()
+      api.kv.exec.mockClear()
+      mockScanPage(['h1'])
+      w.findComponent(KvKeyListPanel).vm.$emit('update:typeFilter', 'hash')
+      await flushPromises()
+      expect(scanCalls()).toHaveLength(1)
+      expect(scanArgv(0)).toEqual(['SCAN', '0', 'COUNT', '100', 'TYPE', 'hash'])
+      expect(w.text()).toContain('h1')
+
+      // 选回「全部」：不再带 TYPE
+      api.kv.exec.mockClear()
+      mockScanPage(['a'])
+      w.findComponent(KvKeyListPanel).vm.$emit('update:typeFilter', 'all')
+      await flushPromises()
+      expect(scanCalls()).toHaveLength(1)
+      expect(scanArgv(0)).toEqual(['SCAN', '0', 'COUNT', '100'])
+      w.unmount()
+    })
+
+    it('创建 Key 后复位筛选：只发一轮 SCAN，且不带旧的 pattern / TYPE', async () => {
+      mockScanPage(['a'])
+      const w = await mountPanel()
+      const vm = w.vm as any
+      vm.pattern = 'zzz'
+      w.findComponent(KvKeyListPanel).vm.$emit('update:typeFilter', 'hash')
+      await flushPromises()
+
+      api.kv.exec.mockClear()
+      mockScanPage(['newkey'])
+      w.findComponent({ name: 'KvCreateKeyModal' }).vm.$emit('created', 'newkey')
+      await flushPromises()
+      expect(vm.pattern).toBe('')
+      expect(vm.typeFilter).toBe('all')
+      expect(scanCalls()).toHaveLength(1)
+      expect(scanArgv(0)).toEqual(['SCAN', '0', 'COUNT', '100'])
+      w.unmount()
+    })
+
+    it('类型本就是「全部」时创建 Key 同样只发一轮 SCAN', async () => {
+      mockScanPage(['a'])
+      const w = await mountPanel()
+      api.kv.exec.mockClear()
+      mockScanPage(['a', 'newkey'])
+      w.findComponent({ name: 'KvCreateKeyModal' }).vm.$emit('created', 'newkey')
+      await flushPromises()
+      expect(scanCalls()).toHaveLength(1)
+      expect(w.text()).toContain('newkey')
+      w.unmount()
+    })
+
+    it('连续切换类型时只采用最后一次 SCAN 的结果（先发后至的旧响应被丢弃）', async () => {
+      mockScanPage(['a'])
+      const w = await mountPanel()
+      let releaseHash: (v: [string, string[]]) => void = () => {}
+      api.kv.exec.mockImplementation(async (_pid: string, body: KvExecBody) => {
+        const argvs = cmdArgs(body)
+        if (argvs[0]?.toUpperCase() !== 'SCAN') return null
+        if (argvs.includes('hash')) return new Promise<[string, string[]]>((r) => { releaseHash = r })
+        return ['0', ['str-new']]
+      })
+      const list = w.findComponent(KvKeyListPanel)
+      list.vm.$emit('update:typeFilter', 'hash')
+      await flushPromises()
+      list.vm.$emit('update:typeFilter', 'string')
+      await flushPromises()
+      expect(w.text()).toContain('str-new')
+
+      // hash 的 SCAN 此刻才返回：不得覆盖 string 的结果
+      releaseHash(['0', ['hash-old']])
+      await flushPromises()
+      expect(w.text()).toContain('str-new')
+      expect(w.text()).not.toContain('hash-old')
+      w.unmount()
+    })
+  })
+
   it('DEL 删除一行并本地移除', async () => {
     mockScanPage(['session:1'])
     const w = await mountPanel()
@@ -420,6 +503,8 @@ describe('KvPanel 模板交互', () => {
     const vm = w.vm as any
     vm.pattern = 'zzz'
     vm.typeFilter = 'hash'
+    // 真实顺序：用户先选类型（watch 已触发并完成一轮 SCAN），之后才会创建 Key
+    await flushPromises()
     api.kv.exec.mockClear()
     mockScanPage()
     await vm.onCreated('newkey')

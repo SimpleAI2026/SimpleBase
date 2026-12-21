@@ -107,6 +107,7 @@ import type {
   AgentModuleInfo,
   AgentOverview,
   AgentPlanConfirmationRequest,
+  AgentQuestionAnswerRequest,
   AgentRun,
   AgentRunDetail,
   AgentRunPage,
@@ -412,6 +413,8 @@ export interface Api {
   agents: {
     modules: (projectId: string) => Promise<AgentModuleInfo[]>
     list: (projectId: string) => Promise<CloudAgent[]>
+    /** 读取完整助手记录（配置向导编辑模式回填用）。 */
+    get: (projectId: string, agentId: string) => Promise<Agent>
     create: (projectId: string, body: Partial<CloudAgent>) => Promise<CloudAgent>
     /** ACP 运行时：PATCH 额外接受 identity_mode 与 guardrails。 */
     patch: (
@@ -422,7 +425,7 @@ export interface Api {
     remove: (projectId: string, agentId: string) => Promise<void>
     /** 可用模型列表。 */
     models: (projectId: string) => Promise<AgentModelsResponse>
-    /** ACP 运行时：集群门户的窗口汇总（指标 + 按助手分布 + 实时队列）。 */
+    /** ACP 运行时：集群门户的窗口汇总（指标 + 按助手分布；queue 字段保留给接口兼容）。 */
     insights: (projectId: string, period?: string) => Promise<AgentInsights>
     /** ACP 运行时：全局运行流（跨助手）。 */
     runs: (projectId: string, params?: AgentRunQuery) => Promise<AgentRunPage>
@@ -484,6 +487,13 @@ export interface Api {
     /** 项目内正在执行的 run。 */
     active: (projectId: string) => Promise<ActiveAgentRun[]>
     confirm: (projectId: string, runId: string, callId: string, approve: boolean) => Promise<void>
+    /** 回答 run 正在等待的提问（提交答案或表示无法处理）。 */
+    answerQuestion: (
+      projectId: string,
+      runId: string,
+      callId: string,
+      body: AgentQuestionAnswerRequest
+    ) => Promise<void>
   }
   /** 工作台标签（群）CRUD。 */
   agentTags: {

@@ -25,7 +25,6 @@
 //	(g *Group[T]) Do(key string, fn func() (T, error)) (T, error)
 //	(g *Group[T]) TryDo(key string, fn func() (T, error)) (T, error)
 //	(g *Group[T]) Forget(key string)
-//	(g *Group[T]) InFlight(key string) bool
 //	... 另有 2 个顶层符号
 
 package singleflight
@@ -100,17 +99,6 @@ func (g *Group[T]) Forget(key string) {
 	g.mu.Lock()
 	delete(g.inflight, key)
 	g.mu.Unlock()
-}
-
-// InFlight 报告 key 当前是否有在途调用（主要供测试与观测）。
-func (g *Group[T]) InFlight(key string) bool {
-	if g == nil {
-		return false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	_, ok := g.inflight[key]
-	return ok
 }
 
 // start 登记 leader。调用方须持有 g.mu。

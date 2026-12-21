@@ -21,6 +21,7 @@
 // 主要符号
 //
 //	type Profile interface{…}
+//	type NoticeClassifier interface{…}   // 可选：识别并剥离内核诊断告警
 //	type SessionParams struct{…}
 //	type ToolView struct{…}
 //	type ToolCall struct{…}
@@ -52,6 +53,22 @@ type Profile interface {
 	ClassifyError(end TurnEnd) TurnVerdict
 	// ToolView 把一次更新还原成工具视图。
 	ToolView(call *ToolCall, update ToolCallUpdate) ToolView
+	// IsQuestion 判断一次权限请求是否属于向用户提问（而非命令/文件授权）。
+	IsQuestion(update ToolCallUpdate) bool
+}
+
+// NoticeClassifier 是 Profile 的可选扩展：识别外部内核混进 agent_message_chunk 的诊断告警
+// （例如 codex 对未收录模型的 "Model metadata for … not found"）。
+//
+// 用类型断言而非给 Profile 加方法，其他 Profile 与测试假实现无需改动。
+// 实现必须只认完整的已知模式：宁可漏过滤，也不能把模型的真实输出误当告警删掉。
+//
+// 注意：包装 Profile 的类型（内嵌 Profile 接口）不会自动带上本方法，需要显式转发，
+// 否则 translator 的类型断言失败、告警会静默地回到正文里。
+type NoticeClassifier interface {
+	// SplitNotice 判断 text 是否以已知告警开头：notice 为被识别的告警原文（未命中为空），
+	// rest 为其后的剩余文本（告警与正文落在同一块时保留正文）。
+	SplitNotice(text string) (notice, rest string)
 }
 
 // SessionParams 是 Profile 对会话的贡献。
@@ -115,9 +132,6 @@ type ToolCall struct {
 	diffs      []Diff
 }
 
-// StartedAt 返回该调用的开始时间。
-func (c *ToolCall) StartedAt() time.Time { return c.startedAt }
-
 // ToolCallUpdate 是 session/update 里 tool_call / tool_call_update 的归一形态。
 type ToolCallUpdate struct {
 	ToolCallID string          `json:"toolCallId"`
@@ -140,6 +154,26 @@ type ToolContent struct {
 	OldText string         `json:"oldText"`
 	NewText string         `json:"newText"`
 	Meta    map[string]any `json:"-"`
+}
+
+// UnmarshalJSON 保留内容块的 _meta（例如 diff 的 kind）。
+func (c *ToolContent) UnmarshalJSON(data []byte) error {
+	type alias ToolContent
+	var raw struct {
+		*alias
+		Meta json.RawMessage `json:"_meta"`
+	}
+	raw.alias = (*alias)(c)
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if len(raw.Meta) > 0 {
+		var meta map[string]any
+		if err := json.Unmarshal(raw.Meta, &meta); err == nil {
+			c.Meta = meta
+		}
+	}
+	return nil
 }
 
 // TurnEnd 是一轮结束时可用的信息。

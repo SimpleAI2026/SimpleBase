@@ -215,16 +215,7 @@
       @ok="create"
     >
       <FieldGroup>
-        <Field :data-invalid="nameError ? true : undefined">
-          <FieldLabel for="db-name">{{ t('pages.databases.formName') }}</FieldLabel>
-          <Input
-            id="db-name"
-            v-model="newName"
-            :placeholder="t('pages.databases.namePlaceholder')"
-            :aria-invalid="nameError ? true : undefined"
-          />
-          <FieldDescription v-if="nameError">{{ nameError }}</FieldDescription>
-        </Field>
+        <TextField id="db-name" v-model="newName" :label="t('pages.databases.formName')" :placeholder="t('pages.databases.namePlaceholder')" :error="nameError" :aria-invalid="nameError ? true : undefined" />
         <Field>
           <FieldLabel>{{ t('pages.databases.dataModel') }}</FieldLabel>
           <div class="flex flex-wrap gap-2">
@@ -284,7 +275,6 @@ import { ChevronRightIcon, DatabaseIcon, PlusIcon } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import {
   Table,
@@ -311,6 +301,7 @@ import SbRefreshButton from '@/components/SbRefreshButton.vue'
 import SbListCard from '@/components/SbListCard.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
 import SbModal from '@/components/modal/SbModal.vue'
+import TextField from '@/components/TextField.vue'
 import SqlWorkModal from '@/components/databases/SqlWorkModal.vue'
 import CreateCollectionModal from '@/components/databases/CreateCollectionModal.vue'
 import DocumentListModal from '@/components/databases/DocumentListModal.vue'
@@ -318,6 +309,7 @@ import ExternalDataSourceCard from '@/components/databases/ExternalDataSourceCar
 import DocumentKvModal from '@/components/databases/DocumentKvModal.vue'
 import DataTabs from '@/components/databases/DataTabs.vue'
 import SchemaPanel from '@/components/databases/SchemaPanel.vue'
+import { runAction } from '@/utils/action'
 
 const projectStore = useProjectStore()
 const { isAdmin } = storeToRefs(projectStore)
@@ -471,13 +463,11 @@ async function create() {
 }
 
 async function removeDb(db: DatabaseItem) {
-  try {
+  await runAction(async () => {
     await api.databases.remove(projectStore.id, db.id)
     toast.success(t('pages.databases.deleteSubmitted', { name: db.name }))
     await doLoad()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.databases.deleteFailed')))
-  }
+  }, t('pages.databases.deleteFailed'))
 }
 
 watch(databases, (list) => {

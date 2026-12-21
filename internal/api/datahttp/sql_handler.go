@@ -122,20 +122,66 @@ func (h *SQLHandler) releaseSem() {
 }
 
 // Query: POST /v1/projects/:projectID/databases/:databaseID/query
-func (h *SQLHandler) Query(c echo.Context) error {
+type sqlSession struct {
+	ctx        context.Context
+	cancel     context.CancelFunc
+	projectID  string
+	databaseID string
+	principal  auth.Principal
+	timer      *httpkit.StageTimer
+}
+
+func (h *SQLHandler) startSQLSession(c echo.Context, write bool) (*sqlSession, error) {
+	if write && !h.writable {
+		return nil, godatabase.ErrWriterUnavailable
+	}
 	ctx, cancel := context.WithTimeout(c.Request().Context(), nanoToDuration(h.limits.QueryTimeout))
-	defer cancel()
 	project, err := httpkit.RequireProject(c)
 	if err != nil {
-		return httpkit.WriteError(c, err)
+		cancel()
+		return nil, err
 	}
 	principal, ok := httpkit.PrincipalFromContext(c.Request().Context())
 	if !ok {
-		return httpkit.WriteError(c, auth.ErrMissingCredentials)
+		cancel()
+		return nil, auth.ErrMissingCredentials
 	}
+	return &sqlSession{
+		ctx:        ctx,
+		cancel:     cancel,
+		projectID:  project.ID,
+		databaseID: c.Param("databaseID"),
+		principal:  principal,
+		timer:      httpkit.StageTimerFrom(ctx),
+	}, nil
+}
 
-	timer := httpkit.StageTimerFrom(ctx)
-	decodeScope := timer.StageScope(httpkit.StageDecode)
+func (h *SQLHandler) acquireSemLease(ctx context.Context, timer *httpkit.StageTimer, db catalog.Database, mode godatabase.AccessMode) (SQLLease, func(), error) {
+	semScope := timer.StageScope(httpkit.StageSemaphore)
+	err := h.acquireSem(ctx)
+	semScope.Done()
+	if err != nil {
+		return nil, nil, err
+	}
+	lease, err := h.svc.Acquire(ctx, db, mode)
+	if err != nil {
+		h.releaseSem()
+		return nil, nil, err
+	}
+	return lease, func() {
+		lease.Release()
+		h.releaseSem()
+	}, nil
+}
+
+func (h *SQLHandler) Query(c echo.Context) error {
+	sess, err := h.startSQLSession(c, false)
+	if err != nil {
+		return httpkit.WriteError(c, err)
+	}
+	defer sess.cancel()
+
+	decodeScope := sess.timer.StageScope(httpkit.StageDecode)
 	req, err := decodeQueryRequest(c, h.limits)
 	decodeScope.Done()
 	if err != nil {
@@ -146,8 +192,7 @@ func (h *SQLHandler) Query(c echo.Context) error {
 		return httpkit.WriteError(c, err)
 	}
 
-	databaseID := c.Param("databaseID")
-	db, err := h.svc.GetDatabase(ctx, principal, project.ID, databaseID)
+	db, err := h.svc.GetDatabase(sess.ctx, sess.principal, sess.projectID, sess.databaseID)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
@@ -156,27 +201,19 @@ func (h *SQLHandler) Query(c echo.Context) error {
 		return httpkit.WriteError(c, httpkit.NewAPIError(http.StatusForbidden, "system_column_redacted", "system database credential columns are hidden", httpkit.RequestID(c)))
 	}
 
-	semScope := timer.StageScope(httpkit.StageSemaphore)
-	if err := h.acquireSem(ctx); err != nil {
-		semScope.Done()
-		return httpkit.WriteError(c, err)
-	}
-	semScope.Done()
-	defer h.releaseSem()
-
-	lease, err := h.svc.Acquire(ctx, db, godatabase.ReadOnly)
+	lease, release, err := h.acquireSemLease(sess.ctx, sess.timer, db, godatabase.ReadOnly)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	defer lease.Release()
+	defer release()
 
 	maxRows := effectiveMaxRows(req.MaxRows, h.limits.MaxQueryRows)
-	result, err := lease.Query(ctx, godatabase.Statement{SQL: req.SQL, Args: req.Args}, maxRows)
+	result, err := lease.Query(sess.ctx, godatabase.Statement{SQL: req.SQL, Args: req.Args}, maxRows)
 	if err != nil {
-		return httpkit.WriteError(c, err)
+		return writeSQLError(c, err)
 	}
 
-	serScope := timer.StageScope(httpkit.StageSerialize)
+	serScope := sess.timer.StageScope(httpkit.StageSerialize)
 	serializedRows, err := godatabase.SerializeRows(result.Rows)
 	serScope.Done()
 	if err != nil {
@@ -199,22 +236,13 @@ func (h *SQLHandler) Query(c echo.Context) error {
 
 // Execute: POST /v1/projects/:projectID/databases/:databaseID/execute
 func (h *SQLHandler) Execute(c echo.Context) error {
-	if !h.writable {
-		return httpkit.WriteError(c, godatabase.ErrWriterUnavailable)
-	}
-	ctx, cancel := context.WithTimeout(c.Request().Context(), nanoToDuration(h.limits.QueryTimeout))
-	defer cancel()
-	project, err := httpkit.RequireProject(c)
+	sess, err := h.startSQLSession(c, true)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	principal, ok := httpkit.PrincipalFromContext(c.Request().Context())
-	if !ok {
-		return httpkit.WriteError(c, auth.ErrMissingCredentials)
-	}
+	defer sess.cancel()
 
-	timer := httpkit.StageTimerFrom(ctx)
-	decodeScope := timer.StageScope(httpkit.StageDecode)
+	decodeScope := sess.timer.StageScope(httpkit.StageDecode)
 	req, err := decodeExecuteRequest(c, h.limits)
 	decodeScope.Done()
 	if err != nil {
@@ -225,59 +253,39 @@ func (h *SQLHandler) Execute(c echo.Context) error {
 		return httpkit.WriteError(c, err)
 	}
 
-	db, err := h.writableDatabase(ctx, principal, project.ID, c.Param("databaseID"))
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	databaseID := c.Param("databaseID")
-
-	semScope := timer.StageScope(httpkit.StageSemaphore)
-	if err := h.acquireSem(ctx); err != nil {
-		semScope.Done()
-		return httpkit.WriteError(c, err)
-	}
-	semScope.Done()
-	defer h.releaseSem()
-
-	lease, err := h.svc.Acquire(ctx, db, godatabase.ReadWrite)
-	if err != nil {
-		return httpkit.WriteError(c, err)
-	}
-	defer lease.Release()
-
-	result, err := lease.Execute(ctx, godatabase.Statement{SQL: req.SQL, Args: req.Args})
+	db, err := h.writableDatabase(sess.ctx, sess.principal, sess.projectID, sess.databaseID)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
 
-	rid := httpkit.RequestID(c)
-	dur := h.durabilityFor(databaseID)
+	lease, release, err := h.acquireSemLease(sess.ctx, sess.timer, db, godatabase.ReadWrite)
+	if err != nil {
+		return httpkit.WriteError(c, err)
+	}
+	defer release()
+
+	result, err := lease.Execute(sess.ctx, godatabase.Statement{SQL: req.SQL, Args: req.Args})
+	if err != nil {
+		return writeSQLError(c, err)
+	}
+
 	return c.JSON(http.StatusOK, ExecuteResponse{
 		RowsAffected: result.RowsAffected,
-		Durability:   dur,
+		Durability:   h.durabilityFor(sess.databaseID),
 		DurationMS:   result.Duration.Milliseconds(),
-		RequestID:    rid,
+		RequestID:    httpkit.RequestID(c),
 	})
 }
 
 // Batch: POST /v1/projects/:projectID/databases/:databaseID/batch
 func (h *SQLHandler) Batch(c echo.Context) error {
-	if !h.writable {
-		return httpkit.WriteError(c, godatabase.ErrWriterUnavailable)
-	}
-	ctx, cancel := context.WithTimeout(c.Request().Context(), nanoToDuration(h.limits.QueryTimeout))
-	defer cancel()
-	project, err := httpkit.RequireProject(c)
+	sess, err := h.startSQLSession(c, true)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	principal, ok := httpkit.PrincipalFromContext(c.Request().Context())
-	if !ok {
-		return httpkit.WriteError(c, auth.ErrMissingCredentials)
-	}
+	defer sess.cancel()
 
-	timer := httpkit.StageTimerFrom(ctx)
-	decodeScope := timer.StageScope(httpkit.StageDecode)
+	decodeScope := sess.timer.StageScope(httpkit.StageDecode)
 	req, err := decodeBatchRequest(c, h.limits)
 	decodeScope.Done()
 	if err != nil {
@@ -293,27 +301,20 @@ func (h *SQLHandler) Batch(c echo.Context) error {
 		stmts = append(stmts, godatabase.Statement{SQL: s.SQL, Args: s.Args})
 	}
 
-	db, err := h.writableDatabase(ctx, principal, project.ID, c.Param("databaseID"))
+	db, err := h.writableDatabase(sess.ctx, sess.principal, sess.projectID, sess.databaseID)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	databaseID := c.Param("databaseID")
 
-	semScope := timer.StageScope(httpkit.StageSemaphore)
-	if err := h.acquireSem(ctx); err != nil {
-		semScope.Done()
-		return httpkit.WriteError(c, err)
-	}
-	semScope.Done()
-	defer h.releaseSem()
-
-	lease, err := h.svc.Acquire(ctx, db, godatabase.ReadWrite)
+	lease, release, err := h.acquireSemLease(sess.ctx, sess.timer, db, godatabase.ReadWrite)
 	if err != nil {
 		return httpkit.WriteError(c, err)
 	}
-	defer lease.Release()
+	defer release()
 
 	rid := httpkit.RequestID(c)
+	databaseID := sess.databaseID
+	ctx := sess.ctx
 
 	if req.Transactional {
 		results, err := lease.Batch(ctx, stmts, true)

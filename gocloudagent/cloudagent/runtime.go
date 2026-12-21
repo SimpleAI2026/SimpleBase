@@ -71,6 +71,8 @@ type RunOptions struct {
 	SandboxMode string
 	// WorkspaceRoot 是每 run 工作区的父目录；空则用系统临时目录。
 	WorkspaceRoot string
+	// QuestionTimeout 是单次提问等待上限；零值用 DefaultQuestionTimeout（30m）。
+	QuestionTimeout time.Duration
 	// Wrapper 是可选的可执行包裹器（如沙盒 host）。
 	Wrapper []string
 }
@@ -100,6 +102,7 @@ type ExecutorInput struct {
 	SandboxMode string
 	Headless    bool
 	Guardrails  GuardrailLimits
+	OnQuestion  acp.QuestionHandler
 }
 
 // ExecutorResult 是执行器结果。
@@ -115,9 +118,10 @@ type ExecutorResult struct {
 type Runtime struct {
 	Provider RunProvider
 	// Executor 为空时用 ACP 实现（acpExecutor）。
-	Executor Executor
-	Logger   Logger
-	TraceLog bool
+	Executor  Executor
+	Questions QuestionWaiter
+	Logger    Logger
+	TraceLog  bool
 	// Options 是 ACP 运行时参数。
 	Options RunOptions
 	// RunTimeout 是空闲超时：连续这么久没有模型输出或工具事件才中断。
@@ -127,6 +131,7 @@ type Runtime struct {
 
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
+	clocks  map[string]*idleClock
 	threads map[string]string
 }
 
@@ -141,8 +146,21 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 	defer r.releaseThread(req.ThreadID, req.RunID)
 	started := time.Now()
 
-	rc := RunContext{RunID: req.RunID, ThreadID: req.ThreadID, Value: req.Context, Emit: emit}
+	var runClock *idleClock
+	emitWithClock := func(ev Event) {
+		if runClock != nil {
+			switch ev.Type {
+			case EventTypeQuestionRequired:
+				runClock.enterWait()
+			case EventTypeQuestionResolved:
+				runClock.exitWait()
+			}
+		}
+		emit(ev)
+	}
+	rc := RunContext{RunID: req.RunID, ThreadID: req.ThreadID, Value: req.Context, Emit: emitWithClock}
 	runCtx, stopOnce, clock := r.startRunTimeout(ctx, req, rc)
+	runClock = clock
 	stopRegistered := false
 	defer func() {
 		if !stopRegistered { // 提前返回（Prepare 失败等）时，清理 defer 尚未注册完整
@@ -151,7 +169,7 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 	}()
 
 	clock.touch()
-	prep, err := r.prepare(runCtx, req, emit)
+	prep, err := r.prepare(runCtx, req, emitWithClock)
 	if prep.Cleanup != nil {
 		defer prep.Cleanup()
 	}
@@ -190,9 +208,11 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 
 	executor := r.Executor
 	if executor == nil {
-		executor = acpExecutor{options: r.Options}
+		// 生产执行器的 stderr / 内部告警接到本 run 的 tracer：握手失败时
+		// codex-acp 只往 stderr 写原因，不接线就完全看不到失败细节。
+		executor = acpExecutor{options: r.Options, onStderr: r.stderrSink(req.RunID), warn: r.warnSink(req.RunID), trace: r.traceSink(req.RunID)}
 	}
-	collector := newCollector(req.RunID, emit, prep.OnToolCall, clock)
+	collector := newCollector(req.RunID, emitWithClock, prep.OnToolCall, clock)
 	in := ExecutorInput{
 		RunID:       req.RunID,
 		UserText:    agentcore.Truncate(req.UserText, maxUserChars),
@@ -207,34 +227,70 @@ func (r *Runtime) StartRun(ctx context.Context, req RunRequest, emit func(Event)
 		SandboxMode: firstNonEmpty(prep.SandboxMode, r.Options.SandboxMode, "workspace-write"),
 		Headless:    req.Headless,
 		Guardrails:  prep.Guardrails,
+		OnQuestion:  r.questionHandler(req, prep, emitWithClock),
 	}
 	res, promptErr := executor.Run(runCtx, in, collector.emit)
 	clock.touch()
-
-	out := runOutcome{
-		assistant: res.Content,
-		toolCards: collector.cards,
-		calls:     collector.byID,
-		usage: ChatUsage{
-			PromptTokens:     res.Usage.PromptTokens,
-			CompletionTokens: res.Usage.CompletionTokens,
-			ReasoningTokens:  res.Usage.ReasoningTokens,
-		},
+	runErr := resolveRunError(promptErr, collector.eventError())
+	toolCards, toolCalls, guardrailHit, guardrail := collector.snapshot()
+	return finishRun(req, tr, started, runOutcome{
+		assistant:    res.Content,
+		toolCards:    toolCards,
+		calls:        toolCalls,
+		usage:        ChatUsage{PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens, ReasoningTokens: res.Usage.ReasoningTokens},
 		cachedTokens: res.Usage.CachedTokens,
-		guardrailHit: collector.guardrailHit,
-		runErr:       promptErr,
+		guardrailHit: guardrailHit,
+		guardrail:    guardrail,
+		runErr:       runErr,
 		runCtx:       runCtx,
 		framework:    res.Framework,
 		model:        firstNonEmpty(res.Model, prep.Model),
 		provider:     prep.Endpoint.Provider,
 		llmMode:      prep.Endpoint.Mode,
+	})
+}
+
+func (r *Runtime) questionHandler(req RunRequest, prep RunPreparation, emit func(Event)) acp.QuestionHandler {
+	waiter := prep.Questions
+	if waiter == nil {
+		waiter = r.Questions
 	}
-	return finishRun(req, tr, started, out)
+	if req.Headless || prep.Headless || waiter == nil {
+		return nil
+	}
+	qTimeout := prep.QuestionTimeout
+	if qTimeout <= 0 {
+		qTimeout = r.Options.QuestionTimeout
+	}
+	return func(qCtx context.Context, q acp.Question) (acp.Answer, error) {
+		return AwaitQuestion(qCtx, AskQuestionRequest{
+			RunID: req.RunID, CallID: q.CallID, Subject: req.Subject,
+			Question: q, Headless: false, Timeout: qTimeout,
+			Waiter: waiter, Emit: emit,
+		})
+	}
+}
+
+func resolveRunError(promptErr, evErr error) error {
+	if promptErr != nil {
+		promptErr = wrapACPError(promptErr)
+	}
+	// 事件层（EventError / 带错误的 EventEnd）在 Prompt 返回 nil 或非首选错误时接管。
+	if evErr != nil && (promptErr == nil || !preferPromptErr(promptErr)) {
+		return evErr
+	}
+	return promptErr
 }
 
 // acpExecutor 是 Executor 的生产实现：每次 run 一个 ACP 会话。
 type acpExecutor struct {
 	options RunOptions
+	// onStderr 接收脱敏后的 codex-acp stderr 行；nil 时丢弃。
+	onStderr func(line string)
+	// warn 接收 ACP 层内部告警（协议错误、超限等）；nil 时丢弃。
+	warn func(msg string, err error)
+	// trace 接收握手与进程生命周期诊断事件；nil 时丢弃。
+	trace func(msg string, kv ...any)
 }
 
 // Run 拉起 codex-acp，驱动一轮 prompt 并回收子进程。
@@ -259,13 +315,25 @@ func (e acpExecutor) Run(ctx context.Context, in ExecutorInput, emit acp.EmitFun
 		Wrapper:          in.Wrapper,
 		HandshakeTimeout: e.options.HandshakeTimeout,
 		CloseGrace:       e.options.CloseGrace,
+		OnQuestion:       in.OnQuestion,
+		OnStderr:         e.onStderr,
+		Warn:             e.warn,
+		Trace:            e.trace,
 	})
 	defer runner.Close()
 	if err := runner.Start(ctx); err != nil {
+		if e.warn != nil {
+			// 原始错误（含阶段与 stderr 尾巴）只进服务端日志；返回给用户的是映射后的文案。
+			e.warn("gocloudagent: acp start failed", err)
+		}
 		return ExecutorResult{}, wrapACPError(err)
 	}
 	res, err := runner.Prompt(ctx, in.UserText, emit, in.Guardrails)
-	return ExecutorResult{Content: res.Text, Usage: res.Usage, Framework: runner.Framework(), Model: in.Endpoint.Model}, err
+	result := ExecutorResult{Content: res.Text, Usage: res.Usage, Framework: runner.Framework(), Model: in.Endpoint.Model}
+	if err != nil {
+		return result, wrapACPError(err)
+	}
+	return result, nil
 }
 
 // startRunTimeout 建立 run 的空闲 + 硬上限计时，并登记取消入口。
@@ -283,6 +351,7 @@ func (r *Runtime) startRunTimeout(ctx context.Context, req RunRequest, rc RunCon
 	hardCtx, hardCancel := context.WithTimeout(ctx, hard)
 	runCtx, idleCancel := context.WithCancelCause(hardCtx)
 	clock := newIdleClock(idle, hard, func() { idleCancel(errRunIdle) })
+	r.storeClock(req.RunID, clock)
 	r.storeCancel(req.RunID, func() {
 		clock.stop()
 		idleCancel(nil)
@@ -294,6 +363,7 @@ func (r *Runtime) startRunTimeout(ctx context.Context, req RunRequest, rc RunCon
 		idleCancel(nil)
 		hardCancel()
 		r.clearCancel(req.RunID)
+		r.clearClock(req.RunID)
 	}, clock
 }
 
@@ -363,10 +433,26 @@ func workspaceLayout(work string) runWorkspace {
 // 三者同级，配置与临时文件不落进工作区；整目录在 run 结束时删除。
 func (r *Runtime) workRoot(runID, override string) (string, func(), error) {
 	parent := firstNonEmpty(override, r.Options.WorkspaceRoot)
+	if parent != "" {
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return "", nil, fmt.Errorf("create run workspace root: %w", err)
+		}
+	}
 	root, err := os.MkdirTemp(parent, "simplebase-run-")
 	if err != nil {
 		return "", nil, fmt.Errorf("create run workspace: %w", err)
 	}
+	// 一律用绝对路径：MkdirTemp 会原样返回相对的 parent（data_dir 默认 ./data），
+	// 而子进程的 cwd 是 work/ 且 HOME/CODEX_HOME/TMPDIR 都从这里派生 —— 相对路径
+	// 会让 codex-acp 解析到 work/ 下面不存在的目录并以「配置加载失败」退出。
+	abs, absErr := filepath.Abs(root)
+	if absErr != nil {
+		if err := os.RemoveAll(root); err != nil {
+			r.warnSink(runID)("gocloudagent: remove run workspace failed", err)
+		}
+		return "", nil, fmt.Errorf("resolve run workspace path: %w", absErr)
+	}
+	root = abs
 	cleanup := func() {
 		if err := os.RemoveAll(root); err != nil {
 			r.warnSink(runID)("gocloudagent: remove run workspace failed", err)
@@ -409,6 +495,32 @@ func (r *Runtime) stderrSink(runID string) func(string) {
 	}
 }
 
+// traceSink 把 ACP 握手 / 进程诊断事件写成 Info 日志（kv 成对，值已脱敏并截断）。
+func (r *Runtime) traceSink(runID string) func(string, ...any) {
+	return func(msg string, kv ...any) {
+		f := []zap.Field{zap.String("run_id", runID)}
+		for i := 0; i+1 < len(kv); i += 2 {
+			k, _ := kv[i].(string)
+			if k == "" {
+				continue
+			}
+			switch v := kv[i+1].(type) {
+			case string:
+				f = append(f, zap.String(k, agentcore.Truncate(agentcore.RedactSecrets(v), 2000)))
+			case int:
+				f = append(f, zap.Int(k, v))
+			case int64:
+				f = append(f, zap.Int64(k, v))
+			case bool:
+				f = append(f, zap.Bool(k, v))
+			default:
+				f = append(f, zap.String(k, agentcore.Truncate(agentcore.RedactSecrets(fmt.Sprint(v)), 2000)))
+			}
+		}
+		r.trace().Meta(msg, f...)
+	}
+}
+
 func (r *Runtime) warnSink(runID string) func(string, error) {
 	return func(msg string, err error) {
 		f := []zap.Field{zap.String("run_id", runID)}
@@ -438,6 +550,26 @@ func firstNonEmpty(values ...string) string {
 
 // wrapACPError 把 acp 的错误映射成 cloudagent 的稳定错误码。
 func wrapACPError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrQuestionTimeout) || errors.Is(err, ErrQuestionUnavailable) {
+		return nil
+	}
+	// 已经映射过的错误（acpExecutor.Run 内部先映射一次）原样返回，
+	// 否则下面的字符串兜底会把「握手失败 (阶段): 原因」覆盖成笼统文案。
+	var mapped *RunError
+	if errors.As(err, &mapped) {
+		return err
+	}
+	// 握手 / 建会话阶段的失败（含超时）：走类型而不是字符串匹配，
+	// 且必须早于 DeadlineExceeded 判断（握手超时不是模型 llm_timeout）。
+	var he *acp.HandshakeError
+	if errors.As(err, &he) {
+		// 带上阶段与脱敏后的原因：否则用户只看到「握手失败」，
+		// 无法判断是二进制缺失、配置被拒还是模型出口连不上。
+		return &RunError{Code: "acp_handshake_failed", Message: handshakeMessage(he), Retryable: true}
+	}
 	var ae *acp.RunError
 	if errors.As(err, &ae) {
 		switch ae.Code {
@@ -452,16 +584,72 @@ func wrapACPError(err error) error {
 		}
 		return &RunError{Code: ae.Code, Message: agentcore.RedactSecrets(ae.Message), Retryable: true, Resumable: true}
 	}
+	msg := err.Error()
+	if strings.Contains(msg, "initialize") || strings.Contains(msg, "session/new") ||
+		strings.Contains(msg, "session/resume") || strings.Contains(msg, "session/load") {
+		return &RunError{Code: "acp_handshake_failed", Message: "Agent 握手失败，请检查 codex-acp 是否可用", Retryable: true}
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	if strings.Contains(err.Error(), "initialize") {
-		return &RunError{Code: "acp_handshake_failed", Message: "Agent 握手失败，请检查 codex-acp 是否可用", Retryable: true}
-	}
-	if strings.Contains(err.Error(), "start agent") {
+	if strings.Contains(msg, "start agent") {
 		return &RunError{Code: "acp_unavailable", Message: "Agent 运行时不可用"}
 	}
 	return err
+}
+
+// handshakeMessage 把握手错误翻译成可读文案：阶段 + 脱敏原因（有界）。
+// 原因里可能出现 base_url 与上游状态码，密钥由 RedactSecrets 剔除。
+func handshakeMessage(e *acp.HandshakeError) string {
+	const head = "Agent 握手失败"
+	if e == nil {
+		return head
+	}
+	reason := ""
+	if e.Err != nil {
+		reason = agentcore.RedactSecrets(e.Err.Error())
+	}
+	reason = agentcore.Truncate(reason, 300)
+	if e.Stage == "" {
+		return head + ": " + reason
+	}
+	if reason == "" {
+		return head + " (" + e.Stage + ")"
+	}
+	return head + " (" + e.Stage + "): " + reason
+}
+
+// preferPromptErr 报告 Prompt 返回的错误是否已足够具体、应优先于事件层错误：
+// 取消 / 超时与已映射的 *RunError 保留；未识别的协议错误让更具体的事件分类胜出。
+func preferPromptErr(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var re *RunError
+	return errors.As(err, &re)
+}
+
+// acpEventError 把 ACP 事件层的终止错误归一化成产品已登记的错误码。
+// 适配器自定义码（如 agent_error）不直接透出，统一落 llm_upstream_error 并保留脱敏原因。
+func acpEventError(code, message string) error {
+	switch strings.TrimSpace(code) {
+	case "llm_unauthorized", "llm_auth_failed":
+		return wrapACPError(&acp.RunError{Code: "llm_unauthorized", Message: message})
+	case "llm_provider_incompatible":
+		return wrapACPError(&acp.RunError{Code: "llm_provider_incompatible", Message: message})
+	case "subprocess_exit":
+		return wrapACPError(&acp.RunError{Code: "subprocess_exit", Message: message})
+	case "queue_overflow":
+		return wrapACPError(&acp.RunError{Code: "queue_overflow", Message: message})
+	case "acp_handshake_failed":
+		return &RunError{Code: "acp_handshake_failed", Message: "Agent 握手失败，请检查 codex-acp 是否可用", Retryable: true}
+	default:
+		msg := strings.TrimSpace(agentcore.RedactSecrets(message))
+		if msg == "" {
+			msg = "模型服务暂时不可用"
+		}
+		return &RunError{Code: "llm_upstream_error", Message: msg, Retryable: true, Resumable: true}
+	}
 }
 
 // collector 累积一次 run 的工具卡片并转发事件。
@@ -470,9 +658,12 @@ type collector struct {
 	emitFn       func(Event)
 	onTool       func(string)
 	clock        *idleClock
+	mu           sync.Mutex
 	cards        []map[string]any
 	byID         map[string]map[string]any
 	guardrailHit bool
+	guardrail    guardrailState
+	eventErr     error
 }
 
 func newCollector(runID string, emit func(Event), onTool func(string), clock *idleClock) *collector {
@@ -497,17 +688,21 @@ func (c *collector) emit(ev acp.Event) {
 		if ev.ParentCallID != "" {
 			card["parent_call_id"] = ev.ParentCallID
 		}
+		c.mu.Lock()
 		c.cards = append(c.cards, card)
 		c.byID[ev.CallID] = card
+		c.mu.Unlock()
 		c.emitFn(Event{
 			Type: "tool_call", CallID: ev.CallID, Name: ev.Name, Arguments: ev.Arguments,
 			ParentCallID: ev.ParentCallID, RunID: c.runID,
 		})
 	case acp.EventToolResult:
+		c.mu.Lock()
 		if card, ok := c.byID[ev.CallID]; ok {
 			card["content"] = ev.Content
 			card["is_error"] = ev.IsError
 		}
+		c.mu.Unlock()
 		c.emitFn(Event{
 			Type: "tool_result", CallID: ev.CallID, Name: ev.Name, Content: ev.Content,
 			ParentCallID: ev.ParentCallID, IsError: ev.IsError, Truncated: ev.Truncated,
@@ -517,19 +712,58 @@ func (c *collector) emit(ev acp.Event) {
 		c.emitFn(Event{Type: "tool_progress", CallID: ev.CallID, Name: ev.Name,
 			ParentCallID: ev.ParentCallID, ElapsedMS: ev.ElapsedMS, RunID: c.runID})
 	case acp.EventGuardrail:
+		c.mu.Lock()
 		if ev.GuardrailKind == "pause" {
 			c.guardrailHit = true
 		}
+		c.guardrail = guardrailState{kind: ev.GuardrailKind, tool: ev.GuardrailTool, count: ev.GuardrailCount}
+		c.mu.Unlock()
 		c.emitFn(Event{
 			Type: "guardrail_warning", GuardrailKind: ev.GuardrailKind, GuardrailCount: ev.GuardrailCount,
 			GuardrailTool: ev.GuardrailTool, CallID: ev.CallID, Name: ev.Name, Message: ev.Message,
 			RunID: c.runID,
 		})
 	case acp.EventError:
+		c.recordEventError(ev.Code, ev.Message)
 		c.emitFn(Event{Type: "error", Code: ev.Code, Message: agentcore.RedactSecrets(ev.Message), RunID: c.runID})
 	case acp.EventEnd:
+		if ev.Reason == "error" {
+			c.recordEventError(ev.Code, "")
+		}
 		c.emitFn(Event{Type: "end", Reason: ev.Reason, Code: ev.Code, RunID: c.runID})
 	}
+}
+
+// recordEventError 记录第一条终止性事件错误（EventError 优先于后续 EventEnd）。
+func (c *collector) recordEventError(code, message string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.eventErr != nil {
+		return
+	}
+	c.eventErr = acpEventError(code, message)
+}
+
+// eventError 返回事件层记录的终止错误（没有则为 nil）。
+func (c *collector) eventError() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.eventErr
+}
+
+// guardrailState 是本轮护栏事件的可归因元数据（不含工具入参）。
+type guardrailState struct {
+	kind  string
+	tool  string
+	count int
+}
+
+// snapshot 返回当前工具卡片、工具调用数、护栏暂停标记与最近一次护栏元数据（并发安全）。
+func (c *collector) snapshot() ([]map[string]any, int, bool, guardrailState) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cards := append([]map[string]any(nil), c.cards...)
+	return cards, len(c.byID), c.guardrailHit, c.guardrail
 }
 
 func diffBlocks(in []acp.Diff) []DiffBlock {
@@ -546,10 +780,11 @@ func diffBlocks(in []acp.Diff) []DiffBlock {
 type runOutcome struct {
 	assistant    string
 	toolCards    []map[string]any
-	calls        map[string]map[string]any
+	calls        int
 	usage        ChatUsage
 	cachedTokens int
 	guardrailHit bool
+	guardrail    guardrailState
 	runErr       error
 	runCtx       context.Context
 	framework    string
@@ -573,18 +808,21 @@ func finishRun(req RunRequest, tr Tracer, started time.Time, out runOutcome) (Ru
 		CompletionTokens: out.usage.CompletionTokens,
 		ReasoningTokens:  out.usage.ReasoningTokens,
 		CachedTokens:     out.cachedTokens,
-		ToolCalls:        len(out.calls),
+		ToolCalls:        out.calls,
 		Reason:           "stop",
 		Framework:        out.framework,
 		Model:            out.model,
 		Provider:         out.provider,
 		LLMMode:          out.llmMode,
+		GuardrailKind:    out.guardrail.kind,
+		GuardrailTool:    out.guardrail.tool,
+		GuardrailCount:   out.guardrail.count,
 	}
 	var err error
 	switch {
 	case out.guardrailHit:
 		result.Reason = "guardrail"
-		err = &RunError{Code: "guardrail_paused", Message: "连续重复调用触发护栏，本轮已中止"}
+		err = &RunError{Code: "guardrail_paused", Message: guardrailPausedMessage(out.guardrail)}
 	case runTimedOut(out.runCtx):
 		result.Reason = "timeout"
 		err = &RunError{Code: RunErrorCodeRunTimeout, Message: "任务运行超时", Retryable: true, Resumable: true}
@@ -597,4 +835,13 @@ func finishRun(req RunRequest, tr Tracer, started time.Time, out runOutcome) (Ru
 	}
 	tr.finish(req, result)
 	return result, err
+}
+
+// guardrailPausedMessage 拼出带工具名与次数的结构化诊断；缺字段时保留固定前缀。
+func guardrailPausedMessage(g guardrailState) string {
+	const base = "连续重复调用触发护栏，本轮已中止"
+	if g.tool == "" || g.count <= 0 {
+		return base
+	}
+	return fmt.Sprintf("%s：重复调用 `%s` %d 次", base, g.tool, g.count)
 }

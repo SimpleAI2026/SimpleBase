@@ -95,10 +95,7 @@ func (c *gatedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.
 	if c.beginTx == nil {
 		return nil, driver.ErrSkip
 	}
-	release, err := c.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
+	release := c.acquire(ctx)
 	c.txHeld.Store(true)
 	tx, err := c.beginTx.BeginTx(ctx, opts)
 	if err != nil {
@@ -141,14 +138,10 @@ func runGated[T any](ctx context.Context, c *gatedConn, query string, fn func() 
 	if !isMutatingSQL(query) {
 		return fn()
 	}
-	release, err := c.acquire(ctx)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
+	release := c.acquire(ctx)
 	defer release()
 	var result T
-	err = c.retry(ctx, func() error {
+	err := c.retry(ctx, func() error {
 		var callErr error
 		result, callErr = fn()
 		return callErr
@@ -157,12 +150,12 @@ func runGated[T any](ctx context.Context, c *gatedConn, query string, fn func() 
 }
 
 // acquire 取得写锁。ctx 已由 holdWriteGate 持有同一把锁时不再加锁。
-func (c *gatedConn) acquire(ctx context.Context) (func(), error) {
+func (c *gatedConn) acquire(ctx context.Context) func() {
 	if c.gate == nil || c.txHeld.Load() || ctx.Value(writeGateHeld{}) == c.gate {
-		return func() {}, nil
+		return func() {}
 	}
 	c.gate.lock()
-	return func() { c.gate.unlock() }, nil
+	return func() { c.gate.unlock() }
 }
 
 func (c *gatedConn) retry(ctx context.Context, fn func() error) error {
@@ -212,18 +205,15 @@ func newGatedStmt(conn *gatedConn, query string, stmt driver.Stmt) driver.Stmt {
 // Exec 是驱动未实现 StmtExecContext 时的兜底（database/sql 会先尝试
 // ExecContext，仅在驱动不支持时回落到这里）；不能删除，否则旧驱动
 // prepared statement 不可用。deprecated 调用是兜底路径的固有形态。
+// Exec 是驱动未实现 StmtExecContext 时的兜底（database/sql 在不支持 ExecContext 时回落至此）；
+// deprecated 调用是兜底路径
+// 的固有形态。
+// 不能删除，否则旧驱动 prepared statement 不可用。
 func (s *gatedStmt) Exec(args []driver.Value) (driver.Result, error) {
 	return runGated(context.Background(), s.conn, s.query, func() (driver.Result, error) {
-		return deprecatedStmtExec(s.Stmt, args)
+		//lint:ignore SA1019 driver.Stmt.Exec 兜底必需
+		return s.Stmt.Exec(args)
 	})
-}
-
-// deprecatedStmtExec 收敛非 Context 版 Stmt.Exec 的兜底调用（驱动未实现
-// StmtExecContext 时 database/sql 回落至此）。deprecated 调用是兜底路径
-// 的固有形态。
-func deprecatedStmtExec(stmt driver.Stmt, args []driver.Value) (driver.Result, error) {
-	//lint:ignore SA1019 driver.Stmt.Exec 兜底必需
-	return stmt.Exec(args)
 }
 
 func (s *gatedStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -235,18 +225,12 @@ func (s *gatedStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (
 	})
 }
 
-// Query 是驱动未实现 StmtQueryContext 时的兜底（同 Exec）。
+// Query 是驱动未实现 StmtQueryContext 时的兜底（database/sql 回落至此；deprecated 调用是兜底路径的固有形态）。
 func (s *gatedStmt) Query(args []driver.Value) (driver.Rows, error) {
 	return runGated(context.Background(), s.conn, s.query, func() (driver.Rows, error) {
-		return deprecatedStmtQuery(s.Stmt, args)
+		//lint:ignore SA1019 driver.Stmt.Query 兜底必需
+		return s.Stmt.Query(args)
 	})
-}
-
-// deprecatedStmtQuery 收敛非 Context 版 Stmt.Query 的兜底调用（同 Exec）。
-// deprecated 调用是兜底路径的固有形态。
-func deprecatedStmtQuery(stmt driver.Stmt, args []driver.Value) (driver.Rows, error) {
-	//lint:ignore SA1019 driver.Stmt.Query 兜底必需
-	return stmt.Query(args)
 }
 
 func (s *gatedStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {

@@ -192,6 +192,3 @@ func DefaultHostPolicy(ip net.IP) bool {
 	}
 	return true
 }
-
-// AllowAllHosts 是测试或显式信任内网时使用的放行策略。
-func AllowAllHosts(net.IP) bool { return true }

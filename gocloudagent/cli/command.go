@@ -14,7 +14,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] gocloudagent/acp（执行内核）、gocloudagent/mcp（出站守卫）
-//	[同包] repl.go, config.go, session.go, group_cmd.go
+//	[同包] repl.go, config.go, session.go
 //	[关键引用] RunCommand() ← cli_entry.go
 //
 // 主要符号
@@ -25,7 +25,7 @@
 //	func SetVersion(v string)
 //	func Run(opts Options) int
 //
-// 命令面刻意克制：run / resume / sessions / config / mcp / group。
+// 命令面刻意克制：run / resume / sessions / config / mcp。
 
 package cli
 
@@ -89,7 +89,6 @@ var commandHandlers = map[string]commandHandler{
 	"sessions": cmdSessions,
 	"config":   cmdConfig,
 	"mcp":      cmdMCP,
-	"group":    cmdGroup,
 }
 
 // RunCommand 处理子命令分派，返回退出码。
@@ -509,7 +508,6 @@ Usage:
   gocloudagent sessions [list|show|rm]  manage local sessions
   gocloudagent config [show|get|set|path]  manage ~/.gocloudagent/config.json
   gocloudagent mcp [list|check]       inspect external MCP servers
-  gocloudagent group [list|show|new|run]  local groups (plan fence first)
   gocloudagent --version | --help
 
 Flags:
@@ -521,8 +519,6 @@ Flags:
 Layout:
   ~/.gocloudagent/config.json       CLI config (mode 0600)
   ~/.gocloudagent/sessions/*.jsonl  append-only session log
-  ~/.gocloudagent/groups/<name>.json group definitions
-  ~/.gocloudagent/groups/<name>/    plan files and turn state per group
 
 Environment:
   GOCLOUDAGENT_HOME, GOCLOUDAGENT_BASE_URL, GOCLOUDAGENT_API_KEY,

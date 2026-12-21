@@ -15,23 +15,23 @@
 // 发起 / 续接 / 取消 / 重试 / 回复）与 buildHandlers 的帧分发。
 import { computed, reactive, ref } from 'vue'
 import { api } from '@/services/api'
-import { applyToolCall, applyToolConfirmation, applyToolDelta, applyToolProgress, applyToolResult, applyToolStart, settleToolCards } from '@/utils/tool-cards'
+import { settleToolCards } from '@/utils/tool-cards'
 import { agentRunFailureText } from '@/utils/agent-errors'
-import { applyToolExtra } from '@/components/agent/agent-view'
 import type {
   AgentMentionTarget,
+  AgentQuestionAnswerRequest,
   AgentTask,
-  AgentStreamHandlers,
   AgentTurn,
   AgentThreadKind,
   AgentTurnRequest,
   ChatMsg,
   LlmStreamConnection
 } from '@/services/types'
-import { createCollabEvents, type PendingConfirmation, type PendingPlan, type TaskRuntime } from './agent-collab-events'
+import { createCollabEvents, type PendingConfirmation, type PendingPlan, type PendingQuestion, type TaskRuntime } from './agent-collab-events'
 import { createCollabPlan } from './agent-collab-plan'
+import { createCollabHandlers, type CollabHandlerState } from './agent-collab-handlers'
 
-export type { PendingConfirmation, PendingPlan, TaskRuntime, CollabEventsDeps } from './agent-collab-events'
+export type { PendingConfirmation, PendingPlan, PendingQuestion, TaskRuntime, CollabEventsDeps } from './agent-collab-events'
 export type { CollabPlanDeps } from './agent-collab-plan'
 
 export interface UseAgentCollaborationOptions {
@@ -54,6 +54,8 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
   const runtimes = reactive<Record<string, TaskRuntime>>({})
   /** 待确认（key = `${runId}:${callId}`）。 */
   const confirmations = reactive<Record<string, PendingConfirmation>>({})
+  /** 待回答的提问（key = `${runId}:${callId}`）：run 停下等人，不判轮次失败。 */
+  const questions = reactive<Record<string, PendingQuestion>>({})
   /** 本轮是否正在跑（含 Plan 决策期）。 */
   const running = ref(false)
   /** 已处理的最大事件序号（重连去重）。 */
@@ -66,16 +68,15 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
    */
   const subRuns = new Map<string, LlmStreamConnection>()
   /** 已发送的幂等键：同一次发送重试时复用，避免重复建轮次。 */
-  let pendingKey = ''
+  const pendingKey = { value: '' }
   /** 当前帧归属（由 onFrameContext 维护）：多助手串行时定位任务。 */
-  let currentRunId = ''
-  let currentAgentId = ''
+  const frame = { runId: '', agentId: '' }
 
   const events = createCollabEvents({
     turn,
     runtimes,
     messages: opts.messages,
-    frameContext: () => ({ runId: currentRunId, agentId: currentAgentId })
+    frameContext: () => ({ runId: frame.runId, agentId: frame.agentId })
   })
   const plan = createCollabPlan({
     turn,
@@ -93,11 +94,27 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     attach: (turnId, after) => attach(turnId, after)
   })
 
+  const state: CollabHandlerState = { turn, pendingPlan, running, runtimes, confirmations, questions, frame, pendingKey }
+  const handlers = createCollabHandlers({
+    state,
+    events,
+    plan,
+    attachTaskRun: (runId) => attachTaskRun(runId),
+    closeSubRuns: () => closeSubRuns(),
+    refresh: (id) => refresh(id),
+    settleRuntime: (rt, reason, code) => settleRuntime(rt, reason, code),
+    detach: () => detach(),
+    reloadMessages: opts.reloadMessages,
+    onTurnEnd: opts.onTurnEnd,
+    onError: opts.onError
+  })
+
   const tasks = computed(() => turn.value?.tasks ?? [])
   /** Plan 栅栏决策中（输入区状态条显示「Plan 决策中…」）。 */
   const planning = computed(() => turn.value?.status === 'planning' && running.value)
   const waitingHuman = computed(() => tasks.value.some((t) => t.status === 'waiting_human'))
   const confirmationList = computed(() => Object.values(confirmations))
+  const questionList = computed(() => Object.values(questions))
   const progress = computed(() => {
     const list = tasks.value
     const done = list.filter((t) => t.status === 'completed').length
@@ -124,20 +141,21 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     lastSeq = 0
     turn.value = null
     pendingPlan.value = null
-    currentRunId = ''
-    currentAgentId = ''
+    frame.runId = ''
+    frame.agentId = ''
     events.clearRuntimes()
     for (const key of Object.keys(confirmations)) delete confirmations[key]
+    for (const key of Object.keys(questions)) delete questions[key]
     const req: AgentTurnRequest = {
       content,
       mentions,
-      idempotencyKey: pendingKey || crypto.randomUUID(),
+      idempotencyKey: pendingKey.value || crypto.randomUUID(),
       threadKind
     }
-    pendingKey = req.idempotencyKey || ''
+    pendingKey.value = req.idempotencyKey || ''
     const body = opts.messages()
     body.push({ role: 'user', content })
-    connection = api.agentThreads.streamTurn(projectId, threadId, req, buildHandlers())
+    connection = api.agentThreads.streamTurn(projectId, threadId, req, handlers.buildHandlers())
   }
 
   function settleRuntime(rt: TaskRuntime, reason?: string, code?: string): void {
@@ -168,7 +186,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     if (rt) rt.runId = runId
     subRuns.set(runId, { close: () => undefined })
     const conn = api.agentThreads.attachRun(opts.projectId(), runId, {
-      ...contentHandlers({ runId }),
+      ...handlers.contentHandlers({ runId }),
       onRun: (id) => {
         const runtime = events.runtimeByRun(id) ?? rt
         if (runtime) runtime.runId = id
@@ -193,134 +211,6 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     for (const runId of [...subRuns.keys()]) closeSubRun(runId)
   }
 
-  /** token / 工具 / 审批帧的共用映射（轮次流与子 run 续接同一口径）。 */
-  function contentHandlers(scope?: { runId: string }): AgentStreamHandlers {
-    return {
-      onThinking: (_ms, text) => {
-        const rt = events.activeRuntime(scope)
-        if (rt && text) rt.thinking += text
-      },
-      onToken: (text) => {
-        const rt = events.activeRuntime(scope)
-        if (!rt) return
-        rt.content += text
-        const bubble = events.bubbleOf(rt.task)
-        if (bubble) bubble.content = rt.content
-      },
-      onToolCall: (name: string, args: string, callId?: string, parentCallId?: string) => {
-        const rt = events.activeRuntime(scope)
-        if (!rt) return
-        rt.toolCalls = applyToolCall(rt.toolCalls, name, args, callId)
-        // 子代理调用：记住父调用，界面按 parent_call_id 嵌套渲染。
-        applyToolExtra(rt.toolCalls, callId, parentCallId ? { parentCallId, diffs: [] } : undefined)
-        events.syncToolCards(rt)
-      },
-      onToolCallDelta: (name, argsDelta, callId) => {
-        const rt = events.activeRuntime(scope)
-        if (!rt) return
-        rt.toolCalls = applyToolDelta(rt.toolCalls, name, argsDelta, callId)
-        events.syncToolCards(rt)
-      },
-      onToolStart: (name, callId) => {
-        const rt = events.activeRuntime(scope)
-        if (!rt) return
-        rt.toolCalls = applyToolStart(rt.toolCalls, name, callId)
-        events.syncToolCards(rt)
-      },
-      onToolProgress: (name, elapsed, callId) => {
-        const rt = events.activeRuntime(scope)
-        if (!rt) return
-        rt.toolCalls = applyToolProgress(rt.toolCalls, name, elapsed, callId)
-        events.syncToolCards(rt)
-      },
-      onToolResult: (name, content, callId, durationMs, isError, truncated, extra) => {
-        const rt = events.activeRuntime(scope)
-        if (!rt) return
-        rt.toolCalls = applyToolResult(rt.toolCalls, name, { content, durationMs, isError, truncated }, callId)
-        // SSE v4：子代理归属（parent_call_id）与文件变更块（diffs）。
-        applyToolExtra(rt.toolCalls, callId, extra)
-        events.syncToolCards(rt)
-      },
-      onConfirmationRequired: (callId, argv, message) => {
-        // 审批按 run + call 索引：多个助手同时等确认时互不覆盖。
-        const rt = events.activeRuntime(scope)
-        const runId = rt?.runId || currentRunId || ''
-        confirmations[`${runId}:${callId}`] = { runId, callId, argv, message }
-        if (rt) {
-          const next = applyToolConfirmation(rt.toolCalls, callId, argv)
-          if (next !== rt.toolCalls) {
-            rt.toolCalls = next
-            events.syncToolCards(rt)
-          }
-        }
-      },
-      onConfirmationResolved: (callId) => {
-        for (const key of Object.keys(confirmations)) {
-          if (confirmations[key].callId === callId) delete confirmations[key]
-        }
-      }
-    }
-  }
-
-  /** buildHandlers 把 SSE 帧映射到「轮次 / 任务 / 子 run」三层状态。 */
-  function buildHandlers(): AgentStreamHandlers {
-    return {
-      // 帧归属：多助手串行时靠它把 token / 工具 / 审批路由到正确任务。
-      onFrameContext: (ctx) => {
-        if (ctx.runId) currentRunId = ctx.runId
-        if (ctx.agentId) currentAgentId = ctx.agentId
-      },
-      onPlan: (ev) => plan.applyPlan(ev),
-      onPlanConfirmation: (ev) => plan.applyPlanConfirmation(ev),
-      onProgress: (ev) => plan.applyProgress(ev),
-      onTask: (ev) => {
-        events.applyTaskEvent(ev)
-        // 任务开始执行且带 run_id：为该子 run 续接内容帧（断线重连回放时同样触发）。
-        if (ev.runId && ev.status === 'running') attachTaskRun(ev.runId)
-      },
-      onHuman: (ev) => {
-        const task = events.upsertTask({
-          id: ev.taskId ?? `seq-${ev.index}`,
-          seq: ev.index,
-          targetKind: 'human',
-          targetId: ev.humanId ?? '',
-          instruction: ev.message ?? '',
-          status: 'waiting_human'
-        })
-        events.ensureRuntime(task).task = task
-        running.value = false
-      },
-      onTurn: (ev) => {
-        if (ev.turnId) events.ensureTurnContainer(ev.turnId)
-        if (!turn.value) return
-        turn.value.status = ev.status as AgentTurn['status']
-        running.value = ev.status === 'running' || ev.status === 'planning'
-        if (ev.status === 'awaiting_plan_confirm' && turn.value.plan) {
-          pendingPlan.value = { turnId: turn.value.id, decision: turn.value.plan.decision }
-        }
-      },
-      ...contentHandlers(),
-      onEnd: () => {
-        running.value = false
-        pendingKey = ''
-        for (const rt of Object.values(runtimes)) settleRuntime(rt, 'interrupted')
-        // 结束后拉一次快照：以服务端任务状态为准（含 failed/blocked）。
-        const id = turn.value?.id
-        if (id) void refresh(id)
-        closeSubRuns()
-        // 以落库消息刷新当前会话（正文与工具卡的最终形态），再做页面级的收尾。
-        opts.reloadMessages?.()
-        opts.onTurnEnd?.()
-      },
-      onError: (e) => {
-        detach()
-        running.value = false
-        pendingKey = ''
-        opts.onError?.(e)
-      }
-    }
-  }
-
   /**
    * 放行 / 拒绝一条待确认的工具调用（协作会话的行内确认卡）。
    * 成功后从待办表移除；失败交给页面提示，卡片保留让用户重试。
@@ -333,6 +223,23 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
       delete confirmations[`${pending.runId}:${pending.callId}`]
     } catch (e) {
       // 放行失败：卡片保留让用户重试，错误交给页面统一提示。
+      opts.onError?.(e)
+    }
+  }
+
+  /**
+   * 回答群轮次里某个子 run 的提问。
+   *
+   * 失败时保留卡片让用户重试（与审批同口径）：静默清空会让用户以为答案已提交，
+   * 而子 run 仍在等待。
+   */
+  async function resolveQuestion(pending: PendingQuestion, body: AgentQuestionAnswerRequest): Promise<void> {
+    const projectId = opts.projectId()
+    if (!projectId || !pending.runId) return
+    try {
+      await api.agentThreads.answerQuestion(projectId, pending.runId, pending.callId, body)
+      delete questions[`${pending.runId}:${pending.callId}`]
+    } catch (e) {
       opts.onError?.(e)
     }
   }
@@ -352,11 +259,12 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     pendingPlan.value = null
     confirmingPlan.value = false
     lastSeq = 0
-    pendingKey = ''
-    currentRunId = ''
-    currentAgentId = ''
+    pendingKey.value = ''
+    frame.runId = ''
+    frame.agentId = ''
     events.clearRuntimes()
     for (const key of Object.keys(confirmations)) delete confirmations[key]
+    for (const key of Object.keys(questions)) delete questions[key]
   }
 
   /** 从最新已消费序号续接后台轮次。 */
@@ -365,7 +273,7 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     if (!projectId || !turnId) return
     detach()
     running.value = true
-    connection = api.agentThreads.attachTurn(projectId, turnId, after, buildHandlers())
+    connection = api.agentThreads.attachTurn(projectId, turnId, after, handlers.buildHandlers())
   }
 
   /** 停止整轮：断开连接并请求服务端取消。 */
@@ -481,6 +389,8 @@ export function useAgentCollaboration(opts: UseAgentCollaborationOptions) {
     waitingHuman,
     confirmationList,
     resolveConfirmation,
+    questionList,
+    resolveQuestion,
     progress,
     start,
     detach,

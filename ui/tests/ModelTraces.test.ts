@@ -1,7 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, resetApiMocks } from '@/test/api-mock'
-import { mountWithApp } from '@/test/helpers'
+import { installJsdomPolyfills, mountWithApp, pickSelectOption, realSelectStubs, selectTriggers } from '@/test/helpers'
 import ModelTraceList from '@/components/models/ModelTraceList.vue'
 import TraceDetailModal from '@/components/models/TraceDetailModal.vue'
 import TraceIOBlock from '@/components/models/TraceIOBlock.vue'
@@ -127,6 +127,105 @@ describe('ModelTraceList 分组列表', () => {
     await retryBtn!.trigger('click')
     await flushPromises()
     expect(api.llmTraces.groups).toHaveBeenCalledTimes(2)
+  })
+})
+
+/** TR-01：状态 / 来源下拉改动后自动按新条件请求，且有「全部」选项可复位。 */
+describe('ModelTraceList 筛选下拉', () => {
+  installJsdomPolyfills()
+
+  function oneGroup(traceId: string, model: string): LLMTraceGroupListResult['groups'][number] {
+    return {
+      traceId,
+      caller: 'api',
+      model,
+      provider: 'openai',
+      status: 'ok',
+      stream: false,
+      startedAt: '2026-11-12T06:00:00Z',
+      finishedAt: '2026-11-12T06:00:01Z',
+      spanCount: 1,
+      toolCount: 0,
+      llmCount: 1,
+      inputTokens: 1,
+      outputTokens: 1,
+      durationMs: 10,
+      requestId: traceId
+    }
+  }
+
+  beforeEach(() => {
+    resetApiMocks()
+    api.llmTraces.groups.mockResolvedValue(groupList([]))
+  })
+
+  it('切换状态与来源后无需点刷新，自动带新条件从第 1 页请求', async () => {
+    const { wrapper } = await mountWithApp(ModelTraceList, { stubs: realSelectStubs })
+    expect(api.llmTraces.groups).toHaveBeenCalledTimes(1)
+
+    await pickSelectOption(selectTriggers(wrapper)[0], '失败')
+    expect(api.llmTraces.groups).toHaveBeenCalledTimes(2)
+    expect(api.llmTraces.groups).toHaveBeenLastCalledWith('testprj1', {
+      status: 'error',
+      caller: undefined,
+      model: undefined,
+      limit: 50,
+      offset: 0
+    })
+
+    await pickSelectOption(selectTriggers(wrapper)[1], 'Agent')
+    expect(api.llmTraces.groups).toHaveBeenCalledTimes(3)
+    expect(api.llmTraces.groups).toHaveBeenLastCalledWith('testprj1', {
+      status: 'error',
+      caller: 'agent',
+      model: undefined,
+      limit: 50,
+      offset: 0
+    })
+  })
+
+  it('选「全部状态 / 全部来源」后筛选复位，请求不再带该条件', async () => {
+    const { wrapper } = await mountWithApp(ModelTraceList, { stubs: realSelectStubs })
+    await pickSelectOption(selectTriggers(wrapper)[0], '成功')
+    await pickSelectOption(selectTriggers(wrapper)[1], '定时')
+    expect(api.llmTraces.groups).toHaveBeenLastCalledWith('testprj1', expect.objectContaining({ status: 'ok', caller: 'cron' }))
+
+    await pickSelectOption(selectTriggers(wrapper)[0], '全部状态')
+    expect(api.llmTraces.groups).toHaveBeenLastCalledWith('testprj1', expect.objectContaining({ status: undefined, caller: 'cron' }))
+
+    await pickSelectOption(selectTriggers(wrapper)[1], '全部来源')
+    expect(api.llmTraces.groups).toHaveBeenLastCalledWith('testprj1', expect.objectContaining({ status: undefined, caller: undefined }))
+    expect(api.llmTraces.groups).toHaveBeenCalledTimes(5)
+  })
+
+  it('连续切换时只采用最后一次请求的结果（先发后至的旧响应被丢弃）', async () => {
+    const { wrapper } = await mountWithApp(ModelTraceList, { stubs: realSelectStubs })
+    let resolveFirst: (v: LLMTraceGroupListResult) => void = () => {}
+    api.llmTraces.groups.mockImplementationOnce(() => new Promise<LLMTraceGroupListResult>((r) => { resolveFirst = r }))
+    api.llmTraces.groups.mockResolvedValueOnce(groupList([oneGroup('new', 'model-new')]))
+
+    await pickSelectOption(selectTriggers(wrapper)[0], '成功')
+    await pickSelectOption(selectTriggers(wrapper)[0], '失败')
+    await flushPromises()
+    expect(wrapper.text()).toContain('model-new')
+
+    // 先发出的请求此刻才返回：不得覆盖已展示的最新结果
+    resolveFirst(groupList([oneGroup('old', 'model-old')]))
+    await flushPromises()
+    expect(wrapper.text()).toContain('model-new')
+    expect(wrapper.text()).not.toContain('model-old')
+  })
+
+  it('筛选后空结果的空态提供「清除筛选」，点击复位并重新请求', async () => {
+    const { wrapper } = await mountWithApp(ModelTraceList, { stubs: realSelectStubs })
+    await pickSelectOption(selectTriggers(wrapper)[0], '失败')
+    const before = api.llmTraces.groups.mock.calls.length
+    const clear = wrapper.findAll('button').find((b) => b.text().includes('清除筛选'))
+    expect(clear).toBeTruthy()
+    await clear!.trigger('click')
+    await flushPromises()
+    expect(api.llmTraces.groups.mock.calls.length).toBe(before + 1)
+    expect(api.llmTraces.groups).toHaveBeenLastCalledWith('testprj1', expect.objectContaining({ status: undefined, caller: undefined }))
   })
 })
 

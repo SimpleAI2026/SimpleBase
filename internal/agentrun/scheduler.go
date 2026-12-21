@@ -18,7 +18,6 @@
 //
 // 主要符号
 //
-//	var ErrQueueTimeout
 //	type runScheduler struct{…}
 //	func newRunScheduler() *runScheduler
 //	func (s *runScheduler) TryAcquire(agentID string, limit int) (func(), bool)
@@ -33,12 +32,8 @@ package agentrun
 
 import (
 	"context"
-	"errors"
 	"sync"
 )
-
-// ErrQueueTimeout 表示排队等待超过 agent.acp.queue_timeout。
-var ErrQueueTimeout = errors.New("agent run queue timeout")
 
 // defaultMaxConcurrency 是助手未配置并发上限时的默认值。
 const defaultMaxConcurrency = 3

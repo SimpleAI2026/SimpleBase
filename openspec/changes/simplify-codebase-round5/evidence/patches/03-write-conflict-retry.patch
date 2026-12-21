@@ -1,0 +1,255 @@
+diff --git a/godatabase/errmatch.go b/godatabase/errmatch.go
+--- a/godatabase/errmatch.go
++++ b/godatabase/errmatch.go
+@@ -36,5 +36,9 @@
+ 
+ // IsTransactionConflict 判断错误是否为 DuckLake 乐观并发冲突（提交失败，语句未生效）。
+ func IsTransactionConflict(err error) bool {
+-	return err != nil && strings.Contains(err.Error(), "Transaction conflict")
++	if err == nil {
++		return false
++	}
++	msg := err.Error()
++	return strings.Contains(msg, "Transaction conflict") || strings.Contains(msg, "TransactionContext Error: Conflict on")
+ }
+diff --git a/godatabase/runtime.go b/godatabase/runtime.go
+--- a/godatabase/runtime.go
++++ b/godatabase/runtime.go
+@@ -72,6 +72,8 @@
+ 	ErrDatabaseNotReady = errors.New("database: target database is not ready")
+ 	// ErrWriterUnavailable 表示本实例不是可写实例，禁止 ReadWrite 访问。
+ 	ErrWriterUnavailable = errors.New("database: this instance is not writable")
++	// ErrWriteConflict 表示并发写同一行引发的乐观并发冲突，重试仍未成功；客户端可稍后重试。
++	ErrWriteConflict = errors.New("database: concurrent write conflict")
+ 	// ErrRowLimitExceeded 表示查询结果超过 maxRows，Query 必须停止扫描而非静默截断。
+ 	ErrRowLimitExceeded = errors.New("database: row limit exceeded")
+ 	// ErrRegistryClosed 表示 Registry 已开始关闭，不再接受新的 Acquire。
+diff --git a/godatabase/registry/handle.go b/godatabase/registry/handle.go
+--- a/godatabase/registry/handle.go
++++ b/godatabase/registry/handle.go
+@@ -35,6 +35,7 @@
+ import (
+ 	"context"
+ 	"database/sql"
++	"fmt"
+ 	"sync"
+ 	"sync/atomic"
+ 	"time"
+@@ -157,7 +158,11 @@
+ 
+ // Execute 委托给 internal/database.Execute，成功后触发 onWrite。
+ func (h *Handle) Execute(ctx context.Context, stmt godatabase.Statement) (godatabase.QueryResult, error) {
+-	res, err := godatabase.Execute(ctx, h.conn, stmt)
++	var res godatabase.QueryResult
++	err := retryConflict(ctx, func() (e error) {
++		res, e = godatabase.Execute(ctx, h.conn, stmt)
++		return e
++	})
+ 	if err != nil {
+ 		return res, err
+ 	}
+@@ -167,7 +172,11 @@
+ 
+ // Batch 委托给 internal/database.Batch，成功后触发 onWrite。
+ func (h *Handle) Batch(ctx context.Context, stmts []godatabase.Statement, transactional bool) ([]godatabase.QueryResult, error) {
+-	res, err := godatabase.Batch(ctx, h.conn, stmts, transactional)
++	var res []godatabase.QueryResult
++	err := runBatch(ctx, transactional, func() (e error) {
++		res, e = godatabase.Batch(ctx, h.conn, stmts, transactional)
++		return e
++	})
+ 	if err != nil {
+ 		return res, err
+ 	}
+@@ -221,3 +230,43 @@
+ 		l.release()
+ 	}
+ }
++
++// conflictRetries 是冲突后最多重放的次数（总尝试 = 1 + conflictRetries）。
++const conflictRetries = 4
++
++// retryConflict 在 DuckDB 乐观并发冲突上有限次重放：冲突表示提交失败、语句未生效，重放安全。
++func retryConflict(ctx context.Context, fn func() error) error {
++	var err error
++	for attempt := 0; ; attempt++ {
++		err = fn()
++		if err == nil || !godatabase.IsTransactionConflict(err) {
++			return err
++		}
++		if attempt >= conflictRetries {
++			return asWriteConflict(err)
++		}
++		select {
++		case <-ctx.Done():
++			return ctx.Err()
++		case <-time.After(time.Duration(attempt+1) * 5 * time.Millisecond):
++		}
++	}
++}
++
++// asWriteConflict 把乐观并发冲突转成 ErrWriteConflict（HTTP 409），其余错误原样返回。
++func asWriteConflict(err error) error {
++	if err != nil && godatabase.IsTransactionConflict(err) {
++		return fmt.Errorf("%w: %v", godatabase.ErrWriteConflict, err)
++	}
++	return err
++}
++
++// runBatch 只对事务批处理重放：事务冲突意味着整批已回滚，重放安全。
++// 非事务批处理在第 N 条失败时前 N-1 条已各自提交（见 godatabase.batchIndependent），
++// 整批重放会把它们再执行一遍，所以只做错误归类、不重放。
++func runBatch(ctx context.Context, transactional bool, fn func() error) error {
++	if transactional {
++		return retryConflict(ctx, fn)
++	}
++	return asWriteConflict(fn())
++}
+diff --git a/godatabase/registry/retry_conflict_test.go b/godatabase/registry/retry_conflict_test.go
+new file mode 100644
+--- /dev/null
++++ b/godatabase/registry/retry_conflict_test.go
+@@ -0,0 +1,95 @@
++// 文件说明：retry_conflict_test.go — 用户库乐观并发冲突的有限重放与耗尽后的 ErrWriteConflict
++//
++// 用法
++//
++//	cd godatabase && GOWORK=off go test ./registry -run 'TestRetryConflict'
++//
++// 主要符号
++//
++//	TestRetryConflictReplaysThenSucceeds
++//	TestRetryConflictExhaustedWrapsSentinel
++//	TestRetryConflictLeavesOtherErrorsAlone
++//	TestRunBatchNeverReplaysIndependentBatch
++//	TestRunBatchReplaysTransactionalBatch
++
++package registry
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/linkxzhou/SimpleBase/godatabase"
++)
++
++var errDuckConflict = errors.New("TransactionContext Error: Conflict on update! with transaction 42")
++
++func TestRetryConflictReplaysThenSucceeds(t *testing.T) {
++	calls := 0
++	err := retryConflict(context.Background(), func() error {
++		calls++
++		if calls < 3 {
++			return errDuckConflict
++		}
++		return nil
++	})
++	if err != nil || calls != 3 {
++		t.Fatalf("err=%v calls=%d, want nil/3", err, calls)
++	}
++}
++
++func TestRetryConflictExhaustedWrapsSentinel(t *testing.T) {
++	calls := 0
++	err := retryConflict(context.Background(), func() error { calls++; return errDuckConflict })
++	if !errors.Is(err, godatabase.ErrWriteConflict) {
++		t.Fatalf("err=%v, want ErrWriteConflict", err)
++	}
++	if calls != conflictRetries+1 {
++		t.Fatalf("calls=%d, want %d", calls, conflictRetries+1)
++	}
++}
++
++func TestRetryConflictLeavesOtherErrorsAlone(t *testing.T) {
++	boom := errors.New("boom")
++	calls := 0
++	if err := retryConflict(context.Background(), func() error { calls++; return boom }); !errors.Is(err, boom) || calls != 1 {
++		t.Fatalf("err=%v calls=%d, want boom/1", err, calls)
++	}
++}
++
++func TestIsTransactionConflictMatchesBothEngines(t *testing.T) {
++	for _, msg := range []string{"Transaction conflict: x", "TransactionContext Error: Conflict on update!", "TransactionContext Error: Conflict on tuple deletion!"} {
++		if !godatabase.IsTransactionConflict(errors.New(msg)) {
++			t.Errorf("not recognised as conflict: %q", msg)
++		}
++	}
++	if godatabase.IsTransactionConflict(errors.New("syntax error")) {
++		t.Error("unrelated error classified as conflict")
++	}
++}
++
++// 非事务批处理的前几条已各自提交：冲突时不得整批重放（否则前几条被执行两次）。
++func TestRunBatchNeverReplaysIndependentBatch(t *testing.T) {
++	calls := 0
++	err := runBatch(context.Background(), false, func() error { calls++; return errDuckConflict })
++	if calls != 1 {
++		t.Fatalf("independent batch executed %d times, want exactly 1", calls)
++	}
++	if !errors.Is(err, godatabase.ErrWriteConflict) {
++		t.Fatalf("err=%v, want ErrWriteConflict", err)
++	}
++}
++
++func TestRunBatchReplaysTransactionalBatch(t *testing.T) {
++	calls := 0
++	err := runBatch(context.Background(), true, func() error {
++		calls++
++		if calls == 1 {
++			return errDuckConflict
++		}
++		return nil
++	})
++	if err != nil || calls != 2 {
++		t.Fatalf("err=%v calls=%d, want nil/2", err, calls)
++	}
++}
+diff --git a/internal/api/httpkit/errors.go b/internal/api/httpkit/errors.go
+--- a/internal/api/httpkit/errors.go
++++ b/internal/api/httpkit/errors.go
+@@ -286,6 +286,7 @@
+ 	{godatabase.ErrDatabaseDeleting, http.StatusConflict, "database_deleting", "database is being deleted"},
+ 	{godatabase.ErrDatabaseNotReady, http.StatusConflict, "database_not_ready", "database is not ready"},
+ 	{godatabase.ErrWriterUnavailable, http.StatusServiceUnavailable, "writer_unavailable", "this instance is not writable"},
++	{godatabase.ErrWriteConflict, http.StatusConflict, "write_conflict", "concurrent write conflict; retry shortly"},
+ 	// 写租约获取在途（perf §1.5）：503 + Retry-After（WriteError 按 code 附加），客户端应稍后重试。
+ 	{lease.ErrAcquiring, http.StatusServiceUnavailable, "lease_acquiring", "write lease acquisition in progress; retry shortly"},
+ 	{lease.ErrLeaseHeld, http.StatusServiceUnavailable, "lease_held", "write lease held by another instance; retry shortly"},
+diff --git a/internal/api/httpkit/write_conflict_test.go b/internal/api/httpkit/write_conflict_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/api/httpkit/write_conflict_test.go
+@@ -0,0 +1,32 @@
++// 文件说明：write_conflict_test.go — godatabase.ErrWriteConflict 映射为 409 write_conflict
++//
++// 用法
++//
++//	go test ./internal/api/httpkit -run 'TestWriteConflictMapsTo409'
++//
++// 主要符号
++//
++//	TestWriteConflictMapsTo409
++
++package httpkit
++
++import (
++	"fmt"
++	"net/http"
++	"strings"
++	"testing"
++
++	"github.com/linkxzhou/SimpleBase/godatabase"
++)
++
++func TestWriteConflictMapsTo409(t *testing.T) {
++	err := fmt.Errorf("%w: TransactionContext Error: Conflict on update!", godatabase.ErrWriteConflict)
++	ae := Error(err, "rid-1")
++	if ae == nil || ae.HTTPStatus != http.StatusConflict || ae.Body.Error.Code != "write_conflict" {
++		t.Fatalf("mapped = %#v, want 409 write_conflict", ae)
++	}
++	// 响应只带固定文案，不透出引擎原文。
++	if msg := ae.Body.Error.Message; strings.Contains(msg, "TransactionContext") || strings.Contains(msg, "Conflict on") {
++		t.Fatalf("response message leaks engine text: %q", msg)
++	}
++}

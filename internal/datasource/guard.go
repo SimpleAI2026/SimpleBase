@@ -17,7 +17,7 @@
 // 主要符号
 //
 //	Intent / IntentReadOnly / IntentWrite
-//	ValidateSQL / DenyListFor
+//	ValidateSQL
 package datasource
 
 import (
@@ -57,11 +57,6 @@ var denyList = map[Kind][]string{
 	},
 }
 
-// DenyListFor 返回方言的拒绝片段（测试与控制台提示用）。
-func DenyListFor(kind Kind) []string {
-	return append([]string(nil), denyList[kind]...)
-}
-
 // ValidateSQL 对外部数据源执行 SQL 前做方言级校验：
 //
 //   - 先走通用 sqlguard（只读 / 写意图、危险关键字、多语句）；
@@ -85,14 +80,4 @@ func ValidateSQL(kind Kind, statement string, intent Intent, readOnly bool) erro
 		}
 	}
 	return nil
-}
-
-// IsReadOnlyIntent 判断 SQL 是否为只读意图（首关键字分类）。
-func IsReadOnlyIntent(statement string) bool {
-	kw := sqlguard.FirstKeyword(statement)
-	switch kw {
-	case "SELECT", "WITH", "EXPLAIN", "DESCRIBE", "DESC", "SHOW":
-		return true
-	}
-	return false
 }

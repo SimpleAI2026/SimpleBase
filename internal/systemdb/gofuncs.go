@@ -106,25 +106,18 @@ func (s *Store) CountGoFuncs(ctx context.Context, projectID string) (int, error)
 
 // CreateGoFunc 创建实体（不含版本）。
 func (s *Store) CreateGoFunc(ctx context.Context, f GoFunc) (GoFunc, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return GoFunc{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if f.ID == "" {
 		f.ID = uuid.NewString()
 	}
 	f.CreatedAt = now
 	f.UpdatedAt = now
-	_, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_go_funcs(id, project_id, name, active_version, description, created_by, created_at, updated_at, archived_at)
 		 VALUES(?,?,?,?,?,?,?,?,NULL)`,
-		f.ID, f.ProjectID, f.Name, f.ActiveVersion, f.Description, f.CreatedBy, now, now)
-	if err != nil {
+		f.ID, f.ProjectID, f.Name, f.ActiveVersion, f.Description, f.CreatedBy, now, now); err != nil {
 		return GoFunc{}, err
 	}
-	s.notifyWrite(ctx)
 	return f, nil
 }
 
@@ -139,32 +132,19 @@ func (s *Store) UpdateGoFuncMeta(ctx context.Context, f GoFunc) error {
 
 // ActivateGoFuncVersion 设置生效版本。
 func (s *Store) ActivateGoFuncVersion(ctx context.Context, projectID, name string, version int64) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		var exists int
-		if err := sqlDB.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM sys_go_func_versions WHERE project_id=? AND name=? AND version=?`,
-			projectID, name, version).Scan(&exists); err != nil {
-			return err
-		}
-		if exists == 0 {
-			return sql.ErrNoRows
-		}
-		now := time.Now().UTC()
-		res, err := sqlDB.ExecContext(ctx,
-			`UPDATE sys_go_funcs SET active_version=?, updated_at=?
-		 WHERE project_id=? AND name=? AND archived_at IS NULL`,
-			version, now, projectID, name)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			return sql.ErrNoRows
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+	exists, err := queryScalar[int64](ctx, s,
+		`SELECT COUNT(*) FROM sys_go_func_versions WHERE project_id=? AND name=? AND version=?`,
+		projectID, name, version)
+	if err != nil {
+		return err
+	}
+	if exists == 0 {
+		return sql.ErrNoRows
+	}
+	return s.execAffectOne(ctx,
+		`UPDATE sys_go_funcs SET active_version=?, updated_at=?
+	 WHERE project_id=? AND name=? AND archived_at IS NULL`,
+		version, time.Now().UTC(), projectID, name)
 }
 
 // ArchiveGoFunc 软删实体（版本行保留）。
@@ -178,11 +158,6 @@ func (s *Store) ArchiveGoFunc(ctx context.Context, projectID, name string) error
 
 // AppendGoFuncVersion 追加不可变版本（version=MAX+1，唯一冲突重试 ≤3）。
 func (s *Store) AppendGoFuncVersion(ctx context.Context, v GoFuncVersion) (GoFuncVersion, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return GoFuncVersion{}, connErr
-	}
-
 	if v.Exports == nil {
 		v.Exports = []string{}
 	}
@@ -192,14 +167,14 @@ func (s *Store) AppendGoFuncVersion(ctx context.Context, v GoFuncVersion) (GoFun
 	}
 	var last GoFuncVersion
 	for attempt := 0; attempt < 3; attempt++ {
-		var maxVer sql.NullInt64
-		if err := sqlDB.QueryRowContext(ctx,
-			`SELECT MAX(version) FROM sys_go_func_versions WHERE func_id = ?`, v.FuncID).Scan(&maxVer); err != nil {
+		maxVer, err := queryScalar[sql.NullInt64](ctx, s,
+			`SELECT MAX(version) FROM sys_go_func_versions WHERE func_id = ?`, v.FuncID)
+		if err != nil {
 			return GoFuncVersion{}, err
 		}
-		var cnt int
-		if err := sqlDB.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM sys_go_func_versions WHERE func_id = ?`, v.FuncID).Scan(&cnt); err != nil {
+		cnt, err := s.countRows(ctx,
+			`SELECT COUNT(*) FROM sys_go_func_versions WHERE func_id = ?`, v.FuncID)
+		if err != nil {
 			return GoFuncVersion{}, err
 		}
 		if cnt >= MaxGoFuncVersions {
@@ -214,7 +189,7 @@ func (s *Store) AppendGoFuncVersion(ctx context.Context, v GoFuncVersion) (GoFun
 		last.ID = uuid.NewString()
 		last.Version = next
 		last.CreatedAt = now
-		_, err := sqlDB.ExecContext(ctx,
+		err = s.execNotify(ctx,
 			`INSERT INTO sys_go_func_versions(id, func_id, project_id, name, version, source, exports_json, note, created_by, created_at)
 			 VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			last.ID, last.FuncID, last.ProjectID, last.Name, last.Version, last.Source,
@@ -225,7 +200,6 @@ func (s *Store) AppendGoFuncVersion(ctx context.Context, v GoFuncVersion) (GoFun
 			}
 			return GoFuncVersion{}, err
 		}
-		s.notifyWrite(ctx)
 		return last, nil
 	}
 	return GoFuncVersion{}, fmt.Errorf("systemdb: allocate go func version failed after retries")

@@ -26,12 +26,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../pages/Home.vue'),
     meta: { titleKey: 'nav.home', hidden: true },
     beforeEnter: (to) => {
-      // 「模型」页签已迁出弹窗（planv6.5）：settings=models 落到 /console/models。
+      // 模型设置已合并入云助手「模型」页签：settings=models 落到 /console/agents?tab=models。
       if (to.query.settings == null) {
         return true
       }
       if (to.query.settings === 'models') {
-        return { name: 'models' }
+        return { name: 'agents', query: { tab: 'models' } }
       }
       return { name: 'agents', query: to.query, hash: to.hash }
     }
@@ -150,30 +150,26 @@ const routes: RouteRecordRaw[] = [
         redirect: (to) => ({ name: 'agent-runs', query: to.query, hash: to.hash })
       },
       {
+        // 模型 / 审批队列 / Trace 已合并进云助手胶囊页签，旧路径统一重定向到对应页签。
         path: 'models',
-        name: 'models',
-        component: () => import('../pages/ModelSettings.vue'),
-        meta: { titleKey: 'nav.models' }
+        redirect: (to) => ({ name: 'agents', query: { ...to.query, tab: 'models' }, hash: to.hash })
       },
       {
-        // 审批队列已并入「模型」页签（planv6.6）：保留路径做深链重定向。
         path: 'approvals',
-        redirect: (to) => ({ name: 'models', query: { ...to.query, tab: 'approvals' }, hash: to.hash })
+        redirect: (to) => ({ name: 'agents', query: { ...to.query, tab: 'approvals' }, hash: to.hash })
       },
       {
-        // 二期（§11.1）：模型与 Trace 合并为单一入口，/console/traces 重定向到 models 页的 trace 页签。
         path: 'traces',
-        redirect: (to) => ({ name: 'models', query: { ...to.query, tab: 'traces' }, hash: to.hash })
+        redirect: (to) => ({ name: 'agents', query: { ...to.query, tab: 'traces' }, hash: to.hash })
       },
       { path: 'llm', redirect: (to) => ({ name: 'agents', query: to.query, hash: to.hash }) },
       {
         path: 'settings',
         name: 'settings',
         redirect: (to) => {
-          // 「模型」页已迁出弹窗（planv6.5）：settings=models 落到 /console/models。
           const raw = typeof to.query.settings === 'string' ? to.query.settings : ''
           if (raw === 'models') {
-            return { name: 'models' }
+            return { name: 'agents', query: { tab: 'models' } }
           }
           return {
             name: 'agents',
@@ -193,6 +189,13 @@ const routes: RouteRecordRaw[] = [
         name: 'users',
         component: () => import('../pages/Users.vue'),
         meta: { titleKey: 'nav.users', requiresProjectAdmin: true }
+      },
+      // 兜底：控制台下的未知路径留在布局内显示「页面不存在」（hidden：不进侧栏）。
+      {
+        path: ':pathMatch(.*)*',
+        name: 'console-not-found',
+        component: () => import('../pages/NotFound.vue'),
+        meta: { titleKey: 'nav.notFound', hidden: true }
       }
     ]
   },
@@ -200,7 +203,8 @@ const routes: RouteRecordRaw[] = [
     path: `/${path}`,
     redirect: (to) => ({ path: `/console/${path}`, query: to.query, hash: to.hash })
   })),
-  ...['sql', 'data', 'llm', 'settings'].map((path): RouteRecordRaw => ({
+  // runs 经 /console/runs 再落到运行监控（agent-runs）。
+  ...['sql', 'data', 'llm', 'settings', 'runs'].map((path): RouteRecordRaw => ({
     path: `/${path}`,
     redirect: (to) => ({ path: `/console/${path}`, query: to.query, hash: to.hash })
   })),
@@ -228,12 +232,36 @@ const routes: RouteRecordRaw[] = [
         meta: { titleKey: 'nav.docs', hidden: true }
       }
     ]
+  },
+  // 兜底：其余未知根路径显示同一「页面不存在」（无布局）。vue-router 按特异度匹配，
+  // 通配永远最低，不会吞掉上面的旧路径重定向与 /docs。
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'not-found',
+    component: () => import('../pages/NotFound.vue'),
+    meta: { titleKey: 'nav.notFound', hidden: true }
   }
 ]
 
 export const router = createRouter({
   history: createWebHistory(),
   routes
+})
+
+// 拆页前的旧工作台入口：/console/agents?thread= 与 ?starter= 落到工作台并保留参数。
+router.beforeEach((to) => {
+  // 会话路径统一归一成 ?thread=，工作台只维护一套选中逻辑。
+  if (to.name === 'agent-thread' && typeof to.params.threadID === 'string') {
+    return {
+      name: 'agent-threads',
+      query: { ...to.query, thread: to.params.threadID },
+      hash: to.hash
+    }
+  }
+  if (to.name === 'agents' && (to.query.thread !== undefined || to.query.starter !== undefined)) {
+    return { name: 'agent-threads', query: to.query, hash: to.hash }
+  }
+  return true
 })
 
 /** 按路由名取 meta（NavMenu 与 DefaultLayout 共用，避免各自 getRoutes().find）。 */

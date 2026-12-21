@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, godatabase/ducklake, internal/agentbridge, internal/api
+//	[上游] tools/godb-cli, godatabase/ducklake, internal/agentbridge, internal/api
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/sqlguard/split_test.go

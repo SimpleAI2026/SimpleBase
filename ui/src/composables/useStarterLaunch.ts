@@ -26,7 +26,7 @@ export const MAX_ID_RETRIES = 3
  * 1. 未登录 → 打开登录框并记 pendingStarter，登录成功后由 Home 续跑同一张卡片；
  * 2. 登录但没有建项目权限（admin 只读）→ 提示并终止；
  * 3. 生成 DNS 安全 ID → 创建项目，409 换 ID 重试（≤3）；
- * 4. 选中新项目 → 跳转 /console/agents?starter=<id>，由助手页接手。
+ * 4. 选中新项目 → 跳转 /console/threads?starter=<id>，由工作台接手。
  *
  * 失败不吞：每个失败分支都给出可见提示，不会留下「点了没反应」。
  */
@@ -93,7 +93,7 @@ export function useStarterLaunch() {
       clearPendingStarter()
       project.setProject(created.id, created.name || name)
       await project.loadProjects()
-      await router.push({ name: 'agents', query: { starter: template.id } })
+      await router.push({ name: 'agent-threads', query: { starter: template.id } })
       return true
     } finally {
       launching.value = false

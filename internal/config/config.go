@@ -50,21 +50,21 @@ import (
 // 必须来自环境变量或 .env；YAML 中的非空密钥会被拒绝。
 // 禁止把密钥写入仓库或日志。
 type Config struct {
-	HTTP           HTTPConfig           `yaml:"http"`
-	Instance       InstanceConfig       `yaml:"instance"`
+	HTTP           HTTPConfig           `yaml:"http" redact:"http"`
+	Instance       InstanceConfig       `yaml:"instance" redact:"instance"`
 	Storage        StorageConfig        `yaml:"storage"`
-	Database       DatabaseConfig       `yaml:"database"`
-	S3             S3Config             `yaml:"s3"`
+	Database       DatabaseConfig       `yaml:"database" redact:"database"`
+	S3             S3Config             `yaml:"s3" redact:"s3"`
 	Auth           AuthConfig           `yaml:"auth"`
-	LLM            LLMConfig            `yaml:"llm"`
+	LLM            LLMConfig            `yaml:"llm" redact:"llm"`
 	Agent          AgentConfig          `yaml:"agent"`
-	Sandbox        SandboxConfig        `yaml:"sandbox"`
-	Limits         LimitsConfig         `yaml:"limits"`
-	Observability  ObservabilityConfig  `yaml:"observability"`
-	SystemDatabase SystemDatabaseConfig `yaml:"system_database"`
+	Sandbox        SandboxConfig        `yaml:"sandbox" redact:"sandbox"`
+	Limits         LimitsConfig         `yaml:"limits" redact:"limits"`
+	Observability  ObservabilityConfig  `yaml:"observability" redact:"observability"`
+	SystemDatabase SystemDatabaseConfig `yaml:"system_database" redact:"system_database"`
 	Files          FilesConfig          `yaml:"files"`
 	Backup         BackupConfig         `yaml:"backup"`
-	Sites          SitesConfig          `yaml:"sites"`
+	Sites          SitesConfig          `yaml:"sites" redact:"sites"`
 }
 
 // 存储模式取值（storage.database / storage.files）。
@@ -92,11 +92,11 @@ type StorageConfig struct {
 }
 
 type HTTPConfig struct {
-	Address         string        `yaml:"address"`
-	ReadTimeout     time.Duration `yaml:"read_timeout"`
-	WriteTimeout    time.Duration `yaml:"write_timeout"`
-	IdleTimeout     time.Duration `yaml:"idle_timeout"`
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	Address         string        `yaml:"address" redact:"address"`
+	ReadTimeout     time.Duration `yaml:"read_timeout" redact:"read_timeout"`
+	WriteTimeout    time.Duration `yaml:"write_timeout" redact:"write_timeout"`
+	IdleTimeout     time.Duration `yaml:"idle_timeout" redact:"idle_timeout"`
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout" redact:"shutdown_timeout"`
 	Gzip            bool          `yaml:"gzip"`
 	TrustedProxies  []string      `yaml:"trusted_proxies"`
 	CORS            CORSConfig    `yaml:"cors"`
@@ -133,9 +133,9 @@ func (h HTTPSecurityHeaders) EffectiveCSP() string {
 }
 
 type InstanceConfig struct {
-	ID       string              `yaml:"id"`
-	Writable bool                `yaml:"writable"`
-	Lease    InstanceLeaseConfig `yaml:"lease"`
+	ID       string              `yaml:"id" redact:"id"`
+	Writable bool                `yaml:"writable" redact:"writable"`
+	Lease    InstanceLeaseConfig `yaml:"lease" redact:"lease"`
 	// Profile 运行档位：development（默认）| production。
 	// production 启用安全默认值（见 profile.go 的 applyProfileDefaults）。
 	Profile string `yaml:"profile"`
@@ -164,12 +164,12 @@ func (c Config) ProfileName() string {
 // InstanceLeaseConfig 控制 per-database 写租约（multi-instance-consistency-plan §4.8）。
 // 仅 writable=true 且 storage.database=s3 时生效；本地模式自动跳过。
 type InstanceLeaseConfig struct {
-	Enabled       bool          `yaml:"enabled"`
-	TTL           time.Duration `yaml:"ttl"`
-	RenewInterval time.Duration `yaml:"renew_interval"`
-	Grace         time.Duration `yaml:"grace"`
+	Enabled       bool          `yaml:"enabled" redact:"enabled"`
+	TTL           time.Duration `yaml:"ttl" redact:"ttl"`
+	RenewInterval time.Duration `yaml:"renew_interval" redact:"renew_interval"`
+	Grace         time.Duration `yaml:"grace" redact:"grace"`
 	// OnLost 失租行为：release_db（默认，释放该库句柄）| exit（整实例退出）。
-	OnLost string `yaml:"on_lost"`
+	OnLost string `yaml:"on_lost" redact:"on_lost"`
 }
 
 const (
@@ -186,37 +186,37 @@ const (
 
 type DatabaseConfig struct {
 	// Engine 新建项目默认的单文件引擎：duckdb（缺省）| sqlite。每个项目一个文件，建后不可变更。
-	Engine            string         `yaml:"engine"`
-	CacheDir          string         `yaml:"cache_dir"`
-	CacheMaxBytes     int64          `yaml:"cache_max_bytes"`
-	CacheMaxDatabases int            `yaml:"cache_max_databases"`
-	IdleTimeout       time.Duration  `yaml:"idle_timeout"`
-	MaxOpen           int            `yaml:"max_open"`
-	DuckLake          DuckLakeConfig `yaml:"ducklake"`
+	Engine            string         `yaml:"engine" redact:"engine"`
+	CacheDir          string         `yaml:"cache_dir" redact:"cache_dir"`
+	CacheMaxBytes     int64          `yaml:"cache_max_bytes" redact:"cache_max_bytes"`
+	CacheMaxDatabases int            `yaml:"cache_max_databases" redact:"cache_max_databases"`
+	IdleTimeout       time.Duration  `yaml:"idle_timeout" redact:"idle_timeout"`
+	MaxOpen           int            `yaml:"max_open" redact:"max_open"`
+	DuckLake          DuckLakeConfig `yaml:"ducklake" redact:"ducklake"`
 }
 
 // DuckLakeConfig 对应 planv2.0 的 database.ducklake section。
 type DuckLakeConfig struct {
 	// CatalogEngine 本地 catalog 引擎：duckdb（默认）| sqlite。实例级一次性选择；
 	// 与已有数据不一致时拒绝启动，只能 `simplebase reset` 后切换。
-	CatalogEngine        string                    `yaml:"catalog_engine"`
-	MemoryLimit          string                    `yaml:"memory_limit"`
-	Threads              int                       `yaml:"threads"`
-	ExtensionDir         string                    `yaml:"extension_dir"`
-	DataInliningRowLimit int                       `yaml:"data_inlining_row_limit"`
-	ParquetCompression   string                    `yaml:"parquet_compression"`
-	TargetFileSize       string                    `yaml:"target_file_size"`
-	RequireCommitMessage bool                      `yaml:"require_commit_message"`
-	CatalogSync          CatalogSyncConfig         `yaml:"catalog_sync"`
+	CatalogEngine        string                    `yaml:"catalog_engine" redact:"catalog_engine"`
+	MemoryLimit          string                    `yaml:"memory_limit" redact:"memory_limit"`
+	Threads              int                       `yaml:"threads" redact:"threads"`
+	ExtensionDir         string                    `yaml:"extension_dir" redact:"extension_dir"`
+	DataInliningRowLimit int                       `yaml:"data_inlining_row_limit" redact:"data_inlining_row_limit"`
+	ParquetCompression   string                    `yaml:"parquet_compression" redact:"parquet_compression"`
+	TargetFileSize       string                    `yaml:"target_file_size" redact:"target_file_size"`
+	RequireCommitMessage bool                      `yaml:"require_commit_message" redact:"require_commit_message"`
+	CatalogSync          CatalogSyncConfig         `yaml:"catalog_sync" redact:"^catalog_sync_"`
 	Maintenance          DuckLakeMaintenanceConfig `yaml:"maintenance"`
 }
 
 type CatalogSyncConfig struct {
-	Mode         string        `yaml:"mode"`
-	Debounce     time.Duration `yaml:"debounce"`
-	Interval     time.Duration `yaml:"interval"`
-	MaxLag       time.Duration `yaml:"max_lag"`
-	KeepVersions int           `yaml:"keep_versions"`
+	Mode         string        `yaml:"mode" redact:"mode"`
+	Debounce     time.Duration `yaml:"debounce" redact:"debounce"`
+	Interval     time.Duration `yaml:"interval" redact:"interval"`
+	MaxLag       time.Duration `yaml:"max_lag" redact:"max_lag"`
+	KeepVersions int           `yaml:"keep_versions" redact:"keep_versions"`
 }
 
 type DuckLakeMaintenanceConfig struct {
@@ -227,22 +227,22 @@ type DuckLakeMaintenanceConfig struct {
 }
 
 type S3Config struct {
-	Endpoint       string `yaml:"endpoint"`
-	Region         string `yaml:"region"`
-	Bucket         string `yaml:"bucket"`
-	Prefix         string `yaml:"prefix"`
-	AccessKey      string `yaml:"access_key"`
-	SecretKey      string `yaml:"secret_key"`
-	KMSKeyID       string `yaml:"kms_key_id"`
-	ForcePathStyle bool   `yaml:"force_path_style"`
+	Endpoint       string `yaml:"endpoint" redact:"endpoint"`
+	Region         string `yaml:"region" redact:"region"`
+	Bucket         string `yaml:"bucket" redact:"bucket"`
+	Prefix         string `yaml:"prefix" redact:"prefix"`
+	AccessKey      string `yaml:"access_key" redact:"has_access_key,nonempty"`
+	SecretKey      string `yaml:"secret_key" redact:"has_secret_key,nonempty"`
+	KMSKeyID       string `yaml:"kms_key_id" redact:"kms_key_id"`
+	ForcePathStyle bool   `yaml:"force_path_style" redact:"force_path_style"`
 }
 
 // SystemDatabaseConfig 控制实例级 DuckLake 系统库。
 type SystemDatabaseConfig struct {
-	Name                 string        `yaml:"name"`
-	MetricsFlushInterval time.Duration `yaml:"metrics_flush_interval"`
-	LogFlushInterval     time.Duration `yaml:"log_flush_interval"`
-	LogKeepDays          int           `yaml:"log_keep_days"`
+	Name                 string        `yaml:"name" redact:"name"`
+	MetricsFlushInterval time.Duration `yaml:"metrics_flush_interval" redact:"metrics_flush_interval"`
+	LogFlushInterval     time.Duration `yaml:"log_flush_interval" redact:"log_flush_interval"`
+	LogKeepDays          int           `yaml:"log_keep_days" redact:"log_keep_days"`
 }
 
 type AuthConfig struct {
@@ -269,6 +269,9 @@ const (
 	defaultAgentRunTimeout = 300 * time.Second
 	// defaultAgentRunTimeoutMax 是 run 的硬上限：无论有无进展，总时长到点即中断。
 	defaultAgentRunTimeoutMax = 30 * time.Minute
+	// defaultResponsesDefaultMaxTokens 是 /v1/responses 未指定 max_output_tokens 时的默认上限。
+	// 0 表示不回填，由供应商决定；默认 8192 避免推理模型被供应商默认小上限截断。
+	defaultResponsesDefaultMaxTokens = 8192
 )
 
 // SandboxBackendLocal / SandboxBackendFake 是 sandbox.backend 的合法取值。
@@ -286,12 +289,12 @@ const (
 )
 
 type LimitsConfig struct {
-	MaxRequestBytes      int64         `yaml:"max_request_bytes"`
-	MaxQueryRows         int           `yaml:"max_query_rows"`
-	QueryTimeout         time.Duration `yaml:"query_timeout"`
-	MaxConcurrentQueries int           `yaml:"max_concurrent_queries"`
-	MaxBatchStatements   int           `yaml:"max_batch_statements"`
-	MaxSQLBytes          int           `yaml:"max_sql_bytes"`
+	MaxRequestBytes      int64         `yaml:"max_request_bytes" redact:"max_request_bytes"`
+	MaxQueryRows         int           `yaml:"max_query_rows" redact:"max_query_rows"`
+	QueryTimeout         time.Duration `yaml:"query_timeout" redact:"query_timeout"`
+	MaxConcurrentQueries int           `yaml:"max_concurrent_queries" redact:"max_concurrent_queries"`
+	MaxBatchStatements   int           `yaml:"max_batch_statements" redact:"max_batch_statements"`
+	MaxSQLBytes          int           `yaml:"max_sql_bytes" redact:"max_sql_bytes"`
 	// MaxConcurrentGoRuns 是 /go、调试试跑、cron 与事件触发器的共享并发上限（GF-RUN-04）。
 	// 每次调用都会编译执行源码，满载时返回 503 拒绝，防止高频调用耗尽
 	// CPU / 内存。0 视为默认值（见 defaults）。
@@ -335,18 +338,18 @@ func normalizeLogLevel(level string) string {
 }
 
 type ObservabilityConfig struct {
-	LogLevel    string `yaml:"log_level"`
-	LogFormat   string `yaml:"log_format"`
-	LogOutput   string `yaml:"log_output"`
-	MetricsPath string `yaml:"metrics_path"`
+	LogLevel    string `yaml:"log_level" redact:"log_level"`
+	LogFormat   string `yaml:"log_format" redact:"log_format"`
+	LogOutput   string `yaml:"log_output" redact:"log_output"`
+	MetricsPath string `yaml:"metrics_path" redact:"metrics_path"`
 	// PerfStageTiming 开启请求分段计时（api-db-perf-validation-plan §2.1）。
 	// 输出 simplebase_api_stage_seconds 与 debug 日志行；默认关闭。
-	PerfStageTiming bool `yaml:"perf_stage_timing"`
+	PerfStageTiming bool `yaml:"perf_stage_timing" redact:"perf_stage_timing"`
 	// MetricsAddress 非空时 /metrics 与 pprof 改挂独立监听（如 127.0.0.1:9090），
 	// 业务端口上的对应路径返回 404（production-readiness-plan §8.1.7）。
-	MetricsAddress string `yaml:"metrics_address"`
+	MetricsAddress string `yaml:"metrics_address" redact:"metrics_address"`
 	// PProf 是否挂 /debug/pprof；只会挂在独立监听或带 token 的业务路由上。
-	PProf bool `yaml:"pprof"`
+	PProf bool `yaml:"pprof" redact:"pprof"`
 	// MetricsToken /metrics 的 Bearer token；只能来自环境变量，写 YAML 拒绝启动。
 	MetricsToken string `yaml:"metrics_token"`
 }

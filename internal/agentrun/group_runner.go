@@ -161,6 +161,8 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 			ProjectID: r.projectID, Principal: identity.principal,
 			Skills: agentbridge.SkillsForModule(agent.Module), Headless: identity.headless,
 			IdentityMode:  agent.IdentityMode,
+			Locale:        collabLocaleFrom(ctx),
+			Guardrails:    runGuardrails(agent),
 			PlanningTools: extraTools,
 		},
 	}
@@ -177,11 +179,11 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 		if event.Type != "end" {
 			_ = s.AppendEvent(runID, event)
 		}
-		if event.Type != group.EventConfirmationRequired && event.Type != group.EventConfirmationResolved {
+		if !isTurnStreamEvent(event.Type) {
 			return
 		}
 		data, _ := json.Marshal(event)
-		emit(group.Event{Type: event.Type, TaskID: in.TaskID, RunID: runID, AgentID: agent.ID, Data: data})
+		emit(group.Event{Type: turnEventType(event.Type), TaskID: in.TaskID, RunID: runID, AgentID: agent.ID, Data: data})
 	})
 	result, runErr := func() (cloudagent.RunResult, error) {
 		defer stopHeartbeats()
@@ -227,6 +229,31 @@ func (r *collabGroupRunner) RunTask(ctx context.Context, in group.TaskInput, emi
 		}
 	}
 	return out, nil
+}
+
+// isTurnStreamEvent 报告 run 级事件是否要透出到轮次流。
+//
+// 审批与提问都是「停下来等人」的帧：订阅轮次流的客户端据此渲染待办卡片。
+// 提问不改轮次状态（仍为 running），回答后同一个子 run 继续执行。
+func isTurnStreamEvent(typ string) bool {
+	switch typ {
+	case group.EventConfirmationRequired, group.EventConfirmationResolved,
+		cloudagent.EventTypeQuestionRequired, cloudagent.EventTypeQuestionResolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// turnEventType 把 run 级事件类型映射成轮次帧类型。
+//
+// 提问在 run 级叫 question_required，轮次流里与群聊其余帧同形（question），
+// 避免同一条 SSE 上出现 run / turn 两套命名；call_id 与 run_id 随帧载荷下发。
+func turnEventType(typ string) string {
+	if typ == cloudagent.EventTypeQuestionRequired {
+		return group.EventQuestion
+	}
+	return typ
 }
 
 func (r *collabGroupRunner) history(in group.TaskInput, currentAgent string) []cloudagent.Message {

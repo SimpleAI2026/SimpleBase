@@ -1,0 +1,50 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/linkxzhou/SimpleBase/gofunction/internal/interp
+cpu: Apple M4 Pro
+BenchmarkBuildProgram-14               	   40189	     29219 ns/op	   39176 B/op	     623 allocs/op
+BenchmarkBuildProgram-14               	   46784	     28192 ns/op	   39164 B/op	     623 allocs/op
+BenchmarkBuildProgramWithImports-14    	   10000	    113790 ns/op	  174860 B/op	    1987 allocs/op
+BenchmarkBuildProgramWithImports-14    	   12276	    111242 ns/op	  174770 B/op	    1986 allocs/op
+BenchmarkExecArithLoop-14              	    7249	    157769 ns/op	   29752 B/op	    1829 allocs/op
+BenchmarkExecArithLoop-14              	    7327	    156772 ns/op	   29752 B/op	    1829 allocs/op
+BenchmarkExecFib18-14                  	    1171	   1022926 ns/op	     604 B/op	       7 allocs/op
+BenchmarkExecFib18-14                  	    1173	   1023046 ns/op	     601 B/op	       7 allocs/op
+BenchmarkExecCall100-14                	   63752	     18797 ns/op	     888 B/op	      25 allocs/op
+BenchmarkExecCall100-14                	   64171	     18729 ns/op	     888 B/op	      25 allocs/op
+BenchmarkExecSlice100-14               	   12931	     92869 ns/op	  106576 B/op	    2438 allocs/op
+BenchmarkExecSlice100-14               	   13202	     90527 ns/op	  106576 B/op	    2438 allocs/op
+BenchmarkExecMap100-14                 	   35905	     32973 ns/op	   11136 B/op	     330 allocs/op
+BenchmarkExecMap100-14                 	   35156	     33335 ns/op	   11136 B/op	     330 allocs/op
+BenchmarkExecString100-14              	   39267	     30010 ns/op	   30872 B/op	     705 allocs/op
+BenchmarkExecString100-14              	   39097	     29647 ns/op	   30872 B/op	     705 allocs/op
+BenchmarkExecExternal100-14            	   33950	     34368 ns/op	   11808 B/op	     608 allocs/op
+BenchmarkExecExternal100-14            	   33991	     34711 ns/op	   11808 B/op	     608 allocs/op
+BenchmarkExecClosure100-14             	   27357	     43025 ns/op	   14936 B/op	     647 allocs/op
+BenchmarkExecClosure100-14             	   27765	     42606 ns/op	   14936 B/op	     647 allocs/op
+BenchmarkExecMethod100-14              	   37803	     31075 ns/op	   15320 B/op	     629 allocs/op
+BenchmarkExecMethod100-14              	   38031	     30955 ns/op	   15320 B/op	     629 allocs/op
+BenchmarkRunEndToEnd-14                	    7365	    151374 ns/op	   69478 B/op	    2454 allocs/op
+BenchmarkRunEndToEnd-14                	    7197	    152484 ns/op	   69331 B/op	    2454 allocs/op
+BenchmarkExecutorExecute-14            	    7095	    152360 ns/op	   69133 B/op	    2454 allocs/op
+BenchmarkExecutorExecute-14            	    6783	    152354 ns/op	   69116 B/op	    2454 allocs/op
+BenchmarkPoolParallelExecute-14        	   80677	     24365 ns/op	   69217 B/op	    2455 allocs/op
+BenchmarkPoolParallelExecute-14        	   80820	     22052 ns/op	   69178 B/op	    2455 allocs/op
+BenchmarkProgramRunParallel-14         	   62786	     18886 ns/op	     600 B/op	       7 allocs/op
+BenchmarkProgramRunParallel-14         	   66717	     18692 ns/op	     600 B/op	       7 allocs/op
+BenchmarkNativeFib18-14                	  189600	      5584 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeFib18-14                	  221370	      5450 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeSumN1000-14             	 4656602	       255.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeSumN1000-14             	 4704658	       254.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeCall100-14              	38860050	        30.11 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNativeCall100-14              	38709885	        30.05 ns/op	       0 B/op	       0 allocs/op
+BenchmarkFib-14                        	      39	  29719362 ns/op	    1744 B/op	      73 allocs/op
+--- BENCH: BenchmarkFib-14
+    testdata_test.go:215: 75025 <nil>
+    testdata_test.go:215: 75025 <nil>
+BenchmarkFib-14                        	      39	  29756868 ns/op	    1714 B/op	      73 allocs/op
+--- BENCH: BenchmarkFib-14
+    testdata_test.go:215: 75025 <nil>
+    testdata_test.go:215: 75025 <nil>
+PASS
+ok  	github.com/linkxzhou/SimpleBase/gofunction/internal/interp	78.334s

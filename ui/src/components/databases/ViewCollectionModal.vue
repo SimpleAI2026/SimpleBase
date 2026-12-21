@@ -1,10 +1,7 @@
 <template>
   <SbModal :open="open" :title="t('components.viewCollection.title')" :max-width="900" hide-footer @update:open="emit('update:open', $event)">
     <div class="flex flex-col gap-4">
-      <Field>
-        <FieldLabel>{{ t('components.viewCollection.name') }}</FieldLabel>
-        <Input v-model="name" @update:model-value="preview = null" />
-      </Field>
+      <TextField :label="t('components.viewCollection.name')" v-model="name" @update:model-value="preview = null" />
       <Field>
         <FieldLabel>{{ t('components.viewCollection.query') }}</FieldLabel>
         <Textarea v-model="query" rows="7" class="font-mono" @update:model-value="preview = null" />
@@ -26,6 +23,7 @@
 </template>
 
 <script setup lang="ts">
+import TextField from '@/components/TextField.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -33,7 +31,6 @@ import { api } from '@/services/api'
 import type { ViewDryRunResult } from '@/services/types'
 import { errorMessage } from '@/utils/format'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Field, FieldLabel } from '@/components/ui/field'
 import SbModal from '@/components/modal/SbModal.vue'

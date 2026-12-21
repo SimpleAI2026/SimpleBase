@@ -65,6 +65,9 @@ func testCase(t *testing.T, funcName string) {
 	if funcName != "" {
 		debugging = true // 测试单个函数时，打开debug开关，输出执行详情
 	}
+	// 原生孪生会修改 testdata 的包级变量（Global 的 S2++ 等）；每次进入前复位到
+	// 初始值，使期望值与每轮全新构建的解释器一致（否则 -count>1 时期望值逐轮累加）。
+	testdata.S1, testdata.S2, testdata.S3 = 0, 2, 0
 	dir, err := os.ReadDir(testdataDir())
 	if err != nil {
 		t.Error(err)

@@ -2,73 +2,24 @@ package datahttp
 
 import (
 	"context"
-	"errors"
 
 	"github.com/linkxzhou/SimpleBase/godatabase/kv"
 )
 
 // kvListCommands 是列表命令（LPUSH / LPOP / LRANGE 等）。
 var kvListCommands = map[string]kvCmdSpec{
-	"LPUSH": {
-		writable: true,
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedAtLeast(argv, 2); err != nil {
-				return nil, err
-			}
-			key := argv[0]
-			elems := toBytes(argv[1:])
-			return func(ctx context.Context, tx *kv.Tx) (any, error) { return tx.List().PushFront(ctx, key, elems...) }, nil
-		},
-	},
-	"RPUSH": {
-		writable: true,
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedAtLeast(argv, 2); err != nil {
-				return nil, err
-			}
-			key := argv[0]
-			elems := toBytes(argv[1:])
-			return func(ctx context.Context, tx *kv.Tx) (any, error) { return tx.List().PushBack(ctx, key, elems...) }, nil
-		},
-	},
-	"LPOP": {
-		writable: true,
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedArgs(argv, 1); err != nil {
-				return nil, err
-			}
-			key := argv[0]
-			return func(ctx context.Context, tx *kv.Tx) (any, error) {
-				v, err := tx.List().PopFront(ctx, key)
-				if errors.Is(err, kv.ErrNotFound) {
-					return nil, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				return string(v), nil
-			}, nil
-		},
-	},
-	"RPOP": {
-		writable: true,
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedArgs(argv, 1); err != nil {
-				return nil, err
-			}
-			key := argv[0]
-			return func(ctx context.Context, tx *kv.Tx) (any, error) {
-				v, err := tx.List().PopBack(ctx, key)
-				if errors.Is(err, kv.ErrNotFound) {
-					return nil, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				return string(v), nil
-			}, nil
-		},
-	},
+	"LPUSH": kvKeyTailSpec(true, nil, func(ctx context.Context, tx *kv.Tx, key string, elems []string) (any, error) {
+		return tx.List().PushFront(ctx, key, toBytes(elems)...)
+	}),
+	"RPUSH": kvKeyTailSpec(true, nil, func(ctx context.Context, tx *kv.Tx, key string, elems []string) (any, error) {
+		return tx.List().PushBack(ctx, key, toBytes(elems)...)
+	}),
+	"LPOP": kvKey1Spec(true, nil, func(ctx context.Context, tx *kv.Tx, key string) (any, error) {
+		return kvBytesReply(tx.List().PopFront(ctx, key))
+	}),
+	"RPOP": kvKey1Spec(true, nil, func(ctx context.Context, tx *kv.Tx, key string) (any, error) {
+		return kvBytesReply(tx.List().PopBack(ctx, key))
+	}),
 	"LRANGE": {
 		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
 			if err := kvNeedArgs(argv, 3); err != nil {
@@ -135,29 +86,5 @@ var kvListCommands = map[string]kvCmdSpec{
 			}, nil
 		},
 	},
-	"LLEN": {
-		parse: func(argv []string) (func(ctx context.Context, tx *kv.Tx) (any, error), error) {
-			if err := kvNeedArgs(argv, 1); err != nil {
-				return nil, err
-			}
-			key := argv[0]
-			return func(ctx context.Context, tx *kv.Tx) (any, error) {
-				m, err := tx.Key().Get(ctx, key)
-				if errors.Is(err, kv.ErrNotFound) {
-					return 0, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				if m.Type != kv.TypeList {
-					return nil, kv.ErrKeyType
-				}
-				if m.Len == nil {
-					return 0, nil
-				}
-				return *m.Len, nil
-			}, nil
-		},
-		empty: func(ctx context.Context) (any, error) { return 0, nil },
-	},
+	"LLEN": kvKeyLenSpec(kv.TypeList),
 }

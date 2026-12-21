@@ -1,10 +1,11 @@
 // 首页「一句话建应用」的搭建会话：深链只触发一次；创建期间项目切换不发送；无效入口只清 query。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import type { Ref } from 'vue'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { useStarterThread } from '@/composables/useStarterThread'
 import type { AgentThread, ChatMsg } from '@/services/types'
+import { starterAlreadySent, starterPendingThread } from '@/utils/starter-storage'
 
 vi.mock('@/services/api', async () => {
   const m = await import('@/test/api-mock')
@@ -59,8 +60,8 @@ describe('useStarterThread', () => {
     expect(s.calls).toContain('add:s1')
     expect(s.calls).toContain('settle:false')
     expect(s.calls).toContain('query:{"thread":"s1"}')
-    // 发送前先消费 query：刷新或再次进入都不会再发。
-    expect(s.calls.indexOf('query:{}')).toBeLessThan(s.calls.indexOf('add:s1'))
+    // 首次发送成功后才消费 query：失败可以重试，成功后刷新不会重复发。
+    expect(s.calls.indexOf('turn:s1')).toBeLessThan(s.calls.indexOf('query:{}'))
     expect(s.startTurn).toHaveBeenCalledTimes(1)
     const [id, seed] = s.startTurn.mock.calls[0]
     expect(id).toBe('s1')
@@ -71,6 +72,69 @@ describe('useStarterThread', () => {
     await s.maybeStartStarter()
     expect(api.agentThreads.create).toHaveBeenCalledTimes(1)
     expect(s.startTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it('创建会话失败：保留 starter 意图，可重试且成功后再记录已发送', async () => {
+    const s = setup()
+    api.agentThreads.create.mockRejectedValueOnce(new Error('boom'))
+    await s.maybeStartStarter()
+    expect(s.starterError.value).toBeTruthy()
+    expect(starterAlreadySent('p1', 'jd')).toBe(false)
+    expect(s.calls).not.toContain('query:{}')
+
+    api.agentThreads.create.mockResolvedValueOnce(thread('s2'))
+    await s.maybeStartStarter()
+    expect(api.agentThreads.create).toHaveBeenCalledTimes(2)
+    expect(s.starterError.value).toBe('')
+    expect(starterAlreadySent('p1', 'jd')).toBe(true)
+    expect(s.calls).toContain('turn:s2')
+  })
+
+  it('首次发送失败：复用已建会话重试，不创建第二个会话', async () => {
+    const s = setup()
+    s.startTurn.mockImplementationOnce(() => { throw new Error('send failed') })
+    await s.maybeStartStarter()
+    expect(api.agentThreads.create).toHaveBeenCalledTimes(1)
+    expect(starterAlreadySent('p1', 'jd')).toBe(false)
+    expect(starterPendingThread('p1', 'jd')).toBe('s1')
+    expect(s.starterError.value).toBeTruthy()
+
+    api.agentThreads.get.mockResolvedValue(thread('s1'))
+    await s.maybeStartStarter()
+    expect(api.agentThreads.create).toHaveBeenCalledTimes(1)
+    expect(api.agentThreads.get).toHaveBeenCalledWith('p1', 's1')
+    expect(s.startTurn).toHaveBeenCalledTimes(2)
+    expect(starterAlreadySent('p1', 'jd')).toBe(true)
+  })
+
+  it('运行能力明确阻断时不建会话、不消费 starter，并给出同一原因', async () => {
+    const calls: string[] = []
+    const s = useStarterThread({
+      projectId: () => 'p1',
+      starterQuery: () => 'jd',
+      section: ref('general'),
+      threadId: ref(''),
+      chatMessages: ref<ChatMsg[]>([]),
+      addThread: vi.fn(),
+      replaceQuery: (patch) => calls.push(JSON.stringify(patch)),
+      settleThread: vi.fn(),
+      startTurn: vi.fn(),
+      startBlocked: () => '运行引擎不可用'
+    })
+    await s.maybeStartStarter()
+    expect(api.agentThreads.create).not.toHaveBeenCalled()
+    expect(s.starterError.value).toBe('运行引擎不可用')
+    expect(calls).toEqual([])
+  })
+
+  it('切换项目清掉旧项目的 starter 错误提示', async () => {
+    const s = setup()
+    api.agentThreads.create.mockRejectedValueOnce(new Error('boom'))
+    await s.maybeStartStarter()
+    expect(s.starterError.value).toBeTruthy()
+    s.projectId.value = 'p2'
+    await nextTick()
+    expect(s.starterError.value).toBe('')
   })
 
   it('创建会话期间项目切换：不插入会话、不发送', async () => {

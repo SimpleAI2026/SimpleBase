@@ -240,6 +240,8 @@ func mapUserErr(err error, rid string) error {
 		return httpkit.NewAPIError(http.StatusBadRequest, "invalid_role", "invalid role", rid)
 	case errors.Is(err, auth.ErrWeakPassword):
 		return httpkit.NewAPIError(http.StatusBadRequest, "weak_password", "password too weak", rid)
+	case errors.Is(err, auth.ErrInvalidUsername):
+		return httpkit.NewAPIError(http.StatusBadRequest, "invalid_username", "username must be 1-64 characters: letters, digits, '_', '.', '-', starting with a letter or digit", rid)
 	case errors.Is(err, auth.ErrUserDisabled):
 		return httpkit.NewAPIError(http.StatusForbidden, "user_disabled", "user disabled", rid)
 	case errors.Is(err, auth.ErrInvalidCredentials):

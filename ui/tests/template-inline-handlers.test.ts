@@ -442,7 +442,9 @@ describe('SandboxCreateModal 模板与超时', () => {
     await flushPromises()
     await okModal()
     await flushPromises()
-    expect(api.sandboxes.create).toHaveBeenCalledWith('p', { name: 'ci', templateId: 'base', timeoutS: 600 })
+    // default_template 别名（base）不在可选镜像里：初始值取真实可选项，而不是把别名塞进下拉（SB-02）。
+    expect(vm.image).toBe('python:3.12-slim')
+    expect(api.sandboxes.create).toHaveBeenCalledWith('p', { name: 'ci', templateId: 'python:3.12-slim', timeoutS: 600 })
     w.unmount()
   })
 })

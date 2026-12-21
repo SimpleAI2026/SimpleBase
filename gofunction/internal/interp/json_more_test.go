@@ -105,11 +105,10 @@ func TestSafeTypeChangeRecovers(t *testing.T) {
 func TestCompileAndCallHelpers(t *testing.T) {
 	compileProgram(nil)
 	compileProgram(&Program{})
-	cb := compileBlock(&ssa.BasicBlock{})
+	cb := compileBlock(nil, &ssa.BasicBlock{})
 	if cb == nil {
 		t.Fatal("empty block")
 	}
-	_ = getCompiledBlock(nil, &ssa.BasicBlock{})
 
 	src := `package main
 func F() int {

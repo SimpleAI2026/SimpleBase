@@ -65,14 +65,11 @@ type Program struct {
 	// 并发 Run 同一 Program 时懒填充，须并发安全。
 	// B2：指针字段——fork 共享同一实例（只增不改），避免 sync.Map 值复制。
 	constCache *sync.Map
-	// blockCache *ssa.BasicBlock -> *compiledBlock 预编译指令分发表（P2-1）。
-	// BuildProgram 后预热，运行期只读；漏网块由 getCompiledBlock 惰性编译。
+	// funcs *ssa.Function -> *compiledFunc 函数级编译产物（槽位布局 + 预编译块表）。
+	// SSA 构建后函数结构不变，产物一经编译不可变；BuildProgram 后预热主包函数，
+	// 漏网函数由 compiledFunc.ready 惰性编译（sync.Once）。
 	// B2：指针字段，fork 共享（同 constCache）。
-	blockCache *sync.Map
-	// layoutCache *ssa.Function -> *funcLayout 槽位布局（P3-1）。
-	// SSA 构建后函数结构不变，布局不可变，并发 Run 只读共享。
-	// B2：指针字段，fork 共享（同 constCache）。
-	layoutCache *sync.Map
+	funcs *funcTable
 }
 
 // initCaches 惰性初始化指针缓存（零值 Program 兼容手工构造场景）。
@@ -80,11 +77,8 @@ func (p *Program) initCaches() {
 	if p.constCache == nil {
 		p.constCache = &sync.Map{}
 	}
-	if p.blockCache == nil {
-		p.blockCache = &sync.Map{}
-	}
-	if p.layoutCache == nil {
-		p.layoutCache = &sync.Map{}
+	if p.funcs == nil {
+		p.funcs = &funcTable{imp: p.importer}
 	}
 }
 
@@ -153,10 +147,13 @@ func BuildProgram(seqid, fname, sourceCode string, packages ...*ssa.Package) (*P
 	program.initCaches()
 	value.ExternalValueWrap(packageImporter, mainPkg)
 	program.initGlobal()
+	st := acquireStack()
+	defer releaseStack(st)
 	fr := &frame{
 		program: program,
 		context: context,
 		seqid:   seqid,
+		stack:   st,
 	}
 	if init := mainPkg.Func("init"); init != nil {
 		for _, pkg := range packages {
@@ -213,13 +210,12 @@ func compileOnly(seqid, fname, sourceCode string, packages ...*ssa.Package) (*Pr
 // 并发请求之间互不干扰，语义与全量 BuildProgram 一致。
 func (p *Program) fork() *Program {
 	return &Program{
-		mainPkg:     p.mainPkg,
-		globals:     make(map[ssa.Value]*value.Value),
-		importPkg:   p.importPkg,
-		importer:    p.importer,
-		constCache:  p.constCache,  // *sync.Map：共享同一实例（只增不改）
-		blockCache:  p.blockCache,  // 同上
-		layoutCache: p.layoutCache, // 同上
+		mainPkg:    p.mainPkg,
+		globals:    make(map[ssa.Value]*value.Value),
+		importPkg:  p.importPkg,
+		importer:   p.importer,
+		constCache: p.constCache, // *sync.Map：共享同一实例（只增不改）
+		funcs:      p.funcs,      // 同上
 	}
 }
 
@@ -228,10 +224,13 @@ func (p *Program) fork() *Program {
 // 缓存路径恒为 nil（宿主不传预编译包）。
 func (p *Program) replayInit(seqid string) {
 	p.initGlobal()
+	st := acquireStack()
+	defer releaseStack(st)
 	fr := &frame{
 		program: p,
 		context: &Context{Context: context.Background()},
 		seqid:   seqid,
+		stack:   st,
 	}
 	if init := p.mainPkg.Func("init"); init != nil {
 		callSSA(fr, init, nil, nil)
@@ -294,10 +293,13 @@ func (p *Program) runWithContext(seqid, funcName string, ctx *Context, params ..
 	for i := range args {
 		args[i] = value.ValueOf(params[i])
 	}
+	st := acquireStack()
+	defer releaseStack(st)
 	fr := &frame{
 		program: p,
 		context: ctx,
 		seqid:   seqid,
+		stack:   st,
 	}
 	ret := callSSA(fr, mainFn, args, nil)
 	if fr.panic != nil {
@@ -309,7 +311,7 @@ func (p *Program) runWithContext(seqid, funcName string, ctx *Context, params ..
 	if ret != nil {
 		result = ret.Interface()
 	}
-	ctx.cancelFunc()
+	ctx.finish()
 	return result, err
 }
 
@@ -416,10 +418,16 @@ func (p *Program) externalValue(g *ssa.Global) value.Value {
 // externalFunction 根据外部 SSA 函数（无函数体）解析其宿主实现。
 // fn.String() 形如 "fmt.Sprint"，与注册表的 "pkgPath.Name" 键一致。
 func (p *Program) externalFunction(fn *ssa.Function) *reflect.Value {
-	if p.importer == nil {
+	return externalFunctionOf(p.importer, fn)
+}
+
+// externalFunctionOf 同 Program.externalFunction，但只依赖 importer——
+// 编译期调用点预绑定（compileCall）也经由它解析宿主实现。
+func externalFunctionOf(imp *importer.Importer, fn *ssa.Function) *reflect.Value {
+	if imp == nil {
 		return nil
 	}
-	obj, ok := p.importer.ExternalObjects()[fn.String()]
+	obj, ok := imp.ExternalObjects()[fn.String()]
 	if !ok || !obj.Value.IsValid() || obj.Value.Kind() != reflect.Func {
 		return nil
 	}
@@ -428,7 +436,12 @@ func (p *Program) externalFunction(fn *ssa.Function) *reflect.Value {
 
 // importedFunction 从已导入的 SSA 包中查找同名函数（跨 Program 调用）
 func (p *Program) importedFunction(fn *ssa.Function) *ssa.Function {
-	if p.importer == nil || fn == nil {
+	return importedFunctionOf(p.importer, fn)
+}
+
+// importedFunctionOf 同 Program.importedFunction，只依赖 importer。
+func importedFunctionOf(imp *importer.Importer, fn *ssa.Function) *ssa.Function {
+	if imp == nil || fn == nil {
 		return nil
 	}
 	keys := make([]string, 0, 2)
@@ -436,7 +449,7 @@ func (p *Program) importedFunction(fn *ssa.Function) *ssa.Function {
 		keys = append(keys, fn.Pkg.Pkg.Path(), fn.Pkg.Pkg.Name())
 	}
 	for _, key := range keys {
-		if pkg := p.importer.SsaPackage(key); pkg != nil {
+		if pkg := imp.SsaPackage(key); pkg != nil {
 			if found := pkg.Func(fn.Name()); found != nil && len(found.Blocks) > 0 {
 				return found
 			}

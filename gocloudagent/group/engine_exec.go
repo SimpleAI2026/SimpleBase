@@ -32,6 +32,14 @@ func (e *Engine) execute(at *activeTurn, ctx context.Context, turn Turn, g Group
 		e.reg.release(turn.ID)
 		e.releaseBroker(turn.ID)
 	}()
+	// 后进先出：先于上面的收尾执行。后台 goroutine 里的 panic（Runner / Store / 校验）
+	// 不兜住就会带走整个服务进程；这里把它收敛成一次轮次失败。
+	defer func() {
+		if p := recover(); p != nil {
+			e.failTurn(context.WithoutCancel(ctx), turn, "internal_panic", fmt.Errorf("panic: %v", p))
+			b.finish(EndFailed)
+		}
+	}()
 	for !e.step(at, ctx, b, &turn, g) {
 	}
 }
@@ -58,15 +66,18 @@ func (e *Engine) brokerCount() int {
 
 // step 推进一次执行循环；done=true 表示执行循环应退出。
 func (e *Engine) step(at *activeTurn, ctx context.Context, b *broker, turn *Turn, g Group) (done bool) {
+	failStore := func(err error) bool {
+		e.failTurn(ctx, *turn, "turn_store_failed", err)
+		b.finish(EndFailed)
+		return true
+	}
 	if ctx.Err() != nil {
 		e.cancelFromWithin(ctx, *turn, b)
 		return true
 	}
 	current, ok, err := e.Store.LoadTurn(ctx, turn.ID)
 	if err != nil {
-		e.failTurn(ctx, *turn, "turn_store_failed", err)
-		b.finish(EndFailed)
-		return true
+		return failStore(err)
 	}
 	if ok {
 		*turn = current
@@ -81,23 +92,17 @@ func (e *Engine) step(at *activeTurn, ctx context.Context, b *broker, turn *Turn
 	}
 	tasks, err := e.Store.LoadTasks(ctx, turn.ID)
 	if err != nil {
-		e.failTurn(ctx, *turn, "turn_store_failed", err)
-		b.finish(EndFailed)
-		return true
+		return failStore(err)
 	}
 
 	// 人工任务就绪 → waiting_human（等人不是错误，CB-BE 旧语义保留）。
 	if ht, ok := humanReady(tasks); ok {
 		if err := e.transitionTask(ctx, ht.ID, TaskPending, TaskWaitingHuman, "", ""); err != nil {
-			e.failTurn(ctx, *turn, "turn_store_failed", err)
-			b.finish(EndFailed)
-			return true
+			return failStore(err)
 		}
 		ht.Status = TaskWaitingHuman
 		if err := e.transitionTurn(ctx, turn.ID, turn.Status, TurnWaitingHuman, ""); err != nil {
-			e.failTurn(ctx, *turn, "turn_store_failed", err)
-			b.finish(EndFailed)
-			return true
+			return failStore(err)
 		}
 		turn.Status = TurnWaitingHuman
 		if _, err := b.publish(ctx, turn.ID, Event{Type: EventHuman, TaskID: ht.ID,
@@ -107,9 +112,7 @@ func (e *Engine) step(at *activeTurn, ctx context.Context, b *broker, turn *Turn
 		}
 		tasks, err = e.Store.LoadTasks(ctx, turn.ID)
 		if err != nil {
-			e.failTurn(ctx, *turn, "turn_store_failed", err)
-			b.finish(EndFailed)
-			return true
+			return failStore(err)
 		}
 	}
 
@@ -121,9 +124,7 @@ func (e *Engine) step(at *activeTurn, ctx context.Context, b *broker, turn *Turn
 		}
 		current, _, err := e.Store.LoadTurn(ctx, turn.ID)
 		if err != nil {
-			e.failTurn(ctx, *turn, "turn_store_failed", err)
-			b.finish(EndFailed)
-			return true
+			return failStore(err)
 		}
 		if current.Status == TurnWaitingHuman {
 			b.pause()
@@ -140,11 +141,12 @@ func (e *Engine) step(at *activeTurn, ctx context.Context, b *broker, turn *Turn
 				e.cancelFromWithin(ctx, *turn, b)
 				return true
 			}
-			var transient *transientRunError
-			if errors.As(err, &transient) {
-				// 瞬时错误（超时 / 限流 / 上游不可用）：不再自动再规划，轮次直接失败，
-				// 由用户从「继续本轮 / 重试」决定是否重跑。已完成任务保持不变。
-				e.failTurn(ctx, *turn, transient.code, nil)
+			var runErr *runFailureError
+			if errors.As(err, &runErr) {
+				// 带错误码的失败（执行层事实：超时 / 限流 / 内核退出 / 工具失败 / 护栏暂停）：
+				// 不再回栅栏再规划，轮次直接落 failed 并携带该码，由用户在「继续本轮 / 重试」决定。
+				// 已完成任务保持不变。
+				e.failTurn(ctx, *turn, runErr.code, nil)
 				b.finish(EndFailed)
 				return true
 			}
@@ -236,8 +238,10 @@ func (e *Engine) runOne(ctx context.Context, at *activeTurn, b *broker, turn Tur
 		if err := e.markBlocked(ctx, b, turn, all, t); err != nil {
 			return err
 		}
-		if isTransientRunCode(res.ErrorCode) {
-			return &transientRunError{code: res.ErrorCode}
+		// 带错误码的失败一律上抛：轮次直接失败并携带该码，不消耗再规划预算。
+		// 再规划只服务计划级缺陷（见 D/C 组决策），失败本身不是计划缺陷的信号。
+		if res.ErrorCode != "" {
+			return &runFailureError{code: res.ErrorCode}
 		}
 		if res.NeedReplan {
 			return errNeedReplan
@@ -366,10 +370,13 @@ func (e *Engine) failReplan(ctx context.Context, turn Turn, err error) {
 }
 
 // handoverHuman 把失败轮次转人工待办（§13.3-7：超出再规划上限）。
+//
+// 正文携带失败任务的 error_code 与可读原因：这些都是执行层的事实，用一句
+// 「再规划次数已用完」盖掉会让人工接手者看不到真正的问题（见提案 C 组）。
 func (e *Engine) handoverHuman(ctx context.Context, b *broker, turn Turn, g Group) {
 	ht := Task{
 		ID: turn.ID + "-h1", TurnID: turn.ID, Ref: "h1", TargetKind: "human", TargetID: g.HumanID,
-		Message: "自动执行失败且再规划次数已用完，请人工接管：" + agentcore.Truncate(turn.Decision.Goal, maxGroupContentChars),
+		Message: e.handoverMessage(ctx, turn),
 		Status:  TaskWaitingHuman,
 	}
 	if err := e.Store.CreateTasks(ctx, turn.ID, []Task{ht}); err != nil {
@@ -380,6 +387,31 @@ func (e *Engine) handoverHuman(ctx context.Context, b *broker, turn Turn, g Grou
 	_ = e.transitionTurn(ctx, turn.ID, currentTurnStatus(turn, nil), TurnWaitingHuman, "")
 	_, _ = b.publish(ctx, turn.ID, Event{Type: EventHuman, TaskID: ht.ID, Data: humanJSON(g.HumanName, ht.Message)})
 	_ = publishTask(ctx, b, turn.ID, ht, 0, 1)
+}
+
+// handoverMessage 拼人工任务正文：目标 + 失败任务的错误码与原因。
+// 读不到任务时退回目标本身，不编造原因。
+func (e *Engine) handoverMessage(ctx context.Context, turn Turn) string {
+	var b strings.Builder
+	b.WriteString("自动执行失败，请人工接管：")
+	b.WriteString(agentcore.Truncate(turn.Decision.Goal, maxGroupContentChars))
+	tasks, err := e.Store.LoadTasks(ctx, turn.ID)
+	if err != nil {
+		return b.String()
+	}
+	for _, t := range tasks {
+		if t.Status != TaskFailed && t.Status != TaskBlocked {
+			continue
+		}
+		b.WriteString("\n\n失败任务 " + t.Ref)
+		if t.ErrorCode != "" {
+			b.WriteString("（" + t.ErrorCode + "）")
+		}
+		if reason := strings.TrimSpace(DisplayResult(t)); reason != "" {
+			b.WriteString("：" + agentcore.Truncate(reason, maxGroupContentChars))
+		}
+	}
+	return agentcore.Truncate(b.String(), maxGroupContentChars)
 }
 
 // replan 回到栅栏：携带已完成结果作为历史，重建任务。

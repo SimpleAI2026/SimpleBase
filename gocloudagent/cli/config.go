@@ -15,7 +15,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] gocloudagent/acp（护栏阈值）
-//	[同包] command.go, acp.go, group_config.go, mcpservers.go
+//	[同包] command.go, acp.go, mcpservers.go
 //
 // 主要符号
 //
@@ -44,6 +44,7 @@ import (
 	"strings"
 
 	"github.com/linkxzhou/SimpleBase/gocloudagent/acp"
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
 
 // ErrInsecureConfig 表示配置文件权限过宽（含 group/other 位）。
@@ -228,23 +229,16 @@ func LoadConfig(env []string) (Config, error) {
 
 // SaveConfig 以 0600 写入配置（目录 0700）。
 func SaveConfig(env []string, cfg Config) (string, error) {
-	dir := HomeDir(env)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
 	path := configPath(env)
-	b, err := json.MarshalIndent(cfg, "", "  ")
+	return path, writeJSONFile(path, cfg)
+}
+
+func writeJSONFile(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
-		return "", err
-	}
-	// WriteFile 不改既有文件权限：显式收敛，避免旧文件带着 0644 继续用。
-	if err := os.Chmod(path, 0o600); err != nil {
-		return "", err
-	}
-	return path, nil
+	return agentcore.WriteFileAtomic(path, "", append(b, '\n'), 0o600)
 }
 
 // MergeEnv 叠加 GOCLOUDAGENT_* 环境变量覆盖（env 优先于文件）。
@@ -306,15 +300,7 @@ func maskValues(in map[string]string) map[string]string {
 }
 
 // envGet 取环境变量（后出现的覆盖先出现的，与 exec 的语义一致）。
-func envGet(env []string, key string) (string, bool) {
-	prefix := key + "="
-	for i := len(env) - 1; i >= 0; i-- {
-		if strings.HasPrefix(env[i], prefix) {
-			return strings.TrimPrefix(env[i], prefix), true
-		}
-	}
-	return "", false
-}
+func envGet(env []string, key string) (string, bool) { return agentcore.EnvValue(env, key) }
 
 // envString 用环境变量覆盖字符串字段（空值不覆盖）。
 func envString(env []string, key string, dst *string) {

@@ -13,7 +13,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] cli_test.go, collection_transfer.go, collection_transfer_test.go, commands.go, commands_admin.go 等 27 个
+//	[同包] cli_test.go, collection_transfer.go, collection_transfer_test.go, commands.go, commands_admin.go 等 19 个
 //
 // 主要符号
 //
@@ -115,10 +115,6 @@ var commandReadOnlyExpectation = map[string]bool{
 	"backup delete":         false,
 	"migrate status":        true,
 	"migrate plan":          true,
-	"dev plan":              true,
-	"dev validate":          true,
-	"dev apply":             false,
-	"dev status":            true,
 }
 
 func TestCommandReadOnlyReconcilesDispatch(t *testing.T) {

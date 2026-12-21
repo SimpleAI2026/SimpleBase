@@ -205,6 +205,7 @@ llm:
   enabled: true               # false = 不构造 gateway。SIMPLEBASE_LLM_ENABLED
   agent_run_timeout: 300s     # 10s–15m；空闲超时：连续这么久没有模型输出或工具事件才中断（工具执行期间暂停计时）。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT
   agent_run_timeout_max: 30m  # 1m–2h，且 ≥ agent_run_timeout；run 的硬上限，到点无论有无进展都中断。SIMPLEBASE_LLM_AGENT_RUN_TIMEOUT_MAX
+  responses_default_max_tokens: 8192  # /v1/responses 未指定 max_output_tokens 时的默认上限（0 = 不回填）；chat 路径不受影响。SIMPLEBASE_LLM_RESPONSES_DEFAULT_MAX_TOKENS
   # 支持 OpenAI 兼容网关（SiliconFlow、DeepSeek 等）：
   #   base_url: https://api.siliconflow.cn/v1
   #   default_model: deepseek-ai/DeepSeek-V4-Flash
@@ -235,6 +236,8 @@ agent:
   delegation_ttl: 15m         # 委托令牌有效期（1m–30m）。SIMPLEBASE_AGENT_DELEGATION_TTL
   confirm_timeout: 2m         # 交互式破坏性操作确认窗口（10s–10m）；定时任务无法确认，不能执行破坏性命令
                               # SIMPLEBASE_AGENT_CONFIRM_TIMEOUT
+  question_timeout: 30m       # 交互式向用户提问等待窗口（1m–2h）；超时答复 question_timeout 而不判定失败
+                              # SIMPLEBASE_AGENT_QUESTION_TIMEOUT
   trace_log: false            # 云助手运行日志（planv6.0 v2 §5）：元数据层（标识/长度/hash，info 级）
                               # 始终可用；开启后额外输出内容层（提示词、用户输入、工具参数与正文），
                               # 输出前 RedactSecrets + 截断 2000 字符。默认关闭，属脱敏约定的显式例外。

@@ -188,3 +188,55 @@ func TestRunEventHubGapAndConfirmTimeout(t *testing.T) {
 		t.Fatalf("timeout approve=%v err=%v", ok, err)
 	}
 }
+
+// emitRunMCPEvent 是 run 级 MCP 工具的事件出口：有观察者（流式 run 正在消费）时
+// 交给观察者（它自己写帧并落环），没有观察者时只落事件环，避免重复帧。
+func TestEmitRunMCPEventUsesObserverWhenPresent(t *testing.T) {
+	svc := NewServiceWithStore(Config{}, openAgentStore(t), nil, nil)
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	// 无观察者：只落事件环（run 未结束，live 段放开后立即归还）。
+	svc.emitRunMCPEvent("run-1", cloudagent.Event{Type: cloudagent.EventTypeQuestionRequired, CallID: "c1"})
+	frames, gap, live, sub := svc.ReplayRunEvents("run-1", 0)
+	if sub != nil {
+		sub.Close()
+	}
+	if gap || !live || len(frames) != 1 {
+		t.Fatalf("frames=%d gap=%v live=%v", len(frames), gap, live)
+	}
+
+	// 有观察者：交给观察者，自身不再追加。
+	var seen []cloudagent.Event
+	svc.setRunObserver("run-1", func(ev cloudagent.Event) { seen = append(seen, ev) })
+	svc.emitRunMCPEvent("run-1", cloudagent.Event{Type: cloudagent.EventTypeQuestionResolved, CallID: "c1"})
+	if len(seen) != 1 || seen[0].Type != cloudagent.EventTypeQuestionResolved {
+		t.Fatalf("observer saw %+v", seen)
+	}
+	frames, _, _, sub2 := svc.ReplayRunEvents("run-1", 0)
+	if sub2 != nil {
+		sub2.Close()
+	}
+	if len(frames) != 1 {
+		t.Fatalf("observer path must not append: frames=%d", len(frames))
+	}
+
+	// 摘掉观察者后回落为落环。
+	svc.clearRunObserver("run-1")
+	seen = nil
+	svc.emitRunMCPEvent("run-1", cloudagent.Event{Type: cloudagent.EventTypeQuestionRequired, CallID: "c2"})
+	if len(seen) != 0 {
+		t.Fatalf("cleared observer still called: %+v", seen)
+	}
+	frames, _, _, sub3 := svc.ReplayRunEvents("run-1", 0)
+	if sub3 != nil {
+		sub3.Close()
+	}
+	if len(frames) != 2 {
+		t.Fatalf("frames after clear = %d, want 2", len(frames))
+	}
+	// nil / 空 runID 不 panic。
+	svc.setRunObserver("", func(cloudagent.Event) {})
+	svc.clearRunObserver("")
+	svc.emitRunMCPEvent("", cloudagent.Event{Type: "token"})
+	svc.setRunObserver("run-2", nil)
+}

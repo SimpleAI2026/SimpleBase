@@ -46,9 +46,95 @@ type filterToken struct {
 	text string
 }
 
+type tokenStream struct {
+	tokens []filterToken
+	pos    int
+}
+
+func (s *tokenStream) parseOr(termFn func() (string, error)) (string, error) {
+	left, err := s.parseAnd(termFn)
+	if err != nil {
+		return "", err
+	}
+	for s.take("||") {
+		right, err := s.parseAnd(termFn)
+		if err != nil {
+			return "", err
+		}
+		left = "(" + left + " OR " + right + ")"
+	}
+	return left, nil
+}
+
+func (s *tokenStream) parseAnd(termFn func() (string, error)) (string, error) {
+	left, err := termFn()
+	if err != nil {
+		return "", err
+	}
+	for s.take("&&") {
+		right, err := termFn()
+		if err != nil {
+			return "", err
+		}
+		left = "(" + left + " AND " + right + ")"
+	}
+	return left, nil
+}
+
+func (s *tokenStream) take(kind string) bool {
+	if s.pos < len(s.tokens) && s.tokens[s.pos].kind == kind {
+		s.pos++
+		return true
+	}
+	return false
+}
+
+func (s *tokenStream) expect(kind string) (filterToken, error) {
+	if s.pos >= len(s.tokens) || s.tokens[s.pos].kind != kind {
+		return filterToken{}, invalidFilter(fmt.Sprintf("expected %s", kind))
+	}
+	token := s.tokens[s.pos]
+	s.pos++
+	return token, nil
+}
+
+func (s *tokenStream) parseValue(unmarshal func(string, *any) error) (any, error) {
+	if s.take("null") {
+		return nil, nil
+	}
+	if s.take("true") {
+		return true, nil
+	}
+	if s.take("false") {
+		return false, nil
+	}
+	token, err := s.expect("value")
+	if err != nil {
+		return nil, err
+	}
+	var value any
+	if err := unmarshal(token.text, &value); err != nil {
+		return nil, invalidFilter("invalid value")
+	}
+	return value, nil
+}
+
+func jsonExtractFieldSQL(dialect godatabase.Dialect, fieldName, fieldType string) string {
+	path := "$." + fieldName
+	switch fieldType {
+	case "number":
+		return dialect.JSONExtractNumber(path)
+	case "bool":
+		return dialect.JSONExtractBool(path)
+	case "date":
+		return dialect.CastTimestamp(dialect.JSONExtractText(path))
+	default:
+		return dialect.JSONExtractText(path)
+	}
+}
+
 type filterParser struct {
-	tokens  []filterToken
-	pos     int
+	tokenStream
 	schema  *collection.Collection
 	dialect godatabase.Dialect
 	args    []any
@@ -72,8 +158,8 @@ func CompileFilterWith(raw string, schema *collection.Collection, dialect godata
 	if err != nil {
 		return "", nil, err
 	}
-	p := &filterParser{tokens: tokens, schema: schema, dialect: dialect, resolve: resolve}
-	sql, err := p.parseOr()
+	p := &filterParser{tokenStream: tokenStream{tokens: tokens}, schema: schema, dialect: dialect, resolve: resolve}
+	sql, err := p.parseOr(p.parseTerm)
 	if err != nil {
 		return "", nil, err
 	}
@@ -160,39 +246,9 @@ func lexFilter(raw string) ([]filterToken, error) {
 	return out, nil
 }
 
-func (p *filterParser) parseOr() (string, error) {
-	left, err := p.parseAnd()
-	if err != nil {
-		return "", err
-	}
-	for p.take("||") {
-		right, err := p.parseAnd()
-		if err != nil {
-			return "", err
-		}
-		left = "(" + left + " OR " + right + ")"
-	}
-	return left, nil
-}
-
-func (p *filterParser) parseAnd() (string, error) {
-	left, err := p.parseTerm()
-	if err != nil {
-		return "", err
-	}
-	for p.take("&&") {
-		right, err := p.parseTerm()
-		if err != nil {
-			return "", err
-		}
-		left = "(" + left + " AND " + right + ")"
-	}
-	return left, nil
-}
-
 func (p *filterParser) parseTerm() (string, error) {
 	if p.take("(") {
-		expr, err := p.parseOr()
+		expr, err := p.parseOr(p.parseTerm)
 		if err != nil {
 			return "", err
 		}
@@ -314,19 +370,7 @@ func (p *filterParser) field(name string) (collection.Field, string, error) {
 			if f.Type == "vector" {
 				return collection.Field{}, "", &collection.ValidationError{Code: "invalid_filter", Field: name, Message: "vector fields only support similarity search"}
 			}
-			path := "$." + name
-			switch f.Type {
-			case "number":
-				return f, p.dialect.JSONExtractNumber(path), nil
-			case "bool":
-				return f, p.dialect.JSONExtractBool(path), nil
-			case "date":
-				return f, p.dialect.CastTimestamp(p.dialect.JSONExtractText(path)), nil
-			case "json":
-				return f, p.dialect.JSONExtractText(path), nil
-			default:
-				return f, p.dialect.JSONExtractText(path), nil
-			}
+			return f, jsonExtractFieldSQL(p.dialect, name, f.Type), nil
 		}
 	}
 	return collection.Field{}, "", &collection.ValidationError{Code: "unknown_field", Field: name, Message: "field is not registered"}
@@ -360,24 +404,7 @@ func filterArg(f collection.Field, value any) (any, error) {
 }
 
 func (p *filterParser) value() (any, error) {
-	if p.take("null") {
-		return nil, nil
-	}
-	if p.take("true") {
-		return true, nil
-	}
-	if p.take("false") {
-		return false, nil
-	}
-	token, err := p.expect("value")
-	if err != nil {
-		return nil, err
-	}
-	var value any
-	if err := json.Unmarshal([]byte(token.text), &value); err != nil {
-		return nil, invalidFilter("invalid value")
-	}
-	return value, nil
+	return p.parseValue(func(text string, out *any) error { return json.Unmarshal([]byte(text), out) })
 }
 
 func (p *filterParser) array() ([]any, error) {
@@ -401,21 +428,4 @@ func (p *filterParser) array() ([]any, error) {
 			return nil, invalidFilter("expected comma")
 		}
 	}
-}
-
-func (p *filterParser) take(kind string) bool {
-	if p.pos < len(p.tokens) && p.tokens[p.pos].kind == kind {
-		p.pos++
-		return true
-	}
-	return false
-}
-
-func (p *filterParser) expect(kind string) (filterToken, error) {
-	if p.pos >= len(p.tokens) || p.tokens[p.pos].kind != kind {
-		return filterToken{}, invalidFilter(fmt.Sprintf("expected %s", kind))
-	}
-	token := p.tokens[p.pos]
-	p.pos++
-	return token, nil
 }

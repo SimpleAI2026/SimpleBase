@@ -1,6 +1,5 @@
 // 文件说明：http-api/agent.ts — `httpApi` 的云助手（助手、会话、标签、轮次、审批、MCP）部分；只在这里出现对应的 URL 与 wire → UI 转换。
 // 与 http-api.ts、其余域文件共同组成 `Api` 的唯一实现，不要在页面里直接 import 本文件。
-import { http } from '@/services/http'
 import type {
   Agent,
   AgentIdentityGuardrailsPatch,
@@ -38,37 +37,44 @@ import {
 } from '@/services/converters/agent'
 import { attachAgentRun, attachAgentTurn, streamAgentRun, streamAgentTurn } from '@/services/agent-stream'
 import { projectPath } from '@/services/paths'
-import { listOf, type WireRecord } from '@/services/wire'
+import { listOf, numOr, objectOf, str, strOr, type WireRecord } from '@/services/wire'
+import { del, done, get, patch, post, put } from '@/services/http-api/request'
 
 /** 工具调用确认：会话内确认卡与审批队列共用同一个端点。 */
 const confirmToolCall: Api['agentThreads']['confirm'] = (projectId, runId, callId, approve) =>
-  http
-    .post(projectPath(projectId, 'agent-runs', runId, 'confirmations', callId), { approve })
-    .then(() => undefined)
+  done(post(projectPath(projectId, 'agent-runs', runId, 'confirmations', callId), { approve }))
+
+/** 回答 run 的提问：action=submit 提交答案 / 选项，action=decline 表示无法处理。 */
+const answerAgentQuestion: Api['agentThreads']['answerQuestion'] = (projectId, runId, callId, body) =>
+  done(post(projectPath(projectId, 'agent-runs', runId, 'questions', callId), {
+    action: body.action,
+    answer: body.answer,
+    option_id: body.optionId
+  }))
 
 export const agentApi = {
   agents: {
     modules: (projectId) =>
-      http.get(projectPath(projectId, 'agents', 'modules')).then((r) => listOf<AgentModuleInfo>(r.data?.modules)),
+      get(projectPath(projectId, 'agents', 'modules')).then((d) => listOf<AgentModuleInfo>(d?.modules)),
     list: (projectId) =>
-      http.get(projectPath(projectId, 'agents')).then((r) => listOf(r.data?.agents, toCloudAgent)),
+      get(projectPath(projectId, 'agents')).then((d) => listOf(d?.agents, (raw: WireRecord) => toAgent(raw))),
+    get: (projectId, agentId) =>
+      get(projectPath(projectId, 'agents', agentId)).then((d) => toAgent(d ?? {})),
     create: (projectId, body) =>
-      http.post(projectPath(projectId, 'agents'), body).then((r) => toCloudAgent(r.data)),
+      post(projectPath(projectId, 'agents'), body).then((d) => toCloudAgent(d ?? {})),
     patch: (projectId, agentId, body) =>
-      http
-        .patch(projectPath(projectId, 'agents', agentId), body)
-        .then((r) => toCloudAgent(r.data)),
+      patch(projectPath(projectId, 'agents', agentId), body).then((d) => toCloudAgent(d ?? {})),
     remove: (projectId, agentId) =>
-      http.delete(projectPath(projectId, 'agents', agentId)).then(() => undefined),
+      done(del(projectPath(projectId, 'agents', agentId))),
     models: (projectId) =>
-      http.get(projectPath(projectId, 'agents', 'models')).then((r) => ({
-        default_model: String(r.data?.default_model || ''),
-        models: listOf(r.data?.models).map((m: WireRecord) => ({
-          provider: String(m?.provider || ''),
-          name: String(m?.name || '')
+      get(projectPath(projectId, 'agents', 'models')).then((d) => ({
+        default_model: strOr(d, 'default_model'),
+        models: listOf(d?.models).map((m: WireRecord) => ({
+          provider: strOr(m, 'provider'),
+          name: strOr(m, 'name')
         }))
       })),
-    /** ACP 运行时：集群门户的窗口汇总（指标 + 按助手分布 + 实时队列）。 */
+    /** ACP 运行时：集群门户的窗口汇总（指标 + 按助手分布；queue 字段保留给接口兼容）。 */
     insights: (projectId, period) => fetchAgentInsights(period, projectId),
     /** ACP 运行时：全局运行流（跨助手）。 */
     runs: (projectId, params) => fetchAgentRuns(params, projectId),
@@ -88,9 +94,10 @@ export const agentApi = {
   agentThreads: {
     /** 协作协议能力探测。注意是项目级独立路由，不在 /agent-threads 下（后端 routes_agent.go）。 */
     capabilities: (projectId) =>
-      http.get(projectPath(projectId, 'agent-workspace-capabilities')).then((r) => toAgentWorkspaceCapabilities(r.data)),
+      get(projectPath(projectId, 'agent-workspace-capabilities')).then((d) => toAgentWorkspaceCapabilities(d ?? {})),
     list: (projectId, agentId = '') =>
-      http.get(projectPath(projectId, 'agent-threads'), { params: agentId ? { agent_id: agentId } : {} }).then((r) => listOf(r.data?.threads, toAgentThread)),
+      get(projectPath(projectId, 'agent-threads'), { params: agentId ? { agent_id: agentId } : {} })
+        .then((d) => listOf(d?.threads, (raw: WireRecord) => toAgentThread(raw))),
     /** 分页（可按助手或标签过滤）。 */
     pageBy: (projectId, q = {}) => {
       const params: Record<string, unknown> = {}
@@ -98,9 +105,9 @@ export const agentApi = {
       if (q.cursor) params.cursor = q.cursor
       if (q.agentId) params.agent_id = q.agentId
       if (q.tagId) params.tag_id = q.tagId
-      return http.get(projectPath(projectId, 'agent-threads'), { params }).then((r) => ({
-        threads: listOf(r.data?.threads, toAgentThread),
-        next_cursor: String(r.data?.next_cursor || '')
+      return get(projectPath(projectId, 'agent-threads'), { params }).then((d) => ({
+        threads: listOf(d?.threads, (raw: WireRecord) => toAgentThread(raw)),
+        next_cursor: strOr(d, 'next_cursor')
       }))
     },
     create: (projectId, opts = {}) => {
@@ -112,128 +119,110 @@ export const agentApi = {
         ...(opts.threadKind ? { thread_kind: opts.threadKind } : {}),
         ...(opts.source ? { source: opts.source } : {})
       }
-      return http.post(projectPath(projectId, 'agent-threads'), body).then((r) => toAgentThread(r.data))
+      return post(projectPath(projectId, 'agent-threads'), body).then((d) => toAgentThread(d ?? {}))
     },
     /** 单个会话详情（深链补齐）。 */
     get: (projectId, threadId) =>
-      http.get(projectPath(projectId, 'agent-threads', threadId)).then((r) => toAgentThread(r.data)),
+      get(projectPath(projectId, 'agent-threads', threadId)).then((d) => toAgentThread(d ?? {})),
     rename: (projectId, threadId, title) =>
-      http.patch(projectPath(projectId, 'agent-threads', threadId), { title }).then((r) => toAgentThread(r.data)),
+      patch(projectPath(projectId, 'agent-threads', threadId), { title }).then((d) => toAgentThread(d ?? {})),
     remove: (projectId, threadId) =>
-      http
-        .delete(projectPath(projectId, 'agent-threads', threadId))
-        .then(() => undefined),
+      done(del(projectPath(projectId, 'agent-threads', threadId))),
     runs: (projectId, threadId, limit = 20) =>
-      http.get(projectPath(projectId, 'agent-threads', threadId, 'runs'), { params: { limit } })
-        .then((r) => listOf<AgentRun>(r.data?.runs)),
+      get(projectPath(projectId, 'agent-threads', threadId, 'runs'), { params: { limit } })
+        .then((d) => listOf<AgentRun>(d?.runs)),
     turns: (projectId, threadId, limit = 20) =>
-      http.get(projectPath(projectId, 'agent-threads', threadId, 'turns'), { params: { limit } })
-        .then((r) => listOf(r.data?.turns, toAgentTurn)),
+      get(projectPath(projectId, 'agent-threads', threadId, 'turns'), { params: { limit } })
+        .then((d) => listOf(d?.turns, (raw: WireRecord) => toAgentTurn(raw))),
     messages: (projectId, threadId) =>
-      http
-        .get(projectPath(projectId, 'agent-threads', threadId, 'messages'))
-        .then((r) => listOf(r.data?.messages, toAgentMessage)),
+      get(projectPath(projectId, 'agent-threads', threadId, 'messages'))
+        .then((d) => listOf(d?.messages, (raw: WireRecord) => toAgentMessage(raw))),
     streamRun: streamAgentRun,
     /** v3：Plan 协作轮次（多目标 @）。 */
     streamTurn: streamAgentTurn,
     attachTurn: attachAgentTurn,
     attachRun: attachAgentRun,
     cancel: (projectId, runId) =>
-      http
-        .post(projectPath(projectId, 'agent-runs', runId, 'cancel'))
-        .then((r) => r.data as AgentRun),
+      post<AgentRun>(projectPath(projectId, 'agent-runs', runId, 'cancel')),
     active: (projectId) =>
-      http
-        .get(projectPath(projectId, 'agent-runs', 'active'))
-        .then((r) => listOf<ActiveAgentRun>(r.data?.runs)),
-    confirm: confirmToolCall
+      get(projectPath(projectId, 'agent-runs', 'active'))
+        .then((d) => listOf<ActiveAgentRun>(d?.runs)),
+    confirm: confirmToolCall,
+    answerQuestion: answerAgentQuestion
   },
 
   /** 工作台标签 CRUD。 */
   agentTags: {
     list: (projectId) =>
-      http.get(projectPath(projectId, 'agent-tags')).then((r) => listOf(r.data?.tags, toAgentTag)),
+      get(projectPath(projectId, 'agent-tags')).then((d) => listOf(d?.tags, (raw: WireRecord) => toAgentTag(raw))),
     create: (projectId, input) =>
-      http.post(projectPath(projectId, 'agent-tags'), fromAgentTagInput(input)).then((r) => toAgentTag(r.data)),
+      post(projectPath(projectId, 'agent-tags'), fromAgentTagInput(input)).then((d) => toAgentTag(d ?? {})),
     patch: (projectId, tagId, input) =>
-      http
-        .patch(projectPath(projectId, 'agent-tags', tagId), fromAgentTagInput(input))
-        .then((r) => toAgentTag(r.data)),
+      patch(projectPath(projectId, 'agent-tags', tagId), fromAgentTagInput(input)).then((d) => toAgentTag(d ?? {})),
     remove: (projectId, tagId) =>
-      http.delete(projectPath(projectId, 'agent-tags', tagId)).then(() => undefined),
+      done(del(projectPath(projectId, 'agent-tags', tagId))),
     /** v2：加入已有成员，或「新建助手并加入」（二者互斥，newAgent 优先）。 */
     addMembers: (projectId, tagId, body) =>
-      http.post(projectPath(projectId, 'agent-tags', tagId, 'members'), body)
-        .then((r) => toAgentTag(r.data))
+      post(projectPath(projectId, 'agent-tags', tagId, 'members'), body)
+        .then((d) => toAgentTag(d ?? {}))
   },
 
   /** v2：协作轮次与人工待办。 */
   agentTurns: {
     get: (projectId, turnId) =>
-      http.get(projectPath(projectId, 'agent-turns', turnId)).then((r) => toAgentTurn(r.data)),
+      get(projectPath(projectId, 'agent-turns', turnId)).then((d) => toAgentTurn(d ?? {})),
     /** 取消整轮 / 重试单个任务 / 恢复。 */
     act: (projectId, turnId, body) =>
-      http.post(projectPath(projectId, 'agent-turns', turnId, 'actions'), body)
-        .then((r) => toAgentTurn(r.data)),
+      post(projectPath(projectId, 'agent-turns', turnId, 'actions'), body)
+        .then((d) => toAgentTurn(d ?? {})),
     /** 人工回复（continue / unable）；与工具审批严格分离。 */
     reply: (projectId, taskId, body) =>
-      http.post(projectPath(projectId, 'agent-tasks', taskId, 'replies'), body)
-        .then((r) => toAgentTurn(r.data)),
+      post(projectPath(projectId, 'agent-tasks', taskId, 'replies'), body)
+        .then((d) => toAgentTurn(d ?? {})),
     confirmPlan: (projectId, turnId, body) =>
-      http.post(projectPath(projectId, 'agent-turns', turnId, 'plan-confirmations'), {
+      post(projectPath(projectId, 'agent-turns', turnId, 'plan-confirmations'), {
         approve: body.approve,
         edits: body.edits ?? [],
         ...(body.expectedVersion !== undefined ? { expected_version: body.expectedVersion } : {})
-      }).then((r) => toAgentTurn(r.data)),
+      }).then((d) => toAgentTurn(d ?? {})),
     /** 待办列表与角标；assignee='me' 表示当前登录用户。 */
     humanTasks: (projectId, assignee = 'me', status = 'pending') =>
-      http.get(projectPath(projectId, 'agent-human-tasks'), { params: { assignee, status } })
-        .then((r) => ({
-          tasks: listOf(r.data?.tasks, toAgentHumanTask),
-          pending: Number(r.data?.pending || 0)
+      get(projectPath(projectId, 'agent-human-tasks'), { params: { assignee, status } })
+        .then((d) => ({
+          tasks: listOf(d?.tasks, (raw: WireRecord) => toAgentHumanTask(raw)),
+          pending: numOr(d, 'pending')
         }))
   },
 
   agentApprovals: {
     list: (projectId, status = '', limit = 50) =>
-      http
-        .get(projectPath(projectId, 'agent-approvals'), {
-          params: { ...(status ? { status } : {}), limit }
-        })
-        .then((r) => ({
-          approvals: listOf(r.data?.approvals, toAgentApproval),
-          pending: Number(r.data?.pending || 0)
-        })),
+      get(projectPath(projectId, 'agent-approvals'), {
+        params: { ...(status ? { status } : {}), limit }
+      }).then((d) => ({
+        approvals: listOf(d?.approvals, (raw: WireRecord) => toAgentApproval(raw)),
+        pending: numOr(d, 'pending')
+      })),
     resolve: confirmToolCall
   },
 
   mcpServers: {
     list: (projectId) =>
-      http.get(projectPath(projectId, 'mcp', 'servers')).then((r) => {
-        const servers = listOf(r.data?.servers)
-        const builtin = listOf(r.data?.builtin)
-        return { servers: servers.map(toMcpServer), builtin: builtin.map(toMcpBuiltinServer) }
-      }),
+      get(projectPath(projectId, 'mcp', 'servers')).then((d) => ({
+        servers: listOf<WireRecord>(d?.servers).map((s) => toMcpServer(s)),
+        builtin: listOf<WireRecord>(d?.builtin).map((b) => toMcpBuiltinServer(b))
+      })),
     create: (projectId, body) =>
-      http.post(projectPath(projectId, 'mcp', 'servers'), body).then((r) => toMcpServer(r.data)),
+      post(projectPath(projectId, 'mcp', 'servers'), body).then((d) => toMcpServer(d ?? {})),
     update: (projectId, serverId, body) =>
-      http
-        .patch(projectPath(projectId, 'mcp', 'servers', serverId), body)
-        .then((r) => toMcpServer(r.data)),
+      patch(projectPath(projectId, 'mcp', 'servers', serverId), body).then((d) => toMcpServer(d ?? {})),
     remove: (projectId, serverId) =>
-      http.delete(projectPath(projectId, 'mcp', 'servers', serverId)).then(() => undefined),
+      done(del(projectPath(projectId, 'mcp', 'servers', serverId))),
     test: (projectId, serverId) =>
-      http
-        .post(projectPath(projectId, 'mcp', 'servers', serverId, 'test'))
-        .then((r) => toMcpTestResult(r.data)),
+      post(projectPath(projectId, 'mcp', 'servers', serverId, 'test')).then((d) => toMcpTestResult(d ?? {})),
     setBuiltinEnabled: (projectId, name, enabled) =>
-      http
-        .put(projectPath(projectId, 'mcp', 'builtin', name, 'state'), { enabled })
-        .then(() => undefined),
+      done(put(projectPath(projectId, 'mcp', 'builtin', name, 'state'), { enabled })),
     testBuiltin: (projectId, name) =>
-      http
-        .post(projectPath(projectId, 'mcp', 'builtin', name, 'test'))
-        .then((r) => toMcpTestResult(r.data))
+      post(projectPath(projectId, 'mcp', 'builtin', name, 'test')).then((d) => toMcpTestResult(d ?? {}))
   },
 } satisfies Partial<Api>
 
@@ -257,9 +246,8 @@ async function resolveProjectId(explicit?: string): Promise<string> {
 /** 集群门户的窗口汇总（GET /agents/insights）；period ∈ 1h|24h|7d|30d|all。 */
 export async function fetchAgentInsights(period?: string, projectId?: string): Promise<AgentInsights> {
   const pid = await resolveProjectId(projectId)
-  return http
-    .get(projectPath(pid, 'agents', 'insights'), { params: period ? { period } : {} })
-    .then((r) => toAgentInsights(r.data))
+  return get(projectPath(pid, 'agents', 'insights'), { params: period ? { period } : {} })
+    .then((d) => toAgentInsights(d ?? {}))
 }
 
 /** 全局运行流（GET /agent-runs）：跨助手查看手动 / 定时 / 触发 / 协作群子任务。 */
@@ -272,7 +260,7 @@ export async function fetchAgentRuns(params: AgentRunQuery = {}, projectId?: str
   if (params.q) query.q = params.q
   if (params.limit !== undefined) query.limit = params.limit
   if (params.offset !== undefined) query.offset = params.offset
-  return http.get(projectPath(pid, 'agent-runs'), { params: query }).then((r) => toAgentRunPage(r.data))
+  return get(projectPath(pid, 'agent-runs'), { params: query }).then((d) => toAgentRunPage(d ?? {}))
 }
 
 /** 单助手的运行列表 + 窗口内状态计数（GET /agents/:agentID/runs）。 */
@@ -286,23 +274,21 @@ export async function fetchAgentRunsForAgent(
   if (params.status) query.status = params.status
   if (params.limit !== undefined) query.limit = params.limit
   if (params.offset !== undefined) query.offset = params.offset
-  return http
-    .get(projectPath(pid, 'agents', agentId, 'runs'), { params: query })
-    .then((r) => toAgentRunPage(r.data))
+  return get(projectPath(pid, 'agents', agentId, 'runs'), { params: query })
+    .then((d) => toAgentRunPage(d ?? {}))
 }
 
 /** 单助手概览（GET /agents/:agentID/overview）：指标 / 耗时直方图 / 来源占比 / 模型用量。 */
 export async function fetchAgentOverview(agentId: string, period?: string, projectId?: string): Promise<AgentOverview> {
   const pid = await resolveProjectId(projectId)
-  return http
-    .get(projectPath(pid, 'agents', agentId, 'overview'), { params: period ? { period } : {} })
-    .then((r) => toAgentOverview(r.data))
+  return get(projectPath(pid, 'agents', agentId, 'overview'), { params: period ? { period } : {} })
+    .then((d) => toAgentOverview(d ?? {}))
 }
 
 /** 单 run 详情（GET /agent-runs/:runID）：run 行 + 所属会话。 */
 export async function fetchAgentRun(runId: string, projectId?: string): Promise<AgentRunDetail> {
   const pid = await resolveProjectId(projectId)
-  return http.get(projectPath(pid, 'agent-runs', runId)).then((r) => toAgentRunDetail(r.data))
+  return get(projectPath(pid, 'agent-runs', runId)).then((d) => toAgentRunDetail(d ?? {}))
 }
 
 /**
@@ -317,17 +303,16 @@ export async function startAgentRun(
   projectId?: string
 ): Promise<AgentRunStartResult> {
   const pid = await resolveProjectId(projectId)
-  return http
-    .post(projectPath(pid, 'agents', agentId, 'runs'), { content: body.content, stream: body.stream })
-    .then((r) => {
-      const data = (r.data || {}) as WireRecord
-      const rawRun = data.run && typeof data.run === 'object' ? (data.run as WireRecord) : {}
-      const rawMessage = data.message && typeof data.message === 'object' ? (data.message as WireRecord) : undefined
+  return post(projectPath(pid, 'agents', agentId, 'runs'), { content: body.content, stream: body.stream })
+    .then((d) => {
+      const data = objectOf(d) ?? {}
+      const rawRun = objectOf(data.run) ?? {}
+      const rawMessage = objectOf(data.message)
       const message = rawMessage ? toAgentMessage(rawMessage) : undefined
       return {
         run: toRun(rawRun),
         message: message && message.id ? message : undefined,
-        agentId: String(data.agent_id ?? '')
+        agentId: str(data, 'agent_id')
       }
     })
 }
@@ -335,11 +320,10 @@ export async function startAgentRun(
 /** 更新身份模式与护栏（PATCH /agents/:agentID）；只提交显式给出的字段。 */
 export async function updateAgentIdentityAndGuardrails(
   agentId: string,
-  patch: AgentIdentityGuardrailsPatch,
+  input: AgentIdentityGuardrailsPatch,
   projectId?: string
 ): Promise<Agent> {
   const pid = await resolveProjectId(projectId)
-  return http
-    .patch(projectPath(pid, 'agents', agentId), fromAgentIdentityGuardrailsPatch(patch))
-    .then((r) => toAgent(r.data))
+  return patch(projectPath(pid, 'agents', agentId), fromAgentIdentityGuardrailsPatch(input))
+    .then((d) => toAgent(d ?? {}))
 }

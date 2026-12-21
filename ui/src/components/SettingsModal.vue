@@ -33,7 +33,7 @@ import { useAuthStore, type SettingsTab } from '../stores/auth'
 
 const auth = useAuthStore()
 const { t } = useI18n()
-/** 「模型」页已迁至 /console/models（planv6.5）；弹窗只留三页签。 */
+/** 「模型」已合并进云助手页签；弹窗只留三页签。 */
 const TAB_KEYS: { value: SettingsTab; labelKey: string }[] = [
   { value: 'connection', labelKey: 'components.settingsModal.tabConnection' },
   { value: 'storage', labelKey: 'components.settingsModal.tabStorage' },

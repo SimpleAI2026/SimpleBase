@@ -39,7 +39,6 @@
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -55,6 +54,7 @@ import KvHashEditor from './editors/KvHashEditor.vue'
 import KvListEditor from './editors/KvListEditor.vue'
 import KvSetEditor from './editors/KvSetEditor.vue'
 import KvZSetEditor from './editors/KvZSetEditor.vue'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   open: boolean
@@ -157,13 +157,11 @@ function onChanged() {
 
 async function removeKey() {
   if (!props.kvKey) return
-  try {
+  await runAction(async () => {
     await api.kv.exec(props.projectId, { type: 'cmd', argvs: ['DEL', props.kvKey.key] })
     toast.success(t('components.kvDetail.deleted'))
     emit('update:open', false)
     emit('deleted')
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.kvDetail.deleteFailed')))
-  }
+  }, t('components.kvDetail.deleteFailed'))
 }
 </script>

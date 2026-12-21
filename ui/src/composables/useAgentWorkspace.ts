@@ -147,12 +147,16 @@ export function useAgentWorkspace(opts: UseAgentWorkspaceOptions) {
   async function refreshTagsAndPrefetch(currentTagId: string, onError?: (e: unknown) => void): Promise<void> {
     const projectId = opts.projectId()
     if (!projectId) return
+    const seq = ++tagsSeq
     try {
       const list = await api.agentTags.list(projectId)
+      if (seq !== tagsSeq || opts.projectId() !== projectId) return
       tags.value = Array.isArray(list) ? list : []
     } catch (e) {
+      if (seq !== tagsSeq || opts.projectId() !== projectId) return
       tags.value = []
       onError?.(e)
+      return
     }
     const others = tags.value.map((tag) => tag.id).filter((id) => id !== currentTagId)
     if (others.length) await prefetchAll(others)

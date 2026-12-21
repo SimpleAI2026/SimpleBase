@@ -12,7 +12,7 @@ import {
 import type { ApiError, AuthUser, UserRole } from '../services/types'
 import { useProjectStore } from './project'
 
-/** 「模型」页已迁至 /console/models（planv6.5 model-settings-and-trace-plan §3.5）。 */
+/** 「模型」已合并进云助手页签（/console/agents?tab=models）。 */
 export type SettingsTab = 'connection' | 'storage' | 'backups'
 
 /** 引导账号（后端 bootstrap 创建，受保护：不可在用户页禁用 / 改角色）。 */
@@ -187,6 +187,23 @@ export const useAuthStore = defineStore('auth', {
         this.accessToken = ''
         this.refreshToken = ''
         this.openLogin()
+        return false
+      }
+    },
+    /**
+     * 公开页面用的静默会话恢复：只尝试读取当前用户，不主动打开登录框、不清空本地令牌。
+     * 401 仍由 http 拦截器统一处理；网络抖动时保留用户后续重试的机会。
+     */
+    async restore(): Promise<boolean> {
+      if (!this.accessToken || this.user) return this.isAuthenticated
+      try {
+        const me = await api.auth.me()
+        this.user = { ...me }
+        this.mustChangePassword = Boolean(me.mustChangePassword)
+        this.closeLogin()
+        return true
+      } catch {
+        this.user = null
         return false
       }
     },

@@ -77,6 +77,8 @@ type TurnInput struct {
 	Content        string
 	Mentions       []MentionTarget
 	IdempotencyKey string
+	// Locale 是调用方声明的回复语言（入口已归一，未知为空）。
+	Locale string
 }
 
 // turnContext 是一次轮次提交的上下文快照。
@@ -89,6 +91,8 @@ type turnContext struct {
 	tag       systemdb.AgentTag
 	// humanID 是当前可指派的人（API Key 主体为空，表示不能指派）。
 	humanID string
+	// locale 是本轮调用方声明的回复语言；headless 轮次恒为空。
+	locale string
 }
 
 // SubmitTurn 发起一轮群消息：群归属以会话元数据为准，经 Plan 栅栏后由引擎后台推进。
@@ -138,6 +142,7 @@ func (s *Service) SubmitTurn(ctx context.Context, in TurnInput) (string, error) 
 	tc := turnContext{projectID: in.ProjectID, principal: in.Principal, thread: in.Thread, ws: ws, collab: collab, tag: tag}
 	// 人只能由登录态担任：API Key 没有「人」的身份。
 	tc.humanID = HumanActorOf(in.Principal)
+	tc.locale = in.Locale
 	if humanPolicyDisabled(tag) {
 		tc.humanID = ""
 	}
@@ -171,6 +176,9 @@ func (s *Service) RunHeadlessTurn(ctx context.Context, in HeadlessTurnInput) (st
 // headless 为 true 时同步执行到终态或待人工（cron / 告警）。
 func (s *Service) runGroupTurn(ctx context.Context, tc turnContext, content string, mentions []MentionTarget, idempotencyKey string, headless bool) (string, error) {
 	ctx = withCollabGroupIdentity(ctx, tc.principal, tc.humanID, headless)
+	if !headless {
+		ctx = withCollabLocale(ctx, tc.locale)
+	}
 	engine, err := s.groupEngineFor(tc.projectID)
 	if err != nil {
 		return "", err

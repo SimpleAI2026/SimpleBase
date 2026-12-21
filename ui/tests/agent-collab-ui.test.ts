@@ -118,11 +118,15 @@ describe('AgentGroupMembersModal', () => {
     })
     await flushPromises()
     await wrapper.get('[data-group-new-module="logs"]').trigger('click')
-    expect((wrapper.get('[data-group-new-name]').element as HTMLInputElement).value).toBe('Logs')
+    expect((wrapper.get('[data-group-new-name]').element as HTMLInputElement).value).toBe('日志助手')
+    await wrapper.get('[data-group-new-module="database"]').trigger('click')
+    expect((wrapper.get('[data-group-new-name]').element as HTMLInputElement).value).toBe('数据库助手')
+    await wrapper.get('[data-group-new-module="logs"]').trigger('click')
+    expect((wrapper.get('[data-group-new-name]').element as HTMLInputElement).value).toBe('日志助手')
     await wrapper.get('[data-group-new-desc]').setValue('看日志')
     await wrapper.get('.modal-ok').trigger('click')
     expect(wrapper.emitted('save')?.[0]).toEqual([
-      { newAgent: { name: 'Logs', module: 'logs', description: '看日志' } }
+      { newAgent: { name: '日志助手', module: 'logs', description: '看日志' } }
     ])
     wrapper.unmount()
   })

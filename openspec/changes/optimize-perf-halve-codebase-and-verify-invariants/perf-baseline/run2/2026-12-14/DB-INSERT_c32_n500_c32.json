@@ -1,0 +1,39 @@
+{
+  "case": "DB-INSERT",
+  "scenario": "c32_n500",
+  "endpoint": "sql.execute",
+  "concurrency": 32,
+  "samples": 4320,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "1.537618208s",
+  "rps": 2809.540090982065,
+  "latency_ms": {
+    "p50": 8.814625,
+    "p90": 19.821708,
+    "p95": 25.244,
+    "p99": 36.117584,
+    "max": 62.705458,
+    "mean": 10.946750639351858
+  },
+  "stage_share_percent": {
+    "acquire": 0,
+    "auth": 0.04,
+    "catalog_lookup": 96.18,
+    "db_conn_queue": 0.15,
+    "db_exec": 3.41,
+    "decode_validate": 0.08,
+    "project_resolve": 0,
+    "semaphore": 0,
+    "total": 46516.94,
+    "unattributed": 0.13,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

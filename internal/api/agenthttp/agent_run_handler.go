@@ -67,6 +67,7 @@ func (h *CloudAgentHandler) createDirectRun(c echo.Context, pc httpkit.ProjectCo
 		ProjectID: pc.ID, Thread: thread, Principal: principal,
 		Content: body.Content, Mentions: mentions, RetryOfRunID: body.RetryOfRunID,
 		ContinueOfRunID: body.ContinueOfRunID, Stream: body.Stream,
+		Locale: httpkit.RequestLocale(c),
 	})
 	if err != nil {
 		return httpkit.WriteError(c, err)

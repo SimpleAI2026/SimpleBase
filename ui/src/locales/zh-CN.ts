@@ -26,23 +26,16 @@ const zhCN: MessageTree = {
     close: '关闭',
     retry: '重试',
     loading: '正在加载',
-    loadingMore: '加载更多',
     loadFailed: '加载失败',
     copy: '复制',
     copied: '已复制',
     copyFailed: '复制失败',
-    search: '搜索',
-    filter: '筛选',
     all: '全部',
-    add: '添加',
     enabled: '已启用',
     disabled: '已停用',
     enabledState: '启用',
     disabledState: '禁用',
-    start: '启动',
-    stop: '停止',
     notStarted: '未启动',
-    unknown: '未知',
     optional: '可选',
     irreversible: '此操作不可撤销。',
     projectRequired: '请先在右上角选择或创建一个项目',
@@ -53,19 +46,10 @@ const zhCN: MessageTree = {
     emptyDescription: '没有可展示的内容',
     totalCount: '共 {n} 条',
     itemCount: '{n} 条',
-    name: '名称',
     status: '状态',
     actions: '操作',
-    description: '描述',
-    type: '类型',
-    value: '值',
-    size: '大小',
     enabledSw: '启用',
-    count: '数量',
-    hint: '说明',
     readonly: '只读',
-    seconds: '秒',
-    inner: '内部',
     noMatchFilter: '没有符合当前筛选条件的结果',
     clearFilter: '清除筛选',
     query: '查询'
@@ -73,6 +57,7 @@ const zhCN: MessageTree = {
 
   nav: {
     home: '首页',
+    notFound: '页面不存在',
     dashboard: '监控大盘',
     databases: '数据管理',
     apiPreview: 'API 预览',
@@ -85,12 +70,9 @@ const zhCN: MessageTree = {
     sandboxes: '云沙盒',
     agents: '云助手',
     agentRuns: '运行监控',
-    models: '模型',
-    traces: 'Trace',
     logs: '日志管理',
     users: '用户管理',
     docs: '使用文档',
-    settings: '设置',
     groupWorkspace: '工作台',
     groupData: '数据',
     groupAutomation: '自动化',
@@ -140,8 +122,8 @@ const zhCN: MessageTree = {
       agent_thread_busy: '当前会话仍在运行中，请稍候或先停止',
       quota_exceeded: '模型调用配额已用完',
       invalid_retry: '无法重试该会话（仅最近一次失败的运行可重试）',
-      invalid_continue: '这次运行无法继续（鉴权或配置错误需要先修复）',
       replan_budget_exhausted: '本轮再规划次数已用完，可以继续本轮或新建会话',
+      replan_failed: '重新规划本轮失败，可以继续本轮或新建会话',
       writer_unavailable: '当前实例为只读模式，无法创建助手会话（需要写权限）',
       turn_busy: '当前会话已有一轮正在进行，请等它结束或先停止',
       turn_conflict: '这一轮刚被别人改动，请刷新后重试',
@@ -177,6 +159,7 @@ const zhCN: MessageTree = {
   agentPhase: {
     thinking: '思考中 · {s}s',
     awaitingConfirm: '等待确认',
+    awaitingAnswer: '等待你的回答',
     tool: '执行工具 {name}…',
     streaming: '回复中 · {s}s',
     done: '完成 · {secs}s · {tokens} tokens · {calls} 次工具',
@@ -203,28 +186,14 @@ const zhCN: MessageTree = {
     themeToDark: '切换为深色主题',
     backToHome: '返回首页',
     backToConsole: '返回控制台',
-    console: '控制台',
+    console: '控制台'
   },
 
   pages: {
-    models: {
-      subtitle: '模型配置与调用观测',
-      tabModels: '模型',
-      tabMcp: 'MCP',
-      tabApprovals: '审批队列',
-      tabTraces: 'Trace',
-      codexCompatibility: 'Codex 运行兼容性',
-      codexCompatibilityHint: '仅提示当前供应商与 Codex 直连的兼容情况，不影响已保存的配置。',
-      codexDirect: '直连',
-      codexDirectHint: '供应商支持 Responses API，助手直接连接该供应商。',
-      codexGateway: '需网关翻译',
-      codexGatewayHint: '供应商只支持 Chat 接口，助手经本实例网关转发。',
-      codexUnknown: '未登记的供应商默认经网关转发。',
-      codexModeLabel: '模型出口',
-      codexModeAuto: '自动',
-      codexModeDirect: '直连',
-      codexModeGateway: '网关'
-
+    notFound: {
+      title: '页面不存在',
+      desc: '你访问的地址没有对应的页面，可能已被移动或输入有误。',
+      back: '返回控制台'
     },
     traces: {
       title: '模型调用 Trace',
@@ -235,7 +204,6 @@ const zhCN: MessageTree = {
       inputTokens: '输入 Token',
       outputTokens: '输出 Token',
       error: '错误信息',
-      stream: '流式',
       time: '时间',
       statusAll: '全部状态',
       statusOk: '成功',
@@ -282,13 +250,13 @@ const zhCN: MessageTree = {
       notTryable: '该流式、下载或 provider 回调端点不支持页面试跑',
       response: '响应',
       responseExample: '响应示例',
+      snippetCopied: '已复制 {label} 示例',
       confirmTitle: '确认执行写请求',
       confirmDescription: '即将执行 {method} {path}，可能修改项目数据。',
       parameterRequired: '请填写路径参数 {name}',
       invalidJSON: '请求体必须是合法 JSON',
       paramDependsOn: '请先选择 {params}',
       paramOptionsFailed: '候选项加载失败，可直接输入',
-      endpointCount: '{count} 个接口',
       tabs: {
         try: '调用',
         settings: '设置'
@@ -309,10 +277,8 @@ const zhCN: MessageTree = {
         other: '其他'
       },
       rateLimit: {
-        title: '限频设置',
         description: '限制每个调用令牌（API Key / 登录用户 / IP）对这个接口的调用频率，每秒与每分钟任一超限即返回 429。云助手的委托令牌不受限制。',
         disabledHint: '当前实例未启用按 API 限频，这里保存的规则会在启用后生效。',
-        source: '来源',
         sourceDefault: '全局默认',
         sourceProject: '项目规则',
         perSecond: '每秒上限',
@@ -373,10 +339,7 @@ const zhCN: MessageTree = {
       create: '新建触发器',
       kind: '事件类型',
       target: '集合或对象前缀',
-      events: '事件名（逗号分隔）',
       function: '云函数',
-      export: '导出函数',
-      filter: '过滤条件（可选）',
       empty: '暂无触发器',
       emptyDesc: '新建触发器，在记录、文件或 HTTP 事件发生时调用云函数',
       emptyAdminTitle: '系统项目不支持事件触发器',
@@ -385,7 +348,6 @@ const zhCN: MessageTree = {
       invokeConfirm: '确认调用此 HTTP 触发器？',
       deleteConfirm: '删除此触发器？',
       loadFailed: '触发器加载失败',
-      saved: '触发器已保存',
       deleted: '触发器已删除',
       invoked: '触发器已进入队列',
       enabledToast: '触发器已启用',
@@ -398,7 +360,6 @@ const zhCN: MessageTree = {
       mainNav: '主导航',
       openSource: '开源地址',
       docs: '使用文档',
-      console: '进入工作台',
       heroTitlePre: '为 SaaS 构建的 ',
       heroTitleHighlight: 'AI 工作台',
       heroDescription: '用 AI 建表、写云函数、安排任务。把本地跑通的 demo，沿同一条路径带到云端。',
@@ -431,17 +392,17 @@ const zhCN: MessageTree = {
         jd: {
           title: '仿 JD 购物商城',
           desc: '建商品、购物车、优惠券与订单表，用云函数算价与推荐，每天汇总经营数据，发布一个商城页面。',
-          prompt: '目标：做一个仿 JD 的购物商城。建商品、分类、购物车、优惠券、订单与订单明细表并写入示例数据；用云函数实现购物车算价（满减券、包邮门槛）与首页推荐排序；每天 02:00 用定时任务把前一日订单数与 GMV 写入统计表；做一个包含首页、商品列表、商品详情、购物车与下单流程的商城页面。\n约束：只用当前项目；迁移只追加，用 CREATE TABLE IF NOT EXISTS；云函数单文件 package main 并配 function test；下单用事务保证扣库存、写订单一致，并用幂等键防重复提交；前端为 web/ 下的静态页面（Hash 路由、不超过 200KiB、不含任何密钥）；只公开 web/ 前缀；不触发 cron、不删除任何资源。\n上下文：项目 ID={projectId}；站点基址={siteBaseUrl}；站点可发布={publishable}。若站点不可发布，跳过站点阶段，只输出后端入口。\n交付：最后一阶段的最后一条消息按系统提示里的格式附一行交付块，字段只填你通过工具确认过的事实。'
+          prompt: '目标：做一个仿 JD 的购物商城。建商品、分类、购物车、优惠券、订单与订单明细表并写入示例数据；用云函数实现购物车算价（满减券、包邮门槛）与首页推荐排序；每天 02:00 用定时任务把前一日订单数与 GMV 写入统计表；做一个包含首页、商品列表、商品详情、购物车与下单流程的商城页面。\n约束：只用当前项目；迁移只追加，用 CREATE TABLE IF NOT EXISTS；云函数单文件 package main 并配 function test；下单用事务保证扣库存、写订单一致，并用幂等键防重复提交；前端为 web/ 下的静态页面（Hash 路由、不超过 200KiB、不含任何密钥）；只公开 web/ 前缀；不触发 cron、不删除任何资源。\n上下文：项目 ID={projectId}；站点基址={siteBaseUrl}；站点可发布={publishable}。若站点不可发布，先完成可用的后端能力，并说明站点不可发布的原因。\n交付：完成后说明已创建的表、云函数、定时任务与页面入口；只陈述通过工具确认过的事实，未执行或未公开的步骤要明确标出。'
         },
         wechat: {
           title: '微信聊天网页版',
           desc: '建会话与消息表，消息事件写入集合，用云函数做消息摘要，发布一个支持收发与未读数的聊天页面。',
-          prompt: '目标：做一个微信聊天网页版。建用户、会话、会话成员与消息表并写入示例数据；把消息收发事件写入集合文档，用于审计与未读统计；用云函数生成会话摘要（未读数、活跃度排序）；做一个包含会话列表、消息流（支持发送与撤回）、通讯录与未读角标的聊天页面。\n约束：只用当前项目；迁移只追加，用 CREATE TABLE IF NOT EXISTS；云函数单文件 package main 并配 function test；消息写入与未读数更新保持一致，发送接口用幂等键防重复；前端为 web/ 下的静态页面（Hash 路由、不超过 200KiB、不含任何密钥）；只公开 web/ 前缀；不触发 cron、不删除任何资源。\n上下文：项目 ID={projectId}；站点基址={siteBaseUrl}；站点可发布={publishable}。若站点不可发布，跳过站点阶段，只输出后端入口。\n交付：最后一阶段的最后一条消息按系统提示里的格式附一行交付块，字段只填你通过工具确认过的事实。'
+          prompt: '目标：做一个微信聊天网页版。建用户、会话、会话成员与消息表并写入示例数据；把消息收发事件写入集合文档，用于审计与未读统计；用云函数生成会话摘要（未读数、活跃度排序）；做一个包含会话列表、消息流（支持发送与撤回）、通讯录与未读角标的聊天页面。\n约束：只用当前项目；迁移只追加，用 CREATE TABLE IF NOT EXISTS；云函数单文件 package main 并配 function test；消息写入与未读数更新保持一致，发送接口用幂等键防重复；前端为 web/ 下的静态页面（Hash 路由、不超过 200KiB、不含任何密钥）；只公开 web/ 前缀；不触发 cron、不删除任何资源。\n上下文：项目 ID={projectId}；站点基址={siteBaseUrl}；站点可发布={publishable}。若站点不可发布，先完成可用的后端能力，并说明站点不可发布的原因。\n交付：完成后说明已创建的表、云函数、定时任务与页面入口；只陈述通过工具确认过的事实，未执行或未公开的步骤要明确标出。'
         },
         'x-feeds': {
           title: '类 X 的 feeds 平台',
           desc: '建帖子、点赞与关注表，用云函数合并时间线，定时生成热榜，发布一个可发帖与互动的信息流页面。',
-          prompt: '目标：做一个类似 X 的 feeds 平台。建用户、帖子、点赞、关注与话题表并写入示例数据；用云函数按关注关系与互动量合并、排序时间线；定时任务每天生成热榜并写入 KV；做一个包含信息流、发帖、点赞、关注与话题页的 feeds 页面。\n约束：只用当前项目；迁移只追加，用 CREATE TABLE IF NOT EXISTS；云函数单文件 package main 并配 function test；点赞与关注用幂等键防止重复写入；前端为 web/ 下的静态页面（Hash 路由、不超过 200KiB、不含任何密钥）；只公开 web/ 前缀；不触发 cron、不删除任何资源。\n上下文：项目 ID={projectId}；站点基址={siteBaseUrl}；站点可发布={publishable}。若站点不可发布，跳过站点阶段，只输出后端入口。\n交付：最后一阶段的最后一条消息按系统提示里的格式附一行交付块，字段只填你通过工具确认过的事实。'
+          prompt: '目标：做一个类似 X 的 feeds 平台。建用户、帖子、点赞、关注与话题表并写入示例数据；用云函数按关注关系与互动量合并、排序时间线；定时任务每天生成热榜并写入 KV；做一个包含信息流、发帖、点赞、关注与话题页的 feeds 页面。\n约束：只用当前项目；迁移只追加，用 CREATE TABLE IF NOT EXISTS；云函数单文件 package main 并配 function test；点赞与关注用幂等键防止重复写入；前端为 web/ 下的静态页面（Hash 路由、不超过 200KiB、不含任何密钥）；只公开 web/ 前缀；不触发 cron、不删除任何资源。\n上下文：项目 ID={projectId}；站点基址={siteBaseUrl}；站点可发布={publishable}。若站点不可发布，先完成可用的后端能力，并说明站点不可发布的原因。\n交付：完成后说明已创建的表、云函数、定时任务与页面入口；只陈述通过工具确认过的事实，未执行或未公开的步骤要明确标出。'
         }
       },
       demo: {
@@ -479,6 +440,11 @@ const zhCN: MessageTree = {
     },
 
     dashboard: {
+      agentRuntimeTitle: 'Agent 运行监控',
+      agentRuntimeDesc: '跨助手的运行状态分布与 token 消耗分布。',
+      agentRuntimeEmptyTitle: '窗口内还没有运行记录',
+      agentRuntimeEmptyDesc: '助手发起运行后，这里会显示状态分布与消耗分布。',
+      agentRuntimeLoadFailed: '加载 Agent 运行监控失败',
       subtitle: '系统运行状态与项目资源概览',
       requestTrend: '请求趋势',
       lastUpdate: '最近更新：{time}',
@@ -615,7 +581,6 @@ const zhCN: MessageTree = {
       colFile: '文件',
       size: '大小',
       modifiedAt: '修改时间',
-      actions: '操作',
       emptyDesc: '暂无对象',
       open: '打开',
       deleteConfirm: '确认删除该对象？',
@@ -637,7 +602,6 @@ const zhCN: MessageTree = {
       deleteSuccess: '删除成功',
       deleteFailed: '删除失败',
       linkFailed: '生成链接失败',
-      download: '下载',
       linkCopied: '私有链接已复制',
       loadFailed: '加载失败',
       colPublic: '外部访问',
@@ -680,7 +644,6 @@ const zhCN: MessageTree = {
       unpublished: '未发布',
       hasUnpublished: '有未发布',
       test: '测试',
-      view: '查看',
       versions: '版本',
       deleteConfirm: '确认删除 {file}？生效版将立即不可调用。',
       deleteSuccess: '已删除 {file}',
@@ -756,7 +719,6 @@ const zhCN: MessageTree = {
       stop: '暂停',
       start: '恢复',
       deleteConfirm: '确认删除 {name}？',
-      delete: '删除',
       startedToast: '沙盒已恢复',
       startFailed: '恢复失败',
       stoppedToast: '沙盒已暂停',
@@ -848,6 +810,7 @@ const zhCN: MessageTree = {
       start: '开始',
       to: '至',
       end: '结束',
+      rangeInvalid: '开始时间不能晚于结束时间',
       autoRefresh: '每 {n} 秒轮询',
       manualRefresh: '手动刷新',
       loaded: '已加载 {n} 条 / 最多 200',
@@ -880,7 +843,6 @@ const zhCN: MessageTree = {
     },
 
     approvals: {
-      subtitle: '云助手破坏性工具调用的待办审批，跨会话可查',
       cardTitle: '审批队列',
       cardDesc: '共 {n} 条 · {pending} 条待处理',
       filterStatus: '状态',
@@ -911,11 +873,16 @@ const zhCN: MessageTree = {
     },
 
     agents: {
+      tabWorkspace: '协作群',
+      tabFleet: '助手',
+      tabApprovals: '审批队列',
+      tabModels: '模型',
+      tabMcp: 'MCP',
+      tabTraces: 'Trace 日志',
       builtinNames: {
         general: '通用助手', database: '数据库助手', kv: '键值助手', gofunction: '云函数助手',
         cron: '定时任务助手', s3: '对象存储助手', logs: '日志助手', sandbox: '沙盒助手'
       },
-      create: '新建',
       workspaceUpgradeRequired: '当前服务为旧版协作协议，请升级到 protocol v3；历史内容保持只读。',
       searchClear: '清除搜索',
       searchNoMatch: '没有匹配的助手',
@@ -937,6 +904,7 @@ const zhCN: MessageTree = {
       loadAgentsFailed: '加载 Agent 失败',
       loadModelsFailed: '加载模型候选失败',
       confirmFailed: '提交执行确认失败',
+      answerFailed: '提交回答失败',
       cancelFailed: '停止请求失败，服务端可能仍在运行',
       loadThreadsFailed: '加载会话失败',
       loadModulesFailed: '加载模块失败',
@@ -1003,12 +971,9 @@ const zhCN: MessageTree = {
       }
     },
     agentFleet: {
-      title: '云助手集群',
       subtitle: '管理与观测项目内的 Codex Agent；也可以进入协作群让多个助手分工。',
       newAgent: '新建助手',
-      continueSession: '继续上次会话',
       window: '窗口',
-      windowAll: '全部',
       statAgents: '助手',
       statActive: '活跃',
       statSuccessRate: '完成率',
@@ -1016,29 +981,20 @@ const zhCN: MessageTree = {
       readySummary: '{ready} 就绪 · {disabled} 停用',
       delegatedSummary: '{count} 委托型',
       runningSummary: '{running} 运行 · {queued} 排队',
-      longestRun: '最长 {duration}',
       successDetail: '{completed}/{total}',
       dailyRuns: '日均 {count} 次',
       cacheHit: '缓存命中 {rate}',
       spendTitle: '消耗分布',
       spendFootnote: '未配置单价时只显示 token',
-      queueTitle: '队列',
-      queueEmpty: '当前没有排队或运行中的任务',
-      emptyAgents: '还没有助手，点击「新建助手」开始',
+      noMatchTitle: '没有匹配的助手',
+      noMatchDesc: '当前身份筛选下没有助手，切换筛选条件查看全部。',
       loadFailed: '加载助手集群失败',
+      loadAgentFailed: '加载助手配置失败',
       identityAutonomous: '自主',
       identityDelegated: '委托',
-      framework: '执行内核',
-      runs: '运行',
-      active: '活跃',
-      share: '占比',
       tokensIn: '入 {n}',
       tokensOut: '出 {n}',
-      tokensCached: '缓存 {n}',
-      openDetail: '查看详情',
       configure: '配置助手',
-      runNow: '立即运行',
-      avgDuration: '均耗时 {duration}',
       emptyTitle: '还没有助手',
       emptyDesc: '点击「新建助手」创建第一个 Codex 助手。',
       agentSaved: '助手已保存',
@@ -1056,12 +1012,13 @@ const zhCN: MessageTree = {
       periodLabel: '统计窗口',
       period7d: '7 天',
       period30d: '30 天',
-      period90d: '全部',
+      periodAll: '全部',
       runAction: '运行',
       settingsAction: '设置',
       viewCards: '卡片视图',
       viewList: '列表视图',
       builderNamePlaceholder: '例如：数据巡检助手',
+      builderSystemPrompt: '系统提示词',
       builderInstructionPlaceholder: '描述助手的职责、可用的工具与边界',
       builderTools: '内置工具',
       builderToolsEmpty: '当前项目没有可用的内置工具',
@@ -1079,24 +1036,16 @@ const zhCN: MessageTree = {
       tabGuardrails: '权限与护栏',
       loadFailed: '加载助手详情失败',
       loadRunsFailed: '加载运行记录失败',
-      save: '保存',
-      saved: '已保存',
-      saveFailed: '保存失败',
       totalRuns: '总运行',
       successRate: '成功率',
       avgDuration: '均耗时',
       tokens: 'Token',
-      manualSplit: '{manual} 手 / {auto} 自',
       durationHistogram: '耗时直方图',
       sourceShare: '来源占比',
-      modelUsage: '模型用量',
       recentRuns: '最近运行',
       snapshotTitle: '指令与能力快照',
       identityLabel: '身份',
       frameworkLabel: '执行内核',
-      writableLabel: '写入',
-      writableYes: '允许',
-      writableNo: '禁止',
       mcpLabel: 'MCP',
       guardrailsLabel: '护栏',
       guardrailsSummary: '{warn} 告警 / {pause} 暂停 · 并发 {concurrency}',
@@ -1112,8 +1061,6 @@ const zhCN: MessageTree = {
       identityHint: '自主：助手使用自身权限；委托：助手权限与发起人权限取交集。',
       noRuns: '还没有运行记录',
       model: '模型',
-      modelDirect: '直连',
-      modelGateway: '需网关翻译',
       subtitle: '助手详情：概览、运行记录、触发与定时、权限与护栏。',
       modelLabel: '模型',
       noDescription: '（未填写描述）',
@@ -1131,11 +1078,6 @@ const zhCN: MessageTree = {
       title: '运行监控',
       subtitle: '跨助手查看手动对话、定时任务、事件触发与协作群子任务。',
       loadFailed: '加载运行记录失败',
-      filterAll: '全部',
-      filterRunning: '运行中',
-      filterQueued: '待确认',
-      filterCompleted: '完成',
-      filterFailed: '失败',
       sourceAll: '全部来源',
       sourceManual: '手动',
       sourceCron: '定时',
@@ -1143,14 +1085,7 @@ const zhCN: MessageTree = {
       sourceCollab: '协作群',
       searchPlaceholder: '搜索运行标题 / 助手 / 发起人',
       autoRefresh: '自动刷新',
-      refresh: '刷新',
       columnStatus: '状态',
-      columnTitle: '标题',
-      columnAgent: '助手',
-      columnSource: '来源',
-      columnDuration: '耗时',
-      columnStarted: '开始',
-      total: '共 {count} 条',
       empty: '当前筛选条件下没有运行记录',
       initiator: '发起人 {name}',
       cardDesc: '跨助手查看手动对话、定时任务、事件触发与协作群子任务。',
@@ -1160,7 +1095,6 @@ const zhCN: MessageTree = {
       colSource: '来源',
       colDuration: '耗时',
       colStarted: '开始',
-      filterSource: '来源',
       statusAll: '全部',
       statusRunning: '运行中',
       statusQueued: '排队',
@@ -1170,36 +1104,18 @@ const zhCN: MessageTree = {
       statusCanceled: '已取消',
       emptyTitle: '没有运行记录',
       emptyDesc: '换个筛选条件，或等待新的运行产生。'
-    },
+    }
 
   },
 
   components: {
     agentRun: {
-      parentCall: '子代理调用',
-      parentCallOf: '{name} 的子调用',
-      diffTitle: '文件变更',
-      diffPath: '路径',
-      exitCode: '退出码 {code}',
-      truncated: '结果已截断',
-      truncatedHint: '工具输出超出上限，已截断展示。',
-      guardrailWarning: '护栏告警 {count}/{limit}：重复调用 {tool}',
-      guardrailPaused: '已因护栏暂停',
-      guardrailPausedHint: '重复调用达到暂停阈值，本轮已被护栏终止。',
-      guardrailKindWarn: '告警',
-      guardrailKindPause: '暂停',
       engineUnavailable: '运行引擎不可用',
-      engineUnavailableHint: 'ACP 运行时探活失败，暂时无法发起运行。请检查实例配置后重试。',
+      engineDisabled: '本实例未启用运行引擎（agent.acp.enabled=false），暂时无法发起运行',
+      engineStatusUnknown: '暂时无法确认运行引擎状态（能力探测失败）。你可以重试，或直接发送由服务端兜底判断。',
+      engineStatusRetry: '重试探测',
       versionMismatch: '前后端版本不匹配',
-      versionMismatchHint: '前端与后端的运行协议版本不一致（需要 v4）。请把两端升级到同一版本后重试。',
-      protocolMismatch: '前后端版本不匹配',
-      protocolMismatchHint: '前端与后端的运行协议版本不一致（需要 v4）。请把两端升级到同一版本后重试。',
-      llmNotConfigured: '模型服务未配置',
-      llmNotConfiguredHint: '请先在「模型」页配置供应商与默认模型。',
       duration: '耗时 {duration}',
-      model: '模型 {model}',
-      runtime: '引擎 {runtime}',
-      identity: '身份 {mode}',
       usage: '用量',
       guardrailCount: '护栏告警 {count} 次',
       cachedTokens: '缓存 {n}',
@@ -1213,10 +1129,6 @@ const zhCN: MessageTree = {
       railThreads: '会话列表',
       railTitle: '运行检查',
       railToggle: '运行检查'
-    },
-
-    confirmAction: {
-      confirm: '确定'
     },
 
     userMenu: {
@@ -1239,7 +1151,7 @@ const zhCN: MessageTree = {
       steps: {
         sidebarNav: {
           title: '功能导航',
-          body: '左侧按「工作台、数据、自动化、运维」分组：云助手和模型在工作台，数据库与文件在数据，云函数与定时任务在自动化。'
+          body: '左侧按「工作台、数据、自动化、运维」分组：云助手与运行监控在工作台，数据库与文件在数据，云函数与定时任务在自动化。'
         },
         projectSwitcher: {
           title: '先选项目',
@@ -1496,7 +1408,6 @@ const zhCN: MessageTree = {
       chart: {
         other: '其他',
         emptyValue: '（空）',
-        empty: '没有数据',
         truncated: '仅返回前 {n} 个分组，结果不完整',
         truncatedPoints: '仅返回 {n} 个点，不是全部数据',
         scanned: '参与统计 {n} 行',
@@ -1519,7 +1430,6 @@ const zhCN: MessageTree = {
         removeConfirm: '删除图表「{title}」？',
         resetDefault: '恢复默认看板',
         resetConfirm: '恢复默认看板会丢弃你调整过的图表，确定吗？',
-        retry: '重试',
         droppedFields: '有 {n} 个图表引用的字段已不存在，已从看板移除',
         limitReached: '看板最多 {n} 张图表，请先删除不用的图表'
       },
@@ -1558,7 +1468,6 @@ const zhCN: MessageTree = {
         spanTwoThirds: '2/3 宽',
         spanFull: '整行',
         titleRequired: '请填写图表标题',
-        preview: '预览',
         save: '保存',
         incompatible: '当前配置不适用：{reason}'
       },
@@ -1616,14 +1525,7 @@ const zhCN: MessageTree = {
         stacked_needs_series: '堆积条形图需要选择拆分系列',
         stacked_one_metric: '堆积条形图只能有 1 个度量',
         stacked_needs_additive: '堆积条形图只支持记录数与求和，平均、最小、最大、去重数不能累加'
-      },
-    },
-
-    agentCard: {
-      running: '正在回复',
-      builtin: '内置',
-      edit: '编辑',
-      delete: '删除',
+      }
     },
 
     agentToolCard: {
@@ -1661,18 +1563,11 @@ const zhCN: MessageTree = {
       newTag: '新建标签',
       newThread: '新建会话',
       builtinTags: { general: '通用', alerts: '告警', stats: '统计', scheduled: '定时' },
-      toggleGroup: '展开或收起群会话',
       groupActions: '新建与成员',
       addExistingAgent: '添加已有助手',
       createAgentAndJoin: '新建助手并加入',
       emptyGroup: '这个群还没有会话',
       pendingHuman: '{n} 项待你处理',
-      threadKind: {
-        chat: '普通',
-        alert: '告警',
-        statistics: '统计',
-        scheduled: '定时'
-      },
       untitled: '未命名会话',
       loadMore: '加载更多',
       openNav: '会话与标签',
@@ -1731,8 +1626,9 @@ const zhCN: MessageTree = {
       planReject: '拒绝整轮',
       continueTurn: '继续本轮',
       turnResumable: '本轮中断或失败，可以继续未完成的步骤',
+      startNewThread: '新建会话',
       retryTask: '重试这一步',
-      mentionMe: '我（当前人）',
+      mentionMe: '我（当前人）'
     },
 
     agentTagOverview: {
@@ -1740,7 +1636,6 @@ const zhCN: MessageTree = {
       prompts: '提示词',
       recent: '最近会话',
       newThread: '新建标签会话',
-      continue: '继续',
       unavailable: '助手已不可用'
     },
 
@@ -1777,7 +1672,7 @@ const zhCN: MessageTree = {
       reload: '重新加载',
       removePrompt: '删除提示词',
       moveUp: '上移',
-      moveDown: '下移',
+      moveDown: '下移'
     },
 
     agentWelcome: {
@@ -1810,15 +1705,17 @@ const zhCN: MessageTree = {
       confirm: '确认执行'
     },
 
-    threadSwitcher: {
-      deleteConfirm: '确认删除当前会话？',
-      selectThread: '选择会话',
-      running: '正在回复'
+    agentQuestion: {
+      title: '需要你补充信息',
+      submit: '提交回答',
+      decline: '无法处理',
+      freeTextPlaceholder: '输入你的回答',
+      answered: '已回答'
     },
 
-    agentSchedule: {
-      enabled: '已启用',
-      disabled: '已停用',
+    threadSwitcher: {
+      deleteConfirm: '确认删除当前会话？',
+      running: '正在回复'
     },
 
     aiComposer: {
@@ -2043,7 +1940,7 @@ const zhCN: MessageTree = {
         ZRANGEBYSCORE: '按分数区间取成员',
         ZINCRBY: '成员分数增减',
         ZCOUNT: '分数区间成员数',
-        ZCARD: '成员数',
+        ZCARD: '成员数'
       }
     },
 
@@ -2072,7 +1969,8 @@ const zhCN: MessageTree = {
       secondsPlaceholder: '秒',
       create: '创建',
       created: '创建成功',
-      createFailed: '创建失败'
+      createFailed: '创建失败',
+      keyExists: 'Key「{key}」已存在，请换一个名称'
     },
 
     kvDetail: {
@@ -2270,7 +2168,9 @@ const zhCN: MessageTree = {
       createFailed: '备份创建失败',
       restoreFailed: '数据库恢复失败',
       deleteFailed: '备份删除失败',
-      downloadFailed: '备份下载失败'
+      downloadFailed: '备份下载失败',
+      disabledTitle: '备份未启用',
+      disabledDesc: '当前实例未开启备份。请在服务配置中把 backup.enabled 设为 true（或设置环境变量 SIMPLEBASE_BACKUP_ENABLED=true）并重启后使用，详见文档「运维 · 备份与恢复」。'
     },
 
     login: {
@@ -2309,7 +2209,8 @@ const zhCN: MessageTree = {
       username: '用户名',
       usernamePlaceholder: '登录用户名',
       usernameImmutable: '用户名不可修改',
-      usernameDesc: '登录名，大小写不敏感',
+      usernameDesc: '登录名，大小写不敏感，仅限字母、数字、_ . -',
+      usernameInvalid: '用户名格式不正确：以字母或数字开头，只能含字母、数字、_ . -，最长 64 位',
       displayName: '显示名',
       role: '角色',
       rolePlaceholder: '选择角色',
@@ -2322,7 +2223,6 @@ const zhCN: MessageTree = {
       resetPassword: '重置密码',
       resetPasswordPlaceholder: '留空则不修改',
       resetPasswordDesc: '重置后用户下次登录需改密',
-      status: '状态',
       createdAt: '创建于 {time}',
       lastLogin: ' · 最后登录 {time}',
       failedTitle: '操作失败',
@@ -2340,6 +2240,7 @@ const zhCN: MessageTree = {
       noCreatePermission: '当前账号没有新建项目的权限',
       createFailed: '创建项目失败',
       sessionFailed: '创建搭建会话失败',
+      sendFailed: '发送搭建提示词失败'
     },
 
     createProject: {
@@ -2386,9 +2287,6 @@ const zhCN: MessageTree = {
       colActions: '操作',
       empty: '暂时未查询到数据',
       deleteConfirm: '确认删除该文档？',
-      delete: '删除',
-      readonly: '只读',
-      close: '关闭',
       title: '文档',
       titleOf: '{collection} 的文档',
       deleted: '删除成功',
@@ -2422,6 +2320,7 @@ const zhCN: MessageTree = {
 
     functionTriggerModal: {
       title: '新建触发器',
+      titleEdit: '编辑触发器',
       kind: '事件类型',
       target: '集合或对象前缀',
       targetHint: '使用 * 匹配全部；HTTP 触发器不需要目标',
@@ -2435,6 +2334,8 @@ const zhCN: MessageTree = {
       noPublished: '没有已发布的云函数（需有生效版本），请先去发布',
       loadFunctionsFailed: '加载云函数失败',
       saved: '触发器已创建',
+      savedEdit: '触发器已更新',
+      reselectFunction: '原绑定的云函数「{name}」已删除或没有生效版本，请重新选择云函数',
       saveFailed: '触发器保存失败'
     },
 
@@ -2524,7 +2425,6 @@ const zhCN: MessageTree = {
       description: '任务运行历史',
       descriptionWithJob: '{file}.{export} · 已执行 {count} 次',
       runNow: '立即执行',
-      refresh: '刷新',
       filterAll: '全部',
       filterCompleted: '成功',
       filterFailed: '失败',
@@ -2536,7 +2436,6 @@ const zhCN: MessageTree = {
       duration: '耗时 {n}ms',
       finishedAt: '完成于 {time}',
       returnValue: '返回值',
-      copy: '复制',
       errorLabel: '错误',
       loadFailed: '加载运行记录失败',
       triggered: '已触发',
@@ -2555,7 +2454,6 @@ const zhCN: MessageTree = {
       noExports: '该版本无导出函数',
       protocolHint: 'POST+JSON，发送走管理端 test API（当前登录态）。',
       request: '请求',
-      copy: '复制',
       externalUrl: '对外 URL · 调用方需 Authorization: Bearer API Key',
       validate: '校验',
       send: '发送请求',
@@ -2577,7 +2475,6 @@ const zhCN: MessageTree = {
       exportsLabel: '导出：{list}',
       setActive: '设为生效',
       copySource: '复制源码',
-      close: '关闭',
       loadFailed: '加载版本失败',
       setActiveSuccess: '已设为生效 v{n}',
       actionFailed: '操作失败',
@@ -2594,8 +2491,6 @@ const zhCN: MessageTree = {
       uppercaseHint: '请使用大写函数名，否则不会出现在列表、也无法调用。入参为基本类型时，body 用对应 JSON 字面量（如 {literal}）；入参为 struct 时用 JSON 对象。',
       willExport: '将导出',
       regexPreview: '← 前端正则预览；保存以服务端校验为准',
-      close: '关闭',
-      cancel: '取消',
       create: '创建',
       saveAsNewVersion: '保存为新版本',
       titleCreate: '新建云函数',
@@ -2629,7 +2524,6 @@ const zhCN: MessageTree = {
       colError: '错误详情',
       failed: '失败',
       success: '成功',
-      close: '关闭',
       title: 'SQL 工作台',
       titleWithDb: 'SQL 工作台 · {name}',
       submitQuery: '执行查询',
@@ -2641,6 +2535,8 @@ const zhCN: MessageTree = {
       paramsParseFailed: '参数解析失败：{message}',
       selectDbFirst: '请先选择数据库',
       executeFailed: '执行失败',
+      rowLimitExceeded: '结果行数超过行数上限（{limit}）。请调大「行数上限」，或缩小查询范围后重试。',
+      rowLimitExceededDefault: '结果行数超过服务端行数上限。请填写更大的「行数上限」（不超过服务端允许的最大值），或缩小查询范围后重试。',
       sqlRequired: '请输入至少一条 SQL',
       executeSuccess: '执行成功：{n} 行受影响',
       rollbackToast: '事务回滚：第 {index} 条失败',
@@ -2737,9 +2633,7 @@ const zhCN: MessageTree = {
       invalidDesc: '最近一次请求返回 401，请检查 Key 是否正确，或点击「重置」获取新 Key。',
       currentProject: '当前项目 ID',
       notSelected: '未选择',
-      copy: '复制',
       switchProjectHint: '{prefix}请在右上角切换或创建项目',
-      save: '保存',
       resetConfirmTitle: '重置 API Key？',
       resetConfirmDesc: '将为当前项目签发新 Key 并设为当前使用，同时吊销该项目已有的 Key，使用旧 Key 的调用方将失效。',
       reset: '重置',
@@ -2839,6 +2733,7 @@ const zhCN: MessageTree = {
       test: '测试',
       testOk: '连接成功，发现 {n} 个工具',
       testFailed: '连接失败',
+      runtimeDisabled: 'MCP 运行时未启用，请在服务配置中开启后再测试',
       deleteConfirm: '删除 MCP Server {name}？',
       saved: 'MCP Server 已保存',
       saveFailed: '保存失败',

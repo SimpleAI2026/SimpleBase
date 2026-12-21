@@ -55,6 +55,22 @@ func TestIdleClockTouchExtends(t *testing.T) {
 	}
 }
 
+// 旧定时器已到点、回调正阻塞在 c.mu 上时，touch 抢先重设了定时器：
+// 旧回调拿到锁后不得再触发 fire（否则刚续期的 run 会被误判为 run_timeout）。
+func TestIdleClockStaleTimerIgnoredAfterRearm(t *testing.T) {
+	var fired atomic.Bool
+	c := newIdleClock(50*time.Millisecond, time.Hour, func() { fired.Store(true) })
+	defer c.stop()
+	c.mu.Lock()
+	time.Sleep(120 * time.Millisecond) // 旧定时器到点，onTimer 阻塞在 mu
+	c.armLocked()                      // 等价于 touch() 先拿到锁
+	c.mu.Unlock()
+	time.Sleep(20 * time.Millisecond) // 新的空闲窗口是 50ms，这里远未到期
+	if fired.Load() {
+		t.Fatal("stale timer fired right after re-arm")
+	}
+}
+
 func TestIdleClockToolPause(t *testing.T) {
 	var fired atomic.Bool
 	c := newIdleClock(40*time.Millisecond, time.Second, func() { fired.Store(true) })

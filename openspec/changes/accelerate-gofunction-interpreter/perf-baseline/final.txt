@@ -1,0 +1,38 @@
+# 终验度量（任务 7.4）：对照冻结基线 perf-baseline/*.txt，在全部实现与清理（任务 7.1）完成后重新测量
+# 命令：python3 gofunction/bench/compare.py --base <基线 4 个文件> --new final/<4 个文件> --gate final
+# 环境见 final/env.txt（load 5.58 5.32 5.54：机器上有其他进程占用 CPU，比阶段三的 4.92 略高，数值整体比 stage3 低约 3~5%，在噪声内）
+# BuildProgram / RunJSONCacheMiss 的噪声警告来自基线自身及本次的极差（编译类基准每次迭代都重新编译，极差天然偏大）；两项均按中位数判定，相对基线未退化。
+benchmark              tier     base ns/op      new ns/op   speedup   allocs0   allocs1
+NativeFib22            -             37981          37314     1.02x         0         0
+NativeJSON             -               143            132     1.08x         3         3
+NativeText             -             15598          16191     0.96x       258       258
+RunJSONFib22           -           7019737        1606324     4.37x        32        26
+ScriptFib22            -           7219210        1598025     4.52x        21        15
+ScriptJSON             -             58629          10096     5.81x      1621       157
+ScriptText             -            161494          77323     2.09x      4259      2227
+ExecArithLoop          A            148423          12783    11.61x      1829        15
+ExecCall100            A             17961           1699    10.57x        25        15
+ExecFloatLoop          A            284835          15377    18.52x     10007        15
+ExecGcdLoop            A            193983          11320    17.14x      1212        13
+ExecNestedLoop         A            216788          15900    13.63x      2769        15
+ExecClosure100         B             44752           5537     8.08x       647        21
+ExecFib18              B           1001362         239275     4.18x         7        13
+ExecMethod100          B             33104           5487     6.03x       629        15
+ExecExternal100        C             34923           5396     6.47x       608       214
+ExecMap100             C             33323           7043     4.73x       330        27
+ExecSlice100           C             98124          17753     5.53x      2438       718
+ExecString100          C             35485           8424     4.21x       705       312
+BuildProgram           D             26926          27972     0.96x       623       671
+RunJSONCacheHit        D             19360           3341     5.79x       377        34
+RunJSONCacheMiss       D             55038          41102     1.34x      1138       872
+
+Tier A 几何平均 13.97x（门禁 >= 10.0x，每项 >= 6.0x）
+Tier B 几何平均 5.89x（门禁 >= 4.0x，每项 >= 3.0x）
+Tier C 几何平均 5.17x（门禁 >= 3.0x，每项 >= 2.0x）
+RunJSONCacheHit 5.79x（门禁 >= 2.0x）
+RunJSONCacheMiss 耗时变化 -25.3%（门禁 劣化 <= 20%）
+BuildProgram 耗时变化 +3.9%（门禁 劣化 <= 20%）
+噪声警告：BuildProgram 基线 极差 12.6% > 10%
+噪声警告：BuildProgram 新 极差 19.5% > 10%
+噪声警告：RunJSONCacheMiss 基线 极差 15.3% > 10%
+门禁 final：PASS

@@ -118,6 +118,8 @@ var expectedDelegableRoutes = map[string]bool{
 	"GET /v1/projects/:projectID/llm/traces":                true,
 	"GET /v1/projects/:projectID/llm/trace-groups":          true,
 	"GET /v1/projects/:projectID/llm/trace-groups/:traceId": true,
+	// Responses 翻译出口（agent.acp.llm_mode=gateway 时 codex 用 run 委托令牌访问）
+	"POST /v1/projects/:projectID/v1/responses": true,
 	// project skill（只保留 quota/audit）
 	"GET /v1/projects/:projectID/quota": true,
 	"GET /v1/projects/:projectID/audit": true,

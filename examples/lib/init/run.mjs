@@ -22,9 +22,10 @@ if (cases.some(name => !allowed.has(name))) throw new Error('Unknown case in --o
 if (!/^[A-Za-z0-9-]{1,3}$/.test(options.prefix)) throw new Error('Invalid --project-prefix (1-3 alphanumeric/hyphen characters)')
 const projectID = id => options.prefix === 'ex' ? id : `${options.prefix}-${id.slice(3).padEnd(7 - options.prefix.length, '0').slice(0, 7 - options.prefix.length)}`
 const envName = name => name.toUpperCase().replace(/[^A-Z0-9]/g, '_')
-// 库、迁移、集合、函数、定时任务由 `simplebase dev apply` 重放（planv6.4 P0b）；本脚本只负责
+// 库、迁移、集合、函数、定时任务由 `sbdev.py apply` 重放；本脚本只负责
 // 项目创建、Key 签发、kv/对象/助手种子和冒烟。二进制由 ./build.sh 生成在仓库根目录。
 const simplebaseBin = process.env.SIMPLEBASE_BIN || join(root, '..', 'simplebase')
+const sbdevScript = process.env.SBDEV_PY || join(root, '..', 'skills', 'simplebase', 'scripts', 'sbdev.py')
 
 let access, refresh, expires = 0
 async function request(method, path, body, auth = true) {
@@ -52,13 +53,13 @@ async function databaseIDs(id, manifest) {
   const result = {}
   for (const config of manifest.databases || []) {
     const db = listed.databases.find(d => d.name === config.name)
-    if (!db) throw new Error(`Database ${config.name} missing after dev apply`)
+    if (!db) throw new Error(`Database ${config.name} missing after sbdev.py apply`)
     result[config.name] = db.id
   }
   return result
 }
 
-// --reset-data：清空种子涉及的表和记账行，让随后的 `dev apply --seed` 重新写入种子。
+// --reset-data：清空种子涉及的表和记账行，让随后的 `sbdev.py apply --seed` 重新写入种子。
 // 表名从该库 migrations 目录下的全部 *.sql 推导（不只 001_init.sql），后续迁移新增的表也会被清空。
 async function resetSeeds(id, dir, manifest) {
   if (!options.resetData) return
@@ -75,14 +76,14 @@ async function resetSeeds(id, dir, manifest) {
       for (const match of text.matchAll(/CREATE TABLE IF NOT EXISTS\s+([A-Za-z_][A-Za-z_0-9]*)/gi)) tables.push(match[1])
     }
     for (const table of [...new Set(tables)].reverse()) {
-      // 已有环境可能还没应用最新迁移，缺表时跳过，让接下来的 dev apply 建表。
+      // 已有环境可能还没应用最新迁移，缺表时跳过，让接下来的 sbdev.py apply 建表。
       try { await execute(id, db.id, `DELETE FROM ${table}`) } catch { /* ignore missing table */ }
     }
     await execute(id, db.id, 'DELETE FROM _migrations WHERE name = ?', [`seed:${config.seed}`])
   }
 }
 
-// 调用 `simplebase dev apply`。清单必须自洽：库显式写 data_model，once 任务显式写 run_at，
+// 调用 `sbdev.py apply`。清单必须自洽：库显式写 data_model，once 任务显式写 run_at，
 // 本地脚本不再运行时改写清单，避免它与 skill 重放建出的库类型/任务时间不一致。
 async function devApply(id, dir) {
   const existing = (await request('GET', scoped(id, '/cron-jobs'))).jobs || []
@@ -90,15 +91,14 @@ async function devApply(id, dir) {
   delete env.SIMPLEBASE_API_KEY
   let stdout
   try {
-    ({ stdout } = await runCommand(simplebaseBin, ['dev', 'apply', '--dir', dir, '--seed', '--yes'], { env, timeout: 300_000, maxBuffer: 16 << 20 }))
+    ({ stdout } = await runCommand('python3', [sbdevScript, 'apply', '-C', dir, '--seed', '--yes', '--bin', simplebaseBin], { env, timeout: 300_000, maxBuffer: 16 << 20 }))
   } catch (error) {
-    const last = String(error.stderr || '').trim().split('\n').pop()
-    let detail = last
-    try { detail = JSON.parse(last).error.message } catch {}
-    throw new Error(`simplebase dev apply: ${detail || error.message}`)
+    const last = String(error.stderr || error.message || '').trim().split('\n').pop()
+    throw new Error(`sbdev.py apply: ${last}`)
   }
-  const result = JSON.parse(stdout.trim().split('\n').pop()).data
-  for (const action of result.actions) console.log(`  ${action.verb.padEnd(7)} ${action.kind.padEnd(10)} ${action.name}${action.detail ? `  (${action.detail})` : ''}`)
+  for (const line of stdout.split('\n')) {
+    if (/^\s{2}(create|skip|update|apply)\s+/.test(line)) console.log(line)
+  }
   return new Set(existing.map(job => job.name))
 }
 
@@ -121,7 +121,7 @@ async function objects(id, dir, configs = []) {
     }
   }
 }
-// 事件触发器只存在于系统库（不进 dev apply），由脚本按 kind/target/func 三元组幂等对齐：
+// 事件触发器只存在于系统库（不进 sbdev.py apply），由脚本按 kind/target/func 三元组幂等对齐：
 // 已存在且字段一致就跳过，不一致就 PATCH，缺失就创建。状态另存一份快照给示例 BFF 展示
 // （管理面需要 project:admin，运行时 Key 读不到）。
 async function functionTriggers(id, dir, configs = []) {
@@ -171,7 +171,7 @@ async function functionTriggers(id, dir, configs = []) {
   await writeFile(join(dir, '.simplebase', 'triggers.json'), JSON.stringify({ triggers: snapshot, dropped: listed.dropped || 0 }, null, 2))
 }
 
-// trigger_once 有副作用，不进 dev apply：仅在任务首次创建、且还没有运行记录时触发一次并等待完成。
+// trigger_once 有副作用，不进 sbdev.py apply：仅在任务首次创建、且还没有运行记录时触发一次并等待完成。
 async function triggerOnce(id, configs = [], existedBefore = new Set()) {
   const listed = (await request('GET', scoped(id, '/cron-jobs'))).jobs || []
   for (const config of configs) {
@@ -212,7 +212,7 @@ async function keys(id, dir, dbs, configs = []) {
   const records = []
   for (const cfg of configs) records.push({ label: cfg.label, ...await request('POST', scoped(id, '/api-keys'), { permissions: cfg.permissions }) })
   const lines = [`export SIMPLEBASE_URL=${JSON.stringify(options.url)}`, `export SIMPLEBASE_PROJECT_ID=${JSON.stringify(id)}`, `export SIMPLEBASE_DATABASE_ID=${JSON.stringify(Object.values(dbs)[0])}`]
-  // 多库站点按清单顺序补 SIMPLEBASE_DATABASE_ID_<NAME>，命名与 `dev apply` 生成的 .simplebase/env.<label> 一致。
+  // 多库站点按清单顺序补 SIMPLEBASE_DATABASE_ID_<NAME>，命名与 `sbdev.py apply` 生成的 .simplebase/env.<label> 一致。
   for (const [name, dbID] of Object.entries(dbs)) lines.push(`export SIMPLEBASE_DATABASE_ID_${envName(name)}=${JSON.stringify(dbID)}`)
   for (const record of records) {
     const name = record.label === 'readonly' ? 'READONLY_KEY' : 'API_KEY'
@@ -249,6 +249,7 @@ async function main() {
     return
   }
   try { await fsAccess(simplebaseBin) } catch { throw new Error(`simplebase binary not found at ${simplebaseBin}; run ./build.sh or set SIMPLEBASE_BIN`) }
+  try { await fsAccess(sbdevScript) } catch { throw new Error(`sbdev.py not found at ${sbdevScript}; set SBDEV_PY`) }
   const ready = await fetch(`${options.url}/health/ready`, { signal: AbortSignal.timeout(5000) })
   if (!ready.ok) throw new Error('SimpleBase not ready; run ./build.sh dev')
   const login = await request('POST', '/v1/auth/login', { username: options.user, password: options.password }, false)

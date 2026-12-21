@@ -188,3 +188,92 @@ describe('UserFormModal 分支', () => {
     expect(api.users.update).toHaveBeenCalled()
   })
 })
+
+describe('UserFormModal 用户名格式', () => {
+  beforeEach(() => resetApiMocks())
+
+  function createButton() {
+    return inDialog().findAll('button').find((b) => b.text() === '创建')!
+  }
+
+  async function fillCreateForm(username: string) {
+    const { w } = await setup({ open: true, user: null })
+    await flushPromises()
+    await inDialog().get('#uf-username').setValue(username)
+    await inDialog().get('#uf-password').setValue('12345678')
+    await pickSelectOption(selectTriggers()[0], '普通用户')
+    await flushPromises()
+    return w
+  }
+
+  it.each([
+    ['含空格', 'bad name'],
+    ['含 @', 'a@b.com'],
+    ['含中文', '名字'],
+    ['以下划线开头', '_abc'],
+    ['以点开头', '.abc'],
+    ['超过 64 位', `a${'b'.repeat(64)}`]
+  ])('非法用户名（%s）显示格式错误，创建按钮禁用且不发请求', async (_label, value) => {
+    const w = await fillCreateForm(value)
+    const vm = w.vm as any
+    expect(inDialog().text()).toContain('用户名格式不正确')
+    expect(inDialog().get('#uf-username').element.closest('[data-invalid="true"]')).not.toBeNull()
+    expect(vm.canSubmit).toBe(false)
+    expect(createButton().attributes('disabled')).toBeDefined()
+
+    await vm.submit()
+    await flushPromises()
+    expect(api.users.create).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it.each([
+    ['小写字母', 'carol'],
+    ['大写会被规整', 'Carol.Dev-1'],
+    ['数字开头', '0abc'],
+    ['恰好 64 位', `a${'b'.repeat(63)}`],
+    ['首尾空白被忽略', '  dave  ']
+  ])('合法用户名（%s）无错误提示且可提交', async (_label, value) => {
+    const w = await fillCreateForm(value)
+    const vm = w.vm as any
+    expect(inDialog().text()).not.toContain('用户名格式不正确')
+    expect(vm.canSubmit).toBe(true)
+    expect(createButton().attributes('disabled')).toBeUndefined()
+
+    await createButton().trigger('click')
+    await flushPromises()
+    expect(api.users.create).toHaveBeenCalledWith(expect.objectContaining({ username: value.trim(), password: '12345678' }))
+    w.unmount()
+  })
+
+  it('未填写时只禁用创建按钮，不显示格式错误；改回合法值后错误消失', async () => {
+    const w = await fillCreateForm('')
+    const vm = w.vm as any
+    expect(inDialog().text()).not.toContain('用户名格式不正确')
+    expect(vm.canSubmit).toBe(false)
+
+    await inDialog().get('#uf-username').setValue('bad name')
+    expect(inDialog().text()).toContain('用户名格式不正确')
+    expect(createButton().attributes('disabled')).toBeDefined()
+
+    await inDialog().get('#uf-username').setValue('good-name')
+    expect(inDialog().text()).not.toContain('用户名格式不正确')
+    expect(createButton().attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('编辑既有账号不校验用户名（历史账号可能含任意字符），仍可保存', async () => {
+    const legacy = { ...existingUser, id: 'u-legacy', username: 'legacy name@corp' }
+    const { w } = await setup({ open: false, user: legacy })
+    await w.setProps({ open: true })
+    await flushPromises()
+    const vm = w.vm as any
+    expect(vm.username).toBe('legacy name@corp')
+    expect(inDialog().text()).not.toContain('用户名格式不正确')
+    expect(vm.canSubmit).toBe(true)
+    await vm.submit()
+    await flushPromises()
+    expect(api.users.update).toHaveBeenCalled()
+    w.unmount()
+  })
+})

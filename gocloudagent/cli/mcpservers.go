@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli（repl.go / group_runner.go）
+//	[上游] gocloudagent/cli（repl.go）
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/cli/mcpservers.go

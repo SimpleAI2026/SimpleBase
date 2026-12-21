@@ -24,10 +24,7 @@
           <FieldDescription id="cron-name-help">{{ isEdit ? t('components.cronJobModal.nameImmutable') : t('components.cronJobModal.nameHint') }}</FieldDescription>
           <FieldError v-if="nameError" id="cron-name-error">{{ nameError }}</FieldError>
         </Field>
-        <Field>
-          <FieldLabel for="cron-description">{{ t('components.cronJobModal.description') }}</FieldLabel>
-          <Input id="cron-description" v-model="form.description" :placeholder="t('components.cronJobModal.descriptionPlaceholder')" />
-        </Field>
+        <TextField id="cron-description" v-model="form.description" :label="t('components.cronJobModal.description')" :placeholder="t('components.cronJobModal.descriptionPlaceholder')" />
       </FieldGroup>
 
       <Separator />
@@ -75,14 +72,7 @@
         <Field>
           <FieldLabel id="cron-agent-label">{{ t('components.cronJobModal.selectAgent') }}</FieldLabel>
           <SbBlockSkeleton v-if="agentsPending && agents.length === 0" variant="lines" :count="2" />
-          <Select v-else v-model="form.agentId">
-            <SelectTrigger aria-labelledby="cron-agent-label" :disabled="agentsFailed">
-              <SelectValue :placeholder="t('components.cronJobModal.selectAgent')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="a in agents" :key="a.id" :value="a.id">{{ a.name }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField v-else bare v-model="form.agentId" :options="agentOptions" aria-labelledby="cron-agent-label" :disabled="agentsFailed" :placeholder="t('components.cronJobModal.selectAgent')" />
           <Alert v-if="agentsFailed" variant="destructive">
             <AlertTitle>{{ t('error.loadFailed') }}</AlertTitle>
             <AlertDescription>{{ t('components.cronJobModal.loadAgentsFailed') }}</AlertDescription>
@@ -113,16 +103,7 @@
         <Field>
           <FieldLabel id="cron-file-label">{{ t('components.cronJobModal.funcFile') }}</FieldLabel>
           <SbBlockSkeleton v-if="pending && gofunctions.length === 0" variant="lines" :count="3" />
-          <Select v-else v-model="form.funcFile" @update:model-value="form.funcExport = ''">
-            <SelectTrigger aria-labelledby="cron-file-label" :disabled="showError">
-              <SelectValue :placeholder="t('components.cronJobModal.selectFile')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="g in availableFunctions" :key="g.id" :value="g.name">
-                {{ g.file }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField v-else bare :model-value="form.funcFile" :options="functionOptions" aria-labelledby="cron-file-label" :disabled="showError" :placeholder="t('components.cronJobModal.selectFile')" @update:model-value="(v: string) => { form.funcFile = v; form.funcExport = '' }" />
           <Alert v-if="showError" variant="destructive">
             <AlertTitle>{{ t('error.loadFailed') }}</AlertTitle>
             <AlertDescription>{{ error }}</AlertDescription>
@@ -142,14 +123,7 @@
         </Field>
         <Field>
           <FieldLabel id="cron-export-label">{{ t('components.cronJobModal.funcExport') }}</FieldLabel>
-          <Select v-model="form.funcExport">
-            <SelectTrigger aria-labelledby="cron-export-label">
-              <SelectValue :placeholder="t('components.cronJobModal.selectFunction')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="fn in currentExports" :key="fn" :value="fn">{{ fn }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField bare v-model="form.funcExport" :options="exportOptions" aria-labelledby="cron-export-label" :placeholder="t('components.cronJobModal.selectFunction')" />
           <FieldDescription>{{ t('components.cronJobModal.funcExportHint') }}</FieldDescription>
         </Field>
       </FieldGroup>
@@ -205,13 +179,8 @@ import {
   FieldSet
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
 import SbModal from '../modal/SbModal.vue'
@@ -273,6 +242,10 @@ const {
     emit('update:open', false)
   }
 })
+
+const agentOptions = computed(() => agents.value.map((a) => ({ value: a.id, label: a.name })))
+const functionOptions = computed(() => availableFunctions.value.map((g) => ({ value: g.name, label: g.file })))
+const exportOptions = computed(() => currentExports.value.map((fn) => ({ value: fn, label: fn })))
 
 defineExpose({ intervalSeconds })
 </script>

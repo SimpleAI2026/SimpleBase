@@ -13,7 +13,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] cli_test.go, collection_transfer.go, collection_transfer_test.go, commands.go, commands_admin.go 等 27 个
+//	[同包] cli_test.go, collection_transfer.go, collection_transfer_test.go, commands.go, commands_admin.go 等 19 个
 //
 // 主要符号
 //
@@ -42,9 +42,6 @@ func TestCommandSnapshotBeforeMerge(t *testing.T) {
 		"cron runs",
 		"database get",
 		"database list",
-		"dev plan",
-		"dev status",
-		"dev validate",
 		"document export",
 		"document get",
 		"document list",
@@ -117,10 +114,6 @@ func TestCommandSnapshotBeforeMerge(t *testing.T) {
 		"database delete",
 		"database get",
 		"database list",
-		"dev apply",
-		"dev plan",
-		"dev status",
-		"dev validate",
 		"document batch",
 		"document delete",
 		"document export",

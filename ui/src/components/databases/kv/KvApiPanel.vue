@@ -85,10 +85,7 @@
         </div>
         <div v-if="usesKey">
           <FieldGroup>
-            <Field>
-              <FieldLabel for="kv-try-key">Key</FieldLabel>
-              <Input id="kv-try-key" v-model="tryKey" :placeholder="t('components.kvApi.keyPlaceholder')" />
-            </Field>
+            <TextField label="Key" id="kv-try-key" v-model="tryKey" :placeholder="t('components.kvApi.keyPlaceholder')" />
           </FieldGroup>
         </div>
         <div v-if="usesValue">
@@ -113,13 +110,13 @@
 </template>
 
 <script setup lang="ts">
+import TextField from '@/components/TextField.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'

@@ -63,14 +63,6 @@ func IsEndUserPrincipal(p auth.Principal) bool {
 	return p.Role == endUserPrincipalRole && p.UserID != ""
 }
 
-// EndUserPrincipalID 返回终端用户主体的终端用户 id（非终端用户主体返回空串）。
-func EndUserPrincipalID(p auth.Principal) string {
-	if !IsEndUserPrincipal(p) {
-		return ""
-	}
-	return p.UserID
-}
-
 // EndUserDataGuard 构造集合文档路由的双主体守卫：
 //
 //   - Bearer 是 aud=enduser 的有效终端用户 token 且项目与路径一致：注入终端用户主体

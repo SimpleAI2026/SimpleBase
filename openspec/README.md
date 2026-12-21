@@ -52,6 +52,7 @@
 | `fix-agent-run-timeout-and-replan` | 19/20 | 空闲超时 + 硬上限、`run_timeout` 错误码、群轮次瞬时错误不再自动再规划、前端按码本地化均已实施；build / vet / test、架构门禁、gocloudagent 全量、前端 typecheck / test / build 与 OpenSpec strict 通过；剩本机实例手工冒烟，待归档 |
 | `fix-agent-skill-rejection-and-plan-output` | 51/51 | 全部实施并通过真实模型复跑；遗留事项（provider 超时默认值、再规划上下文、云函数访问 API 鉴权）见其 design 实施记录，待归档 |
 | `fix-console-page-tour-feedback` | 5/5 | 页面引导定位、空数据过滤、菜单图标与重开重置已完成；前端全量测试、构建、OpenSpec strict 与页面引导 E2E 通过，待归档 |
+| `add-agent-askuser-protocol-and-acp-kernel` | 0/48 | 新增：提问（ask_user）暂停与恢复、ACP 客户端迁移到 `coder/acp-go-sdk v0.20.0`（入口仍是 codex-acp）、失败分类与再规划预算；proposal / specs / design / tasks 已产出并通过 strict，未开始实施 |
 
 ## 维护规则
 

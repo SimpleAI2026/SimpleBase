@@ -26,29 +26,11 @@
           <div class="flex flex-wrap items-end gap-2.5 border-b px-4 py-3" data-tour="sandboxes-filters">
             <div class="flex flex-col gap-1">
               <span class="text-xs text-muted-foreground">{{ t('pages.sandboxes.filterStatus') }}</span>
-              <Select :model-value="statusFilter" @update:model-value="(v) => (statusFilter = String(v))">
-                <SelectTrigger class="w-32" size="sm" :aria-label="t('pages.sandboxes.filterStatusAria')">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem :value="FILTER_ALL">{{ t('common.all') }}</SelectItem>
-                  <SelectItem v-for="s in SANDBOX_STATUSES" :key="s" :value="s">{{ s }}</SelectItem>
-                </SelectContent>
-              </Select>
+              <SelectField :model-value="statusFilter" @update:model-value="(v: string) => (statusFilter = v)" class="w-32" size="sm" :aria-label="t('pages.sandboxes.filterStatusAria')" :options="statusOptions" />
             </div>
             <div class="flex flex-col gap-1">
               <span class="text-xs text-muted-foreground">{{ t('pages.sandboxes.filterSource') }}</span>
-              <Select :model-value="sourceFilter" @update:model-value="(v) => (sourceFilter = String(v))">
-                <SelectTrigger class="w-32" size="sm" :aria-label="t('pages.sandboxes.filterSourceAria')">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem :value="FILTER_ALL">{{ t('common.all') }}</SelectItem>
-                  <SelectItem value="api">{{ t('pages.sandboxes.sourceApi') }}</SelectItem>
-                  <SelectItem value="console">{{ t('pages.sandboxes.sourceConsole') }}</SelectItem>
-                  <SelectItem value="agent">{{ t('pages.sandboxes.sourceAgent') }}</SelectItem>
-                </SelectContent>
-              </Select>
+              <SelectField :model-value="sourceFilter" @update:model-value="(v: string) => (sourceFilter = v)" class="w-32" size="sm" :aria-label="t('pages.sandboxes.filterSourceAria')" :options="sourceOptions" />
             </div>
           </div>
           <Table>
@@ -77,7 +59,7 @@
                 <TableCell>
                   <Badge :variant="stateVariant(item)">{{ item.state }}</Badge>
                 </TableCell>
-                <TableCell class="sb-mono">{{ item.templateId }}</TableCell>
+                <TableCell class="sb-mono">{{ templateLabel(capabilities, item.templateId) }}</TableCell>
                 <TableCell>{{ item.cpuCount }}C / {{ item.memoryMB }}M</TableCell>
                 <TableCell>{{ sourceText(item.source) }}</TableCell>
                 <TableCell>{{ item.lastActiveAt ? formatTime(item.lastActiveAt) : t('common.notStarted') }}</TableCell>
@@ -137,7 +119,6 @@
   </ProjectScope>
 </template>
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
@@ -146,7 +127,7 @@ import { PlusIcon, XIcon } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Table, TableHeader, TableRow, TableHead, TableCell, TableEmpty } from '@/components/ui/table'
 import { api } from '@/services/api'
 import type { SandboxCapabilities, SandboxItem } from '@/services/types'
@@ -165,6 +146,8 @@ import SbEmptyState from '@/components/SbEmptyState.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
 import SandboxCreateModal from '@/components/sandbox/SandboxCreateModal.vue'
 import SandboxDrawer from '@/components/sandbox/SandboxDrawer.vue'
+import { templateLabel } from '@/components/sandbox/templates'
+import { runAction } from '@/utils/action'
 
 const { t } = useI18n()
 const store = useProjectStore()
@@ -179,6 +162,16 @@ const records = ref<SandboxItem[]>([])
 const FILTER_ALL = '__all__'
 const statusFilter = ref(FILTER_ALL)
 const sourceFilter = ref(FILTER_ALL)
+const statusOptions = computed(() => [
+  { value: FILTER_ALL, label: t('common.all') },
+  ...SANDBOX_STATUSES.map((s) => ({ value: s, label: s }))
+])
+const sourceOptions = computed(() => [
+  { value: FILTER_ALL, label: t('common.all') },
+  { value: 'api', label: t('pages.sandboxes.sourceApi') },
+  { value: 'console', label: t('pages.sandboxes.sourceConsole') },
+  { value: 'agent', label: t('pages.sandboxes.sourceAgent') }
+])
 const createOpen = ref(false)
 const selected = ref<SandboxItem | null>(null)
 const starting = useRowAction()
@@ -238,37 +231,31 @@ function load() {
 
 async function resume(item: SandboxItem) {
   await starting.run(item.id, async () => {
-    try {
+    await runAction(async () => {
       await api.sandboxes.connect(projectId.value, item.id)
       await load()
       toast.success(t('pages.sandboxes.startedToast'))
-    } catch (e) {
-      toast.error(errorMessage(e, t('pages.sandboxes.startFailed')))
-    }
+    }, t('pages.sandboxes.startFailed'))
   })
 }
 
 async function pause(item: SandboxItem) {
   await stopping.run(item.id, async () => {
-    try {
+    await runAction(async () => {
       await api.sandboxes.pause(projectId.value, item.id)
       await load()
       toast.success(t('pages.sandboxes.stoppedToast'))
-    } catch (e) {
-      toast.error(errorMessage(e, t('pages.sandboxes.stopFailed')))
-    }
+    }, t('pages.sandboxes.stopFailed'))
   })
 }
 
 async function remove(item: SandboxItem) {
   await deleting.run(item.id, async () => {
-    try {
+    await runAction(async () => {
       await api.sandboxes.remove(projectId.value, item.id)
       await load()
       toast.success(t('pages.sandboxes.deletedToast'))
-    } catch (e) {
-      toast.error(errorMessage(e, t('pages.sandboxes.deleteFailed')))
-    }
+    }, t('pages.sandboxes.deleteFailed'))
   })
 }
 

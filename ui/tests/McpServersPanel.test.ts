@@ -1,5 +1,6 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'vue-sonner'
 import McpServersPanel from '@/components/settings/McpServersPanel.vue'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { clickText, mountWithApp, realDialogStubs, confirmAction, realAlertDialogStubs } from '@/test/helpers'
@@ -97,6 +98,26 @@ describe('McpServersPanel', () => {
     await clickText(wrapper, '测试')
     await flushPromises()
     expect(api.mcpServers.test).toHaveBeenCalled()
+  })
+
+  it('MCP 运行时未启用（503 mcp_disabled）提示本地化文案，不透出英文原文', async () => {
+    vi.mocked(toast.error).mockClear()
+    api.mcpServers.test.mockRejectedValueOnce(Object.assign(new Error('mcp is not enabled'), { status: 503, code: 'mcp_disabled' }))
+    const { wrapper } = await mountWithApp(McpServersPanel, { projectId: 'p1', stubs: extraStubs })
+    await clickText(wrapper, '测试')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('MCP 运行时未启用，请在服务配置中开启后再测试')
+  })
+
+  it('其他 503 测试失败仍用通用失败文案，不误判为未启用', async () => {
+    vi.mocked(toast.error).mockClear()
+    api.mcpServers.test.mockRejectedValueOnce(Object.assign(new Error('upstream down'), { status: 503, code: 'service_unavailable' }))
+    const { wrapper } = await mountWithApp(McpServersPanel, { projectId: 'p1', stubs: extraStubs })
+    await clickText(wrapper, '测试')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith('upstream down')
+    expect(toast.error).not.toHaveBeenCalledWith('MCP 运行时未启用，请在服务配置中开启后再测试')
   })
 
   it('closes the modal when the child emits update:open', async () => {

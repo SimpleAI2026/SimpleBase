@@ -14,15 +14,7 @@
       <Field>
         <FieldLabel>{{ t('components.kvTtl.strategy') }}</FieldLabel>
         <div class="flex flex-wrap items-center gap-2">
-          <Select v-model="mode">
-            <SelectTrigger class="w-40 shrink-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">{{ t('components.kvTtl.forever') }}</SelectItem>
-              <SelectItem value="custom">{{ t('components.kvTtl.custom') }}</SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField v-model="mode" bare class="w-40 shrink-0" :options="modeOptions" />
           <Input v-if="mode === 'custom'" v-model="seconds" type="number" min="1" class="min-w-32 flex-1 sm:w-40 sm:flex-none" :placeholder="t('components.kvTtl.secondsPlaceholder')" />
         </div>
       </Field>
@@ -34,16 +26,16 @@
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { api } from '../../../services/api'
 import type { KvKeyMeta } from '../../../services/api'
 import SbModal from '../../modal/SbModal.vue'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   open: boolean
@@ -59,6 +51,10 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const mode = ref<'none' | 'custom'>('none')
+const modeOptions = computed(() => [
+  { value: 'none', label: t('components.kvTtl.forever') },
+  { value: 'custom', label: t('components.kvTtl.custom') }
+])
 const seconds = ref('')
 const submitting = ref(false)
 
@@ -81,7 +77,7 @@ const validSeconds = computed(() => {
 async function submit() {
   if (!props.kvKey) return
   submitting.value = true
-  try {
+  await runAction(async () => {
     if (mode.value === 'none') {
       await api.kv.exec(props.projectId, { type: 'cmd', argvs: ['PERSIST', props.kvKey.key] })
       toast.success(t('components.kvTtl.setForever'))
@@ -94,10 +90,7 @@ async function submit() {
     }
     emit('update:open', false)
     emit('changed')
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.kvTtl.setFailed')))
-  } finally {
+  }, t('components.kvTtl.setFailed'))
     submitting.value = false
-  }
 }
 </script>

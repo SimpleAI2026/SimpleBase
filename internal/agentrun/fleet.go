@@ -50,7 +50,7 @@ func (s *Service) ListRuns(ctx context.Context, q RunQuery) (RunPage, error) {
 	return RunPage{Runs: runs, Total: total}, nil
 }
 
-// FleetInsights 汇总集群门户所需的窗口内指标：状态分布、token、按助手分布与实时队列。
+// FleetInsights 汇总窗口内指标：状态分布、token 总量与按助手消耗。
 func (s *Service) FleetInsights(ctx context.Context, projectID string, since time.Time) (FleetInsights, error) {
 	var out FleetInsights
 	out.Since = since
@@ -66,11 +66,6 @@ func (s *Service) FleetInsights(ctx context.Context, projectID string, since tim
 	if err != nil {
 		return out, err
 	}
-	queue, err := s.ports.Runs.ListActiveAgentRuns(ctx, projectID)
-	if err != nil {
-		return out, err
-	}
-	out.Queue = queue
 	agents, err := s.ports.Agents.ListCloudAgents(ctx, projectID)
 	if err != nil {
 		return out, err
@@ -80,17 +75,13 @@ func (s *Service) FleetInsights(ctx context.Context, projectID string, since tim
 	for _, u := range usageRows {
 		out.Tokens += u.PromptTokens + u.CompletionTokens
 	}
-	active := activeCountByAgent(queue)
 	out.Agents = make([]AgentInsight, 0, len(agents))
 	for _, agent := range agents {
 		u := usage[agent.ID]
 		out.Agents = append(out.Agents, AgentInsight{
 			AgentID: agent.ID, Name: agent.Name, Module: agent.Module,
 			IdentityMode: agent.IdentityMode, Framework: agent.Framework,
-			Runs: u.Runs, Active: active[agent.ID],
-			PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens,
-			CachedTokens: u.CachedTokens, ReasoningTokens: u.ReasoningTokens,
-			AvgDurationMS: u.AvgDurationMS,
+			TotalTokens: u.PromptTokens + u.CompletionTokens,
 		})
 	}
 	if finished := stats.Completed + stats.Failed; finished > 0 {

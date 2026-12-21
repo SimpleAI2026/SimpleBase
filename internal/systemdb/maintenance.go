@@ -100,15 +100,11 @@ func NewMaintenanceRunner(store *Store, opts ducklake.MaintenanceOptions, writab
 // liveFilesViaCatalog 查 ducklake 元数据统计表的存活数据文件数。
 // 查询失败返回 -1（调用方按跳过处理，不阻塞其他表）。
 func (r *MaintenanceRunner) liveFilesViaCatalog(ctx context.Context, table string) int {
-	if r.store == nil || r.store.db == nil {
-		return -1
-	}
-	var live int
-	err := r.store.db.QueryRowContext(ctx,
+	live, err := r.store.countRows(ctx,
 		`SELECT count(*) FROM __ducklake_metadata_lake.ducklake_data_file
 		 WHERE end_snapshot IS NULL AND table_id =
 		   (SELECT table_id FROM __ducklake_metadata_lake.ducklake_table WHERE table_name = ?)`,
-		table).Scan(&live)
+		table)
 	if err != nil {
 		return -1
 	}

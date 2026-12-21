@@ -27,7 +27,8 @@
 //	var ErrUserProtected
 //	var ErrInvalidRole
 //	var ErrWeakPassword
-//	... 另有 35 个顶层符号
+//	var ErrInvalidUsername
+//	... 另有 36 个顶层符号
 //	user.go 定义控制台用户模型与 UserService（CRUD + 登录校验 + Principal 展开）。
 
 package auth
@@ -35,6 +36,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -51,6 +53,8 @@ var (
 	ErrInvalidRole      = errors.New("auth: invalid role")
 	ErrWeakPassword     = errors.New("auth: password too weak")
 	ErrMustChangePasswd = errors.New("auth: must change password")
+	// ErrInvalidUsername 表示创建账号时用户名格式不合规（见 usernamePattern）；只由 UserService.Create 返回。
+	ErrInvalidUsername = errors.New("auth: invalid username")
 )
 
 // MinPasswordLength 是口令最小长度（development）。
@@ -160,12 +164,6 @@ func NewUserService(repo UserRepository, tenantID string) *UserService {
 	return &UserService{repo: repo, tenant: tenantID, now: time.Now}
 }
 
-// WithClock 注入时钟（测试用）。
-func (s *UserService) WithClock(now func() time.Time) *UserService {
-	s.now = now
-	return s
-}
-
 // OnChange 设置用户和项目归属变更后的缓存失效通知。
 func (s *UserService) OnChange(fn func(string)) {
 	s.onChange = fn
@@ -205,11 +203,18 @@ func (s *UserService) changed(userID string) {
 
 func normalizeUsername(u string) string { return strutil.Normalize(u) }
 
+// usernamePattern 是新建账号用户名的格式：规整（小写、去首尾空白）后以字母或数字开头，
+// 其余只含字母、数字、'_'、'.'、'-'，总长 1–64。
+// 只在 Create 校验：既有账号（含历史上以其它字符创建的）的登录与更新路径不受影响。
+var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+
 // Create 创建账号。role 仅允许 admin|user（禁止建第二个 superadminl1）。
+// 用户名不合规（含空白）返回 ErrInvalidUsername；该错误在 HTTP 层是 400，
+// 不能复用 ErrInvalidCredentials（后者是 401，会被前端当作会话失效）。
 func (s *UserService) Create(ctx context.Context, in CreateUserInput) (User, error) {
 	uname := normalizeUsername(in.Username)
-	if uname == "" {
-		return User{}, ErrInvalidCredentials
+	if !usernamePattern.MatchString(uname) {
+		return User{}, ErrInvalidUsername
 	}
 	if !in.Role.Valid() || in.Role.IsSuper() {
 		return User{}, ErrInvalidRole

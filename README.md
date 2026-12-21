@@ -29,7 +29,7 @@
 | **SQL + 文档 + KV 三种模型同库** | 参数化 SQL / 批量事务；JSON 集合支持 filter、投影、patch、导入导出、字段 schema；KV 支持 String / Hash / List / Set / ZSet / TTL |
 | **进程内 Go 云函数** | 自研 `gofunction` 解释器，单文件 `package main` 即可部署；版本、试跑、激活分离，试跑不过不上线；`/go/:project/:fn/:export` 直接 HTTP 调用 |
 | **自动化全家桶** | cron / interval / once 定时任务、记录与对象事件触发器、SSE 实时订阅（支持 `Last-Event-ID` 回放）、项目级备份与恢复 |
-| **本地开发、云端幂等重放** | `simplebase.json` 声明库、迁移、集合、函数、定时任务；`simplebase dev plan/apply` 先查后写，重复执行全部 skip，迁移只追加、改动已应用迁移会被拒绝；远端写入必须 `--yes` |
+| **本地开发、云端幂等重放** | `simplebase.json` 声明库、迁移、集合、函数、定时任务；`sbdev.py plan/apply` 先查后写，重复执行全部 skip，迁移只追加、改动已应用迁移会被拒绝；远端写入必须 `--yes` |
 | **LLM 网关 + 云助手** | OpenAI 兼容 `chat/completions`、`responses`、`models`；云助手经 CLI 技能操作项目资源，破坏性命令需发起人确认，只读助手 fail-closed |
 | **安全默认值** | API Key HMAC 存储、权限位 + Scoped Key（资源 / 动作 / 字段级）、跨项目 403、系统库只读、SQL 守卫（拒绝清单 / 多语句 / 行数与超时）、密钥不得进 YAML、审计与日志脱敏 |
 | **可验证的样例** | `examples/` 4 个业务站点 + 15 个能力用例，`scripts/examples-verify/verify.sh` 双实例模拟「本地 → 云端」逐站验证 |
@@ -85,10 +85,10 @@ docker build -t simplebase . && docker run -p 8080:8080 --env-file .env simpleba
 
 ```bash
 simplebase project create --id myapp001 --name "My App"   # 管理员在本地与云端各建一次同 ID 项目
-simplebase dev validate --dir .                           # 离线校验，不需要凭据
-simplebase dev plan     --dir .                           # 只读列出 create/update/apply/skip
-simplebase dev apply    --dir . --seed                    # 本地直接执行
-SIMPLEBASE_URL=https://cloud.example.com simplebase dev apply --dir . --yes   # 远端必须 --yes
+python3 skills/simplebase/scripts/sbdev.py validate --dir .          # 离线校验，不需要凭据
+python3 skills/simplebase/scripts/sbdev.py plan     --dir .          # 只读列出 create/update/apply/skip
+python3 skills/simplebase/scripts/sbdev.py apply    --dir . --seed   # 本地直接执行
+SIMPLEBASE_URL=https://cloud.example.com python3 skills/simplebase/scripts/sbdev.py apply --dir . --yes   # 远端必须 --yes
 ```
 
 教程见 [本地开发、云端重放](docs/getting-started/local-cloud-collab.md)；AI 编码代理使用 [`skills/simplebase`](skills/simplebase/SKILL.md)。
@@ -129,12 +129,12 @@ scripts/examples-verify/verify.sh --ports 18090,18091      # 双实例逐站验�
 ## 目录结构
 
 ```text
-cmd/simplebase/         服务与资源 CLI 统一入口（含 simplebase dev）
+cmd/simplebase/         服务与资源 CLI 统一入口
 internal/api/           HTTP 路由、请求校验、错误协议、流式响应
 internal/app/           依赖装配与生命周期（唯一装配点）
 internal/auth/          用户、会话、API Key、权限层级与 Scope
 internal/catalog/       tenant / project / database 元数据
-internal/sbcli/         资源 CLI 与 dev 重放
+internal/sbcli/         资源 CLI 命令实现
 internal/agentbridge/   云助手宿主适配
 godatabase/             数据库运行时（独立模块）：单文件库 / DuckLake / Registry / KV / 租约 / SQL 守卫
 gofunction/             Go 解释器（独立模块）

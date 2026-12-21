@@ -8,50 +8,10 @@
     @update:open="emit('update:open', $event)"
   >
     <FieldGroup>
-      <Field>
-        <FieldLabel for="mcp-name">{{ t('components.mcpServerModal.name') }}</FieldLabel>
-        <Input
-          id="mcp-name"
-          :model-value="name"
-          placeholder="github"
-          @update:model-value="(v) => (name = String(v))"
-        />
-        <FieldDescription>{{ t('components.mcpServerModal.nameHint') }}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel for="mcp-url">{{ t('components.mcpServerModal.url') }}</FieldLabel>
-        <Input
-          id="mcp-url"
-          :model-value="url"
-          placeholder="https://example.com/mcp"
-          @update:model-value="(v) => (url = String(v))"
-        />
-        <FieldDescription>{{ t('components.mcpServerModal.urlHint') }}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel for="mcp-token">{{ t('components.mcpServerModal.credential') }}</FieldLabel>
-        <Input
-          id="mcp-token"
-          :model-value="credential"
-          type="password"
-          autocomplete="off"
-          :placeholder="credentialPlaceholder"
-          @update:model-value="(v) => (credential = String(v))"
-        />
-        <FieldDescription>{{ t('components.mcpServerModal.credentialHint') }}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel for="mcp-timeout">{{ t('components.mcpServerModal.timeout') }}</FieldLabel>
-        <Input
-          id="mcp-timeout"
-          type="number"
-          class="w-32"
-          :model-value="timeout"
-          min="1"
-          max="300"
-          @update:model-value="(v) => (timeout = Number(v) || 60)"
-        />
-      </Field>
+      <TextField id="mcp-name" v-model="name" :label="t('components.mcpServerModal.name')" placeholder="github" :hint="t('components.mcpServerModal.nameHint')" />
+      <TextField id="mcp-url" v-model="url" :label="t('components.mcpServerModal.url')" placeholder="https://example.com/mcp" :hint="t('components.mcpServerModal.urlHint')" />
+      <TextField id="mcp-token" v-model="credential" :label="t('components.mcpServerModal.credential')" type="password" autocomplete="off" :placeholder="credentialPlaceholder" :hint="t('components.mcpServerModal.credentialHint')" />
+      <TextField id="mcp-timeout" :model-value="timeout" :label="t('components.mcpServerModal.timeout')" type="number" class="w-32" min="1" max="300" @update:model-value="(v) => (timeout = Number(v) || 60)" />
     </FieldGroup>
     <div class="mt-4 flex justify-end gap-2">
       <Button variant="outline" @click="emit('update:open', false)">{{ t('common.cancel') }}</Button>
@@ -75,12 +35,12 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { api } from '@/services/api'
 import type { McpServer } from '@/services/types'
-import { errorMessage } from '@/utils/format'
 import SbModal from '../modal/SbModal.vue'
 import { Button } from '@/components/ui/button'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { FieldGroup } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
+import TextField from '@/components/TextField.vue'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   open: boolean
@@ -130,7 +90,7 @@ async function save() {
     return
   }
   saving.value = true
-  try {
+  await runAction(async () => {
     // 凭据留空 = 沿用既有值（不传 headers）；填了才写 Authorization。
     const headers = credential.value.trim()
       ? { Authorization: `Bearer ${credential.value.trim()}` }
@@ -156,10 +116,7 @@ async function save() {
     toast.success(t('components.mcpServerModal.saved'))
     emit('saved')
     emit('update:open', false)
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.mcpServerModal.saveFailed')))
-  } finally {
+  }, t('components.mcpServerModal.saveFailed'))
     saving.value = false
-  }
 }
 </script>

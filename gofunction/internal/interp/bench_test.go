@@ -131,6 +131,44 @@ func benchMethod(n int) int {
 	return c.N
 }`
 
+// gcdLoopSrc Tier A：循环 + 取模 + Phi 交换（a, b = b, a%b），测并行移动与整数运算。
+const gcdLoopSrc = `package main
+func gcdLoop(n int) int {
+	total := 0
+	for i := 1; i <= n; i++ {
+		a, b := i*7+13, 91
+		for b != 0 {
+			a, b = b, a%b
+		}
+		total += a
+	}
+	return total
+}`
+
+// nestedLoopSrc Tier A：双层循环累加，无切片，测回边与分支开销。
+const nestedLoopSrc = `package main
+func nestedLoop(n int) int {
+	s := 0
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			s += i ^ j
+		}
+	}
+	return s
+}`
+
+// floatLoopSrc Tier A：float64 迭代与 int→float 转换。
+const floatLoopSrc = `package main
+func floatLoop(n int) float64 {
+	x := 1.0
+	sum := 0.0
+	for i := 1; i <= n; i++ {
+		x = x*0.999 + 0.001
+		sum += x / float64(i)
+	}
+	return sum
+}`
+
 // workSrc 端到端综合场景（编译 + 执行）
 const workSrc = `package main
 func work() int {
@@ -180,18 +218,43 @@ func BenchmarkBuildProgramWithImports(b *testing.B) {
 }
 
 // ---------- 解释执行（预编译后仅测执行） ----------
+//
+// 分层与验收口径见 openspec/changes/accelerate-gofunction-interpreter/specs/automation/spec.md，
+// 分层登记在 bench/compare.py：
+//	Tier A（标量热循环/小函数）ArithLoop、Call100、GcdLoop、NestedLoop、FloatLoop
+//	Tier B（递归与分派）       Fib18、Method100、Closure100
+//	Tier C（内建/宿主）        Slice100、Map100、String100、External100
+// 基准名不改，避免破坏 bench_report.md 与其他变更对它们的历史引用。
+
+// ---- Tier A ----
 
 func BenchmarkExecArithLoop(b *testing.B) {
 	runBench(b, arithSrc, "sumN", 1000)
 }
 
+func BenchmarkExecCall100(b *testing.B) {
+	runBench(b, callSrc, "benchCall", 100)
+}
+
+func BenchmarkExecGcdLoop(b *testing.B) {
+	runBench(b, gcdLoopSrc, "gcdLoop", 200)
+}
+
+func BenchmarkExecNestedLoop(b *testing.B) {
+	runBench(b, nestedLoopSrc, "nestedLoop", 40)
+}
+
+func BenchmarkExecFloatLoop(b *testing.B) {
+	runBench(b, floatLoopSrc, "floatLoop", 1000)
+}
+
+// ---- Tier B ----
+
 func BenchmarkExecFib18(b *testing.B) {
 	runBench(b, fibSrc, "fib", 18)
 }
 
-func BenchmarkExecCall100(b *testing.B) {
-	runBench(b, callSrc, "benchCall", 100)
-}
+// ---- Tier C（Slice/Map/String/External）与 Tier B（Closure/Method）----
 
 func BenchmarkExecSlice100(b *testing.B) {
 	runBench(b, sliceSrc, "benchSlice", 100)
@@ -312,4 +375,70 @@ func nativeBenchCall(n int) int {
 		s = s + i
 	}
 	return s
+}
+
+// ---------- Tier A 脚本的原生等价实现与正确性校验 ----------
+
+func nativeGcdLoop(n int) int {
+	total := 0
+	for i := 1; i <= n; i++ {
+		a, b := i*7+13, 91
+		for b != 0 {
+			a, b = b, a%b
+		}
+		total += a
+	}
+	return total
+}
+
+func nativeNestedLoop(n int) int {
+	s := 0
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			s += i ^ j
+		}
+	}
+	return s
+}
+
+func nativeFloatLoop(n int) float64 {
+	x := 1.0
+	sum := 0.0
+	for i := 1; i <= n; i++ {
+		x = x*0.999 + 0.001
+		sum += x / float64(i)
+	}
+	return sum
+}
+
+// TestBenchKernelsMatchNative 保证基准脚本本身语义正确：
+// 若解释器结果与原生 Go 不一致，基准测的就是一个错误的程序。
+func TestBenchKernelsMatchNative(t *testing.T) {
+	cases := []struct {
+		name, src, fn string
+		arg           int
+		want          interface{}
+	}{
+		{"arith", arithSrc, "sumN", 1000, nativeSumN(1000)},
+		{"call", callSrc, "benchCall", 100, nativeBenchCall(100)},
+		{"gcd", gcdLoopSrc, "gcdLoop", 200, nativeGcdLoop(200)},
+		{"nested", nestedLoopSrc, "nestedLoop", 40, nativeNestedLoop(40)},
+		{"float", floatLoopSrc, "floatLoop", 1000, nativeFloatLoop(1000)},
+		{"fib", fibSrc, "fib", 18, nativeFib(18)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := BuildProgram(benchSeqID, "main", c.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := p.Run(benchSeqID, c.fn, c.arg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want {
+				t.Fatalf("%s(%d) = %v (%T), 原生 = %v (%T)", c.fn, c.arg, got, got, c.want, c.want)
+			}
+		})
+	}
 }

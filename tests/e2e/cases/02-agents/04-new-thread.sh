@@ -28,7 +28,7 @@ except Exception: print("")' 2>/dev/null)
 
 TID=$(new_thread "e2e-new-$$")
 [ -n "$TID" ] && _step "new-thread-click" 1 "API 造会话 $TID" || _step "new-thread-click" 0 "造会话失败"
-cli open "$E2E_URL/console/agents?thread=$TID&tag=general" >/dev/null 2>&1
+cli open "$E2E_URL/console/threads?thread=$TID&tag=general" >/dev/null 2>&1
 sleep 3
 snap >/dev/null
 URL=$(cli get url 2>/dev/null)

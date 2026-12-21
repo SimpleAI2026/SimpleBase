@@ -36,11 +36,6 @@ type functionInvokeFlags struct {
 	Export string `flag:"export,required"`
 }
 
-func cmdFunctionList(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	raw, err := c.ListFunctions(ctx)
-	return resultOf(raw), err
-}
-
 func cmdFunctionCreate(ctx context.Context, c *gosdk.Client, cfg loadedConfig, args []string, stdin io.Reader) (any, error) {
 	var in functionCreateFlags
 	f, err := decodeFlags(args, &in, "description", "source-b64", "activate")
@@ -138,5 +133,9 @@ func cmdFunctionInvoke(ctx context.Context, c *gosdk.Client, _ loadedConfig, arg
 	}
 	body := json.RawMessage(*f["input"])
 	raw, err := c.InvokeFunction(ctx, in.Name, in.Export, body)
-	return resultOf(raw), err
+	if err != nil {
+		return nil, err
+	}
+	// invoke 的 data 就是函数返回值；只有 function test（试跑）才多一层 FunctionRunResult 信封。
+	return resultOf(raw.Data), nil
 }

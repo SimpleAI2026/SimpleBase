@@ -70,7 +70,6 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { api } from '@/services/api'
 import type { EndUserItem } from '@/services/types'
-import { errorMessage, formatTime } from '@/utils/format'
 import { useLoadState } from '@/composables/useLoadState'
 import SbListCard from '@/components/SbListCard.vue'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
@@ -79,6 +78,8 @@ import ConfirmAction from '@/components/ConfirmAction.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { runAction } from '@/utils/action'
+import { formatTime } from '@/utils/format'
 
 const props = defineProps<{ projectId: string }>()
 const { t } = useI18n()
@@ -113,14 +114,12 @@ function askUnlink(endUserId: string, provider: string) {
 async function unlink() {
   const target = unlinkTarget.value
   if (!target) return
-  try {
+  await runAction(async () => {
     await api.endUsers.unlinkIdentity(props.projectId, target.endUserId, target.provider)
     toast.success(t('pages.users.endUsers.unlinked'))
     unlinkTarget.value = null
     await load()
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.users.endUsers.unlinkFailed')))
-  }
+  }, t('pages.users.endUsers.unlinkFailed'))
 }
 
 watch(() => props.projectId, () => {

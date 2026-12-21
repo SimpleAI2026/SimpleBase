@@ -16,7 +16,7 @@
             />
             {{ t('pages.agentRuns.autoRefresh') }}
           </label>
-          <SbRefreshButton :pending="feed.state.value.pending" @click="feed.load()" />
+          <SbRefreshButton :pending="feed.state.pending.value" @click="feed.load()" />
         </template>
 
         <template #toolbar>
@@ -34,16 +34,7 @@
             </Button>
           </div>
           <!-- 来源筛选 -->
-          <Select :model-value="feed.source.value" @update:model-value="feed.source.value = String($event ?? '')">
-            <SelectTrigger class="w-36" size="sm" :aria-label="t('pages.agentRuns.sourceAll')">
-              <SelectValue :placeholder="t('pages.agentRuns.sourceAll')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="option in sourceOptions" :key="option.value" :value="option.value">
-                {{ option.label }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
+          <SelectField :model-value="feed.source.value || SOURCE_ALL" @update:model-value="onSource" class="w-36" size="sm" :aria-label="t('pages.agentRuns.sourceAll')" :placeholder="t('pages.agentRuns.sourceAll')" :options="sourceOptions" />
           <!-- 搜索 -->
           <Input
             v-model="feed.searchInput.value"
@@ -57,7 +48,7 @@
         <SbAsyncRegion
           block="lines"
           :columns="6"
-          :state="feed.state.value"
+          :state="feed.state"
           :empty-title="t('pages.agentRuns.emptyTitle')"
           :empty-description="t('pages.agentRuns.emptyDesc')"
           @retry="feed.load()"
@@ -113,7 +104,7 @@ import { useRouter } from 'vue-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
@@ -123,9 +114,12 @@ import PageContainer from '@/components/PageContainer.vue'
 import ProjectScope from '@/components/ProjectScope.vue'
 import { useGlobalRunsFeed } from '@/composables/useGlobalRunsFeed'
 import { useAgentDirectory } from '@/composables/useAgentDirectory'
-import { formatDuration, type RunView } from '@/components/agent/agent-view'
+import { formatDuration, runSourceLabel, type RunView } from '@/components/agent/agent-view'
 import { formatTime } from '@/utils/format'
 import { useProjectStore } from '@/stores/project'
+
+/** reka-ui 的 SelectItem 不允许空字符串 value，用哨兵值表示「全部来源」。 */
+const SOURCE_ALL = '__all__'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -147,29 +141,25 @@ const statusOptions = computed(() => [
 ])
 
 const sourceOptions = computed(() => [
-  { value: '', label: t('pages.agentRuns.sourceAll') },
+  { value: SOURCE_ALL, label: t('pages.agentRuns.sourceAll') },
   { value: 'manual', label: t('pages.agentRuns.sourceManual') },
   { value: 'cron', label: t('pages.agentRuns.sourceCron') },
   { value: 'trigger', label: t('pages.agentRuns.sourceTrigger') },
   { value: 'collab', label: t('pages.agentRuns.sourceCollab') }
 ])
 
+/** 来源下拉：哨兵值映射回空串（空串 = 不过滤）。 */
+function onSource(value: unknown): void {
+  const next = String(value ?? SOURCE_ALL)
+  feed.source.value = next === SOURCE_ALL ? '' : next
+}
+
 function statusLabel(status: string): string {
-  if (status === 'running') return t('pages.agentRuns.statusRunning')
-  if (status === 'queued') return t('pages.agentRuns.statusQueued')
-  if (status === 'awaiting_confirm') return t('pages.agentRuns.statusAwaitingConfirm')
-  if (status === 'completed') return t('pages.agentRuns.statusCompleted')
-  if (status === 'failed') return t('pages.agentRuns.statusFailed')
-  if (status === 'canceled') return t('pages.agentRuns.statusCanceled')
-  return status || '-'
+  return statusOptions.value.find((option) => option.value === status)?.label || status || '-'
 }
 
 function sourceLabel(source: string): string {
-  if (source === 'cron') return t('pages.agentRuns.sourceCron')
-  if (source === 'trigger') return t('pages.agentRuns.sourceTrigger')
-  if (source === 'collab') return t('pages.agentRuns.sourceCollab')
-  if (source === 'manual') return t('pages.agentRuns.sourceManual')
-  return '-'
+  return runSourceLabel(source, t)
 }
 
 function agentName(agentId: string): string {

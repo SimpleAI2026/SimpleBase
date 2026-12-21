@@ -10,17 +10,7 @@
         @update:model-value="emit('update:pattern', $event)"
         @keydown.enter="emit('reload')"
       />
-      <Select :model-value="typeFilter" @update:model-value="(v: string) => emit('update:typeFilter', v)">
-        <SelectTrigger class="w-28 shrink-0 sm:w-32" size="sm"><SelectValue :placeholder="t('components.kvPanel.typePlaceholder')" /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">{{ t('components.kvPanel.typeAll') }}</SelectItem>
-          <SelectItem value="string">string</SelectItem>
-          <SelectItem value="hash">hash</SelectItem>
-          <SelectItem value="list">list</SelectItem>
-          <SelectItem value="set">set</SelectItem>
-          <SelectItem value="zset">zset</SelectItem>
-        </SelectContent>
-      </Select>
+      <SelectField bare :model-value="typeFilter" @update:model-value="(v: string) => emit('update:typeFilter', v)" class="w-28 shrink-0 sm:w-32" size="sm" :placeholder="t('components.kvPanel.typePlaceholder')" :options="typeOptions" />
     </div>
 
     <Alert v-if="readonly">
@@ -98,7 +88,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { computed, unref } from 'vue'
@@ -136,6 +126,14 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const typeOptions = computed(() => [
+  { value: 'all', label: t('components.kvPanel.typeAll') },
+  { value: 'string', label: 'string' },
+  { value: 'hash', label: 'hash' },
+  { value: 'list', label: 'list' },
+  { value: 'set', label: 'set' },
+  { value: 'zset', label: 'zset' }
+])
 
 function typeBadge(type: string): 'default' | 'secondary' | 'outline' | 'destructive' {
   switch (type) {

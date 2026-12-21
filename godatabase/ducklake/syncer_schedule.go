@@ -32,25 +32,19 @@ package ducklake
 
 import (
 	"context"
-	crand "crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/linkxzhou/SimpleBase/godatabase"
+	"github.com/linkxzhou/SimpleBase/godatabase/internal/syncx"
 	"go.uber.org/zap"
 )
 
 // randomWriterEpoch 生成进程级写纪元：非租约部署下用纳秒时间戳+随机低位，
 // 保证重启后 epoch 前进（与租约 epoch 的单调语义对齐）。
-func randomWriterEpoch() int64 {
-	var b [4]byte
-	if _, err := crand.Read(b[:]); err != nil {
-		return time.Now().UnixNano()
-	}
-	return time.Now().UnixNano()&^0xFF | int64(b[0])
-}
+func randomWriterEpoch() int64 { return syncx.RandomWriterEpoch() }
 
 // SetWriterEpoch 由租约管理器调用：获取租约后以租约 epoch 覆盖进程默认值。
 func (s *CatalogSyncer) SetWriterEpoch(dbID string, epoch int64) {
@@ -70,16 +64,6 @@ func (s *CatalogSyncer) writerEpochFor(dbID string) int64 {
 		return epoch
 	}
 	return s.WriterEpoch
-}
-
-// IsSplitBrain 返回指定库是否已被标记 split-brain。
-func (s *CatalogSyncer) IsSplitBrain(dbID string) bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.splitIDs[dbID]
 }
 
 // syncTimer 包装调度计时器：闭包捕获稳定指针做身份比对（B10）。

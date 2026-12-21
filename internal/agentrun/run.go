@@ -79,6 +79,8 @@ type DirectRunInput struct {
 	RetryOfRunID string
 	// ContinueOfRunID 表示续跑：保留目标 run 的正文与工具摘要，追加「从中断处继续」指令。
 	ContinueOfRunID string
+	// Locale 是调用方声明的回复语言（入口已归一为 zh-CN / en-US，未知为空）。
+	Locale string
 }
 
 // DirectRun 是已落库、待执行的 run。
@@ -115,55 +117,24 @@ func (s *Service) LookupThread(ctx context.Context, projectID, threadID string) 
 	return thread, err
 }
 
+type preparedDirectRun struct {
+	agent     systemdb.CloudAgent
+	skills    []string
+	content   string
+	retryUser *systemdb.AgentMessage
+	cont      *continueSource
+	early     *DirectRun
+}
+
 // StartDirectRun 处理固定助手会话的 run 创建：校验内容 / @ / 重试，落 run 行与用户消息，组装 RunRequest。
 // 群会话必须经 Plan 栅栏：工作区派发模式为 collaborative 时返回 ErrTurnsRequired。
 func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (DirectRun, error) {
-	if s.stopping.Load() {
-		return DirectRun{}, ErrStopping
-	}
-	threadID := in.Thread.ID
-	if strings.TrimSpace(in.Content) == "" && in.RetryOfRunID == "" && in.ContinueOfRunID == "" {
-		return DirectRun{}, ErrRunContentRequired
-	}
-	if in.RetryOfRunID != "" && in.ContinueOfRunID != "" {
-		return DirectRun{}, &InvalidError{Message: "retry_of_run_id and continue_of_run_id are mutually exclusive"}
-	}
-	if err := s.ports.Agents.SeedDefaultCloudAgentsWithCapabilities(ctx, in.ProjectID, s.cfg.Sandbox, s.cfg.SkillsCLI); err != nil {
-		return DirectRun{}, err
-	}
-	if len(in.Mentions) > 1 {
-		for _, mention := range in.Mentions[1:] {
-			if mention.AgentID != in.Mentions[0].AgentID {
-				return DirectRun{}, ErrMultipleAgents
-			}
-		}
-	}
-	agent, err := s.resolveDirectAgent(ctx, in.ProjectID, in.Thread, in.Mentions)
+	prep, err := s.prepareDirectRun(ctx, in)
 	if err != nil {
 		return DirectRun{}, err
 	}
-	// 技能由助手所属 module 决定（`@` 只点名助手，不能点名技能）。规划工具组（plan / explore / reflect）
-	// 在构造 RunRequest 时按会话历史装配，见 plan_tools.go。
-	skills := agentbridge.SkillsForModule(agent.Module)
-	// 重试校验（BUG-03）：目标 run 必须属于本 thread、状态 failed/canceled、且是 thread 最新一次 run。
-	retryUser, err := s.loadRetry(ctx, in.ProjectID, threadID, in.RetryOfRunID)
-	if err != nil {
-		return DirectRun{}, err
-	}
-	if retryUser != nil {
-		in.Content = retryUser.Content
-	}
-	// 续跑校验：目标 run 属于本 thread、终态可续（failed/canceled/completed）且错误可续跑。
-	cont, err := s.loadContinue(ctx, in.ProjectID, threadID, in.ContinueOfRunID)
-	if err != nil {
-		return DirectRun{}, err
-	}
-	// 续跑允许只带 continue_of_run_id：落库的 user 消息用一句「继续」，避免空消息。
-	if cont != nil && strings.TrimSpace(in.Content) == "" {
-		in.Content = "继续"
-	}
-	if !s.llmConfigured() {
-		return DirectRun{Agent: agent, LLMNotConfigured: true}, nil
+	if prep.early != nil {
+		return *prep.early, nil
 	}
 	if s.ports.Quota != nil {
 		if err := s.ports.Quota.CheckQuota(ctx, in.ProjectID, "llm"); err != nil {
@@ -175,18 +146,18 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 	}
 	claimID := uuid.NewString()
 	if s.runtime != nil {
-		if err := s.runtime.ClaimThread(threadID, claimID); err != nil {
+		if err := s.runtime.ClaimThread(in.Thread.ID, claimID); err != nil {
 			return DirectRun{}, err
 		}
-		defer s.runtime.ReleaseThread(threadID, claimID)
+		defer s.runtime.ReleaseThread(in.Thread.ID, claimID)
 	}
 	mentionsJSON, _ := json.Marshal(in.Mentions)
 	if len(in.Mentions) == 0 {
-		mentionsJSON, _ = json.Marshal([]Mention{{AgentID: agent.ID}})
+		mentionsJSON, _ = json.Marshal([]Mention{{AgentID: prep.agent.ID}})
 	}
 
 	// 并发槽位：立即可得 → running；已满 → queued，由 ExecuteRun 排队等待后转 running。
-	release, acquired := s.scheduler.TryAcquire(agent.ID, s.concurrencyLimit(agent))
+	release, acquired := s.scheduler.TryAcquire(prep.agent.ID, s.concurrencyLimit(prep.agent))
 	releaseSlot := func() {
 		if release != nil {
 			release()
@@ -198,10 +169,9 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 		status = systemdb.AgentRunQueued
 	}
 
-	now := time.Now().UTC()
 	run, err := s.ports.Runs.CreateAgentRun(ctx, systemdb.AgentRun{
-		ID: claimID, ThreadID: threadID, ProjectID: in.ProjectID, AgentID: agent.ID,
-		Status: status, StartedAt: now, RetryOfRunID: in.RetryOfRunID,
+		ID: claimID, ThreadID: in.Thread.ID, ProjectID: in.ProjectID, AgentID: prep.agent.ID,
+		Status: status, StartedAt: time.Now().UTC(), RetryOfRunID: in.RetryOfRunID,
 		InitiatorID: in.Principal.Actor(), Source: systemdb.AgentRunSourceManual,
 	})
 	if err != nil {
@@ -210,12 +180,12 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 	}
 	// 重试复用原 user 消息，不再 Append（BUG-03）。续跑每次都是新的一轮用户指令，照常落库。
 	var userMsg systemdb.AgentMessage
-	if retryUser != nil {
-		userMsg = *retryUser
+	if prep.retryUser != nil {
+		userMsg = *prep.retryUser
 	} else {
 		userMsg, err = s.ports.Runs.AppendAgentMessage(ctx, systemdb.AgentMessage{
-			ThreadID: threadID, ProjectID: in.ProjectID, Role: "user", Content: in.Content,
-			AgentID: agent.ID, MentionsJSON: string(mentionsJSON), RunID: run.ID,
+			ThreadID: in.Thread.ID, ProjectID: in.ProjectID, Role: "user", Content: prep.content,
+			AgentID: prep.agent.ID, MentionsJSON: string(mentionsJSON), RunID: run.ID,
 		})
 		if err != nil {
 			releaseSlot()
@@ -225,36 +195,85 @@ func (s *Service) StartDirectRun(ctx context.Context, in DirectRunInput) (Direct
 	histMode := historyModeNormal
 	if in.RetryOfRunID != "" {
 		histMode = historyModeRetry
-	} else if cont != nil {
+	} else if prep.cont != nil {
 		histMode = historyModeContinue
 	}
-	hist, err := s.historyForRun(ctx, in.ProjectID, threadID, userMsg, in.RetryOfRunID, histMode)
+	hist, err := s.historyForRun(ctx, in.ProjectID, in.Thread.ID, userMsg, in.RetryOfRunID, histMode)
 	if err != nil {
 		releaseSlot()
 		return DirectRun{}, err
 	}
-	userText := in.Content
-	if cont != nil {
-		// 续跑可以只带 continue_of_run_id（客户端不需要重复输入）：补一条默认指令。
-		if strings.TrimSpace(userText) == "" {
-			userText = "继续"
-		}
-		// 把目标 run 的进度摘要前置到本轮用户输入，要求从中断处继续。
-		userText = continueInstruction(cont) + "\n\n" + userText
+	userText := prep.content
+	if prep.cont != nil {
+		// 续跑把目标 run 的进度摘要前置到本轮用户输入，要求从中断处继续。
+		userText = continueInstruction(prep.cont) + "\n\n" + userText
 	}
 
 	// 身份与历史消息在边界转换成模块 DTO：gocloudagent 是独立模块，
 	// 只认识自己的无密钥类型（见 internal/agentbridge）。
 	req := cloudagent.RunRequest{
-		Agent: agentbridge.Agent(agent), ThreadID: threadID, RunID: run.ID, UserText: userText,
+		Agent: agentbridge.Agent(prep.agent), ThreadID: in.Thread.ID, RunID: run.ID, UserText: userText,
 		History: agentbridge.Messages(hist), Stream: in.Stream, Subject: in.Principal.Actor(),
 		Context: agentbridge.RunContext{
-			ProjectID: in.ProjectID, Principal: in.Principal, Skills: skills,
-			IdentityMode:  agent.IdentityMode,
-			PlanningTools: s.runPlanningTools(ctx, in.ProjectID, run.ID, agent, hist),
+			ProjectID: in.ProjectID, Principal: in.Principal, Skills: prep.skills,
+			IdentityMode:  prep.agent.IdentityMode,
+			Locale:        in.Locale,
+			Guardrails:    runGuardrails(prep.agent),
+			PlanningTools: s.runPlanningTools(ctx, in.ProjectID, run.ID, prep.agent, hist),
 		},
 	}
-	return DirectRun{Run: run, Agent: agent, Request: req, Release: release, Queued: !acquired}, nil
+	return DirectRun{Run: run, Agent: prep.agent, Request: req, Release: release, Queued: !acquired}, nil
+}
+
+func (s *Service) prepareDirectRun(ctx context.Context, in DirectRunInput) (preparedDirectRun, error) {
+	if s.stopping.Load() {
+		return preparedDirectRun{}, ErrStopping
+	}
+	if strings.TrimSpace(in.Content) == "" && in.RetryOfRunID == "" && in.ContinueOfRunID == "" {
+		return preparedDirectRun{}, ErrRunContentRequired
+	}
+	if in.RetryOfRunID != "" && in.ContinueOfRunID != "" {
+		return preparedDirectRun{}, &InvalidError{Message: "retry_of_run_id and continue_of_run_id are mutually exclusive"}
+	}
+	if err := s.ports.Agents.SeedDefaultCloudAgentsWithCapabilities(ctx, in.ProjectID, s.cfg.Sandbox, s.cfg.SkillsCLI); err != nil {
+		return preparedDirectRun{}, err
+	}
+	if len(in.Mentions) > 1 {
+		for _, mention := range in.Mentions[1:] {
+			if mention.AgentID != in.Mentions[0].AgentID {
+				return preparedDirectRun{}, ErrMultipleAgents
+			}
+		}
+	}
+	agent, err := s.resolveDirectAgent(ctx, in.ProjectID, in.Thread, in.Mentions)
+	if err != nil {
+		return preparedDirectRun{}, err
+	}
+	// 技能由助手所属 module 决定（`@` 只点名助手，不能点名技能）。规划工具组（plan / explore / reflect）
+	// 在构造 RunRequest 时按会话历史装配，见 plan_tools.go。
+	skills := agentbridge.SkillsForModule(agent.Module)
+	// 重试校验（BUG-03）：目标 run 必须属于本 thread、状态 failed/canceled、且是 thread 最新一次 run。
+	retryUser, err := s.loadRetry(ctx, in.ProjectID, in.Thread.ID, in.RetryOfRunID)
+	if err != nil {
+		return preparedDirectRun{}, err
+	}
+	content := in.Content
+	if retryUser != nil {
+		content = retryUser.Content
+	}
+	// 续跑校验：目标 run 属于本 thread、终态可续（failed/canceled/completed）且错误可续跑。
+	cont, err := s.loadContinue(ctx, in.ProjectID, in.Thread.ID, in.ContinueOfRunID)
+	if err != nil {
+		return preparedDirectRun{}, err
+	}
+	// 续跑允许只带 continue_of_run_id：落库的 user 消息用一句「继续」，避免空消息。
+	if cont != nil && strings.TrimSpace(content) == "" {
+		content = "继续"
+	}
+	if !s.llmConfigured() {
+		return preparedDirectRun{early: &DirectRun{Agent: agent, LLMNotConfigured: true}}, nil
+	}
+	return preparedDirectRun{agent: agent, skills: skills, content: content, retryUser: retryUser, cont: cont}, nil
 }
 
 // resolveDirectAgent 解析固定助手会话这次 run 的目标助手，并校验：
@@ -566,6 +585,8 @@ func (s *Service) ExecuteRun(extra context.Context, d DirectRun, emit func(cloud
 				emit(ev)
 			}
 		})
+		s.setRunObserver(d.Run.ID, onEvent)
+		defer s.clearRunObserver(d.Run.ID)
 	}
 	res, runErr := s.runtime.StartRun(runCtx, d.Request, onEvent)
 	out.Result, out.RunErr = res, runErr
@@ -620,6 +641,9 @@ func (s *Service) CancelRun(ctx context.Context, projectID, runID string) (syste
 		_ = s.transitionRun(ctx, run, systemdb.AgentRunCanceled, "canceled", nil, &finished)
 		run.Status = systemdb.AgentRunCanceled
 		run.FinishedAt = finished
+	}
+	if s.questions != nil {
+		s.questions.DropRun(runID)
 	}
 	// run 已终止，残留的 pending 审批不可能再被执行，直接作废，
 	// 避免审批页留下永远点不动的待办。
@@ -771,6 +795,9 @@ func (s *Service) finishRun(ctx context.Context, run systemdb.AgentRun, agent sy
 	if err := s.transitionRun(ctx, run, status, detail, nil, &finished); err != nil {
 		return err
 	}
+	if s.questions != nil {
+		s.questions.DropRun(run.ID)
+	}
 	if err := s.ports.Runs.UpdateAgentRunMetrics(ctx, run.ProjectID, run.ID, systemdb.AgentRun{
 		DurationMS: res.DurationMS, PromptTokens: res.PromptTokens, CompletionTokens: res.CompletionTokens,
 		ReasoningTokens: res.ReasoningTokens, CachedTokens: res.CachedTokens, ToolCalls: res.ToolCalls,
@@ -869,6 +896,19 @@ func (s *Service) concurrencyLimit(agent systemdb.CloudAgent) int {
 	return defaultMaxConcurrency
 }
 
+// runGuardrails 把助手记录里的重复调用护栏阈值转成运行时限制。
+// 负值按 0 处理，零值仍由运行时归一为默认 4/8；越界组合由 GuardLimits.normalize 兜底。
+func runGuardrails(agent systemdb.CloudAgent) cloudagent.GuardrailLimits {
+	warn, pause := agent.Guardrails.RepeatWarn, agent.Guardrails.RepeatPause
+	if warn < 0 {
+		warn = 0
+	}
+	if pause < 0 {
+		pause = 0
+	}
+	return cloudagent.GuardrailLimits{Warn: warn, Pause: pause}
+}
+
 // convergeQueuedRuns 把上一进程残留的 queued 行落 failed + error_code=interrupted：
 // 排队只在进程内调度，重启后不会有人再执行它们（Converge 启动时调用一次）。
 func (s *Service) convergeQueuedRuns(ctx context.Context) {
@@ -951,14 +991,26 @@ func (s *Service) RunMCPSession(ctx context.Context, projectID, runID string, p 
 		if ev.RunID == "" {
 			ev.RunID = run.ID
 		}
-		s.AppendEvent(run.ID, ev)
+		if s.runtime != nil {
+			switch ev.Type {
+			case cloudagent.EventTypeQuestionRequired:
+				s.runtime.PauseIdle(run.ID)
+			case cloudagent.EventTypeQuestionResolved:
+				s.runtime.ResumeIdle(run.ID)
+			}
+		}
+		s.emitRunMCPEvent(run.ID, ev)
 	}
 	tools := make([]agentbridge.MCPTool, 0, 16)
 	if provider := s.provider(); provider != nil {
 		spec := agentbridge.Agent(agent)
 		spec.Writable = writable
+		subject := run.InitiatorID
+		if subject == "" {
+			subject = p.Actor()
+		}
 		set, err := provider.MCPTools(cloudagent.RunRequest{
-			Agent: spec, RunID: run.ID, ThreadID: run.ThreadID, Context: rc, Headless: rc.Headless,
+			Agent: spec, RunID: run.ID, ThreadID: run.ThreadID, Context: rc, Headless: rc.Headless, Subject: subject,
 		})
 		if err != nil {
 			return RunMCPSession{}, err
@@ -992,6 +1044,8 @@ type AgentRunInput struct {
 	Principal auth.Principal
 	Content   string
 	Stream    bool
+	// Locale 是调用方声明的回复语言（入口已归一，未知为空）。
+	Locale string
 }
 
 // StartAgentRun 为指定助手新建会话并落一次 run（集群门户的一键运行入口）。
@@ -1020,6 +1074,6 @@ func (s *Service) StartAgentRun(ctx context.Context, in AgentRunInput) (DirectRu
 	}
 	return s.StartDirectRun(ctx, DirectRunInput{
 		ProjectID: in.ProjectID, Thread: thread, Principal: in.Principal,
-		Content: in.Content, Stream: in.Stream,
+		Content: in.Content, Stream: in.Stream, Locale: in.Locale,
 	})
 }

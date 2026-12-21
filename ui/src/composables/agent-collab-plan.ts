@@ -166,3 +166,7 @@ function emptyDecision(): AgentPlanDecision {
     progress: { percent: 0, note: '' }, findings: [], unknowns: [], shouldSummarize: false
   }
 }
+
+
+/** 协作 Plan 应用与确认层的返回类型。 */
+export type CollabPlan = ReturnType<typeof createCollabPlan>

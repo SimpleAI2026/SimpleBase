@@ -49,44 +49,57 @@ func (r *SQLOAuth2Repository) written(ctx context.Context) {
 	}
 }
 
-// GetProvider 读取 provider 配置；无记录返回 auth.ErrOAuth2NotFound。
-func (r *SQLOAuth2Repository) GetProvider(ctx context.Context, projectID, provider string) (auth.OAuth2Provider, error) {
-	row := r.db.QueryRowContext(ctx,
-		`SELECT project_id, provider, enabled, client_id, client_secret, updated_at
-		 FROM sys_project_oauth_providers WHERE project_id = ? AND provider = ?`, projectID, provider)
+func scanOAuth2Provider(row rowScanner) (auth.OAuth2Provider, error) {
 	var p auth.OAuth2Provider
 	var enabled int64
-	err := row.Scan(&p.ProjectID, &p.Provider, &enabled, &p.ClientID, &p.ClientSecret, &p.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return auth.OAuth2Provider{ProjectID: projectID, Provider: provider}, auth.ErrOAuth2NotFound
-	}
-	if err != nil {
+	if err := row.Scan(&p.ProjectID, &p.Provider, &enabled, &p.ClientID, &p.ClientSecret, &p.UpdatedAt); err != nil {
 		return auth.OAuth2Provider{}, err
 	}
 	p.Enabled = enabled != 0
 	return p, nil
 }
 
+func scanOAuth2Settings(row rowScanner) (auth.OAuth2Settings, error) {
+	var s auth.OAuth2Settings
+	var originsJSON string
+	var autoSignup int64
+	if err := row.Scan(&s.ProjectID, &originsJSON, &autoSignup, &s.UpdatedAt); err != nil {
+		return auth.OAuth2Settings{}, err
+	}
+	s.AutoSignup = autoSignup != 0
+	_ = json.Unmarshal([]byte(originsJSON), &s.ReturnOrigins)
+	return s, nil
+}
+
+func scanOAuth2Identity(row rowScanner) (auth.OAuth2Identity, error) {
+	var ident auth.OAuth2Identity
+	err := row.Scan(&ident.ID, &ident.ProjectID, &ident.EndUserID, &ident.Provider, &ident.ProviderUserID, &ident.Email, &ident.CreatedAt)
+	return ident, err
+}
+
+func scanOAuth2Flow(row rowScanner) (auth.OAuth2Flow, error) {
+	var f auth.OAuth2Flow
+	err := row.Scan(&f.State, &f.ProjectID, &f.Provider, &f.CodeVerifier, &f.ReturnURL, &f.RedirectURI, &f.AuthCode, &f.LoginCodeHash, &f.Status, &f.ExpiresAt)
+	return f, err
+}
+
+// GetProvider 读取 provider 配置；无记录返回 auth.ErrOAuth2NotFound。
+func (r *SQLOAuth2Repository) GetProvider(ctx context.Context, projectID, provider string) (auth.OAuth2Provider, error) {
+	p, err := queryOneDB(ctx, r.db, scanOAuth2Provider,
+		`SELECT project_id, provider, enabled, client_id, client_secret, updated_at
+		 FROM sys_project_oauth_providers WHERE project_id = ? AND provider = ?`, projectID, provider)
+	return mapNoRows(p, err, auth.OAuth2Provider{ProjectID: projectID, Provider: provider}, auth.ErrOAuth2NotFound)
+}
+
 // ListProviders 列出项目全部 provider 配置；无记录返回空切片。
 func (r *SQLOAuth2Repository) ListProviders(ctx context.Context, projectID string) ([]auth.OAuth2Provider, error) {
-	rows, err := r.db.QueryContext(ctx,
+	out, err := queryListDB(ctx, r.db, scanOAuth2Provider,
 		`SELECT project_id, provider, enabled, client_id, client_secret, updated_at
 		 FROM sys_project_oauth_providers WHERE project_id = ? ORDER BY provider`, projectID)
-	if err != nil {
+	if err != nil || len(out) == 0 {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []auth.OAuth2Provider
-	for rows.Next() {
-		var p auth.OAuth2Provider
-		var enabled int64
-		if err := rows.Scan(&p.ProjectID, &p.Provider, &enabled, &p.ClientID, &p.ClientSecret, &p.UpdatedAt); err != nil {
-			return nil, err
-		}
-		p.Enabled = enabled != 0
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // PutProvider 以 (project_id, provider) 为键 upsert provider 配置。
@@ -110,22 +123,10 @@ func (r *SQLOAuth2Repository) PutProvider(ctx context.Context, p auth.OAuth2Prov
 
 // GetSettings 读取项目 OAuth2 设置；无记录返回 auth.ErrOAuth2NotFound。
 func (r *SQLOAuth2Repository) GetSettings(ctx context.Context, projectID string) (auth.OAuth2Settings, error) {
-	row := r.db.QueryRowContext(ctx,
+	s, err := queryOneDB(ctx, r.db, scanOAuth2Settings,
 		`SELECT project_id, return_origins_json, auto_signup, updated_at
 		 FROM sys_project_oauth_settings WHERE project_id = ?`, projectID)
-	var s auth.OAuth2Settings
-	var originsJSON string
-	var autoSignup int64
-	err := row.Scan(&s.ProjectID, &originsJSON, &autoSignup, &s.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return auth.OAuth2Settings{}, auth.ErrOAuth2NotFound
-	}
-	if err != nil {
-		return auth.OAuth2Settings{}, err
-	}
-	s.AutoSignup = autoSignup != 0
-	_ = json.Unmarshal([]byte(originsJSON), &s.ReturnOrigins)
-	return s, nil
+	return mapNoRows(s, err, auth.OAuth2Settings{}, auth.ErrOAuth2NotFound)
 }
 
 // PutSettings 保存项目 OAuth2 设置（先删后插）。
@@ -155,16 +156,11 @@ func (r *SQLOAuth2Repository) PutSettings(ctx context.Context, s auth.OAuth2Sett
 
 // GetIdentity 按 (project_id, provider, provider_user_id) 读取身份关联。
 func (r *SQLOAuth2Repository) GetIdentity(ctx context.Context, projectID, provider, providerUserID string) (auth.OAuth2Identity, error) {
-	row := r.db.QueryRowContext(ctx,
+	ident, err := queryOneDB(ctx, r.db, scanOAuth2Identity,
 		`SELECT id, project_id, end_user_id, provider, provider_user_id, email, created_at
 		 FROM sys_end_user_oauth_identities
 		 WHERE project_id = ? AND provider = ? AND provider_user_id = ?`, projectID, provider, providerUserID)
-	var ident auth.OAuth2Identity
-	err := row.Scan(&ident.ID, &ident.ProjectID, &ident.EndUserID, &ident.Provider, &ident.ProviderUserID, &ident.Email, &ident.CreatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return auth.OAuth2Identity{}, auth.ErrOAuth2NotFound
-	}
-	return ident, err
+	return mapNoRows(ident, err, auth.OAuth2Identity{}, auth.ErrOAuth2NotFound)
 }
 
 // CreateIdentity 写入身份关联。
@@ -181,34 +177,24 @@ func (r *SQLOAuth2Repository) CreateIdentity(ctx context.Context, ident auth.OAu
 
 // ListIdentities 列出项目全部身份关联（按 end_user_id 排序）。
 func (r *SQLOAuth2Repository) ListIdentities(ctx context.Context, projectID string) ([]auth.OAuth2Identity, error) {
-	rows, err := r.db.QueryContext(ctx,
+	out, err := queryListDB(ctx, r.db, scanOAuth2Identity,
 		`SELECT id, project_id, end_user_id, provider, provider_user_id, email, created_at
 		 FROM sys_end_user_oauth_identities WHERE project_id = ? ORDER BY end_user_id, provider`, projectID)
-	if err != nil {
+	if err != nil || len(out) == 0 {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []auth.OAuth2Identity
-	for rows.Next() {
-		var ident auth.OAuth2Identity
-		if err := rows.Scan(&ident.ID, &ident.ProjectID, &ident.EndUserID, &ident.Provider, &ident.ProviderUserID, &ident.Email, &ident.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, ident)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // DeleteIdentity 解除某个终端用户的指定 provider 关联。
 func (r *SQLOAuth2Repository) DeleteIdentity(ctx context.Context, projectID, endUserID, provider string) error {
-	res, err := r.db.ExecContext(ctx,
+	if err := execAffectOneDB(ctx, r.db,
 		`DELETE FROM sys_end_user_oauth_identities WHERE project_id = ? AND end_user_id = ? AND provider = ?`,
-		projectID, endUserID, provider)
-	if err != nil {
+		projectID, endUserID, provider); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return auth.ErrOAuth2NotFound
+		}
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return auth.ErrOAuth2NotFound
 	}
 	r.written(ctx)
 	return nil
@@ -225,15 +211,10 @@ func (r *SQLOAuth2Repository) CreateFlow(ctx context.Context, f auth.OAuth2Flow)
 
 // GetFlow 按 state 读取授权流程。
 func (r *SQLOAuth2Repository) GetFlow(ctx context.Context, state string) (auth.OAuth2Flow, error) {
-	row := r.db.QueryRowContext(ctx,
+	f, err := queryOneDB(ctx, r.db, scanOAuth2Flow,
 		`SELECT state, project_id, provider, code_verifier, return_url, redirect_uri, auth_code, login_code_hash, status, expires_at
 		 FROM sys_end_user_oauth_flows WHERE state = ?`, state)
-	var f auth.OAuth2Flow
-	err := row.Scan(&f.State, &f.ProjectID, &f.Provider, &f.CodeVerifier, &f.ReturnURL, &f.RedirectURI, &f.AuthCode, &f.LoginCodeHash, &f.Status, &f.ExpiresAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return auth.OAuth2Flow{}, auth.ErrOAuth2NotFound
-	}
-	return f, err
+	return mapNoRows(f, err, auth.OAuth2Flow{}, auth.ErrOAuth2NotFound)
 }
 
 // UpdateFlow 回写授权流程（授权 code、login_code 哈希与状态）。
@@ -246,20 +227,12 @@ func (r *SQLOAuth2Repository) UpdateFlow(ctx context.Context, f auth.OAuth2Flow)
 
 // CountPendingFlows 统计项目未过期且 pending 的流程数。
 func (r *SQLOAuth2Repository) CountPendingFlows(ctx context.Context, projectID string, now time.Time) (int64, error) {
-	var n int64
-	err := r.db.QueryRowContext(ctx,
+	return queryScalarDB[int64](ctx, r.db,
 		`SELECT COUNT(*) FROM sys_end_user_oauth_flows WHERE project_id = ? AND status = ? AND expires_at > ?`,
-		projectID, auth.OAuth2FlowPending, now).Scan(&n)
-	return n, err
+		projectID, auth.OAuth2FlowPending, now)
 }
 
 // DeleteExpiredFlows 删除已过期流程。
 func (r *SQLOAuth2Repository) DeleteExpiredFlows(ctx context.Context, before time.Time) (int64, error) {
-	res, err := r.db.ExecContext(ctx,
-		`DELETE FROM sys_end_user_oauth_flows WHERE expires_at <= ?`, before)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	return execRowsDB(ctx, r.db, `DELETE FROM sys_end_user_oauth_flows WHERE expires_at <= ?`, before)
 }

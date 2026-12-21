@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cache, godatabase/cmd, godatabase/ducklake, godatabase/filedb 等 16 个
+//	[上游] godatabase/cache, tools/godb-cli, godatabase/ducklake, godatabase/filedb 等 16 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/runtime.go
@@ -72,6 +72,8 @@ var (
 	ErrDatabaseNotReady = errors.New("database: target database is not ready")
 	// ErrWriterUnavailable 表示本实例不是可写实例，禁止 ReadWrite 访问。
 	ErrWriterUnavailable = errors.New("database: this instance is not writable")
+	// ErrWriteConflict 表示并发写同一行引发的乐观并发冲突，重试仍未成功；客户端可稍后重试。
+	ErrWriteConflict = errors.New("database: concurrent write conflict")
 	// ErrRowLimitExceeded 表示查询结果超过 maxRows，Query 必须停止扫描而非静默截断。
 	ErrRowLimitExceeded = errors.New("database: row limit exceeded")
 	// ErrRegistryClosed 表示 Registry 已开始关闭，不再接受新的 Acquire。

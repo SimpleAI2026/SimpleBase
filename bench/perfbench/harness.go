@@ -33,12 +33,14 @@ package perfbench
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/linkxzhou/SimpleBase/internal/app"
@@ -61,7 +63,8 @@ type benchEnv struct {
 	// 用户压测库：Setup 内通过 HTTP 建库后回填。
 	UserDBID string
 
-	baseCtx context.Context
+	baseCtx    context.Context
+	userDBName string
 }
 
 // benchProjectName 是压测项目展示名（每次压测新建，包含随机后缀）。
@@ -92,10 +95,23 @@ func newEnv(ctx context.Context, cacheRoot string) (*benchEnv, error) {
 }
 
 // bootstrapProject 登录超管 → 建项目 → 签发全权限 Key。
+// 引导账号首登命中 must_change_password（423）时先完成初始改密再重登，
+// 保证全新实例与已初始化实例都可自举。
 func (e *benchEnv) bootstrapProject(ctx context.Context) error {
 	token, err := e.login(auth.BootstrapUsername, auth.DefaultBootstrapPassword)
 	if err != nil {
-		return fmt.Errorf("perfbench: login: %w", err)
+		var he *httpError
+		if errors.As(err, &he) && he.Code == http.StatusLocked && strings.Contains(he.Body, "must_change_password") {
+			if err := e.changeInitialPassword(); err != nil {
+				return err
+			}
+			token, err = e.login(auth.BootstrapUsername, benchBootstrapPassword)
+			if err != nil {
+				return fmt.Errorf("perfbench: login: %w", err)
+			}
+		} else {
+			return fmt.Errorf("perfbench: login: %w", err)
+		}
 	}
 	e.AccessToken = token
 
@@ -113,6 +129,17 @@ func (e *benchEnv) bootstrapProject(ctx context.Context) error {
 	return nil
 }
 
+// benchBootstrapPassword 是压测自举完成初始改密后的引导账号密码（仅压测临时实例使用）。
+const benchBootstrapPassword = "Perfbench#Bootstrap2026"
+
+// httpError 携带状态码与响应体，供自举逻辑识别 must_change_password。
+type httpError struct {
+	Code int
+	Body string
+}
+
+func (e *httpError) Error() string { return fmt.Sprintf("http %d: %s", e.Code, e.Body) }
+
 func (e *benchEnv) login(username, password string) (string, error) {
 	code, body, err := e.doWithToken("", "POST", "/v1/auth/login", map[string]string{
 		"username": username,
@@ -122,7 +149,7 @@ func (e *benchEnv) login(username, password string) (string, error) {
 		return "", err
 	}
 	if code != http.StatusOK {
-		return "", fmt.Errorf("http %d: %s", code, body)
+		return "", &httpError{Code: code, Body: string(body)}
 	}
 	var resp struct {
 		AccessToken string `json:"access_token"`
@@ -134,6 +161,23 @@ func (e *benchEnv) login(username, password string) (string, error) {
 		return "", fmt.Errorf("empty access_token")
 	}
 	return resp.AccessToken, nil
+}
+
+// changeInitialPassword 走 POST /v1/auth/password/initial 完成引导账号初始改密。
+// 改密成功会直接签发正式 TokenPair，这里统一以重登收尾简化状态。
+func (e *benchEnv) changeInitialPassword() error {
+	code, body, err := e.doWithToken("", "POST", "/v1/auth/password/initial", map[string]string{
+		"username":     auth.BootstrapUsername,
+		"old_password": auth.DefaultBootstrapPassword,
+		"new_password": benchBootstrapPassword,
+	})
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("perfbench: initial password change: %w", &httpError{Code: code, Body: string(body)})
+	}
+	return nil
 }
 
 func (e *benchEnv) createProject() (string, error) {
@@ -274,7 +318,10 @@ func defaultBenchConfig() config.Config {
 				},
 			},
 		},
-		Auth: config.AuthConfig{APIKeyHashSecret: "perfbench-secret"},
+		Auth: config.AuthConfig{
+			APIKeyHashSecret: "perfbench-secret",
+			SessionSecret:    config.DeriveSessionSecret("perfbench-secret"),
+		},
 		Limits: config.LimitsConfig{
 			MaxRequestBytes:      1 << 20,
 			MaxQueryRows:         1000,
@@ -403,13 +450,29 @@ func (e *benchEnv) createDatabase(name string) (string, error) {
 	return "", fmt.Errorf("perfbench: database %s conflict but not found in list", name)
 }
 
-// setupUserDB 建压测用户库并建基准表（幂等）。
+// setupUserDB 建压测用户库并建基准表（幂等）；不同命名用例使用独立项目，避免样本互相污染。
 func (e *benchEnv) setupUserDB(name string) error {
-	id, err := e.createDatabase(name)
-	if err != nil {
-		return err
+	if e.userDBName != "" && e.userDBName != name {
+		projectID, err := e.createProject()
+		if err != nil {
+			return err
+		}
+		e.ProjectID = projectID
+		e.UserDBID = ""
+		key, err := e.issueAPIKey()
+		if err != nil {
+			return err
+		}
+		e.APIKey = key
 	}
-	e.UserDBID = id
+	e.userDBName = name
+	if e.UserDBID == "" {
+		id, err := e.createDatabase(name)
+		if err != nil {
+			return err
+		}
+		e.UserDBID = id
+	}
 	code, body, err := e.Do("POST", e.sqlPath("execute"), map[string]any{
 		"sql": "CREATE TABLE IF NOT EXISTS bench_rows (id VARCHAR NOT NULL, payload VARCHAR NOT NULL, seq BIGINT NOT NULL)",
 	})

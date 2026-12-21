@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cache, godatabase/cmd, godatabase/ducklake, godatabase/filedb 等 16 个
+//	[上游] godatabase/cache, tools/godb-cli, godatabase/ducklake, godatabase/filedb 等 16 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/spec_test.go

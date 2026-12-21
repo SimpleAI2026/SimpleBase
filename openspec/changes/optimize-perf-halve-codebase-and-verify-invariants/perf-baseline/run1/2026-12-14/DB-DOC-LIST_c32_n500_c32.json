@@ -1,0 +1,30 @@
+{
+  "case": "DB-DOC-LIST",
+  "scenario": "c32_n500",
+  "endpoint": "data.list",
+  "concurrency": 32,
+  "samples": 480,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "2.594002916s",
+  "rps": 185.042197539303,
+  "latency_ms": {
+    "p50": 150.507125,
+    "p90": 247.625542,
+    "p95": 295.928625,
+    "p99": 353.279792,
+    "max": 438.521917,
+    "mean": 163.63048396458322
+  },
+  "stage_share_percent": {
+    "total": 78324.25,
+    "unattributed_ms": 78324.25
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

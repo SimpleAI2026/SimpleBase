@@ -1,0 +1,66 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/linkxzhou/SimpleBase/gofunction/internal/interp
+cpu: Apple M4 Pro
+BenchmarkExecArithLoop-14      	   27232	     86907 ns/op	   30408 B/op	    1835 allocs/op
+BenchmarkExecArithLoop-14      	   28113	     84680 ns/op	   30409 B/op	    1835 allocs/op
+BenchmarkExecArithLoop-14      	   28491	     85201 ns/op	   30411 B/op	    1835 allocs/op
+BenchmarkExecArithLoop-14      	   28244	     85083 ns/op	   30418 B/op	    1835 allocs/op
+BenchmarkExecArithLoop-14      	   28165	     84762 ns/op	   30409 B/op	    1835 allocs/op
+BenchmarkExecCall100-14        	  320954	      7609 ns/op	    1501 B/op	      31 allocs/op
+BenchmarkExecCall100-14        	  313480	      7529 ns/op	    1501 B/op	      31 allocs/op
+BenchmarkExecCall100-14        	  319982	      7618 ns/op	    1500 B/op	      31 allocs/op
+BenchmarkExecCall100-14        	  319932	      7533 ns/op	    1503 B/op	      31 allocs/op
+BenchmarkExecCall100-14        	  288590	      7731 ns/op	    1502 B/op	      31 allocs/op
+BenchmarkExecGcdLoop-14        	   21218	    113392 ns/op	   30177 B/op	    1218 allocs/op
+BenchmarkExecGcdLoop-14        	   20868	    114628 ns/op	   30183 B/op	    1218 allocs/op
+BenchmarkExecGcdLoop-14        	   20946	    114520 ns/op	   30183 B/op	    1218 allocs/op
+BenchmarkExecGcdLoop-14        	   21068	    114135 ns/op	   30186 B/op	    1218 allocs/op
+BenchmarkExecGcdLoop-14        	   21043	    113869 ns/op	   30177 B/op	    1218 allocs/op
+BenchmarkExecNestedLoop-14     	   22143	    107837 ns/op	   45461 B/op	    2775 allocs/op
+BenchmarkExecNestedLoop-14     	   21291	    110030 ns/op	   45459 B/op	    2775 allocs/op
+BenchmarkExecNestedLoop-14     	   22305	    107665 ns/op	   45467 B/op	    2775 allocs/op
+BenchmarkExecNestedLoop-14     	   21331	    109301 ns/op	   45468 B/op	    2775 allocs/op
+BenchmarkExecNestedLoop-14     	   22252	    106929 ns/op	   45482 B/op	    2775 allocs/op
+BenchmarkExecFloatLoop-14      	   13192	    183008 ns/op	  161391 B/op	   10013 allocs/op
+BenchmarkExecFloatLoop-14      	   12846	    187333 ns/op	  161419 B/op	   10013 allocs/op
+BenchmarkExecFloatLoop-14      	   12890	    186193 ns/op	  161440 B/op	   10013 allocs/op
+BenchmarkExecFloatLoop-14      	   12994	    184871 ns/op	  161392 B/op	   10013 allocs/op
+BenchmarkExecFloatLoop-14      	   12934	    185317 ns/op	  161377 B/op	   10013 allocs/op
+BenchmarkExecFib18-14          	    5368	    450296 ns/op	    1209 B/op	      13 allocs/op
+BenchmarkExecFib18-14          	    5394	    450165 ns/op	    1209 B/op	      13 allocs/op
+BenchmarkExecFib18-14          	    5355	    449962 ns/op	    1209 B/op	      13 allocs/op
+BenchmarkExecFib18-14          	    5408	    449869 ns/op	    1222 B/op	      13 allocs/op
+BenchmarkExecFib18-14          	    5505	    438925 ns/op	    1209 B/op	      13 allocs/op
+BenchmarkExecSlice100-14       	   30086	     78210 ns/op	  107308 B/op	    2444 allocs/op
+BenchmarkExecSlice100-14       	   30919	     78489 ns/op	  107339 B/op	    2444 allocs/op
+BenchmarkExecSlice100-14       	   29469	     81714 ns/op	  107387 B/op	    2444 allocs/op
+BenchmarkExecSlice100-14       	   29298	     82748 ns/op	  107399 B/op	    2444 allocs/op
+BenchmarkExecSlice100-14       	   28960	     81423 ns/op	  107340 B/op	    2444 allocs/op
+BenchmarkExecMap100-14         	  101295	     23256 ns/op	   11784 B/op	     336 allocs/op
+BenchmarkExecMap100-14         	  101876	     23249 ns/op	   11776 B/op	     336 allocs/op
+BenchmarkExecMap100-14         	  104982	     22989 ns/op	   11779 B/op	     336 allocs/op
+BenchmarkExecMap100-14         	  101936	     23409 ns/op	   11780 B/op	     336 allocs/op
+BenchmarkExecMap100-14         	  102418	     23078 ns/op	   11787 B/op	     336 allocs/op
+BenchmarkExecString100-14      	   88900	     26489 ns/op	   31602 B/op	     711 allocs/op
+BenchmarkExecString100-14      	   87206	     26851 ns/op	   31619 B/op	     711 allocs/op
+BenchmarkExecString100-14      	   89809	     26685 ns/op	   31621 B/op	     711 allocs/op
+BenchmarkExecString100-14      	   89958	     27483 ns/op	   31612 B/op	     711 allocs/op
+BenchmarkExecString100-14      	   88510	     27739 ns/op	   31620 B/op	     711 allocs/op
+BenchmarkExecExternal100-14    	  130159	     18509 ns/op	    7652 B/op	     314 allocs/op
+BenchmarkExecExternal100-14    	  129522	     18833 ns/op	    7657 B/op	     314 allocs/op
+BenchmarkExecExternal100-14    	  128968	     18522 ns/op	    7660 B/op	     314 allocs/op
+BenchmarkExecExternal100-14    	  131342	     18532 ns/op	    7663 B/op	     314 allocs/op
+BenchmarkExecExternal100-14    	  129262	     18677 ns/op	    7663 B/op	     314 allocs/op
+BenchmarkExecClosure100-14     	   61129	     39202 ns/op	   15801 B/op	     646 allocs/op
+BenchmarkExecClosure100-14     	   61651	     38442 ns/op	   15828 B/op	     646 allocs/op
+BenchmarkExecClosure100-14     	   61267	     38817 ns/op	   15838 B/op	     646 allocs/op
+BenchmarkExecClosure100-14     	   63170	     38228 ns/op	   15767 B/op	     646 allocs/op
+BenchmarkExecClosure100-14     	   62509	     37725 ns/op	   15775 B/op	     646 allocs/op
+BenchmarkExecMethod100-14      	   99564	     23199 ns/op	   16022 B/op	     635 allocs/op
+BenchmarkExecMethod100-14      	  104828	     22979 ns/op	   16031 B/op	     635 allocs/op
+BenchmarkExecMethod100-14      	   89822	     23577 ns/op	   16024 B/op	     635 allocs/op
+BenchmarkExecMethod100-14      	  105670	     23522 ns/op	   16026 B/op	     635 allocs/op
+BenchmarkExecMethod100-14      	  105188	     23010 ns/op	   16021 B/op	     635 allocs/op
+PASS
+ok  	github.com/linkxzhou/SimpleBase/gofunction/internal/interp	143.729s

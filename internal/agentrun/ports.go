@@ -75,11 +75,10 @@ type RunStore interface {
 	CountAgentRunsFiltered(ctx context.Context, projectID string, f systemdb.AgentRunFilter) (int, error)
 	AgentRunStatsFor(ctx context.Context, projectID, agentID string, since time.Time) (systemdb.AgentRunStats, error)
 	AgentRunUsageByAgent(ctx context.Context, projectID string, since time.Time) ([]systemdb.AgentRunUsage, error)
-	// 单助手概览（耗时直方图 / 来源占比 / 模型用量）与实时队列。
+	// 单助手概览（耗时直方图 / 来源占比 / 模型用量）。
 	AgentRunDurationBuckets(ctx context.Context, projectID, agentID string, since time.Time) ([]systemdb.AgentRunDurationBucket, error)
 	AgentRunSourceCounts(ctx context.Context, projectID, agentID string, since time.Time) ([]systemdb.AgentRunSourceCount, error)
 	AgentRunModelUsage(ctx context.Context, projectID, agentID string, since time.Time) ([]systemdb.AgentRunModelUsage, error)
-	ListActiveAgentRuns(ctx context.Context, projectID string) ([]systemdb.AgentRun, error)
 	// ListQueuedAgentRuns 列出全部项目里仍在排队的 run（启动收敛用）。
 	ListQueuedAgentRuns(ctx context.Context) ([]systemdb.AgentRun, error)
 	AppendAgentMessage(ctx context.Context, msg systemdb.AgentMessage) (systemdb.AgentMessage, error)
@@ -168,23 +167,17 @@ type RunPage struct {
 	Total int
 }
 
-// AgentInsight 是集群门户里单个助手的窗口内画像。
+// AgentInsight 是集群概览里单个助手的窗口内消耗。
 type AgentInsight struct {
-	AgentID          string
-	Name             string
-	Module           string
-	IdentityMode     string
-	Framework        string
-	Runs             int
-	Active           int
-	PromptTokens     int64
-	CompletionTokens int64
-	CachedTokens     int64
-	ReasoningTokens  int64
-	AvgDurationMS    int64
+	AgentID      string
+	Name         string
+	Module       string
+	IdentityMode string
+	Framework    string
+	TotalTokens  int64
 }
 
-// FleetInsights 是集群门户的窗口内汇总：4 个指标 + 按助手分布 + 实时队列。
+// FleetInsights 是集群概览的窗口内汇总：4 个指标 + 按助手消耗。
 type FleetInsights struct {
 	Since       time.Time
 	Stats       systemdb.AgentRunStats
@@ -192,7 +185,6 @@ type FleetInsights struct {
 	Tokens      int64
 	SuccessRate float64
 	Agents      []AgentInsight
-	Queue       []systemdb.AgentRun
 }
 
 // AgentOverview 是单助手详情页的概览数据。
@@ -222,15 +214,6 @@ func usageIndex(rows []systemdb.AgentRunUsage) map[string]systemdb.AgentRunUsage
 	out := make(map[string]systemdb.AgentRunUsage, len(rows))
 	for _, u := range rows {
 		out[u.AgentID] = u
-	}
-	return out
-}
-
-// activeCountByAgent 统计实时队列里每个助手的活跃 run 数。
-func activeCountByAgent(runs []systemdb.AgentRun) map[string]int {
-	out := make(map[string]int, len(runs))
-	for _, run := range runs {
-		out[run.AgentID]++
 	}
 	return out
 }

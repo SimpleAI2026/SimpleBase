@@ -3,9 +3,7 @@ package llmhttp
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -69,6 +67,7 @@ type oaiRespTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
+	Tools       []oaiRespTool   `json:"tools,omitempty"` // type=namespace 时的子工具
 }
 
 // oaiRespItem 是 input 数组里的一个条目；按 Type 取用不同字段。
@@ -79,6 +78,7 @@ type oaiRespItem struct {
 	// function_call
 	CallID    string `json:"call_id"`
 	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
 	Arguments string `json:"arguments"`
 	// function_call_output
 	Output json.RawMessage `json:"output"`
@@ -87,6 +87,12 @@ type oaiRespItem struct {
 // toLLMRequest 校验并转换为既有 httpkit.LLMRequest。返回的 string 非空表示请求不合法，
 // 内容会进入 400 错误信封，因此不得包含密钥或对话正文。
 func (r oaiRespRequest) toLLMRequest() (httpkit.LLMRequest, string) {
+	return r.toLLMRequestWithDefaultMaxOutputTokens(0)
+}
+
+// toLLMRequestWithDefaultMaxOutputTokens 在 Responses 路径上于请求未指定
+// max_output_tokens 时回填 defaultMaxOutputTokens；0 表示不回填。chat 路径不经过此函数。
+func (r oaiRespRequest) toLLMRequestWithDefaultMaxOutputTokens(defaultMaxOutputTokens int) (httpkit.LLMRequest, string) {
 	if strings.TrimSpace(r.PreviousResponseID) != "" {
 		return httpkit.LLMRequest{}, "previous_response_id is not supported: this endpoint is stateless, resend the full conversation in input"
 	}
@@ -101,15 +107,15 @@ func (r oaiRespRequest) toLLMRequest() (httpkit.LLMRequest, string) {
 	}
 
 	out := httpkit.LLMRequest{Model: r.Model, MaxTokens: r.MaxOutputTokens, Temperature: r.Temperature}
-	for i, t := range r.Tools {
-		if t.Type != "function" {
-			// 内置工具（web_search / file_search / code_interpreter / mcp ...）由 OpenAI
-			// 自己执行，本服务无法代跑，明确拒绝而不是静默忽略。
-			return httpkit.LLMRequest{}, fmt.Sprintf("tools[%d].type must be \"function\", got %q", i, t.Type)
-		}
-		if strings.TrimSpace(t.Name) == "" {
-			return httpkit.LLMRequest{}, fmt.Sprintf("tools[%d].name must not be empty", i)
-		}
+	if out.MaxTokens == nil && defaultMaxOutputTokens > 0 {
+		v := defaultMaxOutputTokens
+		out.MaxTokens = &v
+	}
+	flat, msg := flattenRespTools(r.Tools)
+	if msg != "" {
+		return httpkit.LLMRequest{}, msg
+	}
+	for _, t := range flat {
 		out.Tools = append(out.Tools, httpkit.LLMTool{Name: t.Name, Description: t.Description, Parameters: t.Parameters})
 	}
 
@@ -134,6 +140,73 @@ func (r oaiRespRequest) toLLMRequest() (httpkit.LLMRequest, string) {
 		return httpkit.LLMRequest{}, "input must not be empty"
 	}
 	return out, ""
+}
+
+// respNamespaceSep 连接命名空间与工具名：chat 协议的函数名只允许 [a-zA-Z0-9_-]。
+const respNamespaceSep = "__"
+
+// joinRespToolName 把 namespace + name 拼成 chat 侧的扁平函数名。
+func joinRespToolName(namespace, name string) string {
+	if namespace == "" {
+		return name
+	}
+	return namespace + respNamespaceSep + name
+}
+
+// flattenRespTools 把 Responses 的工具声明展开成 chat 可用的 function 列表。
+// namespace 工具（Codex 用它分组 MCP / 子代理工具）展开为 <namespace>__<name>；
+// 其它非 function 类型（内置工具）由 OpenAI 自己执行，这里无法代跑，明确拒绝。
+func flattenRespTools(tools []oaiRespTool) ([]oaiRespTool, string) {
+	var out []oaiRespTool
+	for i, t := range tools {
+		switch t.Type {
+		case "function":
+			if strings.TrimSpace(t.Name) == "" {
+				return nil, fmt.Sprintf("tools[%d].name must not be empty", i)
+			}
+			out = append(out, t)
+		case "namespace":
+			if strings.TrimSpace(t.Name) == "" {
+				return nil, fmt.Sprintf("tools[%d].name must not be empty", i)
+			}
+			for j, c := range t.Tools {
+				if c.Type != "function" {
+					return nil, fmt.Sprintf("tools[%d].tools[%d].type must be \"function\", got %q", i, j, c.Type)
+				}
+				if strings.TrimSpace(c.Name) == "" {
+					return nil, fmt.Sprintf("tools[%d].tools[%d].name must not be empty", i, j)
+				}
+				c.Name = joinRespToolName(t.Name, c.Name)
+				out = append(out, c)
+			}
+		default:
+			return nil, fmt.Sprintf("tools[%d].type must be \"function\" or \"namespace\", got %q", i, t.Type)
+		}
+	}
+	return out, ""
+}
+
+// splitRespToolName 把 chat 侧的扁平函数名还原成 (namespace, name)。
+// 只在请求里声明过该 namespace 时才拆，避免误伤名字里本来就带 "__" 的普通函数。
+func (m respMeta) splitToolName(flat string) (string, string) {
+	for _, t := range m.Tools {
+		if t.Type != "namespace" {
+			continue
+		}
+		prefix := t.Name + respNamespaceSep
+		if strings.HasPrefix(flat, prefix) && len(flat) > len(prefix) {
+			return t.Name, flat[len(prefix):]
+		}
+	}
+	return "", flat
+}
+
+// funcItem 构造 function_call 输出条目。Codex 以 (namespace, name) 注册 MCP /
+// 子代理工具；声明过 namespace 的调用必须还原成 namespace + 短名，否则 Codex 会报
+// unsupported call。普通 function 工具不带空 namespace 字段（omitempty）。
+func (m respMeta) funcItem(id, status, callID, flatName, args string) oaiRespFunctionItem {
+	ns, name := m.splitToolName(flatName)
+	return oaiRespFunctionItem{ID: id, Type: "function_call", Status: status, CallID: callID, Namespace: ns, Name: name, Arguments: args}
 }
 
 // respToolChoice 把 Responses 的 tool_choice 转成 chat 的形状，供 validateToolChoice 复用：
@@ -175,10 +248,10 @@ func respToolChoice(raw json.RawMessage) (json.RawMessage, string) {
 
 // respInputMessages 把 input 转成 chat 消息。
 func respInputMessages(raw json.RawMessage) ([]httpkit.LLMMessage, string) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
+	if !isPresentJSON(raw) {
 		return nil, "input is required"
 	}
+	trimmed := bytes.TrimSpace(raw)
 	switch trimmed[0] {
 	case '"':
 		var s string
@@ -219,6 +292,13 @@ func respItemsToMessages(items []oaiRespItem) ([]httpkit.LLMMessage, string) {
 			if msg != "" {
 				return nil, fmt.Sprintf("input[%d]: %s", i, msg)
 			}
+			// 没有任何正文的 assistant 消息（常见于仅工具调用 / 仅推理的轮次）不能发给
+			// chat 上游：DeepSeek 等会以「Invalid assistant message: content, tool_calls
+			// or reasoning_content must be set」直接 400。后续若有 function_call，
+			// 会另起一条带 tool_calls 的 assistant 消息合并。
+			if role == "assistant" && strings.TrimSpace(text) == "" {
+				continue
+			}
 			msgs = append(msgs, httpkit.LLMMessage{Role: role, Content: text})
 		case "function_call":
 			if strings.TrimSpace(it.CallID) == "" || strings.TrimSpace(it.Name) == "" {
@@ -228,7 +308,7 @@ func respItemsToMessages(items []oaiRespItem) ([]httpkit.LLMMessage, string) {
 			if strings.TrimSpace(args) == "" {
 				args = "{}" // 部分上游拒绝空 arguments
 			}
-			call := httpkit.LLMToolCall{ID: it.CallID, Name: it.Name, Arguments: args}
+			call := httpkit.LLMToolCall{ID: it.CallID, Name: joinRespToolName(it.Namespace, it.Name), Arguments: args}
 			// 并行工具调用：紧邻的 function_call 合并进同一条 assistant 消息，
 			// 否则 chat 协议里会出现「assistant(tool_calls) 后缺少对应 tool 消息」的非法序列。
 			if n := len(msgs); n > 0 && msgs[n-1].Role == "assistant" && msgs[n-1].ToolCallID == "" {
@@ -253,10 +333,10 @@ func respItemsToMessages(items []oaiRespItem) ([]httpkit.LLMMessage, string) {
 // respContentText 取出消息内容里的纯文本。content 可以是字符串，或内容块数组；
 // 只接受文本块，图片、文件等非文本块明确拒绝。
 func respContentText(raw json.RawMessage) (string, string) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
+	if !isPresentJSON(raw) {
 		return "", ""
 	}
+	trimmed := bytes.TrimSpace(raw)
 	switch trimmed[0] {
 	case '"':
 		var s string
@@ -293,10 +373,10 @@ func respContentText(raw json.RawMessage) (string, string) {
 // respOutputText 取 function_call_output.output：通常是字符串，也可能是内容块数组，
 // 其余形状（对象等）按原始 JSON 文本交给模型，不丢信息。
 func respOutputText(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
+	if !isPresentJSON(raw) {
 		return ""
 	}
+	trimmed := bytes.TrimSpace(raw)
 	switch trimmed[0] {
 	case '"':
 		var s string
@@ -397,10 +477,13 @@ type oaiRespContent struct {
 }
 
 type oaiRespFunctionItem struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Status    string `json:"status"`
-	CallID    string `json:"call_id"`
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Status string `json:"status"`
+	CallID string `json:"call_id"`
+	// Namespace 是声明过 namespace 的 function_call 必须回传的归属；普通函数为空，
+	// 由 omitempty 省略，避免 Codex 构造 namespace: Some("") 导致 registry 查找失败。
+	Namespace string `json:"namespace,omitempty"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 }
@@ -454,19 +537,21 @@ func respStatusFor(reason string) (status, incompleteReason string) {
 }
 
 func newRespUsage(u httpkit.LLMTokenUsage) *oaiRespUsage {
-	out := &oaiRespUsage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens, TotalTokens: u.TotalTokens}
-	if out.TotalTokens == 0 {
-		out.TotalTokens = out.InputTokens + out.OutputTokens
+	out := &oaiRespUsage{
+		InputTokens:  u.PromptTokens,
+		OutputTokens: u.CompletionTokens,
+		TotalTokens:  normalizedTotal(u.PromptTokens, u.CompletionTokens, u.TotalTokens),
 	}
 	out.OutputTokensDetails.ReasoningTokens = u.ReasoningTokens
 	return out
 }
 
 // respOutputFromLLM 把 chat 响应转成 output 条目：正文一条 message，每个工具调用一条 function_call。
-// 既无正文也无工具调用时仍输出一条空 message，保证 output 非空（与 OpenAI 行为一致）。
-func respOutputFromLLM(resp httpkit.LLMResponse) []any {
+// 既无正文也无工具调用时 output 为空数组：不能再补一条空 assistant message，
+// 否则 Codex 会把空消息带回下一轮请求，chat 上游（DeepSeek 等）会直接 400。
+func respOutputFromLLM(resp httpkit.LLMResponse, meta respMeta) []any {
 	var out []any
-	if resp.Content != "" || len(resp.ToolCalls) == 0 {
+	if resp.Content != "" {
 		out = append(out, respMessageItem(randomID("msg", "_"), respStatusCompleted, []oaiRespContent{respTextContent(resp.Content)}))
 	}
 	for _, tc := range resp.ToolCalls {
@@ -474,10 +559,7 @@ func respOutputFromLLM(resp httpkit.LLMResponse) []any {
 		if callID == "" {
 			callID = randomID("call", "_")
 		}
-		out = append(out, oaiRespFunctionItem{
-			ID: randomID("fc", "_"), Type: "function_call", Status: respStatusCompleted,
-			CallID: callID, Name: tc.Name, Arguments: tc.Arguments,
-		})
+		out = append(out, meta.funcItem(randomID("fc", "_"), respStatusCompleted, callID, tc.Name, tc.Arguments))
 	}
 	return out
 }
@@ -501,14 +583,11 @@ type respItemState struct {
 	closed      bool
 }
 
-func (s *respItemState) item(status string) any {
+func (s *respItemState) item(status string, meta respMeta) any {
 	if s.kind == "message" {
 		return respMessageItem(s.id, status, []oaiRespContent{respTextContent(s.text.String())})
 	}
-	return oaiRespFunctionItem{
-		ID: s.id, Type: "function_call", Status: status,
-		CallID: s.callID, Name: s.name, Arguments: s.args.String(),
-	}
+	return meta.funcItem(s.id, status, s.callID, s.name, s.args.String())
 }
 
 // respStreamWriter 把 chat 流式块翻译成 Responses 事件序列。
@@ -517,10 +596,9 @@ func (s *respItemState) item(status string) any {
 // Responses 流没有 [DONE] 哨兵，以 response.completed / incomplete / failed 收尾。
 // 逐事件 Flush，不聚合缓冲。
 type respStreamWriter struct {
-	c       echo.Context
-	flusher http.Flusher
-	meta    respMeta
-	seq     int
+	sseFrameWriter
+	meta respMeta
+	seq  int
 
 	items  []*respItemState       // 按 output 顺序
 	curMsg *respItemState         // 当前打开的 message 条目
@@ -529,25 +607,14 @@ type respStreamWriter struct {
 }
 
 func newRespStreamWriter(c echo.Context, meta respMeta) *respStreamWriter {
-	flusher, _ := c.Response().Writer.(http.Flusher)
-	return &respStreamWriter{c: c, flusher: flusher, meta: meta, tools: map[int]*respItemState{}}
+	return &respStreamWriter{sseFrameWriter: newSSEFrameWriter(c), meta: meta, tools: map[int]*respItemState{}}
 }
 
 func (w *respStreamWriter) event(typ string, payload map[string]any) error {
 	payload["type"] = typ
 	payload["sequence_number"] = w.seq
 	w.seq++
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	if _, err := w.c.Response().Write([]byte("event: " + typ + "\ndata: " + string(data) + "\n\n")); err != nil {
-		return err
-	}
-	if w.flusher != nil {
-		w.flusher.Flush()
-	}
-	return nil
+	return w.sseFrameWriter.event(typ, payload)
 }
 
 // start 发送 response.created 与 response.in_progress，此时 output 为空、usage 为 null。
@@ -575,8 +642,8 @@ func (w *respStreamWriter) openMessage() error {
 	})
 }
 
-// text 发送一个正文增量；没有打开的 message 条目时先打开一个。
-func (w *respStreamWriter) text(delta string) error {
+// content 发送一个正文增量；没有打开的 message 条目时先打开一个。
+func (w *respStreamWriter) content(delta string) error {
 	if delta == "" {
 		return nil
 	}
@@ -613,7 +680,7 @@ func (w *respStreamWriter) closeMessage() error {
 		return err
 	}
 	return w.event("response.output_item.done", map[string]any{
-		"output_index": st.outputIndex, "item": st.item(respStatusCompleted),
+		"output_index": st.outputIndex, "item": st.item(respStatusCompleted, w.meta),
 	})
 }
 
@@ -638,10 +705,7 @@ func (w *respStreamWriter) toolCall(index int, id, name, argsDelta string) error
 		w.tools[index] = st
 		if err := w.event("response.output_item.added", map[string]any{
 			"output_index": st.outputIndex,
-			"item": oaiRespFunctionItem{
-				ID: st.id, Type: "function_call", Status: respStatusInProgress,
-				CallID: st.callID, Name: st.name, Arguments: "",
-			},
+			"item":         w.meta.funcItem(st.id, respStatusInProgress, st.callID, st.name, ""),
 		}); err != nil {
 			return err
 		}
@@ -672,7 +736,7 @@ func (w *respStreamWriter) closeTool(st *respItemState) error {
 		return err
 	}
 	return w.event("response.output_item.done", map[string]any{
-		"output_index": st.outputIndex, "item": st.item(respStatusCompleted),
+		"output_index": st.outputIndex, "item": st.item(respStatusCompleted, w.meta),
 	})
 }
 
@@ -681,7 +745,7 @@ func (w *respStreamWriter) setUsage(u httpkit.LLMTokenUsage) { w.usage = newResp
 func (w *respStreamWriter) snapshot(status string) []any {
 	out := make([]any, 0, len(w.items))
 	for _, st := range w.items {
-		out = append(out, st.item(status))
+		out = append(out, st.item(status, w.meta))
 	}
 	return out
 }
@@ -690,15 +754,6 @@ func (w *respStreamWriter) snapshot(status string) []any {
 func (w *respStreamWriter) finish(reason string) error {
 	if err := w.closeMessage(); err != nil {
 		return err
-	}
-	if len(w.items) == 0 {
-		// 模型什么都没输出：补一条空 message，保证 output 非空。
-		if err := w.openMessage(); err != nil {
-			return err
-		}
-		if err := w.closeMessage(); err != nil {
-			return err
-		}
 	}
 	for _, st := range w.items {
 		if st.kind == "function_call" && !st.closed {
@@ -739,7 +794,7 @@ func (h *LLMHandler) Responses(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return writeOAIError(c, http.StatusBadRequest, "invalid_request", "invalid json body")
 	}
-	lreq, msg := req.toLLMRequest()
+	lreq, msg := req.toLLMRequestWithDefaultMaxOutputTokens(h.responsesDefaultMaxTokens)
 	if msg != "" {
 		return writeOAIError(c, http.StatusBadRequest, "invalid_request", msg)
 	}
@@ -766,7 +821,7 @@ func (h *LLMHandler) respComplete(c echo.Context, projectID string, meta respMet
 		meta.Model = resp.Model
 	}
 	status, incomplete := respStatusFor(resp.FinishReason)
-	return c.JSON(http.StatusOK, meta.object(status, incomplete, respOutputFromLLM(resp), newRespUsage(resp.Usage)))
+	return c.JSON(http.StatusOK, meta.object(status, incomplete, respOutputFromLLM(resp, meta), newRespUsage(resp.Usage)))
 }
 
 func (h *LLMHandler) respStream(c echo.Context, projectID string, meta respMeta, lreq httpkit.LLMRequest) error {
@@ -778,47 +833,23 @@ func (h *LLMHandler) respStream(c echo.Context, projectID string, meta respMeta,
 	defer reader.Close()
 
 	httpkit.BeginSSE(c) // SSE 长连接需解除 WriteTimeout，否则会在 write_timeout 到点时被切断。
-	c.Response().Header().Set(echo.HeaderContentType, "text/event-stream")
-	c.Response().Header().Set(echo.HeaderCacheControl, "no-cache")
-	c.Response().Header().Set("X-Accel-Buffering", "no")
-	c.Response().WriteHeader(http.StatusOK)
+	writeSSEHeaders(c)
 
 	w := newRespStreamWriter(c, meta)
 	if err := w.start(); err != nil {
 		return nil // 客户端断开
 	}
-	finishReason := ""
-	for {
-		chunk, rerr := reader.Next()
-		if rerr != nil {
-			if errors.Is(rerr, io.EOF) {
-				break
-			}
-			w.fail(rerr)
-			return nil
+	// 可重试的上游错误（限流 / 超时 / 5xx）不发 response.failed：直接断开 SSE，
+	// 让 Codex 的断流重连机制（最多 5 次退避重试）自动重发本轮请求，避免整轮失败。
+	// 不可重试的错误（鉴权、请求非法等）才发 response.failed 让本轮立即结束。
+	finishReason, ok := pumpLLMStream(reader, w, func(rerr error) {
+		if re := agentbridge.ClassifyError(rerr); re != nil && re.Retryable {
+			return
 		}
-		if chunk == nil {
-			continue
-		}
-		if chunk.Usage != nil {
-			w.setUsage(*chunk.Usage)
-		}
-		var werr error
-		switch chunk.Type {
-		case "content":
-			werr = w.text(chunk.Content)
-		case "tool_call_delta":
-			werr = w.toolCall(chunk.ToolCallIndex, chunk.ToolCallID, chunk.ToolCallName, chunk.ToolCallArgs)
-		}
-		if werr != nil {
-			return nil
-		}
-		if chunk.FinishReason != "" {
-			finishReason = chunk.FinishReason
-		}
-		if chunk.Done {
-			break
-		}
+		w.fail(rerr)
+	})
+	if !ok {
+		return nil
 	}
 	if err := w.finish(finishReason); err != nil {
 		return nil

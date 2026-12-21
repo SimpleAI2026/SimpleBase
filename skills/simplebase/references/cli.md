@@ -50,14 +50,14 @@ simplebase object delete --key index.html
 simplebase log search --limit 50
 ```
 
-工作区重放（对应 `scripts/sbdev.py validate|plan|apply|status`，退出码 `3` 表示远端写操作需要 `--yes`）：
+工作区重放由 `scripts/sbdev.py` 提供（`validate|plan|apply|status`，退出码 `3` 表示远端写操作需要 `--yes`）：
 
 ```bash
-simplebase dev validate --dir . [--manifest F]  # 纯离线校验，不需要任何连接配置
-simplebase dev plan   --dir .                   # 只读，列出 create/update/apply/skip
-simplebase dev apply  --dir . [--seed]          # 本地直接执行
-simplebase dev apply  --dir . --yes             # 远端目标必须带 --yes，否则只输出计划并以退出码 3 退出
-simplebase dev status --dir .                   # 读取 .simplebase/lock.json，同样不需要凭据
+python3 scripts/sbdev.py validate -C .             # 纯离线校验，不需要任何连接配置
+python3 scripts/sbdev.py plan   -C .               # 只读，列出 create/update/apply/skip
+python3 scripts/sbdev.py apply  -C . [--seed]      # 本地直接执行
+python3 scripts/sbdev.py apply  -C . --yes         # 远端目标必须带 --yes，否则只输出计划并以退出码 3 退出
+python3 scripts/sbdev.py status -C .               # 读取 .simplebase/lock.json，同样不需要凭据
 ```
 
 静态站点上传与子域名发布（编排 `object upload` 与 `/v1/projects/:pid/s3/{site,public}`，详见 `sites.md`）：
@@ -76,7 +76,7 @@ simplebase object public --key web/ --kind folder --on
 
 `site deploy` 不带 `--prefix` 会公开整个对象根，公开前会提示前缀下不属于本次产物的已有对象（只提示、不阻断）；已有业务对象时用 `--prefix`。站点面只读，没有后端接口。
 
-`dev validate` 与 `dev status` 不访问远端，所以不要求 URL / token / project；在只有二进制、没有凭据的 CI 里用 `dev validate`（脚本版是 `sbdev.py validate`）。
+`sbdev.py validate` 与 `sbdev.py status` 不访问远端，所以不要求 URL / API Key / project；在只有工作区的 CI 里可直接跑 `sbdev.py validate`。
 
 需要用户同意才能执行的命令：`database delete`、`function delete`、`cron delete`、`cron trigger`、`object delete`、`document delete`、`collection truncate`、包含 DROP/DELETE/TRUNCATE 的 `sql exec`，以及远端的 `site deploy` / `site unpublish`。`database delete` 会清空这个库的全部表、视图与集合（不可恢复，必要时先 `backup create`）；同项目的 KV、对象文件、已发布站点和已有备份保留。
 
@@ -86,8 +86,7 @@ simplebase object public --key web/ --kind folder --on
 
 | code | 处理 |
 | --- | --- |
-| `config_missing` | 缺 URL/token/project（退出码 4；`dev validate` 与 `dev status` 除外）。检查 `.env`；gocloudagent 的 shell 会剥离凭据类变量（包括 `SIMPLEBASE_TOKEN`），在那里要用 config.json |
-| `usage` + `unknown command dev ...` | 二进制没有 `dev` 子命令（早于 planv6.4 P0b），改用 `scripts/sbdev.py` |
+| `config_missing` | 缺 URL/token/project（退出码 4）。检查 `.env`；gocloudagent 的 shell 会剥离凭据类变量（包括 `SIMPLEBASE_TOKEN`），在那里要用 config.json |
 | `config_insecure` | `chmod 600 ~/.config/simplebase/config.json` |
 | `project_mismatch` | 委托令牌绑定的项目与 `--project` 不一致 |
 | `unauthenticated` / `invalid_api_key` / `api_key_revoked` / `invalid_or_expired_token` | Key 缺失、无效或已吊销，请用户重新签发并更新 `.env` |

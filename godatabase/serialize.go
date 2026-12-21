@@ -10,7 +10,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cache, godatabase/cmd, godatabase/ducklake, godatabase/filedb 等 16 个
+//	[上游] godatabase/cache, tools/godb-cli, godatabase/ducklake, godatabase/filedb 等 16 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/serialize.go
@@ -95,7 +95,7 @@ func SerializeValue(v any) (any, error) {
 	case json.Number:
 		return x.String(), nil
 	case json.RawMessage:
-		return decodeJSON(x)
+		return decodeJSON(x), nil
 	case []any:
 		return SerializeRow(x)
 	case map[string]any:
@@ -128,15 +128,15 @@ func SerializeValue(v any) (any, error) {
 	}
 }
 
-func decodeJSON(raw json.RawMessage) (any, error) {
+func decodeJSON(raw json.RawMessage) any {
 	if len(raw) == 0 {
-		return nil, nil
+		return nil
 	}
 	var out any
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return string(raw), nil
+		return string(raw)
 	}
-	return out, nil
+	return out
 }
 
 func serializeMap(in map[string]any) (map[string]any, error) {

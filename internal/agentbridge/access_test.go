@@ -438,10 +438,5 @@ func (s *seqStream) Next() (*providers.StreamChunk, error) {
 }
 func (s *seqStream) Close() error { return nil }
 
-type oneNilStream struct{}
-
-func (oneNilStream) Next() (*providers.StreamChunk, error) { return nil, nil }
-func (oneNilStream) Close() error                          { return nil }
-
 func intPtr(v int) *int           { return &v }
 func floatPtr(v float64) *float64 { return &v }

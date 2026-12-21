@@ -16,7 +16,11 @@ order: 4
 | `codex-acp` | `agent.acp.command`（默认 `codex-acp`） | ACP adapter，必须在 PATH 上 |
 | `codex` | `agent.acp.codex_path`（默认 `codex`） | 注入子进程的 `CODEX_PATH` |
 
-启动时用 `exec.LookPath` 探活：缺失只打告警 `cloud agent ACP runtime unavailable`，服务照常启动；`GET /v1/projects/:projectID/agent-workspace-capabilities` 返回 `acp_ready=false`，前端必须明确提示「运行引擎不可用」。
+启动时用 `exec.LookPath` 探活：缺失只打告警 `cloud agent ACP runtime unavailable`，服务照常启动。`GET /v1/projects/:projectID/agent-workspace-capabilities` 返回三个字段：`acp_enabled`（原样反映 `agent.acp.enabled`）、`acp_ready`（现在能否发起运行，含注入执行器）与 `acp_detail`（`disabled` / `executor_injected` / 探活失败原因，只用于选择文案）。前端只在 `acp_ready=false` 时提示「运行引擎不可用」，并按 `acp_detail` 区分「未启用」与「内核缺失」；能力请求失败属于「状态未知」，只给重试入口，不阻断发送。
+
+`gocloudagent` 的 ACP 客户端建立在维护中的 `github.com/coder/acp-go-sdk v0.20.0`（Apache-2.0，固定版本，对应 ACP schema 1.34.1）之上：`acp/conn.go` 只做连接关闭语义、队列溢出检测与上下文错误映射，分帧、id 匹配、通知队列与类型化请求/响应都由 SDK 承接；`acp/protocol.go` 只保留 SDK 未覆盖的常量（`_acp/subagent`、`_filter/oversized`、`session/update` 变体名与 elicitation 动作）。模块自身仍保留进程组派发与回收、stderr 脱敏、stdout 行过滤（10 MiB 透传 / 32 MiB 截断）、事件译码、护栏与 Profile 渲染；`subagent_update` 由行过滤器改写为私有方法 `_acp/subagent`，不触碰 SDK 的行上限。依赖边界由 `gocloudagent/dependency_boundary_test.go` 锁定：只放行该 SDK 的 v0.20.x，继续禁止其他 ACP SDK 与 Eino。
+
+`codex` CLI 本身没有 ACP 模式（不存在可用的 `codex -acp` 子命令或选项），因此执行内核入口仍是外部 `codex-acp`，不依赖 npm 包、不在运行期调用 `npx`。仓库的 `thirdparty/kora` 是独立归档参考工程，不参与本模块构建与依赖图。
 
 镜像构建通过 `--build-arg CODEX_URL / CODEX_SHA256 / CODEX_ACP_URL / CODEX_ACP_SHA256` 安装固定版本并校验 sha256；未提供参数时跳过安装（实例仍可启动，`acp_ready=false`）。
 
@@ -49,7 +53,7 @@ order: 4
 
 ## 模型出口与凭据
 
-模型与凭据来自控制台「设置 → 模型」（`sys_llm_settings`），与 `/console/models` 是同一份；**不要**在 `config.yaml` 里配模型密钥。
+模型与凭据来自控制台「云助手 → 模型」（`sys_llm_settings`，`/console/agents?tab=models`）；**不要**在 `config.yaml` 里配模型密钥。
 
 Codex 只讲 Responses API，因此 `llm_mode` 决定本轮模型出口：
 
@@ -108,7 +112,7 @@ POST /v1/projects/:projectID/agent-runs/:runID/mcp
 
 v4 新增字段：`parent_call_id`（子代理嵌套）、`diffs[{path,kind?,patch?}]`（文件变更块）、`guardrail_kind` / `guardrail_count` / `guardrail_tool`。`end.reason` ∈ `stop | length | canceled | error | timeout | guardrail`。
 
-`GET /v1/projects/:projectID/agent-workspace-capabilities` 返回 `protocol_version=4` 与 `acp_ready` / `llm_configured` / `runtime`。**旧 v3 前端连新后端必须明确失败**，不要混用前后端版本。
+`GET /v1/projects/:projectID/agent-workspace-capabilities` 返回 `protocol_version=4` 与 `acp_enabled` / `acp_ready` / `acp_detail` / `llm_configured` / `runtime`。**旧 v3 前端连新后端必须明确失败**，不要混用前后端版本。
 
 ## 停机
 

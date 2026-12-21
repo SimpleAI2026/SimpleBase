@@ -1,14 +1,7 @@
 <template>
   <div class="flex flex-col gap-3" data-testid="bi-filter-bar">
     <div v-if="dateFields.length > 0" class="flex flex-wrap items-center gap-3" data-testid="bi-range-row">
-      <Select v-if="dateFields.length > 1" :model-value="timeField" @update:model-value="emit('update:timeField', String($event))">
-        <SelectTrigger class="w-40" :aria-label="t('components.bi.range.field')" data-field="time-field">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem v-for="f in dateFields" :key="f" :value="f">{{ f }}</SelectItem>
-        </SelectContent>
-      </Select>
+      <SelectField v-if="dateFields.length > 1" bare :model-value="timeField" :options="dateFields.map((f) => ({ value: f, label: f }))" class="w-40" :aria-label="t('components.bi.range.field')" data-field="time-field" @update:model-value="emit('update:timeField', $event)" />
 
       <ToggleGroup
         type="single"
@@ -77,7 +70,7 @@ import { useI18n } from 'vue-i18n'
 import { XIcon } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { RANGE_KEYS, type FilterChip, type RangeKey } from '@/utils/bi-filter'
 

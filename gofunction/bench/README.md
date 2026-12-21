@@ -39,6 +39,9 @@ go run ./bench
 go test -run='^$' -bench=. -benchmem ./bench
 ```
 
+> 下表是 2026-09-19 **改造前**的历史数字，仅作对照。`accelerate-gofunction-interpreter` 改造后的同口径实测
+> （分层倍数、分配数、未达标项）见 [`../bench_report.md`](../bench_report.md) 的「v7 加速改造」一节，复测命令见本文末「性能门禁口径」。
+
 2026-09-19 实测（Apple M4 Pro）：
 
 | 基准 | ns/op | allocs/op |
@@ -114,3 +117,56 @@ ab -t 15 -c 8 -q -p /tmp/order.json http://127.0.0.1:8091/{native,inproc,bench}/
 `MapKeys` panic（SSA 对 string/slice 的 range 也走 Range/Next 协议）。
 已按 Kind 分派修复并加回归测试
 （`gofunction/internal/interp/valuecache_test.go: TestRangeStringSliceMap`）。
+
+`accelerate-gofunction-interpreter` 的差分对拍与金标又暴露并修复了这些既有缺陷（均有回归用例）：
+移位计数 ≥ 64 或为负、`recover()` 在无 panic 时返回非 nil、`a[0], a[1] = a[1], a[0]` 的读取别名、
+循环里 Phi 换位 / 轮转（`a, b = b, a`）、`for range` 字符串的键误给 rune 序号（应为字节偏移）、
+`for range` map 产出遍历中已删除的键、脚本无限递归杀死整个进程（现在返回深度超限错误）。
+仍未修复的既有缺陷：自引用结构体类型使进程 fatal，`typeCache` 无上限（见 `report.md`）。
+## 性能门禁口径（`accelerate-gofunction-interpreter`）
+
+解释器优化的验收不看上面的历史数字，只看**冻结基线**与同机重跑的对比。基线、环境、复现方法与既有问题见
+`openspec/changes/accelerate-gofunction-interpreter/baseline.md`，原始数据在同目录 `perf-baseline/`。
+
+### 分层
+
+| 层 | 基准 | 说明 |
+| --- | --- | --- |
+| A | `ExecArithLoop`、`ExecCall100`、`ExecGcdLoop`、`ExecNestedLoop`、`ExecFloatLoop` | 标量热循环与小函数，头条门禁 |
+| B | `ExecFib18`、`ExecMethod100`、`ExecClosure100` | 递归与分派 |
+| C | `ExecSlice100`、`ExecMap100`、`ExecString100`、`ExecExternal100` | 内建容器、字符串、宿主调用 |
+| D | `RunJSONCacheHit`、`RunJSONCacheMiss`、`BuildProgram` | 端到端与编译期成本 |
+
+分层登记在 `compare.py` 顶部；基准函数名不改，避免破坏历史引用。
+
+### 口径
+
+1. **每项至少 5 次运行取中位数**，加速比 = 基线中位数 / 新中位数。
+2. **噪声规则**：同一代码、同一侧、同一基准的 5 次运行极差不超过中位数的 10%（`--check-noise` 检查）。超过则数据作废，在安静的机器上重跑；同机两次重跑的**中位数**偏差不超过 10%。
+   `BuildProgram` 与 `RunJSONCacheMiss` 每次迭代都重新编译，极差天然偏大（实测 12–15%），按中位数判定，`compare.py` 对它们的噪声警告属预期。
+3. **进程隔离**：Exec 组、`BuildProgram`、`bench/` 包、`RunJSONCacheMiss` 各用独立进程（`run_baseline.sh` 已固化），并对每次都编译的两项使用固定迭代数（`Nx`）。
+   原因是每次编译都会产生大量一次性分配，且 `typeCache`（以 `go/types` 类型对象为键、只增不删的进程级表，见 `baseline.md` §4.1 与 `report.md`）仍未做上限；
+   改造前连 `programRegistry` 也永久持有整套 SSA（已在任务 2.1 修复），同进程里先跑它们曾让后面的基准背着几 GB 无法回收的堆。
+   `RunEndToEnd`、`ExecutorExecute`、`PoolParallelExecute` 同样每次都编译，`-count=5` 下实测把测试进程推到 13 GB 以上，因此不进入门禁，只在 `-count=1` 下作参考。
+4. 测量期间机器保持安静：不要同时编译、跑测试或开启其他重负载（`run_baseline.sh` 会在 `env.txt` 记录 load）。
+
+### 命令
+
+```bash
+# 在仓库任意位置执行；约 6 分钟
+gofunction/bench/run_baseline.sh /tmp/gf-new
+
+# 对照基线并判定门禁（--gate: none|stage1|spike|stage2|stage3|final）
+python3 gofunction/bench/compare.py \
+  --base openspec/changes/accelerate-gofunction-interpreter/perf-baseline/*.txt \
+  --new  /tmp/gf-new/*.txt --gate stage2
+
+# 只检查某份输出的噪声
+python3 gofunction/bench/compare.py --check-noise /tmp/gf-new/interp-exec.txt
+
+# compare.py 自身的单元测试（在 gofunction/ 下）
+python3 -m unittest discover -s bench -p 'test_compare.py'
+```
+
+门禁判定：`none` 只打印对照表；`stage1`（阶段性进度线）、`spike`（go/no-go）、`stage2`（Tier A/B）、`stage3`（再加 Tier C）、`final`（再加端到端）。
+缺少任一所需基准一律判失败，不能因为没跑就当通过。退出码 0 通过、1 失败、2 用法错误。

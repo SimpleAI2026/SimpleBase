@@ -60,8 +60,8 @@ record_assert() { # record_assert <name> <ok> <detail> [cmd]
 }
 
 # ── 0. 前置：备份 API 是否启用 ────────────────────────────
-# 备份默认关闭：config.backup.enabled=false 时 internal/app 不挂载 /backups 路由，
-# CLI 拿到的不是 503 backup_disabled，而是 HTTP 404 not_found。两者都按「未启用」SKIP。
+# 备份默认关闭：config.backup.enabled=false 时 /backups… 路径统一返回 503 backup_disabled；
+# 旧版服务不挂载该路由，CLI 会拿到 HTTP 404 not_found。两者都按「未启用」SKIP。
 PRE="$(sb_json backup list)"
 if ! printf '%s' "$PRE" | jq -e '.ok == true' >/dev/null 2>&1; then
   PRE_CODE="$(printf '%s' "$PRE" | jq -r '.error.code // empty' 2>/dev/null || true)"

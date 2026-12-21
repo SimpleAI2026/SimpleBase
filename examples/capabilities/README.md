@@ -16,7 +16,7 @@
 | `10-realtime` | 文档 SSE：create/update/delete 事件、订阅更新、Last-Event-ID 回放 |
 | `11-backup` | 备份：create / list / download / restore / delete，KV 快照恢复 |
 | `12-documents-advanced` | 文档进阶：patch / batch / schema / filter+fields / export→import / truncate |
-| `13-dev-replay` | 本地→云端重放：dev validate / plan / apply，第二次全 skip |
+| `13-dev-replay` | 本地→云端重放：`sbdev.py` validate / plan / apply，第二次全 skip |
 | `14-sandbox` | 可选：云沙盒（E2B 兼容）create/get/list/pause/delete；不可用时 SKIP |
 | `15-llm` | 可选：OpenAI 兼容 /v1/models、/chat/completions（含流式）；不可用时 SKIP |
 | `agent` | 云助手自然语言、`@` 子 skill、SSE、删除确认 |
@@ -39,7 +39,7 @@
 | `10-realtime` | `curl -N .../realtime?collections=…&events=…&include_data=1` → insert/patch/delete → `POST /realtime/subscriptions` → `Last-Event-ID: 0` 重连 | connect 帧带 `client_id`；5s 内收到 `record.create/update/delete`（字段 id/collection/action/at；include_data 带正文）；订阅更新 204；回放命中 create 帧 | `database:read`；SSE 连接需要长连接超时保护（用例内部 kill） | 无库则新建 1 个用户库并删除；集合名带随机后缀 |
 | `11-backup` | KV SET → `backup create` → KV 覆盖 → `backup restore` → KV GET → download → `backup delete` | create 返回 `status=ready`/engine/sha256/size；restore 后 KV 回到 before；下载字节数==size_bytes；删除后列表为空 | 服务端 `backup.enabled=true`，否则 `/backups` 路由不挂载、`backup list` 返回 404 → **SKIP**（只读实例 503 `backup_disabled` 同样 SKIP）；token 需 `project:admin` | 默认复用当前项目；若项目文件已被前序删库清理（`internal_error`）则**新建专用 `cap11-*` 项目（无法删除）**再验证；备份文件删除 |
 | `12-documents-advanced` | `document patch/batch`、`collection schema-put`、`document list --filter/--fields`、`document export/import`、`collection truncate` | patch 是 merge；batch 2 篇；未注册字段不可 filter；缺 required 字段返回 `required_field`；导出 3 行→导入 scanned/imported=3；truncate 后 0 行 | 需要 `database:write`；truncate 需要 `project:admin` | 无库则新建 1 个用户库并删除；集合带随机后缀（复用时残留集合无冲突） |
-| `13-dev-replay` | `dev validate` → `dev plan --seed` → `dev apply --seed --yes` ×2 → `dev status`；可选 `sbdev.py validate` 对账 | 第二次 apply `changes=0` 且所有动作 `verb=skip`；CLI 读回 db/function/cron 各 1；临时工作区不落仓库 | 目标项目不能已有其他名字的用户库（否则 409）；`dev apply` 远端目标需 `--yes`（用例已带） | 新建 `devmain-*` 用户库 + `devfn*` 函数 + `devcron-*` 定时任务，结尾删除；`mktemp` 工作区整体删除 |
+| `13-dev-replay` | `sbdev.py validate` → `plan --seed` → `apply --seed --yes` ×2 → `status` | 第二次 apply `changes=0` 且所有动作 `verb=skip`；CLI 读回 db/function/cron 各 1；临时工作区不落仓库 | 目标项目不能已有其他名字的用户库（否则 409）；`sbdev.py apply` 远端目标需 `--yes`（用例已带） | 新建 `devmain-*` 用户库 + `devfn*` 函数 + `devcron-*` 定时任务，结尾删除；`mktemp` 工作区整体删除 |
 | `14-sandbox` | `sandbox capabilities/create/get/list/pause/delete` | 可用时 sandboxID 一致、list 1 个、delete 后 0 个 | 依赖本机隔离：Linux bwrap+Landlock / macOS sandbox-exec；`available=false` 或 `sandbox_unavailable` → **SKIP** | 可用时创建 1 个沙盒并删除；不建库 |
 | `15-llm` | `GET /v1/projects/:p/v1/models`、`POST /chat/completions`（含 `stream=true`）、无鉴权 401 | models 为 OpenAI list 形状；chat `object=chat.completion`、content 非空、usage 非零；流式 chunk + `[DONE]`；无 key 401 `unauthenticated` | 需配置 LLM provider 与 `llm:invoke`；路由 404/403、模型列表为空、上游 502/504 → **SKIP** | 不建库、不写项目文件（只产生用量记录） |
 

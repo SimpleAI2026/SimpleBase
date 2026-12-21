@@ -119,13 +119,7 @@ func (s *Store) FlushAudits(ctx context.Context) error {
 }
 
 // drainAudits 取走全部缓冲审计（调用方负责落盘或 requeue）。
-func (s *Store) drainAudits() []AuditEvent {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	batch := s.auditBuf
-	s.auditBuf = nil
-	return batch
-}
+func (s *Store) drainAudits() []AuditEvent { return drainBuffer(s, &s.auditBuf) }
 
 // insertAudits 在事务内批量插入审计行。
 func insertAudits(ctx context.Context, ex execer, batch []AuditEvent) error {
@@ -151,11 +145,6 @@ func (s *Store) requeueAudits(batch []AuditEvent) {
 
 // QueryAudits 按条件查询系统审计事件（时间倒序）。
 func (s *Store) QueryAudits(ctx context.Context, q AuditQuery) ([]AuditEvent, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	q.Limit = limit.Normalize(q.Limit, 50, 200)
 	sqlStr := `SELECT id, occurred_at, actor, project_id, kind, detail FROM sys_audit_events WHERE 1=1`
 	args := []any{}
@@ -174,18 +163,13 @@ func (s *Store) QueryAudits(ctx context.Context, q AuditQuery) ([]AuditEvent, er
 	sqlStr, args = addTimeRange(sqlStr, args, "occurred_at", q.From, time.Time{}, nil)
 	sqlStr += " ORDER BY occurred_at DESC LIMIT ?"
 	args = append(args, int64(q.Limit))
-	rows, err := sqlDB.QueryContext(ctx, sqlStr, args...)
-	if err != nil {
+	out, err := queryList(ctx, s, func(row rowScanner) (AuditEvent, error) {
+		var ev AuditEvent
+		err := row.Scan(&ev.ID, &ev.OccurredAt, &ev.Actor, &ev.ProjectID, &ev.Kind, &ev.Detail)
+		return ev, err
+	}, sqlStr, args...)
+	if err != nil || len(out) == 0 {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []AuditEvent
-	for rows.Next() {
-		var ev AuditEvent
-		if err := rows.Scan(&ev.ID, &ev.OccurredAt, &ev.Actor, &ev.ProjectID, &ev.Kind, &ev.Detail); err != nil {
-			return nil, err
-		}
-		out = append(out, ev)
-	}
-	return out, rows.Err()
+	return out, nil
 }

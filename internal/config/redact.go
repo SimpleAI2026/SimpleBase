@@ -18,147 +18,93 @@
 // 主要符号
 //
 //	func (c Config) Redacted() map[string]any
-//	redactedHTTP(c HTTPConfig) map[string]any
-//	redactedDatabase(c DatabaseConfig) map[string]any
+//	redactedFields(v reflect.Value) map[string]any
+//	redactedValue(v reflect.Value, nonempty bool) any
+//	redactedStorage(c Config) map[string]any
 
 package config
 
+import (
+	"reflect"
+	"strings"
+	"time"
+)
+
+var redactDurationType = reflect.TypeOf(time.Duration(0))
+
 // Redacted 返回用于启动日志的安全视图。绝不包含密钥/DSN。
+// 输出字段由配置类型上的 redact tag 声明：未标注的字段不输出，
+// 标注 nonempty 的字符串只输出布尔值，Duration 统一转字符串。
 func (c Config) Redacted() map[string]any {
-	return map[string]any{
-		"http":            redactedHTTP(c.HTTP),
-		"instance":        redactedInstance(c.Instance),
-		"database":        redactedDatabase(c.Database),
-		"s3":              redactedS3(c.S3),
-		"system_database": redactedSystemDatabase(c.SystemDatabase),
-		"limits":          redactedLimits(c.Limits),
-		"llm":             redactedLLM(c.LLM),
-		"sandbox":         redactedSandbox(c.Sandbox),
-		"storage":         redactedStorage(c),
-		"sites":           redactedSites(c.Sites),
-		"observability":   redactedObservability(c.Observability),
+	out := redactedFields(reflect.ValueOf(c))
+	out["storage"] = redactedStorage(c)
+	if sb, ok := out["sandbox"].(map[string]any); ok {
+		sb["backend"] = c.Sandbox.EffectiveBackend()
 	}
+	return out
 }
 
-func redactedHTTP(c HTTPConfig) map[string]any {
-	return map[string]any{
-		"address":          c.Address,
-		"read_timeout":     c.ReadTimeout.String(),
-		"write_timeout":    c.WriteTimeout.String(),
-		"idle_timeout":     c.IdleTimeout.String(),
-		"shutdown_timeout": c.ShutdownTimeout.String(),
-	}
-}
-
-func redactedInstance(c InstanceConfig) map[string]any {
-	return map[string]any{
-		"id":       c.ID,
-		"writable": c.Writable,
-		"lease": map[string]any{
-			"enabled":        c.Lease.Enabled,
-			"ttl":            c.Lease.TTL.String(),
-			"renew_interval": c.Lease.RenewInterval.String(),
-			"grace":          c.Lease.Grace.String(),
-			"on_lost":        c.Lease.OnLost,
-		},
-	}
-}
-
-func redactedDatabase(c DatabaseConfig) map[string]any {
-	return map[string]any{
-		"engine":              c.Engine,
-		"cache_dir":           c.CacheDir,
-		"cache_max_bytes":     c.CacheMaxBytes,
-		"cache_max_databases": c.CacheMaxDatabases,
-		"idle_timeout":        c.IdleTimeout.String(),
-		"max_open":            c.MaxOpen,
-		"ducklake": map[string]any{
-			"catalog_engine":             c.DuckLake.CatalogEngine,
-			"memory_limit":               c.DuckLake.MemoryLimit,
-			"threads":                    c.DuckLake.Threads,
-			"extension_dir":              c.DuckLake.ExtensionDir,
-			"data_inlining_row_limit":    c.DuckLake.DataInliningRowLimit,
-			"parquet_compression":        c.DuckLake.ParquetCompression,
-			"target_file_size":           c.DuckLake.TargetFileSize,
-			"require_commit_message":     c.DuckLake.RequireCommitMessage,
-			"catalog_sync_mode":          c.DuckLake.CatalogSync.Mode,
-			"catalog_sync_debounce":      c.DuckLake.CatalogSync.Debounce.String(),
-			"catalog_sync_interval":      c.DuckLake.CatalogSync.Interval.String(),
-			"catalog_sync_max_lag":       c.DuckLake.CatalogSync.MaxLag.String(),
-			"catalog_sync_keep_versions": c.DuckLake.CatalogSync.KeepVersions,
-		},
-	}
-}
-
-func redactedS3(c S3Config) map[string]any {
-	return map[string]any{
-		"endpoint":         c.Endpoint,
-		"region":           c.Region,
-		"bucket":           c.Bucket,
-		"prefix":           c.Prefix,
-		"force_path_style": c.ForcePathStyle,
-		"has_access_key":   c.AccessKey != "",
-		"has_secret_key":   c.SecretKey != "",
-		"kms_key_id":       c.KMSKeyID,
-	}
-}
-
-func redactedSystemDatabase(c SystemDatabaseConfig) map[string]any {
-	return map[string]any{
-		"name":                   c.Name,
-		"metrics_flush_interval": c.MetricsFlushInterval.String(),
-		"log_flush_interval":     c.LogFlushInterval.String(),
-		"log_keep_days":          c.LogKeepDays,
-	}
-}
-
-func redactedLimits(c LimitsConfig) map[string]any {
-	return map[string]any{
-		"max_request_bytes":      c.MaxRequestBytes,
-		"max_query_rows":         c.MaxQueryRows,
-		"query_timeout":          c.QueryTimeout.String(),
-		"max_concurrent_queries": c.MaxConcurrentQueries,
-		"max_batch_statements":   c.MaxBatchStatements,
-		"max_sql_bytes":          c.MaxSQLBytes,
-	}
-}
-
-func redactedLLM(c LLMConfig) map[string]any {
-	providers := make(map[string]any, len(c.Providers))
-	for name, p := range c.Providers {
-		providers[name] = map[string]any{
-			"has_api_key":    p.APIKey != "",
-			"base_url":       p.BaseURL,
-			"default_model":  p.DefaultModel,
-			"allowed_models": p.AllowedModels,
+// redactedFields 遍历结构体字段，按 redact tag 生成脱敏 map。
+// tag 形式：key、key,nonempty（字符串只输出非空布尔）、^prefix（子字段摊平到父 map）。
+func redactedFields(v reflect.Value) map[string]any {
+	out := map[string]any{}
+	t := v.Type()
+	for i := 0; i < t.NumField(); i++ {
+		sf := t.Field(i)
+		tag, ok := sf.Tag.Lookup("redact")
+		if !ok || tag == "" {
+			continue
 		}
+		opts := strings.Split(tag, ",")
+		key := opts[0]
+		val := redactedValue(v.Field(i), len(opts) > 1 && opts[1] == "nonempty")
+		if strings.HasPrefix(key, "^") {
+			prefix := strings.TrimPrefix(key, "^")
+			sub, _ := val.(map[string]any)
+			for k, sv := range sub {
+				out[prefix+k] = sv
+			}
+			continue
+		}
+		out[key] = val
 	}
-	return map[string]any{
-		"enabled":   c.Enabled,
-		"providers": providers,
-	}
+	return out
 }
 
-func redactedSandbox(c SandboxConfig) map[string]any {
-	return map[string]any{
-		"enabled":          c.Enabled,
-		"backend":          c.EffectiveBackend(),
-		"images":           c.Images,
-		"exec_timeout_max": c.ExecTimeoutMax.String(),
-		"max_per_project":  c.MaxPerProject,
-		"reap_interval":    c.ReapInterval.String(),
-		"root":             c.Root,
-		"pids_max":         c.PidsMax,
-		"image":            c.Image,
-		"cpus":             c.CPUs,
-		"memory_mib":       c.MemoryMiB,
-		"max_duration":     c.MaxDuration.String(),
-		"idle_timeout":     c.IdleTimeout.String(),
-		"exec_timeout":     c.ExecTimeout.String(),
-		"max_output_bytes": c.MaxOutputBytes,
-		"max_file_bytes":   c.MaxFileBytes,
-		"network":          c.Network,
-		"workdir":          c.Workdir,
+// redactedValue 按值类型转换：Duration→字符串、结构体/map 递归、字符串按 nonempty 取布尔。
+func redactedValue(v reflect.Value, nonempty bool) any {
+	if v.Type() == redactDurationType {
+		return v.Interface().(time.Duration).String()
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		return redactedFields(v)
+	case reflect.Map:
+		m := make(map[string]any, v.Len())
+		if v.Type().Key().Kind() == reflect.String {
+			iter := v.MapRange()
+			for iter.Next() {
+				elem := reflect.New(v.Type().Elem()).Elem()
+				elem.Set(iter.Value())
+				m[iter.Key().String()] = redactedValue(elem, false)
+			}
+		}
+		return m
+	case reflect.String:
+		if nonempty {
+			return v.String() != ""
+		}
+		return v.String()
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return nil
+		}
+		return redactedValue(v.Elem(), nonempty)
+	default:
+		if v.CanInterface() {
+			return v.Interface()
+		}
+		return nil
 	}
 }
 
@@ -169,25 +115,5 @@ func redactedStorage(c Config) map[string]any {
 		"data_dir":           c.Storage.DataDir,
 		"database_is_remote": c.IsDBRemote(),
 		"files_is_remote":    c.IsFilesRemote(),
-	}
-}
-
-func redactedSites(c SitesConfig) map[string]any {
-	return map[string]any{
-		"base_domain": c.BaseDomain,
-		"url_scheme":  c.URLScheme,
-		"url_port":    c.URLPort,
-	}
-}
-
-func redactedObservability(c ObservabilityConfig) map[string]any {
-	return map[string]any{
-		"log_level":         c.LogLevel,
-		"log_format":        c.LogFormat,
-		"log_output":        c.LogOutput,
-		"metrics_path":      c.MetricsPath,
-		"metrics_address":   c.MetricsAddress,
-		"pprof":             c.PProf,
-		"perf_stage_timing": c.PerfStageTiming,
 	}
 }

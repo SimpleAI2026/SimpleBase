@@ -112,7 +112,6 @@
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
 /**
  * 云函数列表页。
  * Badge 点击复制完整调用 URL；删除走 ConfirmAction；项目切换重载。
@@ -149,6 +148,7 @@ import ConfirmAction from '@/components/ConfirmAction.vue'
 import GoFunctionModal from '@/components/gofunction/GoFunctionModal.vue'
 import GoFuncTestModal from '@/components/gofunction/GoFuncTestModal.vue'
 import GoFuncVersionsModal from '@/components/gofunction/GoFuncVersionsModal.vue'
+import { runAction } from '@/utils/action'
 
 const projectStore = useProjectStore()
 const { projectId, isAdmin: isAdminProject } = storeToRefs(projectStore)
@@ -211,13 +211,11 @@ function openVersions(record: GoFunctionItem) {
 }
 
 async function remove(record: GoFunctionItem) {
-  try {
+  await runAction(async () => {
     await api.gofunctions.remove(projectId.value, record.name)
     toast.success(t('pages.gofunctions.deleteSuccess', { file: record.file }))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.gofunctions.deleteFailed')))
-  }
+  }, t('pages.gofunctions.deleteFailed'))
 }
 
 function copyInvokePath(record: GoFunctionItem, fn?: string) {

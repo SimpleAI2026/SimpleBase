@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/string.go
@@ -34,7 +34,6 @@ package kv
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -67,19 +66,11 @@ type StringRepo struct{ t *Tx }
 
 // Get 读取 string 值；不存在或已过期返回 ErrNotFound。
 func (r *StringRepo) Get(ctx context.Context, key string) ([]byte, error) {
-	var v []byte
-	err := r.t.tx.QueryRowContext(ctx,
+	return queryScalar(ctx, r.t.tx, "string get",
 		`SELECT s.value FROM __sb_kv_strings s
 		 JOIN __sb_kv_keys k ON k."key" = s."key"
 		 WHERE s."key" = ? AND (k.etime IS NULL OR k.etime > ?)`,
-		key, r.t.nowMs()).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("kv: string get: %w", err)
-	}
-	return v, nil
+		scanOne[[]byte], key, r.t.nowMs())
 }
 
 // Set 写入 string（覆盖写，清除原 TTL，对齐 Redis SET 无选项语义）。
@@ -127,23 +118,23 @@ func (r *StringRepo) SetWith(ctx context.Context, key string, value []byte, opts
 	}
 
 	if exists {
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "string set meta",
 			`UPDATE __sb_kv_keys SET version = version + 1, etime = ?, mtime = ? WHERE "key" = ?`,
 			etime, r.t.nowMs(), key); err != nil {
-			return SetResult{}, fmt.Errorf("kv: string set meta: %w", err)
+			return SetResult{}, err
 		}
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "string set value",
 			`UPDATE __sb_kv_strings SET value = ? WHERE "key" = ?`, value, key); err != nil {
-			return SetResult{}, fmt.Errorf("kv: string set value: %w", err)
+			return SetResult{}, err
 		}
 		return res, nil
 	}
 	if err := kr.insertKey(ctx, key, TypeString, etime, nil); err != nil {
 		return SetResult{}, err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "string insert value",
 		`INSERT INTO __sb_kv_strings ("key", value) VALUES (?, ?)`, key, value); err != nil {
-		return SetResult{}, fmt.Errorf("kv: string insert value: %w", err)
+		return SetResult{}, err
 	}
 	return res, nil
 }
@@ -221,23 +212,23 @@ func (r *StringRepo) IncrFloat(ctx context.Context, key string, delta float64) (
 func (r *StringRepo) writeNumeric(ctx context.Context, key string, value []byte, exists bool) error {
 	kr := r.t.Key()
 	if exists {
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "string incr meta",
 			`UPDATE __sb_kv_keys SET version = version + 1, mtime = ? WHERE "key" = ?`,
 			r.t.nowMs(), key); err != nil {
-			return fmt.Errorf("kv: string incr meta: %w", err)
+			return err
 		}
-		if _, err := r.t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, r.t.tx, "string incr value",
 			`UPDATE __sb_kv_strings SET value = ? WHERE "key" = ?`, value, key); err != nil {
-			return fmt.Errorf("kv: string incr value: %w", err)
+			return err
 		}
 		return nil
 	}
 	if err := kr.insertKey(ctx, key, TypeString, nil, nil); err != nil {
 		return err
 	}
-	if _, err := r.t.tx.ExecContext(ctx,
+	if _, err := execCheckAffected(ctx, r.t.tx, "string incr insert",
 		`INSERT INTO __sb_kv_strings ("key", value) VALUES (?, ?)`, key, value); err != nil {
-		return fmt.Errorf("kv: string incr insert: %w", err)
+		return err
 	}
 	return nil
 }

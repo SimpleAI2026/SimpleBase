@@ -85,10 +85,6 @@ func cmdObjectPresign(ctx context.Context, c *gosdk.Client, cfg loadedConfig, ar
 // 禁止公开对象根或其它目录，避免一次确认就把整个项目文件暴露到外网。
 const sitePublishPrefix = "web/"
 
-func cmdSiteStatus(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	return c.GetSite(ctx)
-}
-
 func cmdSitePublish(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
 	f, _, err := mustFlags(args, "prefix")
 	if err != nil {
@@ -104,14 +100,11 @@ func cmdSitePublish(ctx context.Context, c *gosdk.Client, _ loadedConfig, args [
 	return c.SetPublicFolder(ctx, prefix, true)
 }
 
-// cmdSiteEnable 公开约定站点前缀 web/；站点没有实例级总开关。
-func cmdSiteEnable(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	return c.SetPublicFolder(ctx, sitePublishPrefix, true)
-}
-
-// cmdSiteDisable 取消约定站点前缀 web/ 的公开。
-func cmdSiteDisable(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	return c.SetPublicFolder(ctx, sitePublishPrefix, false)
+// siteCommand 生成公开 / 取消约定站点前缀 web/ 的命令；站点没有实例级总开关。
+func siteCommand(on bool) commandFunc {
+	return func(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
+		return c.SetPublicFolder(ctx, sitePublishPrefix, on)
+	}
 }
 
 // cmdObjectPublic 设置单文件 / 文件夹的外部访问；文件夹 key 必须以 "/" 结尾。

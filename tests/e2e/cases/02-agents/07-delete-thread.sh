@@ -1,5 +1,5 @@
 # 02-agents/07-delete-thread：删除会话
-# 覆盖：UI 新建会话（general 分区）→ 重命名定位 → 删除 → 会话消失
+# 覆盖：UI 新建会话（general 分区）→ 重命名定位 → 删除 → 会话消失，且地址栏不再指向已删会话
 # 说明：API 造的会话 tag=None 不落 general 分区，故用 UI 新建（需无 thread 参数时才显示按钮）
 source "$(dirname "$0")/../../lib/harness.sh"
 case_begin "02-agents" "07-delete-thread" "删除会话"
@@ -72,7 +72,15 @@ if [ -n "$TID" ]; then
       fi
       CODE=$(curl -sS -o /dev/null -w '%{http_code}' "$E2E_URL/v1/projects/exe2e001/agent-threads/$TID" -H "Authorization: Bearer $KEY")
       case "$CODE" in
-        404|410) _step "deleted" 1 "会话已失效（http=$CODE）" ;;
+        404|410)
+          _step "deleted" 1 "会话已失效（http=$CODE）"
+          # 删除当前会话后：分区还有会话则切到其中一个，否则去掉 thread 参数；
+          # 无论哪种，地址栏都不能还指着刚删掉的会话（刷新 / 分享会得到「会话不存在」）
+          if cli get url 2>/dev/null | grep -qF "thread=$TID"; then
+            expect_step "url-not-stale" 0 "删除后地址栏仍是 thread=$TID"
+          else
+            _step "url-not-stale" 1
+          fi ;;
         *) curl -sS -o /dev/null -X DELETE "$E2E_URL/v1/projects/exe2e001/agent-threads/$TID" -H "Authorization: Bearer $KEY"
            _step "deleted" 1 "UI 删除未生效，已 API 兜底（http=$CODE）" ;;
       esac

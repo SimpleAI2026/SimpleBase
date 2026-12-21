@@ -9,10 +9,7 @@
     @update:open="emit('update:open', $event)"
   >
     <FieldGroup>
-      <Field>
-        <FieldLabel for="doc-key">Key</FieldLabel>
-        <Input id="doc-key" v-model="key" :placeholder="t('components.documentKv.keyPlaceholder')" @keydown.enter="submit" />
-      </Field>
+      <TextField label="Key" id="doc-key" v-model="key" :placeholder="t('components.documentKv.keyPlaceholder')" @keydown.enter="submit" />
       <Field>
         <FieldLabel for="doc-value">Value</FieldLabel>
         <Textarea
@@ -27,15 +24,15 @@
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
+import TextField from '@/components/TextField.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '../../services/api'
 import SbModal from '../modal/SbModal.vue'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   open: boolean
@@ -87,16 +84,13 @@ async function submit() {
     return
   }
   submitting.value = true
-  try {
+  await runAction(async () => {
     const payload: Record<string, unknown> = { [k]: parseValue(value.value) }
     await api.db.insert(props.projectId, props.databaseId, props.collection, payload)
     toast.success(t('components.documentKv.created'))
     emit('created')
     emit('update:open', false)
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.documentKv.createFailed')))
-  } finally {
+  }, t('components.documentKv.createFailed'))
     submitting.value = false
-  }
 }
 </script>

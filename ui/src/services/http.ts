@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { t } from '@/locales'
+import { i18n, isLocaleCode, t } from '@/locales'
 import type { ApiError } from '@/services/types'
 
 /**
@@ -43,6 +43,15 @@ export function clearTokens() {
   localStorage.removeItem(REFRESH_KEY)
 }
 
+/**
+ * 当前界面语言（zh-CN / en-US）。作为 Accept-Language 随请求发出，服务端据此决定 Agent 的回复语言。
+ * 只发白名单值：i18n 里出现任何其它值都不外发，避免服务端把它当成未知语言处理。
+ */
+export function getAcceptLanguage(): string {
+  const locale = i18n.global.locale.value
+  return isLocaleCode(locale) ? locale : ''
+}
+
 export function getApiKey(): string {
   return localStorage.getItem(API_KEY) || ''
 }
@@ -55,6 +64,8 @@ http.interceptors.request.use((config) => {
   config.headers = config.headers || {}
   const token = getAccessToken() || getApiKey()
   config.headers.Authorization = `Bearer ${token}`
+  const language = getAcceptLanguage()
+  if (language) config.headers['Accept-Language'] = language
   return config
 })
 
@@ -110,6 +121,14 @@ function isAnonymousAuthRequest(url: string | undefined): boolean {
   return ANONYMOUS_AUTH_PATHS.some((p) => path.endsWith(p))
 }
 
+/**
+ * 「提交的口令不对」：后端只在登录 / 初始改密 / 已登录改密这类提交口令的接口上用 401 + invalid_credentials。
+ * 它说明本次提交的口令错误，会话本身仍有效，所以不能 refresh 重放、清登录态或弹登录框。
+ * 令牌类 401 的码是 unauthenticated / invalid_or_expired_token 等，不受影响，仍走静默刷新；
+ * 因此按错误码区分，而不是把 /v1/auth/password 整条路径加进匿名表（那会让过期令牌下改密失去刷新）。
+ */
+const CREDENTIAL_ERROR_CODE = 'invalid_credentials'
+
 http.interceptors.response.use(
   (r) => r,
   async (e) => {
@@ -118,7 +137,7 @@ http.interceptors.response.use(
     const msg = data?.error?.message || data?.message || e?.message || t('error.networkFailed')
     const code = typeof data?.error?.code === 'string' ? data.error.code : undefined
     const cfg = e?.config || {}
-    if (isAnonymousAuthRequest(cfg.url)) {
+    if (isAnonymousAuthRequest(cfg.url) || (status === 401 && code === CREDENTIAL_ERROR_CODE)) {
       return Promise.reject(apiError(msg, status, code))
     }
     if (status === 401 && !cfg.__retried && getAccessToken()) {

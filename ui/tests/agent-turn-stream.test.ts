@@ -59,6 +59,27 @@ describe('agent turn v3 stream', () => {
     vi.unstubAllGlobals()
   })
 
+  // 手写 fetch 不经 axios 拦截器：两个运行类 POST 必须自己带上界面语言，且随语言切换变化。
+  it('run / turn 请求带当前界面语言的 Accept-Language', async () => {
+    const { i18n } = await import('@/locales')
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(sseResponse([{ type: 'end', reason: 'done' }])))
+    vi.stubGlobal('fetch', fetchMock)
+    const handlers: AgentStreamHandlers = { onError: vi.fn(), onEnd: vi.fn() }
+    const languageOf = (call: number) => (fetchMock.mock.calls[call][1].headers as Record<string, string>)['Accept-Language']
+
+    i18n.global.locale.value = 'en-US'
+    connections.push(streamAgentRun('p1', 'thread-1', { content: 'hi', mentions: [] }, handlers))
+    connections.push(streamAgentTurn('p1', 'thread-1', { content: 'hi', mentions: [] }, handlers))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(languageOf(0)).toBe('en-US')
+    expect(languageOf(1)).toBe('en-US')
+
+    i18n.global.locale.value = 'zh-CN'
+    connections.push(streamAgentRun('p1', 'thread-1', { content: 'hi', mentions: [] }, handlers))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+    expect(languageOf(2)).toBe('zh-CN')
+  })
+
   it('解析 plan 与 task.run_id', async () => {
     const onPlan = vi.fn()
     const onTask = vi.fn()
@@ -327,5 +348,103 @@ describe('agent turn v3 stream', () => {
     expect(by('confirmation_resolved')[0]).toEqual(['c1', true])
     expect(by('thinking')[0]).toEqual([9, '想'])
     expect(by('usage')[0][0]).toMatchObject({ prompt_tokens: 10, completion_tokens: 20 })
+  })
+})
+
+// 提问帧：question_required 解析出 call_id / 正文 / 选项 / 自由文本开关；
+// question_resolved 带 resolved 与答案。空值一律降级为空字符串，不抛错。
+describe('question 帧解析', () => {
+  it('question_required 与 question_resolved 映射到 handler', async () => {
+    const required = vi.fn()
+    const resolved = vi.fn()
+    const handlers: AgentStreamHandlers = {
+      onQuestionRequired: required,
+      onQuestionResolved: resolved,
+      onEnd: vi.fn(),
+      onError: vi.fn()
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      {
+        type: 'question_required',
+        run_id: 'run-1',
+        call_id: 'c1',
+        name: '风格确认',
+        message: '选哪种风格？',
+        allow_free_text: true,
+        options: [{ id: 'jd', label: '京东风格', description: '红白配色' }, { id: 'tb', label: '淘宝风格' }]
+      },
+      { type: 'question_resolved', call_id: 'c1', resolved: true, answer: 'jd', message: '' },
+      { type: 'question_required', call_id: 'q2', message: '自由文本？' },
+      { type: 'question_resolved', call_id: 'q2', resolved: false, message: 'question_timeout' },
+      { type: 'end' }
+    ])))
+    const connection = streamAgentRun('p1', 'th-1', { content: 'go', mentions: [] }, handlers)
+    try {
+      await vi.waitFor(() => expect(handlers.onEnd).toHaveBeenCalled())
+    } finally {
+      connection.close()
+    }
+
+    expect(required).toHaveBeenCalledTimes(2)
+    expect(required.mock.calls[0][0]).toEqual({
+      callId: 'c1',
+      title: '风格确认',
+      body: '选哪种风格？',
+      options: [
+        { id: 'jd', label: '京东风格', description: '红白配色' },
+        { id: 'tb', label: '淘宝风格' }
+      ],
+      allowFreeText: true
+    })
+    // 缺 options / allow_free_text 时降级：空数组、false。
+    expect(required.mock.calls[1][0]).toEqual({
+      callId: 'q2',
+      title: '',
+      body: '自由文本？',
+      options: [],
+      allowFreeText: false
+    })
+
+    expect(resolved).toHaveBeenCalledTimes(2)
+    expect(resolved.mock.calls[0][0]).toEqual({ callId: 'c1', resolved: true, answer: 'jd', reason: '' })
+    expect(resolved.mock.calls[1][0]).toEqual({ callId: 'q2', resolved: false, answer: '', reason: 'question_timeout' })
+  })
+})
+
+// 群轮次的提问帧与 run 级同形但类型名不同（后端 group.EventQuestion = 'question'，
+// 见 internal/agentrun/group_runner.go 的 turnEventType）：轮次流必须同样识别，
+// 否则子 run 停在待答时界面完全看不到提问卡。
+describe('轮次流的 question 帧', () => {
+  it('识别 type=question 的轮次帧', async () => {
+    const required = vi.fn()
+    const handlers: AgentStreamHandlers = {
+      onQuestionRequired: required,
+      onEnd: vi.fn(),
+      onError: vi.fn()
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      {
+        type: 'question',
+        seq: 7,
+        turn_id: 'turn-1',
+        task_id: 'task-1',
+        run_id: 'run-1',
+        call_id: 'c9',
+        name: '环境确认',
+        message: '部署到哪个环境？',
+        allow_free_text: true,
+        options: [{ id: 'prod', label: '生产' }]
+      },
+      { type: 'question_resolved', run_id: 'run-1', call_id: 'c9', resolved: true, answer: 'prod' },
+      { type: 'end' }
+    ])))
+    const connection = streamAgentTurn('p1', 'thread-1', { content: 'go', mentions: [] }, handlers)
+    try {
+      await vi.waitFor(() => expect(handlers.onEnd).toHaveBeenCalled())
+    } finally {
+      connection.close()
+    }
+    expect(required).toHaveBeenCalledTimes(1)
+    expect(required.mock.calls[0][0]).toMatchObject({ callId: 'c9', title: '环境确认', body: '部署到哪个环境？' })
   })
 })

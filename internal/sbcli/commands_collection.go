@@ -75,12 +75,11 @@ func cmdDocumentList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args 
 	return c.Database(in.Database).ListDocumentsWithOptions(ctx, in.Collection, query)
 }
 
-func cmdDocumentInsert(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	return docWrite(ctx, c, args, "insert")
-}
-
-func cmdDocumentUpdate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	return docWrite(ctx, c, args, "update")
+// docWriteCommand 是 document insert / update / patch 共用的入口：flag 解析与 SDK 调用只在写入语义上不同。
+func docWriteCommand(kind string) commandFunc {
+	return func(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
+		return docWrite(ctx, c, args, kind)
+	}
 }
 
 func cmdDocumentDelete(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
@@ -140,10 +139,6 @@ func cmdDocumentGet(ctx context.Context, c *gosdk.Client, _ loadedConfig, args [
 		return nil, err
 	}
 	return c.Database(in.Database).GetDocument(ctx, in.Collection, in.ID)
-}
-
-func cmdDocumentPatch(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	return docWrite(ctx, c, args, "patch")
 }
 
 func cmdDocumentBatch(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {

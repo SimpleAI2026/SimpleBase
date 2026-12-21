@@ -47,16 +47,6 @@ func (t *Tools) All() []Tool {
 	return []Tool{&planTool{t}, &exploreTool{t}, &reflectTool{t}}
 }
 
-// Invoke 按工具名调用对应工具；名字未知时返回错误结果信封。
-func (t *Tools) Invoke(ctx context.Context, name, args string) (string, error) {
-	for _, tl := range t.All() {
-		if tl.Spec().Name == name {
-			return tl.Invoke(ctx, args)
-		}
-	}
-	return toolFailure("unknown_tool", "unknown planning tool: "+name), nil
-}
-
 func (t *Tools) store() Store {
 	if t.Store == nil {
 		t.Store = &MemoryStore{}

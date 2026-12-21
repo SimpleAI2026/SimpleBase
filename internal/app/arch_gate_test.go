@@ -68,6 +68,10 @@ type archPackage struct {
 	StoreLit int             // 直接声明 *systemdb.Store 的生产文件数（按 AST，注释不计）
 	// Restricted 是文件里出现的受限仓储方法调用：方法名 → 文件（相对仓库根）。
 	Restricted map[string][]string
+	// WriteOAIFiles 是文件里直接引用 writeOAIError 的生产文件（相对仓库根）。
+	WriteOAIFiles []string
+	// AlterTableFiles 是文件里直接出现 ALTER TABLE 的生产文件（相对仓库根）。
+	AlterTableFiles []string
 }
 
 // archRestrictedMethods 列出「只能从唯一出口发出」的仓储写方法（聚合不变量的调用点收口，plan §3.7）：
@@ -143,6 +147,12 @@ func archScan(t *testing.T) map[string]*archPackage {
 			for method := range restrictedCalls(f) {
 				p.Restricted[method] = append(p.Restricted[method], rel)
 			}
+			if callsIdent(f, "writeOAIError") {
+				p.WriteOAIFiles = append(p.WriteOAIFiles, rel)
+			}
+			if rel == "internal/systemdb" && fileContainsAlterTable(path) {
+				p.AlterTableFiles = append(p.AlterTableFiles, rel)
+			}
 			return nil
 		})
 		if err != nil {
@@ -150,6 +160,29 @@ func archScan(t *testing.T) map[string]*archPackage {
 		}
 	}
 	return pkgs
+}
+
+func callsIdent(f *ast.File, name string) bool {
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok && id.Name == name {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func fileContainsAlterTable(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToUpper(string(raw)), "ALTER TABLE")
 }
 
 // restrictedCalls 找出文件内对受限仓储方法的调用（任意接收者），返回被调用的方法名集合。
@@ -256,6 +289,39 @@ func archCheckRules(pkgs map[string]*archPackage) []string {
 					viol("R9 %s → %s：独立模块只允许 import %s", rel, archShort(ip), strings.Join(archShorts(allow), " / "))
 				}
 			}
+			// R11：gocloudagent 子包依赖方向（acp/plan → agentcore；group → agentcore,plan；cloudagent ↔ cli 隔离）。
+			if strings.HasPrefix(rel, "gocloudagent/") && strings.HasPrefix(ip, archRootModule+"/gocloudagent/") {
+				sub := strings.TrimPrefix(rel, "gocloudagent/")
+				impSub := strings.TrimPrefix(ip, archRootModule+"/gocloudagent/")
+				switch {
+				case (sub == "acp" || sub == "plan") && impSub != "agentcore" && !strings.HasPrefix(impSub, sub+"/"):
+					viol("R11 %s → %s：gocloudagent/%s 只允许依赖 agentcore", rel, archShort(ip), sub)
+				case sub == "group" && impSub != "agentcore" && impSub != "plan" && !strings.HasPrefix(impSub, "group/"):
+					viol("R11 %s → %s：gocloudagent/group 只允许依赖 agentcore / plan", rel, archShort(ip))
+				case sub == "cloudagent" && (impSub == "cli" || strings.HasPrefix(impSub, "cli/")):
+					viol("R11 %s → %s：gocloudagent/cloudagent 不得 import cli", rel, archShort(ip))
+				case sub == "cli" && (impSub == "cloudagent" || strings.HasPrefix(impSub, "cloudagent/")):
+					viol("R11 %s → %s：gocloudagent/cli 不得 import cloudagent", rel, archShort(ip))
+				case sub == "mcp" && (impSub == "cloudagent" || impSub == "cli"):
+					viol("R11 %s → %s：gocloudagent/mcp 不得 import cloudagent / cli", rel, archShort(ip))
+				}
+			}
+			// R12：gosandbox 子包边界与宿主隔离（host 不 import vm；stream 独立；internal/sandbox 不直连 gosandbox/host）。
+			switch {
+			case (rel == "gosandbox/host" || strings.HasPrefix(rel, "gosandbox/host/")) && strings.HasPrefix(ip, archRootModule+"/gosandbox/") && !strings.HasPrefix(ip, archRootModule+"/gosandbox/host") && !strings.HasPrefix(ip, archRootModule+"/gosandbox/internal/"):
+				viol("R12 %s → %s：gosandbox/host 不得 import vm 等上层子包", rel, archShort(ip))
+			case rel == "gosandbox/stream" && strings.HasPrefix(ip, archRootModule+"/gosandbox/"):
+				viol("R12 %s → %s：gosandbox/stream 不得 import 其它 gosandbox 子包", rel, archShort(ip))
+			case (rel == "internal/sandbox" || strings.HasPrefix(rel, "internal/sandbox/")) && (ip == archRootModule+"/gosandbox/host" || strings.HasPrefix(ip, archRootModule+"/gosandbox/host/")):
+				viol("R12 %s → %s：internal/sandbox 必须经 gosandbox/vm/local 使用隔离，不得直接 import gosandbox/host", rel, archShort(ip))
+			}
+			// R13：gofunction 分层边界（internal/interp 不 import 根门面；importer/packages/value 不 import internal/interp）。
+			switch {
+			case strings.HasPrefix(rel, "gofunction/internal/interp") && ip == archRootModule+"/gofunction":
+				viol("R13 %s → %s：gofunction/internal/interp 不得反向 import 门面", rel, archShort(ip))
+			case (rel == "gofunction/importer" || rel == "gofunction/packages" || rel == "gofunction/value") && strings.HasPrefix(ip, archRootModule+"/gofunction/internal/"):
+				viol("R13 %s → %s：公开扩展包不得 import internal/interp", rel, archShort(ip))
+			}
 		}
 	}
 	// R10：受限仓储写方法只允许从登记的唯一出口调用。
@@ -269,6 +335,16 @@ func archCheckRules(pkgs map[string]*archPackage) []string {
 					viol("R10 %s 调用 %s：run / 轮次状态迁移只允许从 %s 发出", file, method, strings.Join(archRestrictedMethods[method], " / "))
 				}
 			}
+		}
+		// R14：writeOAIError 仅限 OpenAI 兼容路由组 internal/api/llmhttp。
+		if rel != "internal/api/llmhttp" {
+			for _, file := range p.WriteOAIFiles {
+				viol("R14 %s 引用 writeOAIError：仅 internal/api/llmhttp 允许使用 OpenAI 错误信封", file)
+			}
+		}
+		// R15：systemdb 生产代码不得出现 ALTER TABLE（只允许 schema.go 最终态建表）。
+		for _, file := range p.AlterTableFiles {
+			viol("R15 %s 含 ALTER TABLE：systemdb 只允许 schema.go 最终态建表，不得新增版本化迁移", file)
 		}
 	}
 	sort.Strings(out)
@@ -426,6 +502,11 @@ func TestArchitectureGateRules(t *testing.T) {
 		{name: "模拟违例：utils import catalog", pkgs: pkgs("internal/utils/mask", "github.com/linkxzhou/SimpleBase/internal/catalog"), wantSub: "R8 internal/utils/mask → internal/catalog"},
 		{name: "模拟违例：api 直调 UpdateAgentRunStatus", pkgs: pkg2("internal/api/agent_run_handler.go", "UpdateAgentRunStatus"), wantSub: "R10 internal/api/agent_run_handler.go 调用 UpdateAgentRunStatus"},
 		{name: "agentrun 内的 run 状态迁移与群仓储适配器的轮次迁移合法", pkgs: pkg2("internal/agentrun/group_store.go", "UpdateAgentTurnStatus", "UpdateAgentRunStatus")},
+		{name: "模拟违例：gocloudagent/plan import cloudagent", pkgs: pkgs("gocloudagent/plan", "github.com/linkxzhou/SimpleBase/gocloudagent/cloudagent"), wantSub: "R11 gocloudagent/plan → gocloudagent/cloudagent"},
+		{name: "模拟违例：gocloudagent/cloudagent import cli", pkgs: pkgs("gocloudagent/cloudagent", "github.com/linkxzhou/SimpleBase/gocloudagent/cli"), wantSub: "R11 gocloudagent/cloudagent → gocloudagent/cli"},
+		{name: "模拟违例：gosandbox/host import vm", pkgs: pkgs("gosandbox/host", "github.com/linkxzhou/SimpleBase/gosandbox/vm"), wantSub: "R12 gosandbox/host → gosandbox/vm"},
+		{name: "模拟违例：internal/sandbox 直连 gosandbox/host", pkgs: pkgs("internal/sandbox", "github.com/linkxzhou/SimpleBase/gosandbox/host"), wantSub: "R12 internal/sandbox → gosandbox/host"},
+		{name: "模拟违例：gofunction/internal/interp import 根门面", pkgs: pkgs("gofunction/internal/interp", "github.com/linkxzhou/SimpleBase/gofunction"), wantSub: "R13 gofunction/internal/interp → gofunction"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -457,6 +538,56 @@ func TestArchitectureGateBaselinePresent(t *testing.T) {
 	for _, root := range archScanDirs {
 		if _, err := os.Stat(filepath.Join(archRepoRoot, root)); err != nil {
 			t.Fatalf("扫描目录缺失 %s：%v", root, err)
+		}
+	}
+}
+
+// TestNestedModuleGoModWhitelists 强制 gofunction 与 godatabase 的直接第三方依赖白名单（R16）。
+func TestNestedModuleGoModWhitelists(t *testing.T) {
+	allow := map[string]map[string]bool{
+		"gofunction/go.mod": {
+			"github.com/json-iterator/go": true,
+			"golang.org/x/tools":          true,
+		},
+		"godatabase/go.mod": {
+			"github.com/duckdb/duckdb-go/v2": true,
+			"github.com/google/uuid":         true,
+			"github.com/uglyer/go-sqlite3":   true,
+			"go.uber.org/zap":                true,
+			"github.com/lib/pq":              true,
+			"github.com/go-sql-driver/mysql": true,
+		},
+	}
+	for rel, whitelist := range allow {
+		raw, err := os.ReadFile(filepath.Join(archRepoRoot, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		inRequire := false
+		for _, line := range strings.Split(string(raw), "\n") {
+			s := strings.TrimSpace(line)
+			if s == "" || strings.HasPrefix(s, "//") {
+				continue
+			}
+			if strings.HasPrefix(s, "require (") {
+				inRequire = true
+				continue
+			}
+			if inRequire && s == ")" {
+				inRequire = false
+				continue
+			}
+			if strings.HasPrefix(s, "require ") && !strings.Contains(s, "// indirect") {
+				fields := strings.Fields(strings.TrimPrefix(s, "require "))
+				if len(fields) >= 1 && !whitelist[fields[0]] {
+					t.Fatalf("R16 %s 包含未在白名单的直接依赖：%s", rel, fields[0])
+				}
+			} else if inRequire && !strings.Contains(s, "// indirect") {
+				fields := strings.Fields(s)
+				if len(fields) >= 1 && !whitelist[fields[0]] {
+					t.Fatalf("R16 %s 包含未在白名单的直接依赖：%s", rel, fields[0])
+				}
+			}
 		}
 	}
 }

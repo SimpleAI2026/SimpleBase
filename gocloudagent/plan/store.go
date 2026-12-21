@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/linkxzhou/SimpleBase/gocloudagent/agentcore"
 )
 
 // ExploreNote 是 explore 的一条记录。
@@ -196,24 +198,7 @@ func (f *FileStore) writeAtomic(name string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), "."+name+".*")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), p); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return agentcore.WriteFileAtomic(p, "."+name+".*", data, 0)
 }
 
 // appendBounded 追加若干行；超出上限时丢弃最旧的行（保留文件头部第一行标题）。
@@ -282,7 +267,7 @@ func (f *FileStore) SaveDecision(_ context.Context, d Decision) error {
 		return err
 	}
 	if len(d.Findings) > 0 {
-		return f.appendFindingsLocked(d.Findings)
+		return f.appendUniqueLines("findings.md", "# Findings", d.Findings)
 	}
 	return nil
 }
@@ -319,10 +304,6 @@ func (f *FileStore) AppendProgress(_ context.Context, line string) error {
 func (f *FileStore) AppendFindings(_ context.Context, findings []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.appendFindingsLocked(findings)
-}
-
-func (f *FileStore) appendFindingsLocked(findings []string) error {
 	return f.appendUniqueLines("findings.md", "# Findings", findings)
 }
 

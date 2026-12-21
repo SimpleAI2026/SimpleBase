@@ -664,8 +664,9 @@ func TestEngineReplanBudgetExhaustedCode(t *testing.T) {
 	store := newTestStore()
 	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnRunning, Decision: agentDecision("")}
 	store.tasks["turn-1"] = []Task{{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskPending}}
+	// 不带错误码的失败才会进入再规划路径（带码失败直接判轮次失败，见 engine_failure_test.go）。
 	runner := runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
-		return TaskResult{Content: "failed", Failed: true, ErrorCode: "boom"}, nil
+		return TaskResult{Content: "failed", Failed: true}, nil
 	})
 	// MaxReplans=-1 关闭再规划：失败即预算耗尽。
 	engine, err := NewEngine(newScriptedPlanner(agentDecision("")), runner, store, testMembers{group: Group{ID: "g", MemberIDs: []string{"a", "b"}, Policy: Policy{MaxReplans: -1}}})
@@ -686,7 +687,7 @@ func TestEngineReplanBudgetExhaustedHandoverHuman(t *testing.T) {
 	store.turns["turn-1"] = Turn{ID: "turn-1", ThreadID: "thread", GroupID: "g", Status: TurnRunning, Decision: agentDecision("")}
 	store.tasks["turn-1"] = []Task{{ID: "turn-1-d1", TurnID: "turn-1", Ref: "d1", TargetKind: plan.TargetAgent, TargetID: "a", Status: TaskPending}}
 	runner := runnerFunc(func(_ context.Context, _ TaskInput, _ func(Event)) (TaskResult, error) {
-		return TaskResult{Content: "failed", Failed: true, ErrorCode: "boom"}, nil
+		return TaskResult{Content: "failed", Failed: true}, nil
 	})
 	engine, err := NewEngine(newScriptedPlanner(agentDecision("")), runner, store, testMembers{group: Group{
 		ID: "g", MemberIDs: []string{"a"}, HumanID: "user:u1", HumanName: "U", Policy: Policy{MaxReplans: -1},
@@ -794,4 +795,14 @@ func TestEngineResumeCompletedIsNoop(t *testing.T) {
 	if err != nil || turn.Status != TurnCompleted {
 		t.Fatalf("turn=%+v err=%v", turn, err)
 	}
+}
+
+// newTestEngineWithPlanner 构造带 Planner 的引擎：用于断言「失败是否触发再规划」。
+func newTestEngineWithPlanner(t *testing.T, store Store, members Group, runner Runner, chat *scriptedChat) *Engine {
+	t.Helper()
+	engine, err := NewEngine(&plan.Planner{LLM: chat}, runner, store, testMembers{group: members})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return engine
 }

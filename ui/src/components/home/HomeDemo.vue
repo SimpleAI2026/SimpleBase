@@ -93,7 +93,7 @@
         </template>
         <template v-else>
           <p class="sb-mono m-0 mb-1 text-xs leading-5 text-foreground">
-            <span class="text-muted-foreground">$ </span>simplebase dev apply <span class="whitespace-nowrap">--dir .</span> <span class="whitespace-nowrap">--yes</span>
+            <span class="text-muted-foreground">$ </span>python3 skills/simplebase/scripts/sbdev.py apply <span class="whitespace-nowrap">--dir .</span> <span class="whitespace-nowrap">--yes</span>
           </p>
           <p
             v-for="(a, ai) in applyActions"

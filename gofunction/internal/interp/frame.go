@@ -34,7 +34,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,7 +63,16 @@ type Context struct {
 	outBuffer    strings.Builder
 	outBufferCap int // GF-RUN-03：输出缓冲上限（字节），0 表示不限制
 	goroutines   int32
-	cancelFunc   context.CancelFunc
+	hostNesting  int32 // 在途的「宿主回调 → 脚本」入口数（见 maxHostNesting）
+	// fatal 本次 Run 已因调用深度 / 回调嵌套超限或取消 / 超时而注定失败；置位后
+	// 所有栈的 runFrameCompiled 不再 recover，panic 直接展开到各入口（见 stack.go）。
+	fatal      atomic.Bool
+	cancelFunc context.CancelFunc
+	// canceled 取消标志：由 context.AfterFunc 在 ctx 结束时置位，执行热路径只读这个
+	// 原子量（循环回边与脚本函数调用入口轮询），不再在每个基本块调用 ctx.Err()。
+	canceled atomic.Bool
+	// stopAfter 注销 AfterFunc（Run 正常结束时先于 cancel 调用，避免无谓起协程）
+	stopAfter func() bool
 	// funcCache *ssa.Function -> value.Value 包装缓存（P1-4）。
 	// v6.5 自 Program 下移：闭包值捕获创建期 context，缓存必须随
 	// Context 生命周期（每次 Run 一个），跨 Run 复用会拿到绑定已
@@ -116,16 +124,18 @@ func (p *Context) waitGoroutines(timeout time.Duration) {
 
 func newCallContext() *Context {
 	ctx, cancelFunc := context.WithTimeout(context.Background(), defaultTimeout)
-	return &Context{
+	c := &Context{
 		Context:      ctx,
 		cancelFunc:   cancelFunc,
 		outBufferCap: defaultOutputLimit,
 	}
+	c.armCancel()
+	return c
 }
 
 // newChildCallContext 派生自父 ctx（GF-RUN-01）：
 // 内部截止时间取 defaultTimeout 与父 ctx 剩余时间的较小者，
-// 父 ctx 取消时执行在块边界中断。
+// 父 ctx 取消时执行在循环回边 / 调用入口中断。
 func newChildCallContext(parent context.Context) *Context {
 	if parent == nil {
 		return newCallContext()
@@ -136,11 +146,47 @@ func newChildCallContext(parent context.Context) *Context {
 		deadline = d
 	}
 	ctx, cancelFunc := context.WithDeadline(parent, deadline)
-	return &Context{
+	c := &Context{
 		Context:      ctx,
 		cancelFunc:   cancelFunc,
 		outBufferCap: defaultOutputLimit,
 	}
+	c.armCancel()
+	return c
+}
+
+// armCancel 注册取消标志：ctx 结束（超时 / 父取消 / Interrupt）时置位 canceled。
+func (p *Context) armCancel() {
+	p.stopAfter = context.AfterFunc(p.Context, func() { p.canceled.Store(true) })
+}
+
+// finish Run 结束时释放：先注销 AfterFunc 再 cancel，
+// 避免每次 Run 结束都因 cancel 触发 AfterFunc 起一个协程。
+func (p *Context) finish() {
+	if p.stopAfter != nil {
+		p.stopAfter()
+	}
+	if p.cancelFunc != nil {
+		p.cancelFunc()
+	}
+}
+
+// pollCancel 取消轮询点：已取消则以 ctx.Err() panic（与原块边界检查同一语义）。
+//
+// 取消与深度超限同属致命：置 fatal 后展开不再 recover，因此脚本的 defer / recover
+// 既吞不掉取消，也不会因逐层 recover + 重抛让深栈展开代价平方增长。
+func (p *Context) pollCancel() {
+	if p.canceled.Load() {
+		p.cancelPanic()
+	}
+}
+
+// cancelPanic 取消路径（冷路径，不内联），保持 pollCancel 足够小以便内联到回边。
+//
+//go:noinline
+func (p *Context) cancelPanic() {
+	p.fatal.Store(true)
+	panic(p.Err())
 }
 
 // frame 函数栈帧，每次调用函数都会生成一个新的栈帧，用于存储该函数返回地址、参数、局部变量等信息
@@ -148,79 +194,61 @@ type frame struct {
 	program          *Program
 	caller           *frame
 	fn               *ssa.Function
-	layout           *funcLayout // 当前函数的槽位布局（P3-1）
+	layout           *funcLayout   // 当前函数的槽位布局（P3-1）
+	cf               *compiledFunc // 当前函数的只读编译产物（块表 / 布局）
 	block, prevBlock *ssa.BasicBlock
-	env              []value.Value // 槽位数组：参数/自由变量/局部变量/指令结果，按 layout.slotOf 索引
+	env              []value.Value // 对象类槽位：参数/自由变量/局部变量/指令结果，按 layout.slotOf 索引
+	regs             []uint64      // 标量寄存器文件，按 layout.regOf 索引（位模式约定见 scalar.go）
 	defers           []*ssa.Defer
 	result           value.Value
-	panicking        bool
-	panic            interface{}
-	seqid            string
+	// retDst：调用点预解析的多返回值落点（compilecall.go）。非 nil 时，被调函数的多值 Return
+	// 直接把各结果写进调用方帧的寄存器 / 槽位，不构造元组、不装箱；nil 时照常返回元组。
+	retDst []retTarget
+	// rbits / rscalar：单个标量返回值走寄存器通道（不装箱）；rscalar=false 时结果在 result。
+	rbits     uint64
+	rscalar   bool
+	pc        int // 当前块内正在执行的指令下标（panic 时据此报告源码位置）
+	panicking bool
+	panic     interface{}
+	seqid     string
 
 	context *Context
+
+	// 帧栈簿记（见 stack.go）：stack 为所属执行入口的栈，仅 push 过的帧 pushed=true。
+	stack              *execStack
+	pushed             bool
+	idx                int      // 在栈中的深度下标
+	savedObj, savedReg slabMark // 压栈前的栈顶位置（pop 时还原）
+	endObj, endReg     slabMark // 本帧区段末端（rewind 时保留到此处）
 }
 
 // makeFunc 定义函数或创建闭包，bindings为闭包中关联的外部变量。
-// 闭包体内以调用时的 caller frame 身份执行 callSSA；由于 callSSA 现在
-// 从池中借用子 frame，此处的 fr 必须是「逃逸出本次执行的稳定 frame」——
-// 即创建闭包时的逻辑帧。为避免池化归还后闭包引用悬空，
-// makeFunc 为闭包构造一个不参与池化的独立调用帧。
-// caller 保留创建时的帧引用：recover builtin 需沿 caller 链向上查找
-// panicking 帧（defer/recover 语义）。该帧此刻处于活跃调用中
-// （runDefers/runFrame 内），尚未归还池，不存在悬空窗口。
+// 慢路径入口（get(*ssa.Function) 等）：编译期已知的 MakeClosure 走
+// compileMakeClosure 预绑定，不经此函数。
 func (fr *frame) makeFunc(f *ssa.Function, bindings []ssa.Value) value.Value {
-	layout := fr.program.layoutOf(f)
 	// 闭包捕获：绑定值在 SSA 中已装箱为 Alloc/FreeVar（ptr 类型），
 	// 槽内存放的就是共享地址值；callSSA 接口保持 *value.Value
 	// 以承载地址共享语义（解引用后写入被调帧槽位，Elem 写回共享）
 	env := make([]*value.Value, len(bindings))
 	for i, binding := range bindings {
-		v := fr.get(binding)
 		cell := new(value.Value)
-		*cell = v
+		*cell = fr.get(binding)
 		env[i] = cell
 	}
-	// 闭包捕获创建时的帧信息（program/context/seqid），不复用池化 frame
-	closureFrame := &frame{
+	return fr.makeFuncCF(fr.program.funcOf(f), env)
+}
+
+// makeFuncCF 以已捕获的绑定单元构造闭包值（*scriptClosure，见 closure.go）。
+// 闭包体以「创建时的逻辑帧」身份作为 callSSA 的 caller：只借用其
+// program / context / seqid（并沿 caller 链支持 recover 查找 panicking 帧），
+// 不参与池化，因此无需为它分配槽位数组。reflect 包装懒创建。
+func (fr *frame) makeFuncCF(cf *compiledFunc, env []*value.Value) value.Value {
+	return newScriptClosure(&frame{
 		program: fr.program,
 		context: fr.context,
 		caller:  fr,
 		seqid:   fr.seqid,
-		layout:  layout,
-		env:     make([]value.Value, layout.nSlots),
-	}
-	sig := f.Signature
-	nIn := sig.Params().Len()
-	if sig.Recv() != nil {
-		nIn++
-	}
-	in := make([]reflect.Type, 0, nIn)
-	if sig.Recv() != nil {
-		in = append(in, typeChange(sig.Recv().Type()))
-	}
-	for i := 0; i < sig.Params().Len(); i++ {
-		in = append(in, typeChange(sig.Params().At(i).Type()))
-	}
-	out := make([]reflect.Type, 0)
-	results := sig.Results()
-	for i := 0; i < results.Len(); i++ {
-		out = append(out, typeChange(results.At(i).Type()))
-	}
-	funcType := reflect.FuncOf(in, out, sig.Variadic())
-	fn := func(in []reflect.Value) (results []reflect.Value) {
-		// 无泄漏切片：callSSA 按值拷入槽位后不再引用，
-		// 逃逸分析可栈分配（P3-3）
-		args := make([]value.Value, len(in))
-		for i, arg := range in {
-			args[i] = value.RValue{Value: arg}
-		}
-		ret := callSSA(closureFrame, f, args, env)
-		if ret != nil {
-			return value.Unpackage(ret)
-		}
-		return nil
-	}
-	return value.RValue{Value: reflect.MakeFunc(funcType, fn)}
+	}, cf, env)
 }
 
 // get 通用取值入口（慢路径）。
@@ -257,6 +285,9 @@ func (fr *frame) get(key ssa.Value) value.Value {
 	if slot, ok := fr.layout.slotOf(key); ok {
 		return fr.env[slot]
 	}
+	if r, ok := fr.layout.regOf(key); ok {
+		return fr.layout.regCodec[r].box(fr.regs[r]) // 标量边界：寄存器装箱
+	}
 	panic(fmt.Sprintf("get: no Value for %T: %v", key, key.Name()))
 }
 
@@ -280,6 +311,10 @@ func isBasicType(t types.Type) bool {
 }
 
 func (fr *frame) set(instr ssa.Value, val value.Value) {
+	if r, ok := fr.layout.regOf(instr); ok {
+		fr.regs[r] = fr.layout.regCodec[r].unbox(val) // 标量边界：结果拆回寄存器
+		return
+	}
 	fr.env[fr.layout.slotOfMust(instr)] = val
 }
 

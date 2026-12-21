@@ -33,11 +33,14 @@ import (
 )
 
 type LLMConfig struct {
-	Enabled   bool                      `yaml:"enabled"`
-	Providers map[string]ProviderConfig `yaml:"providers"`
+	Enabled   bool                      `yaml:"enabled" redact:"enabled"`
+	Providers map[string]ProviderConfig `yaml:"providers" redact:"providers"`
 	// 云 Agent 运行参数（planv4.0 cloud-agent-optimization-plan §6）。零值表示默认。
 	AgentRunTimeout    time.Duration `yaml:"agent_run_timeout"`     // 10s–15m，空闲超时（无进展）
 	AgentRunTimeoutMax time.Duration `yaml:"agent_run_timeout_max"` // 1m–2h，run 硬上限
+	// ResponsesDefaultMaxTokens 是 /v1/responses 未指定 max_output_tokens 时回填给上游的
+	// max_tokens；默认 8192，显式 0 表示不回填。chat 路径不读取此值。
+	ResponsesDefaultMaxTokens int `yaml:"responses_default_max_tokens"`
 }
 
 // EffectiveAgentRunTimeout 返回 run 的空闲超时（多久没有进展就中断），零值为 300s。
@@ -63,10 +66,11 @@ func (l LLMConfig) EffectiveAgentRunTimeoutMax() time.Duration {
 
 // AgentConfig 控制云助手 CLI skill（planv5.0 cloud-assistant-skills-cli）。
 type AgentConfig struct {
-	SkillsCLI      bool          `yaml:"skills_cli"`
-	CLIPath        string        `yaml:"cli_path"`
-	DelegationTTL  time.Duration `yaml:"delegation_ttl"`
-	ConfirmTimeout time.Duration `yaml:"confirm_timeout"`
+	SkillsCLI       bool          `yaml:"skills_cli"`
+	CLIPath         string        `yaml:"cli_path"`
+	DelegationTTL   time.Duration `yaml:"delegation_ttl"`
+	ConfirmTimeout  time.Duration `yaml:"confirm_timeout"`
+	QuestionTimeout time.Duration `yaml:"question_timeout"`
 	// TraceLog 开启云助手的运行日志（planv6.0 v2 §5）。默认关闭：
 	// 开启后按「元数据层（默认 info）」+「内容层（脱敏 + 截断）」两级输出，
 	// 内容层是 internal/AGENTS.md 脱敏约定的显式例外，仅在此开关为真时生效。
@@ -213,11 +217,18 @@ func (a AgentConfig) EffectiveConfirmTimeout() time.Duration {
 	return a.ConfirmTimeout
 }
 
+func (a AgentConfig) EffectiveQuestionTimeout() time.Duration {
+	if a.QuestionTimeout <= 0 {
+		return 30 * time.Minute
+	}
+	return a.QuestionTimeout
+}
+
 type ProviderConfig struct {
-	APIKey        string        `yaml:"api_key"`
-	BaseURL       string        `yaml:"base_url"`
-	DefaultModel  string        `yaml:"default_model"`
-	AllowedModels []string      `yaml:"allowed_models"`
+	APIKey        string        `yaml:"api_key" redact:"has_api_key,nonempty"`
+	BaseURL       string        `yaml:"base_url" redact:"base_url"`
+	DefaultModel  string        `yaml:"default_model" redact:"default_model"`
+	AllowedModels []string      `yaml:"allowed_models" redact:"allowed_models"`
 	Timeout       time.Duration `yaml:"timeout"`
 }
 
@@ -227,21 +238,21 @@ type ProviderConfig struct {
 // macOS Seatbelt）与 fake（内存假后端，仅测试）。不再依赖任何外部沙盒服务，没有 API Key。
 // local 与宿主共享内核，不是 VM，只适合自托管 / 受信任用户。
 type SandboxConfig struct {
-	Enabled bool `yaml:"enabled"`
+	Enabled bool `yaml:"enabled" redact:"enabled"`
 	// Image 在 local 后端下只是展示用的标签（不拉取任何镜像），默认 "host"；
 	// 在 box 后端下是沙盒根来源：目前仍只支持 "host"（宿主根只读），
 	// 镜像根随 M2（gosandbox/image）落地。
-	Image       string        `yaml:"image"`
-	CPUs        int           `yaml:"cpus"`       // 1–4；cgroup 不可用时不会生效
-	MemoryMiB   int           `yaml:"memory_mib"` // 128–4096；cgroup 不可用时不会生效
-	MaxDuration time.Duration `yaml:"max_duration"`
-	IdleTimeout time.Duration `yaml:"idle_timeout"`
+	Image       string        `yaml:"image" redact:"image"`
+	CPUs        int           `yaml:"cpus" redact:"cpus"`             // 1–4；cgroup 不可用时不会生效
+	MemoryMiB   int           `yaml:"memory_mib" redact:"memory_mib"` // 128–4096；cgroup 不可用时不会生效
+	MaxDuration time.Duration `yaml:"max_duration" redact:"max_duration"`
+	IdleTimeout time.Duration `yaml:"idle_timeout" redact:"idle_timeout"`
 	// FreezeAfter 是空闲多久后把沙盒冻结（cgroup.freeze）：进程与内存保留，
 	// 恢复是毫秒级。0 = 不冻结。只在驱动支持 vm.Pauser 时生效。
 	FreezeAfter    time.Duration `yaml:"freeze_after"`
-	ExecTimeout    time.Duration `yaml:"exec_timeout"`
-	MaxOutputBytes int           `yaml:"max_output_bytes"`
-	MaxFileBytes   int           `yaml:"max_file_bytes"`
+	ExecTimeout    time.Duration `yaml:"exec_timeout" redact:"exec_timeout"`
+	MaxOutputBytes int           `yaml:"max_output_bytes" redact:"max_output_bytes"`
+	MaxFileBytes   int           `yaml:"max_file_bytes" redact:"max_file_bytes"`
 	// Network 是出网档位：none（默认）/ egress。
 	// none 时沙盒 netns 里只有 lo，入站仍可经 agent 中继访问。
 	//
@@ -251,7 +262,7 @@ type SandboxConfig struct {
 	// pasta 不可用或进不去 netns 时该档没有出网（fail-closed），不会退回共享宿主网络。
 	// 曾有的 egress-allowlist 从未接入生产路径，已于 planv6.6 GSB-10 移除；配置里残留的
 	// network_allow / allow_experimental_network 会被忽略。
-	Network string `yaml:"network"`
+	Network string `yaml:"network" redact:"network"`
 	// Supervise 为真时把沙盒交给独立的 supervisor 进程托管：
 	// 服务进程重启（升级、崩溃）后能重新接管，沙盒与其进程不丢。
 	//
@@ -260,20 +271,20 @@ type SandboxConfig struct {
 	// DiskLimitMiB 是每个沙盒可写部分（upper + ws）的上限；0 = 不限。
 	// rootless 下没有文件系统配额，超限时冻结沙盒而不是杀掉。
 	DiskLimitMiB int64  `yaml:"disk_limit_mib"`
-	Workdir      string `yaml:"workdir"`
+	Workdir      string `yaml:"workdir" redact:"workdir"`
 
-	Backend        string        `yaml:"backend"`          // local | box | applevm | fake（fake 仅测试环境，须 SIMPLEBASE_SANDBOX_ALLOW_FAKE=1）
-	Images         []string      `yaml:"images"`           // 展示用标签白名单；空 = 仅 Image
-	ExecTimeoutMax time.Duration `yaml:"exec_timeout_max"` // API 可自定 timeout 的上限
-	MaxPerProject  int           `yaml:"max_per_project"`  // 项目内未删除沙盒上限
-	ReapInterval   time.Duration `yaml:"reap_interval"`    // 过期清理周期；0 = 关闭
+	Backend        string        `yaml:"backend" redact:"backend"`                   // local | box | applevm | fake（fake 仅测试环境，须 SIMPLEBASE_SANDBOX_ALLOW_FAKE=1）
+	Images         []string      `yaml:"images" redact:"images"`                     // 展示用标签白名单；空 = 仅 Image
+	ExecTimeoutMax time.Duration `yaml:"exec_timeout_max" redact:"exec_timeout_max"` // API 可自定 timeout 的上限
+	MaxPerProject  int           `yaml:"max_per_project" redact:"max_per_project"`   // 项目内未删除沙盒上限
+	ReapInterval   time.Duration `yaml:"reap_interval" redact:"reap_interval"`       // 过期清理周期；0 = 关闭
 	// Root 是沙盒工作区的父目录；空 = <storage.data_dir>/sandboxes。
-	Root string `yaml:"root"`
+	Root string `yaml:"root" redact:"root"`
 	// ImagesDir 是镜像 store 的目录；空表示不分发镜像，只支持 image=host。
 	// 配置后按引用从该 store 取镜像并解包成沙盒根（需先拉取或导入）。
 	ImagesDir string `yaml:"images_dir"`
 	// PidsMax 是 cgroup pids.max；0 = 不限。cgroup 不可用时不会生效。
-	PidsMax int64 `yaml:"pids_max"`
+	PidsMax int64 `yaml:"pids_max" redact:"pids_max"`
 	// BwrapPath / HelperPath 见 gosandbox/host.Policy；macOS 忽略。
 	BwrapPath  string `yaml:"bwrap_path"`
 	HelperPath string `yaml:"helper_path"`

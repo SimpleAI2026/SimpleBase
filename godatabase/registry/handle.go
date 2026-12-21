@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, godatabase/kv, internal/agentbridge, internal/api 等 7 个
+//	[上游] tools/godb-cli, godatabase/kv, internal/agentbridge, internal/api 等 7 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/registry/handle.go
@@ -35,6 +35,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -131,11 +132,6 @@ func (h *Handle) LastUsed() time.Time {
 	return time.Unix(0, h.lastUsed.Load())
 }
 
-// ActiveCount 返回当前活跃引用数。
-func (h *Handle) ActiveCount() int64 {
-	return h.active.Load()
-}
-
 // Conn 返回底层 *sql.DB（供同步器 / 管理面使用）。
 func (h *Handle) Conn() *sql.DB {
 	return h.conn
@@ -162,7 +158,11 @@ func (h *Handle) Query(ctx context.Context, stmt godatabase.Statement, maxRows i
 
 // Execute 委托给 internal/database.Execute，成功后触发 onWrite。
 func (h *Handle) Execute(ctx context.Context, stmt godatabase.Statement) (godatabase.QueryResult, error) {
-	res, err := godatabase.Execute(ctx, h.conn, stmt)
+	var res godatabase.QueryResult
+	err := retryConflict(ctx, func() (e error) {
+		res, e = godatabase.Execute(ctx, h.conn, stmt)
+		return e
+	})
 	if err != nil {
 		return res, err
 	}
@@ -172,7 +172,11 @@ func (h *Handle) Execute(ctx context.Context, stmt godatabase.Statement) (godata
 
 // Batch 委托给 internal/database.Batch，成功后触发 onWrite。
 func (h *Handle) Batch(ctx context.Context, stmts []godatabase.Statement, transactional bool) ([]godatabase.QueryResult, error) {
-	res, err := godatabase.Batch(ctx, h.conn, stmts, transactional)
+	var res []godatabase.QueryResult
+	err := runBatch(ctx, transactional, func() (e error) {
+		res, e = godatabase.Batch(ctx, h.conn, stmts, transactional)
+		return e
+	})
 	if err != nil {
 		return res, err
 	}
@@ -225,4 +229,44 @@ func (l *Lease) Release() {
 	if l.released.CompareAndSwap(false, true) {
 		l.release()
 	}
+}
+
+// conflictRetries 是冲突后最多重放的次数（总尝试 = 1 + conflictRetries）。
+const conflictRetries = 4
+
+// retryConflict 在 DuckDB 乐观并发冲突上有限次重放：冲突表示提交失败、语句未生效，重放安全。
+func retryConflict(ctx context.Context, fn func() error) error {
+	var err error
+	for attempt := 0; ; attempt++ {
+		err = fn()
+		if err == nil || !godatabase.IsTransactionConflict(err) {
+			return err
+		}
+		if attempt >= conflictRetries {
+			return asWriteConflict(err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 5 * time.Millisecond):
+		}
+	}
+}
+
+// asWriteConflict 把乐观并发冲突转成 ErrWriteConflict（HTTP 409），其余错误原样返回。
+func asWriteConflict(err error) error {
+	if err != nil && godatabase.IsTransactionConflict(err) {
+		return fmt.Errorf("%w: %v", godatabase.ErrWriteConflict, err)
+	}
+	return err
+}
+
+// runBatch 只对事务批处理重放：事务冲突意味着整批已回滚，重放安全。
+// 非事务批处理在第 N 条失败时前 N-1 条已各自提交（见 godatabase.batchIndependent），
+// 整批重放会把它们再执行一遍，所以只做错误归类、不重放。
+func runBatch(ctx context.Context, transactional bool, fn func() error) error {
+	if transactional {
+		return retryConflict(ctx, fn)
+	}
+	return asWriteConflict(fn())
 }

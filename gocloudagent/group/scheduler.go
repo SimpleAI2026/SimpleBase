@@ -1,4 +1,4 @@
-// 文件说明：scheduler.go — 依赖调度（planv6.8 §13.8，吸收 cloudagent NextTaskIndex/BlockedTasks）
+// 文件说明：scheduler.go — 依赖调度（planv6.8 §13.8）
 //
 // 任务图是「只能指向前序」的无环图（plan.Validate 保证）：
 //   - Ready 返回 pending 且依赖全部 completed 的任务（人类任务按 waiting_human 就绪）；
@@ -58,24 +58,6 @@ func taskStatusIndex(tasks []Task) map[string]string {
 	return out
 }
 
-// BlockedTasks 返回依赖已失败/取消而无法推进的任务 ref（结果置 blocked 前的判定）。
-func BlockedTasks(tasks []Task) []string {
-	status := taskStatusIndex(tasks)
-	var out []string
-	for _, t := range tasks {
-		if t.Status != TaskPending {
-			continue
-		}
-		for _, dep := range t.DependsOn {
-			switch status[dep] {
-			case TaskFailed, TaskCanceled, TaskInterrupted, TaskBlocked:
-				out = append(out, t.Ref)
-			}
-		}
-	}
-	return out
-}
-
 // AllSettled 报告全部任务是否都在终态。
 func AllSettled(tasks []Task) bool {
 	for _, t := range tasks {
@@ -84,16 +66,6 @@ func AllSettled(tasks []Task) bool {
 		}
 	}
 	return true
-}
-
-// AnyRunning 报告是否有任务在执行。
-func AnyRunning(tasks []Task) bool {
-	for _, t := range tasks {
-		if t.Status == TaskRunning {
-			return true
-		}
-	}
-	return false
 }
 
 // HasWaitingHuman 报告是否有人在待办。

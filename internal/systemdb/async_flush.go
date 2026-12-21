@@ -91,23 +91,19 @@ func (f *asyncFlusher) notify() {
 	}
 }
 
-// drainQueued 批量取空缓冲（由 Store.mu 保护调用约定）。
+// drainBuffer 批量取空缓冲（由 Store.mu 保护调用约定）。
 // 返回 nil 切片表示无待写数据。
-func (s *Store) drainLogs() []LogEvent {
+func drainBuffer[T any](s *Store, buf *[]T) []T {
 	s.mu.Lock()
-	batch := s.logBuf
-	s.logBuf = nil
+	batch := *buf
+	*buf = nil
 	s.mu.Unlock()
 	return batch
 }
 
-func (s *Store) drainMetrics() []MetricSample {
-	s.mu.Lock()
-	batch := s.metricsBuf
-	s.metricsBuf = nil
-	s.mu.Unlock()
-	return batch
-}
+func (s *Store) drainLogs() []LogEvent { return drainBuffer(s, &s.logBuf) }
+
+func (s *Store) drainMetrics() []MetricSample { return drainBuffer(s, &s.metricsBuf) }
 
 // execer 抽象 *sql.DB 与 *sql.Tx 的执行能力（单事务合批用）。
 type execer interface {
@@ -116,38 +112,24 @@ type execer interface {
 
 // insertLogs 向 ex 批量插入日志行；失败由调用方负责退回缓冲。
 func insertLogs(ctx context.Context, ex execer, batch []LogEvent) error {
-	var sb strings.Builder
-	sb.WriteString(`INSERT INTO sys_log_events(id, project_id, level, logger, message, fields_json, request_id, occurred_at) VALUES `)
-	args := make([]any, 0, len(batch)*8)
-	for i, e := range batch {
-		if i > 0 {
-			sb.WriteString(",")
-		}
-		sb.WriteString("(?, ?, ?, ?, ?, ?, ?, ?)")
-		var project any
-		if e.ProjectID != "" {
-			project = e.ProjectID
-		}
-		args = append(args, e.ID, project, e.Level, e.Logger, e.Message, e.FieldsJSON, e.RequestID, e.OccurredAt.UTC())
-	}
-	_, err := ex.ExecContext(ctx, sb.String(), args...)
-	return err
+	return insertBatch(ctx, ex,
+		`INSERT INTO sys_log_events(id, project_id, level, logger, message, fields_json, request_id, occurred_at) VALUES `,
+		8, batch, func(args []any, e LogEvent) []any {
+			var project any
+			if e.ProjectID != "" {
+				project = e.ProjectID
+			}
+			return append(args, e.ID, project, e.Level, e.Logger, e.Message, e.FieldsJSON, e.RequestID, e.OccurredAt.UTC())
+		})
 }
 
 // insertMetrics 向 ex 批量插入指标样本行；失败由调用方负责退回缓冲。
 func insertMetrics(ctx context.Context, ex execer, batch []MetricSample) error {
-	var sb strings.Builder
-	sb.WriteString(`INSERT INTO sys_metric_samples(id, project_id, name, value_double, labels_json, occurred_at) VALUES `)
-	args := make([]any, 0, len(batch)*6)
-	for i, m := range batch {
-		if i > 0 {
-			sb.WriteString(",")
-		}
-		sb.WriteString("(?, ?, ?, ?, ?, ?)")
-		args = append(args, m.ID, m.ProjectID, m.Name, m.Value, m.LabelsJSON, m.OccurredAt.UTC())
-	}
-	_, err := ex.ExecContext(ctx, sb.String(), args...)
-	return err
+	return insertBatch(ctx, ex,
+		`INSERT INTO sys_metric_samples(id, project_id, name, value_double, labels_json, occurred_at) VALUES `,
+		6, batch, func(args []any, m MetricSample) []any {
+			return append(args, m.ID, m.ProjectID, m.Name, m.Value, m.LabelsJSON, m.OccurredAt.UTC())
+		})
 }
 
 // flushLogsBatch 单事务批量写日志（P3.2）；空批 no-op。
@@ -265,6 +247,17 @@ func (s *Store) flushAllAsync(ctx context.Context) error {
 	if len(logs) == 0 && len(metrics) == 0 && len(audits) == 0 && len(traces) == 0 {
 		return nil
 	}
+	committed := false
+	defer func() {
+		if p := recover(); p != nil {
+			if !committed {
+				s.requeue(logs, metrics)
+				s.requeueAudits(audits)
+				s.requeueTraces(traces)
+			}
+			panic(p)
+		}
+	}()
 	sqlDB, connErr := s.conn()
 	if connErr != nil {
 		// 连接不可用：退回缓冲等待下轮。
@@ -280,6 +273,7 @@ func (s *Store) flushAllAsync(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		defer tx.Rollback()
 		if len(logs) > 0 {
 			if err := insertLogs(ctx, tx, logs); err != nil {
 				_ = tx.Rollback()
@@ -304,6 +298,12 @@ func (s *Store) flushAllAsync(ctx context.Context) error {
 				return err
 			}
 		}
+		if s.flushCommitHook != nil {
+			if err := s.flushCommitHook(ctx); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
 		return tx.Commit()
 	})
 	if err != nil {
@@ -312,6 +312,7 @@ func (s *Store) flushAllAsync(ctx context.Context) error {
 		s.requeueTraces(traces)
 		return err
 	}
+	committed = true
 	s.notifyWrite(ctx)
 	return nil
 }

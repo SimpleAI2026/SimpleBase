@@ -18,16 +18,18 @@ vi.mock('@/services/api', async () => {
 
 /* ---------------------------------- Home ---------------------------------- */
 
-async function mountHome(opts: { apiKey?: boolean } = {}) {
+async function mountHome(opts: { apiKey?: boolean; accessToken?: boolean } = {}) {
   setActivePinia(createPinia())
   const pinia = createPinia()
   setActivePinia(pinia)
   if (opts.apiKey) useAuthStore().apiKey = 'k'
+  if (opts.accessToken) useAuthStore().accessToken = 't'
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: Home },
       { path: '/console/agents', name: 'agents', component: { template: '<div>agents</div>' } },
+      { path: '/console/threads', name: 'agent-threads', component: { template: '<div>threads</div>' } },
       { path: '/docs/:pathMatch(.*)*', name: 'docs', component: { template: '<div>docs</div>' } }
     ]
   })
@@ -66,7 +68,7 @@ describe('Home：一句话建应用', () => {
     expect(api.projects.create).not.toHaveBeenCalled()
   })
 
-  it('已登录：确认后建项目并跳转 agents?starter=', async () => {
+  it('已登录：确认后建项目并跳转工作台 starter=', async () => {
     api.projects.create.mockResolvedValue({ id: 'ab12cd34', name: '仿 JD 购物商城', createdAt: 't' })
     api.projects.list.mockResolvedValue([])
     const { wrapper, router } = await mountHome({ apiKey: true })
@@ -75,7 +77,7 @@ describe('Home：一句话建应用', () => {
     await flushPromises()
     expect(api.projects.create).toHaveBeenCalledTimes(1)
     expect(api.projects.create.mock.calls[0][0].id).toMatch(/^[a-z0-9]{8}$/)
-    expect(router.currentRoute.value.name).toBe('agents')
+    expect(router.currentRoute.value.name).toBe('agent-threads')
     expect(router.currentRoute.value.query.starter).toBe('jd')
     expect(useProjectStore().id).toBe('ab12cd34')
   })
@@ -89,6 +91,20 @@ describe('Home：一句话建应用', () => {
     expect(useAuthStore().loginOpen).toBe(true)
     expect(dialogEl()).toBeNull()
     expect(sessionStorage.getItem('sb_pending_starter')).toContain('x-feeds')
+  })
+
+  it('只持有访问令牌时先恢复登录态，刷新首页不再误弹登录框', async () => {
+    api.projects.create.mockResolvedValue({ id: 'ab12cd34', name: '仿 JD 购物商城', createdAt: 't' })
+    api.projects.list.mockResolvedValue([])
+    const { wrapper, router } = await mountHome({ accessToken: true })
+    const auth = useAuthStore()
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.loginOpen).toBe(false)
+    await wrapper.get('[data-starter="jd"]').trigger('click')
+    await okModal()
+    await flushPromises()
+    expect(api.projects.create).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.name).toBe('agent-threads')
   })
 
   it('登录成功后续跑同一张卡片，并预填之前的项目名与引擎', async () => {

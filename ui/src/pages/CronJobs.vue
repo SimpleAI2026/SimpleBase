@@ -147,12 +147,11 @@
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
 /**
  * 定时任务列表页。
  * 调度/目标/状态快照/启用 Switch；立即执行触发后刷新；删除走 ConfirmAction。
  */
-import { ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
@@ -170,7 +169,9 @@ import {
 } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { api } from '@/services/api'
-import type { CronJobItem } from '@/services/api'
+import type { CloudAgent, CronJobItem } from '@/services/api'
+import { i18n, type LocaleCode } from '@/locales'
+import { agentDisplayName } from '@/utils/agent-names'
 import { useProjectStore } from '@/stores/project'
 import { useLoadState } from '@/composables/useLoadState'
 import { useCanWrite } from '@/composables/useCanWrite'
@@ -186,6 +187,7 @@ import SbListCard from '@/components/SbListCard.vue'
 import ConfirmAction from '@/components/ConfirmAction.vue'
 import CronJobModal from '@/components/cronjob/CronJobModal.vue'
 import CronJobRunsModal from '@/components/cronjob/CronJobRunsModal.vue'
+import { runAction } from '@/utils/action'
 
 const projectStore = useProjectStore()
 const { t } = useI18n()
@@ -201,15 +203,18 @@ const loadState = useLoadState({
 })
 const { pending, run } = loadState
 
-/** 助手 id → 名称，仅用于列表展示；加载失败时回退显示 id，不影响主列表。 */
-const agentNames = ref(new Map<string, string>())
+/** 助手 id → 显示名称，仅用于列表展示；加载失败时回退显示 id，不影响主列表。 */
+const rawAgents = ref<CloudAgent[]>([])
+const agentNames = computed(() => {
+  const locale = i18n.global.locale.value as LocaleCode
+  return new Map(rawAgents.value.map((a) => [a.id, agentDisplayName(a, locale)]))
+})
 
 async function loadAgentNames() {
   try {
-    const list = await api.agents.list(projectId.value)
-    agentNames.value = new Map(list.map((a) => [a.id, a.name]))
+    rawAgents.value = await api.agents.list(projectId.value)
   } catch {
-    agentNames.value = new Map()
+    rawAgents.value = []
   }
 }
 
@@ -251,7 +256,7 @@ function scheduleKindText(kind: CronJobItem['scheduleKind']): string {
 
 async function toggleEnabled(record: CronJobItem) {
   toggling.value.add(record.id)
-  try {
+  await runAction(async () => {
     const updated = await api.cronjobs.update(projectId.value, record.id, { enabled: !record.enabled })
     Object.assign(record, updated)
     toast.success(
@@ -259,21 +264,16 @@ async function toggleEnabled(record: CronJobItem) {
         ? t('pages.cronJobs.enabledToast', { name: record.name })
         : t('pages.cronJobs.pausedToast', { name: record.name })
     )
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.cronJobs.toggleFailed')))
-  } finally {
+  }, t('pages.cronJobs.toggleFailed'))
     toggling.value.delete(record.id)
-  }
 }
 
 async function remove(record: CronJobItem) {
-  try {
+  await runAction(async () => {
     await api.cronjobs.remove(projectId.value, record.id)
     toast.success(t('pages.cronJobs.deletedToast', { name: record.name }))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.cronJobs.deleteFailed')))
-  }
+  }, t('pages.cronJobs.deleteFailed'))
 }
 
 /* ---------- 弹窗与抽屉 ---------- */
@@ -294,12 +294,17 @@ function openEdit(record: CronJobItem) {
 }
 
 const runsOpen = ref(false)
-const runsJob = ref<CronJobItem>()
+// 弹窗读的是「列表里当前这一项」而不是打开瞬间的对象：弹窗内触发执行会让列表重新加载，
+// 持有旧对象会让副标题里的执行次数停在打开时的值（CR-06）。快照只在任务已不在列表时兜底。
+const runsJobId = ref('')
+const runsJobSnapshot = shallowRef<CronJobItem>()
+const runsJob = computed(() => records.value.find((job) => job.id === runsJobId.value) ?? runsJobSnapshot.value)
 const runsAutoTrigger = ref(false)
 
 /** 「记录」只打开弹窗；「立即执行」打开后由弹窗内部触发并轮询 */
 function openRuns(record: CronJobItem, opts?: { trigger?: boolean }) {
-  runsJob.value = record
+  runsJobSnapshot.value = record
+  runsJobId.value = record.id
   runsAutoTrigger.value = !!opts?.trigger
   runsOpen.value = true
 }

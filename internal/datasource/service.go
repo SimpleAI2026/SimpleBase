@@ -72,7 +72,7 @@ func NewService(repo Repository, open DriverOpener) *Service {
 	}
 }
 
-// WithHostPolicy 替换出网地址策略（放行内网时使用 AllowAllHosts）。
+// WithHostPolicy 替换出网地址策略（放行内网时传入恒真的策略函数）。
 func (s *Service) WithHostPolicy(policy HostPolicy) *Service {
 	if policy != nil {
 		s.policy = policy

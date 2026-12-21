@@ -52,22 +52,18 @@
       @update:open="renameOpen = $event"
     >
       <FieldGroup>
-        <Field>
-          <FieldLabel for="kv-rename">{{ t('components.kvPanel.newName') }}</FieldLabel>
-          <Input id="kv-rename" v-model="renameValue" :placeholder="t('components.kvPanel.newNamePlaceholder')" @keydown.enter="submitRename" />
-        </Field>
+        <TextField :label="t('components.kvPanel.newName')" id="kv-rename" v-model="renameValue" :placeholder="t('components.kvPanel.newNamePlaceholder')" @keydown.enter="submitRename" />
       </FieldGroup>
     </SbModal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
+import TextField from '@/components/TextField.vue'
 import { onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { FieldGroup } from '@/components/ui/field'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useLoadState } from '@/composables/useLoadState'
 import { isEmptyResourceError } from '@/utils/api-errors'
@@ -79,6 +75,7 @@ import SbModal from '../../modal/SbModal.vue'
 import KvCreateKeyModal from './KvCreateKeyModal.vue'
 import KvTtlModal from './KvTtlModal.vue'
 import KvDetailModal from './KvDetailModal.vue'
+import { runAction } from '@/utils/action'
 
 const props = defineProps<{
   projectId: string
@@ -164,8 +161,12 @@ function lenCommand(type: string, key: string): string[] | null {
   }
 }
 
+// 类型下拉会自动重新 SCAN，连续切换时旧请求可能后到：只让最后发出的那次写入列表。
+let scanSeq = 0
+
 /** SCAN 拿 key 列表，再批量取 TYPE / PTTL / 长度拼出列表行。抛错前不改已有行。 */
 async function scanPage(append: boolean): Promise<KvKeyMeta[]> {
+  const seq = ++scanSeq
   const argv = ['SCAN', append && cursor.value ? cursor.value : '0', 'COUNT', '100']
   if (pattern.value.trim()) argv.push('MATCH', pattern.value.trim())
   if (typeFilter.value !== 'all') argv.push('TYPE', typeFilter.value)
@@ -201,6 +202,7 @@ async function scanPage(append: boolean): Promise<KvKeyMeta[]> {
       } satisfies KvKeyMeta
     })
   )
+  if (seq !== scanSeq) return page
   rows.value = append ? rows.value.concat(page) : page
   cursor.value = nextCursor === '0' ? '' : nextCursor
   hasMore.value = cursor.value !== ''
@@ -230,13 +232,10 @@ defineExpose({ reload, openCreate })
 
 async function loadMore() {
   loadingMore.value = true
-  try {
+  await runAction(async () => {
     await scanPage(true)
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.kvPanel.loadFailed')))
-  } finally {
+  }, t('components.kvPanel.loadFailed'))
     loadingMore.value = false
-  }
 }
 
 function openDetail(m: KvKeyMeta) {
@@ -263,40 +262,44 @@ async function submitRename() {
     return
   }
   renaming.value = true
-  try {
+  await runAction(async () => {
     await api.kv.exec(props.projectId, { type: 'cmd', argvs: ['RENAME', target.key, next] })
     toast.success(t('components.kvPanel.renamed'))
     renameOpen.value = false
     reload()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.kvPanel.renameFailed')))
-  } finally {
+  }, t('components.kvPanel.renameFailed'))
     renaming.value = false
-  }
 }
 
 async function removeKey(m: KvKeyMeta) {
-  try {
+  await runAction(async () => {
     await api.kv.exec(props.projectId, { type: 'cmd', argvs: ['DEL', m.key] })
     toast.success(t('components.kvPanel.deleted'))
     rows.value = rows.value.filter((r) => r.key !== m.key)
     // 删光当前页：重新扫描，让空态与「新建」引导出现，而不是留一张空表（planv6.7 ui-simplify-ux-plan B10）
     if (!rows.value.length) void reload()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.kvPanel.deleteFailed')))
-  }
+  }, t('components.kvPanel.deleteFailed'))
 }
 
 function onCreated() {
   pattern.value = ''
-  typeFilter.value = 'all'
-  reload()
+  // 类型筛选被复位时交给 watch(typeFilter) 触发那一轮 SCAN，避免这里再发一次重复请求。
+  if (typeFilter.value !== 'all') {
+    typeFilter.value = 'all'
+    return
+  }
+  void reload()
 }
 
 function onDeleted() {
   detailOpen.value = false
   reload()
 }
+
+// 切换类型筛选后立即按 TYPE 重新 SCAN；pattern 是自由文本，仍由回车 / 刷新触发。
+watch(typeFilter, () => {
+  void reload()
+})
 
 // 挂载与切换项目时加载（面板跟随左侧导航的项目上下文）
 watch(

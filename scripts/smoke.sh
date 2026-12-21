@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "==> gofmt -l（planv6.6 OPT-5；examples/ 云函数源码不在门禁内）"
-unformatted="$(git ls-files '*.go' | grep -v '^examples/' | xargs gofmt -l)"
+# 工作区已删除但仍在索引里的 .go 会被 gofmt 报 lstat 失败并让 set -e 中止，先过滤掉。
+unformatted="$(git ls-files '*.go' | grep -v '^examples/' | while IFS= read -r f; do [ -f "$f" ] || continue; printf '%s\n' "$f"; done | xargs gofmt -l)"
 if [[ -n "$unformatted" ]]; then
   echo "以下文件未通过 gofmt：" >&2
   echo "$unformatted" >&2

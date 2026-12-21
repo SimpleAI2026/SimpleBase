@@ -13,7 +13,7 @@ sleep 2.5
 snap >/dev/null
 grep -qE 'tab "审批队列" \[selected' "$E2E_SNAP_FILE" && _step "tab-selected" 1 || _step "tab-selected" 0
 
-PANEL=$(eval_js "(()=>{const ps=document.querySelectorAll('[role=tabpanel]');for(const p of ps){const t=p.innerText||'';if(t.length>3)return t.slice(0,400)}return ''})()" 2>/dev/null)
+PANEL=$(eval_js "(()=>{const m=document.querySelector('main');return m?(m.innerText||'').slice(0,400):''})()" 2>/dev/null)
 # 空态或 pending 列表都算通过
 if printf '%s' "$PANEL" | grep -qiE '暂无|空|无待审批|没有'; then
   _step "empty-or-pending" 1 "空态"

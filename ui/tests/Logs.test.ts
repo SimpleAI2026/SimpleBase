@@ -156,6 +156,99 @@ describe('Logs (日志管理)', () => {
     expect(api.logs.list.mock.calls.length).toBeGreaterThan(2)
   })
 
+  describe('时间区间校验（LG-05）', () => {
+    const queryBtn = (w: Awaited<ReturnType<typeof mountLogs>>['wrapper']) =>
+      w.findAll('button').find((b) => b.text().includes('查询'))!
+    const exportBtn = (w: Awaited<ReturnType<typeof mountLogs>>['wrapper']) =>
+      w.findAll('button').find((b) => b.text().includes('导出'))!
+    const HINT = '开始时间不能晚于结束时间'
+
+    it('开始晚于结束：提示出现，查询 / 导出禁用，点击与自动刷新都不发请求', async () => {
+      const { wrapper } = await mountLogs()
+      const locals = wrapper.findAll('input[type="datetime-local"]')
+      await locals[0].setValue('2024-01-02T00:00')
+      await locals[1].setValue('2024-01-01T00:00')
+      await flushPromises()
+
+      expect(wrapper.find('[data-range-invalid]').exists()).toBe(true)
+      expect(wrapper.text()).toContain(HINT)
+      expect(queryBtn(wrapper).element.disabled).toBe(true)
+      expect(exportBtn(wrapper).element.disabled).toBe(true)
+
+      api.logs.list.mockClear()
+      api.logs.export.mockClear()
+      await queryBtn(wrapper).trigger('click')
+      await exportBtn(wrapper).trigger('click')
+      await (wrapper.vm as unknown as { exportCSV: () => Promise<void> }).exportCSV()
+      // 自动刷新的 tick 同样跳过
+      await wrapper.get('[data-slot="switch"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(30000)
+      await flushPromises()
+      expect(api.logs.list).not.toHaveBeenCalled()
+      expect(api.logs.export).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('修正区间后提示消失、按钮恢复，查询带上新的起止时间', async () => {
+      const { wrapper } = await mountLogs()
+      const locals = wrapper.findAll('input[type="datetime-local"]')
+      await locals[0].setValue('2024-01-02T00:00')
+      await locals[1].setValue('2024-01-01T00:00')
+      await flushPromises()
+      expect(wrapper.text()).toContain(HINT)
+
+      await locals[1].setValue('2024-01-03T00:00')
+      await flushPromises()
+      expect(wrapper.find('[data-range-invalid]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain(HINT)
+      expect(queryBtn(wrapper).element.disabled).toBe(false)
+      expect(exportBtn(wrapper).element.disabled).toBe(false)
+
+      api.logs.list.mockClear()
+      await queryBtn(wrapper).trigger('click')
+      await flushPromises()
+      expect(api.logs.list).toHaveBeenCalledTimes(1)
+      const q = api.logs.list.mock.calls[0][1]
+      expect(q.from).toBe(new Date('2024-01-02T00:00').toISOString())
+      expect(q.to).toBe(new Date('2024-01-03T00:00').toISOString())
+      wrapper.unmount()
+    })
+
+    it('起止相同视为合法；只填一端不校验', async () => {
+      const { wrapper } = await mountLogs()
+      const locals = wrapper.findAll('input[type="datetime-local"]')
+      await locals[0].setValue('2024-01-02T00:00')
+      await flushPromises()
+      expect(wrapper.find('[data-range-invalid]').exists()).toBe(false)
+      expect(queryBtn(wrapper).element.disabled).toBe(false)
+
+      await locals[0].setValue('')
+      await locals[1].setValue('2024-01-01T00:00')
+      await flushPromises()
+      expect(wrapper.find('[data-range-invalid]').exists()).toBe(false)
+      expect(queryBtn(wrapper).element.disabled).toBe(false)
+
+      await locals[0].setValue('2024-01-01T00:00')
+      await flushPromises()
+      expect(wrapper.find('[data-range-invalid]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('清除筛选会复位倒置区间并恢复查询', async () => {
+      const { wrapper } = await mountLogs()
+      const vm = wrapper.vm as unknown as { from: string; to: string; clearFilters: () => Promise<void> }
+      vm.from = '2024-01-02T00:00'
+      vm.to = '2024-01-01T00:00'
+      await flushPromises()
+      expect(wrapper.find('[data-range-invalid]').exists()).toBe(true)
+      await vm.clearFilters()
+      await flushPromises()
+      expect(wrapper.find('[data-range-invalid]').exists()).toBe(false)
+      expect(queryBtn(wrapper).element.disabled).toBe(false)
+      wrapper.unmount()
+    })
+  })
+
   it('renders empty state and warn/info levels', async () => {
     api.logs.list.mockResolvedValueOnce([])
     api.logs.getRetention.mockResolvedValueOnce({ scope: 'p', keepDays: 3, updatedAt: '' })

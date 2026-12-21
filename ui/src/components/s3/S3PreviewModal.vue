@@ -116,6 +116,7 @@ import { errorMessage, formatBytes, formatTime } from '../../utils/format'
 import { copyText } from '@/utils/clipboard'
 import { downloadBlob } from '@/utils/download'
 import { MAX_TEXT_PREVIEW_BYTES, getPreviewInfo, isTextLike } from '../../utils/filePreview'
+import { runAction } from '@/utils/action'
 
 type MdView = 'rendered' | 'source'
 
@@ -211,16 +212,14 @@ async function download() {
 async function copyLink() {
   const record = props.record
   if (!record) return
-  try {
+  await runAction(async () => {
     const link = await api.s3.createLink(props.projectId, record.key)
     await copyText(
       new URL(link.url, window.location.origin).toString(),
       () => t('pages.s3.linkCopied'),
       (error) => errorMessage(error, t('pages.s3.linkFailed'))
     )
-  } catch (e) {
-    toast.error(errorMessage(e, t('pages.s3.linkFailed')))
-  }
+  }, t('pages.s3.linkFailed'))
 }
 
 async function copyContent() {

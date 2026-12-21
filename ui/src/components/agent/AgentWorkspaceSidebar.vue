@@ -67,7 +67,8 @@
                 <component :is="iconForAgentModule(member.module)" class="size-2.5" />
               </span>
             </span>
-            <component :is="groupIcon()" v-else class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <!-- 群行统一用 # 前缀（planv6.7 v2 UI 定稿：#tag 就是群）。 -->
+            <HashIcon v-else class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span class="min-w-0 flex-1 truncate">{{ groupName(group) }}</span>
             <span
               v-if="pendingCount(group.id)"
@@ -299,11 +300,6 @@ function threadTitle(th: AgentThread): string {
 function groupName(tag: AgentTag): string {
   if (tag.builtinKey) return t(`components.agentWorkspace.builtinTags.${tag.builtinKey}`)
   return tag.name
-}
-
-/** 群行统一用 # 前缀（planv6.7 v2 UI 定稿：#tag 就是群）。 */
-function groupIcon() {
-  return HashIcon
 }
 
 /** 会话类型图标（普通 / 告警 / 统计 / 定时）。 */

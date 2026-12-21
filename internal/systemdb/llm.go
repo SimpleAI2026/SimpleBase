@@ -84,11 +84,6 @@ func MaskSecretValue(v string) string {
 
 // CreateLLMSession 创建会话。
 func (s *Store) CreateLLMSession(ctx context.Context, sess LLMSession) (LLMSession, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return LLMSession{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if sess.ID == "" {
 		sess.ID = uuid.NewString()
@@ -98,34 +93,26 @@ func (s *Store) CreateLLMSession(ctx context.Context, sess LLMSession) (LLMSessi
 	}
 	sess.CreatedAt = now
 	sess.UpdatedAt = now
-	_, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_llm_sessions(id, project_id, title, provider, model, created_by, created_at, updated_at, archived_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-		sess.ID, sess.ProjectID, sess.Title, sess.Provider, sess.Model, sess.CreatedBy, now, now)
-	if err != nil {
+		sess.ID, sess.ProjectID, sess.Title, sess.Provider, sess.Model, sess.CreatedBy, now, now); err != nil {
 		return LLMSession{}, err
 	}
-	s.notifyWrite(ctx)
 	return sess, nil
 }
 
 // AppendLLMMessage 写入一条消息并刷新会话 updated_at。
 func (s *Store) AppendLLMMessage(ctx context.Context, msg LLMMessage) (LLMMessage, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return LLMMessage{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if msg.ID == "" {
 		msg.ID = uuid.NewString()
 	}
 	msg.CreatedAt = now
-	_, err := sqlDB.ExecContext(ctx,
+	if _, err := s.exec(ctx,
 		`INSERT INTO sys_llm_messages(id, session_id, project_id, role, content, token_input, token_output, request_id, created_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		msg.ID, msg.SessionID, msg.ProjectID, msg.Role, msg.Content, msg.TokenInput, msg.TokenOutput, msg.RequestID, now)
-	if err != nil {
+		msg.ID, msg.SessionID, msg.ProjectID, msg.Role, msg.Content, msg.TokenInput, msg.TokenOutput, msg.RequestID, now); err != nil {
 		return LLMMessage{}, err
 	}
 	title := strings.TrimSpace(msg.Content)
@@ -133,11 +120,11 @@ func (s *Store) AppendLLMMessage(ctx context.Context, msg LLMMessage) (LLMMessag
 		title = title[:40]
 	}
 	if msg.Role == "user" && title != "" {
-		_, _ = sqlDB.ExecContext(ctx,
+		_, _ = s.exec(ctx,
 			`UPDATE sys_llm_sessions SET updated_at = ?, title = CASE WHEN title = 'New chat' THEN ? ELSE title END WHERE id = ?`,
 			now, title, msg.SessionID)
 	} else {
-		_, _ = sqlDB.ExecContext(ctx, `UPDATE sys_llm_sessions SET updated_at = ? WHERE id = ?`, now, msg.SessionID)
+		_, _ = s.exec(ctx, `UPDATE sys_llm_sessions SET updated_at = ? WHERE id = ?`, now, msg.SessionID)
 	}
 	s.notifyWrite(ctx)
 	return msg, nil
@@ -165,29 +152,22 @@ func (s *Store) GetLLMSettings(ctx context.Context, projectID string) (LLMSettin
 // PutLLMSettings 全量更新项目模型配置。
 // APIKey 为空表示沿用库中既有值（前端只拿到脱敏串，不回传原文）。
 func (s *Store) PutLLMSettings(ctx context.Context, st LLMSettings) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		now := time.Now().UTC()
-		st.UpdatedAt = now
-		var existingKey string
-		err := sqlDB.QueryRowContext(ctx, `SELECT COALESCE(api_key, '') FROM sys_llm_settings WHERE project_id = ?`, st.ProjectID).Scan(&existingKey)
-		if err == nil {
-			if st.APIKey == "" {
-				st.APIKey = existingKey
-			}
-			_, err = sqlDB.ExecContext(ctx,
-				`UPDATE sys_llm_settings SET default_provider=?, default_model=?, api_key=?, base_url=?, temperature=?, max_tokens=?, updated_at=? WHERE project_id=?`,
-				st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now, st.ProjectID)
-		} else if errors.Is(err, sql.ErrNoRows) {
-			_, err = sqlDB.ExecContext(ctx,
-				`INSERT INTO sys_llm_settings(project_id, default_provider, default_model, api_key, base_url, temperature, max_tokens, updated_at)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-				st.ProjectID, st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now)
+	now := time.Now().UTC()
+	existingKey, err := queryScalar[string](ctx, s,
+		`SELECT COALESCE(api_key, '') FROM sys_llm_settings WHERE project_id = ?`, st.ProjectID)
+	if err == nil {
+		if st.APIKey == "" {
+			st.APIKey = existingKey
 		}
-		if err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+		return s.execNotify(ctx,
+			`UPDATE sys_llm_settings SET default_provider=?, default_model=?, api_key=?, base_url=?, temperature=?, max_tokens=?, updated_at=? WHERE project_id=?`,
+			st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now, st.ProjectID)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.execNotify(ctx,
+		`INSERT INTO sys_llm_settings(project_id, default_provider, default_model, api_key, base_url, temperature, max_tokens, updated_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		st.ProjectID, st.DefaultProvider, st.DefaultModel, st.APIKey, st.BaseURL, st.Temperature, int64(st.MaxTokens), now)
 }

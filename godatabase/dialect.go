@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cache, godatabase/cmd, godatabase/ducklake, godatabase/filedb 等 16 个
+//	[上游] godatabase/cache, tools/godb-cli, godatabase/ducklake, godatabase/filedb 等 16 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/dialect.go
@@ -20,9 +20,7 @@
 // 主要符号
 //
 //	type Dialect interface{…}
-//	var DateBucketUnits
 //	dateBucketFormat(unit string) (string, bool)
-//	const InternalTablePrefix
 //	IsInternalTableName(name string) bool
 //	DialectFor(engine string) (Dialect, error)
 //	type duckDBDialect struct{…}
@@ -67,9 +65,6 @@ type Dialect interface {
 	TimestampParam() string
 }
 
-// DateBucketUnits 是 DateBucket 接受的 unit 白名单。
-var DateBucketUnits = []string{"hour", "day", "week", "month", "year"}
-
 // dateBucketFormat 返回 unit 对应的 strftime 输出格式。
 func dateBucketFormat(unit string) (string, bool) {
 	switch unit {
@@ -85,9 +80,6 @@ func dateBucketFormat(unit string) (string, bool) {
 		return "", false
 	}
 }
-
-// InternalTablePrefix 由 KV 与系统内部表使用。
-const InternalTablePrefix = "__sb_"
 
 // IsInternalTableName 是内部保留命名空间的唯一判定：所有以 "__" 开头的表
 // 均不向用户暴露（含 __sb_ 系列和系统库历史内部表）。

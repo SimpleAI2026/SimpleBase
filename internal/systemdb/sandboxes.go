@@ -74,28 +74,21 @@ const sandboxColumns = `id, project_id, name, cloud_name, source, thread_id, ima
 
 // CreateSandbox 插入一行；ID 为空时生成 uuid。名称唯一性由调用方先查后写保证。
 func (s *Store) CreateSandbox(ctx context.Context, r SandboxRow) (SandboxRow, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return SandboxRow{}, connErr
-	}
-
 	if r.ID == "" {
 		r.ID = uuid.NewString()
 	}
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = time.Now().UTC()
 	}
-	_, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_sandboxes(`+sandboxColumns+`)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.ProjectID, r.Name, r.CloudName, r.Source, sqlval.NullString(r.ThreadID), r.Image, r.CPUs, r.MemoryMiB, r.Network,
 		r.IdleTimeoutS, r.MaxDurationS, r.Status, r.LastError, r.CreatedBy, r.CreatedAt.UTC(),
 		sqlval.NullTimeValue(r.StartedAt), sqlval.NullTimeValue(r.LastActiveAt), sqlval.NullTimeValue(r.ExpiresAt), sqlval.NullTimeValue(r.DeletedAt),
-		metadataOrEmpty(r.Metadata))
-	if err != nil {
+		metadataOrEmpty(r.Metadata)); err != nil {
 		return SandboxRow{}, err
 	}
-	s.notifyWrite(ctx)
 	return r, nil
 }
 
@@ -135,11 +128,6 @@ var ErrSandboxCursor = errors.New("systemdb: invalid sandbox cursor")
 // ListSandboxes 列出项目未删除行（创建时间倒序，id 倒序兜底）。status/source 为空表示不过滤。
 // cursor 为上一页最后一行的 id，空表示第一页；返回的 next 为空表示没有更多数据。
 func (s *Store) ListSandboxes(ctx context.Context, projectID, status, source, cursor string, limit int) ([]SandboxRow, string, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, "", connErr
-	}
-
 	limit = pagelimit.Normalize(limit, 500, 500)
 	q := `SELECT ` + sandboxColumns + ` FROM sys_sandboxes WHERE project_id = ? AND deleted_at IS NULL`
 	args := []any{projectID}
@@ -153,12 +141,11 @@ func (s *Store) ListSandboxes(ctx context.Context, projectID, status, source, cu
 	}
 	if cursor != "" {
 		// 游标行可能已软删（仍可定位）；被物理清理或跨项目时拒绝，而不是静默返回空页。
-		var n int
-		if err := sqlDB.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM sys_sandboxes WHERE id = ? AND project_id = ?`, cursor, projectID).Scan(&n); err != nil {
+		ok, err := cursorRowExists(ctx, s, "sys_sandboxes", projectID, cursor)
+		if err != nil {
 			return nil, "", err
 		}
-		if n == 0 {
+		if !ok {
 			return nil, "", ErrSandboxCursor
 		}
 		// 比较在库内完成，避免时间戳经 Go 往返后的精度差异。
@@ -168,7 +155,7 @@ func (s *Store) ListSandboxes(ctx context.Context, projectID, status, source, cu
 	}
 	q += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, limit+1)
-	rows, err := s.querySandboxes(ctx, q, args...)
+	rows, err := queryList(ctx, s, scanSandbox, q, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -188,24 +175,13 @@ func (s *Store) CountSandboxes(ctx context.Context, projectID string) (int, erro
 
 // UpdateSandbox 写回可变字段（名称、空闲超时、状态、错误、时间戳）。
 func (s *Store) UpdateSandbox(ctx context.Context, r SandboxRow) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		res, err := sqlDB.ExecContext(ctx,
-			`UPDATE sys_sandboxes SET name=?, idle_timeout_s=?, status=?, last_error=?,
-			started_at=?, last_active_at=?, expires_at=?
-		 WHERE id=? AND project_id=? AND deleted_at IS NULL`,
-			r.Name, r.IdleTimeoutS, r.Status, r.LastError,
-			sqlval.NullTimeValue(r.StartedAt), sqlval.NullTimeValue(r.LastActiveAt), sqlval.NullTimeValue(r.ExpiresAt),
-			r.ID, r.ProjectID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return sql.ErrNoRows
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+	return s.execAffectOne(ctx,
+		`UPDATE sys_sandboxes SET name=?, idle_timeout_s=?, status=?, last_error=?,
+		started_at=?, last_active_at=?, expires_at=?
+	 WHERE id=? AND project_id=? AND deleted_at IS NULL`,
+		r.Name, r.IdleTimeoutS, r.Status, r.LastError,
+		sqlval.NullTimeValue(r.StartedAt), sqlval.NullTimeValue(r.LastActiveAt), sqlval.NullTimeValue(r.ExpiresAt),
+		r.ID, r.ProjectID)
 }
 
 // SoftDeleteSandbox 标 status=deleted 并写 deleted_at。
@@ -219,12 +195,7 @@ func (s *Store) SoftDeleteSandbox(ctx context.Context, projectID, id, lastError 
 
 // ListExpiredSandboxes 取 running/pending 且 expires_at < now 的行（reaper 规则 1）。
 func (s *Store) ListExpiredSandboxes(ctx context.Context, now time.Time, limit int) ([]SandboxRow, error) {
-	_, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	return s.querySandboxes(ctx,
+	return queryList(ctx, s, scanSandbox,
 		`SELECT `+sandboxColumns+` FROM sys_sandboxes
 		 WHERE deleted_at IS NULL AND status IN ('running', 'pending')
 		   AND expires_at IS NOT NULL AND expires_at < ?
@@ -233,12 +204,7 @@ func (s *Store) ListExpiredSandboxes(ctx context.Context, now time.Time, limit i
 
 // ListStaleRunSandboxes 取 source=run 且创建早于 before 的未删除行（reaper 规则 2）。
 func (s *Store) ListStaleRunSandboxes(ctx context.Context, before time.Time, limit int) ([]SandboxRow, error) {
-	_, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	return s.querySandboxes(ctx,
+	return queryList(ctx, s, scanSandbox,
 		`SELECT `+sandboxColumns+` FROM sys_sandboxes
 		 WHERE deleted_at IS NULL AND source = 'run' AND created_at < ?
 		 ORDER BY created_at ASC LIMIT ?`, before.UTC(), limit)
@@ -247,12 +213,7 @@ func (s *Store) ListStaleRunSandboxes(ctx context.Context, before time.Time, lim
 // ListIdleRunningSandboxes 取所有项目里运行中且最后活动早于 before 的沙盒，
 // 供 reaper 做空闲冻结（cgroup.freeze）用。只看 running，paused 的跳过。
 func (s *Store) ListIdleRunningSandboxes(ctx context.Context, before time.Time, limit int) ([]SandboxRow, error) {
-	_, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	return s.querySandboxes(ctx,
+	return queryList(ctx, s, scanSandbox,
 		`SELECT `+sandboxColumns+` FROM sys_sandboxes
 		 WHERE deleted_at IS NULL AND status = 'running'
 		   AND COALESCE(last_active_at, created_at) < ?
@@ -261,12 +222,7 @@ func (s *Store) ListIdleRunningSandboxes(ctx context.Context, before time.Time, 
 
 // ListFailedSandboxRemovals 取用户删除 Cloud VM 失败后的待重试资源。
 func (s *Store) ListFailedSandboxRemovals(ctx context.Context, limit int) ([]SandboxRow, error) {
-	_, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
-	return s.querySandboxes(ctx,
+	return queryList(ctx, s, scanSandbox,
 		`SELECT `+sandboxColumns+` FROM sys_sandboxes
 		 WHERE deleted_at IS NULL AND last_error = 'cloud removal failed'
 		 ORDER BY created_at ASC LIMIT ?`, limit)
@@ -274,25 +230,8 @@ func (s *Store) ListFailedSandboxRemovals(ctx context.Context, limit int) ([]San
 
 // PurgeDeletedSandboxes 物理删除 deleted_at 早于 before 的行（reaper 规则 3）。
 func (s *Store) PurgeDeletedSandboxes(ctx context.Context, before time.Time) (int64, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return 0, connErr
-	}
-
-	res, err := sqlDB.ExecContext(ctx,
+	return s.execAffectRows(ctx,
 		`DELETE FROM sys_sandboxes WHERE deleted_at IS NOT NULL AND deleted_at < ?`, before.UTC())
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	if n > 0 {
-		s.notifyWrite(ctx)
-	}
-	return n, nil
-}
-
-func (s *Store) querySandboxes(ctx context.Context, q string, args ...any) ([]SandboxRow, error) {
-	return queryList(ctx, s, scanSandbox, q, args...)
 }
 
 func scanSandbox(sc rowScanner) (SandboxRow, error) {

@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/api, internal/app
+//	[上游] tools/godb-cli, internal/api, internal/app
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/kv/ttl.go
@@ -78,35 +78,27 @@ func (t *Tx) DeleteExpired(ctx context.Context) (int64, error) {
 	}
 	// 各类型数据表按显式 victim key 集合删除，与元数据删除严格同一集合。
 	for table, keys := range tableKeys {
-		if _, err := t.tx.ExecContext(ctx,
+		if _, err := execCheckAffected(ctx, t.tx, "delete expired data rows",
 			fmt.Sprintf(`DELETE FROM %s WHERE "key" IN (%s)`, table, placeholders(len(keys))),
-			keysToArgs(keys)...); err != nil {
-			return 0, fmt.Errorf("kv: delete expired data rows: %w", err)
+			anyValues(keys)...); err != nil {
+			return 0, err
 		}
 	}
 	allKeys := make([]any, len(victims))
 	for i, v := range victims {
 		allKeys[i] = v.key
 	}
-	res, err := t.tx.ExecContext(ctx,
+	affected, err := execCheckAffected(ctx, t.tx, "delete expired meta",
 		fmt.Sprintf(`DELETE FROM __sb_kv_keys WHERE "key" IN (%s)`, placeholders(len(victims))),
 		allKeys...)
 	if err != nil {
-		return 0, fmt.Errorf("kv: delete expired meta: %w", err)
+		return 0, err
 	}
 	count := int64(len(victims))
-	if n, err := res.RowsAffected(); err == nil && n > 0 {
-		count = n
+	if affected > 0 {
+		count = affected
 	}
 	return count, nil
-}
-
-func keysToArgs(keys []string) []any {
-	args := make([]any, len(keys))
-	for i, k := range keys {
-		args[i] = k
-	}
-	return args
 }
 
 // maxExpiredPerSweep 单轮 TTL 清扫删除的 key 上限。

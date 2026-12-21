@@ -17,6 +17,7 @@
 //
 // 主要符号
 //
+//	testInFlight(g *Group[T], key string) bool
 //	waitInFlight(t *testing.T, g *Group[int], key string)
 //	TestDoSharesResultAcrossWaiters(t *testing.T)
 //	TestDoPropagatesError(t *testing.T)
@@ -36,10 +37,21 @@ import (
 	"time"
 )
 
+// testInFlight 报告 key 当前是否有在途调用（测试私有观测辅助）。
+func testInFlight[T any](g *Group[T], key string) bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.inflight[key]
+	return ok
+}
+
 func waitInFlight(t *testing.T, g *Group[int], key string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
-	for !g.InFlight(key) {
+	for !testInFlight(g, key) {
 		if time.Now().After(deadline) {
 			t.Fatal("leader never became in-flight")
 		}
@@ -87,7 +99,7 @@ func TestDoSharesResultAcrossWaiters(t *testing.T) {
 			t.Fatalf("[%d] = (%d, %v), want (42, nil)", i, vals[i], errs[i])
 		}
 	}
-	if g.InFlight("k") {
+	if testInFlight(g, "k") {
 		t.Fatal("key must be cleared after completion")
 	}
 }
@@ -157,7 +169,7 @@ func TestLeaderPanicWakesWaiters(t *testing.T) {
 	if r := <-leaderDone; r != "kaboom" {
 		t.Fatalf("leader recover = %v, want kaboom", r)
 	}
-	if g.InFlight("k") {
+	if testInFlight(g, "k") {
 		t.Fatal("key must be cleared after panic")
 	}
 }
@@ -184,7 +196,7 @@ func TestForgetDoesNotLetOldLeaderEraseNewLeader(t *testing.T) {
 
 	close(oldRelease)
 	<-oldDone
-	if !g.InFlight("k") {
+	if !testInFlight(g, "k") {
 		t.Fatal("old leader finishing erased the new leader's record")
 	}
 	close(newRelease)
@@ -200,7 +212,7 @@ func TestNilGroupRunsDirectly(t *testing.T) {
 		t.Fatalf("TryDo = (%d, %v)", v, err)
 	}
 	g.Forget("k")
-	if g.InFlight("k") {
+	if testInFlight(g, "k") {
 		t.Fatal("nil group has nothing in flight")
 	}
 }

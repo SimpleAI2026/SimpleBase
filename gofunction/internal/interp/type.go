@@ -69,6 +69,9 @@ var builtinTypes = map[types.BasicKind]reflect.Type{
 // interfaceType 空 interface 的 reflect 类型
 var interfaceType = reflect.TypeOf((*interface{})(nil)).Elem()
 
+// stringType 是未命名 string 的反射类型（loadCopy 等处用来识别不可变字符串）。
+var stringType = reflect.TypeOf("")
+
 // typeCache types.Type -> reflect.Type 缓存。
 // types.Type 接口的动态值在 SSA 构建后稳定不变，可直接做 map 键；
 // 避免每次指令执行都递归重建 reflect 类型（含 StructOf 等高开销路径）。

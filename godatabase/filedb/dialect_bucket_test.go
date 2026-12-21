@@ -6,7 +6,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cmd, internal/app, internal/backup
+//	[上游] tools/godb-cli, internal/app, internal/backup
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/filedb/dialect_bucket_test.go
@@ -19,6 +19,7 @@
 //
 //	TestDateBucketRealEngines(t *testing.T)
 //	bindN(sql, value string) []any
+//	var dateBucketUnits
 //	TestDateBucketRejectsUnknownUnit(t *testing.T)
 //	TestFloorAndTimestampParamRealEngines(t *testing.T)
 //	countPlaceholders(sql string) int
@@ -101,6 +102,9 @@ func bindN(sql, value string) []any {
 	return args
 }
 
+// dateBucketUnits 是 DateBucket 接受的 unit 白名单（测试侧镜像）。
+var dateBucketUnits = []string{"hour", "day", "week", "month", "year"}
+
 func TestDateBucketRejectsUnknownUnit(t *testing.T) {
 	for _, engine := range []string{godatabase.EngineDuckDB, godatabase.EngineSQLite} {
 		dialect, err := godatabase.DialectFor(engine)
@@ -112,7 +116,7 @@ func TestDateBucketRejectsUnknownUnit(t *testing.T) {
 				t.Fatalf("%s accepted unit %q: %q", engine, unit, sql)
 			}
 		}
-		for _, unit := range godatabase.DateBucketUnits {
+		for _, unit := range dateBucketUnits {
 			if _, ok := dialect.DateBucket("created_at", unit); !ok {
 				t.Fatalf("%s rejected whitelisted unit %q", engine, unit)
 			}

@@ -101,10 +101,3 @@ func (g *ToolCallGate) DropRun(runID string) {
 		}
 	}
 }
-
-// size 返回当前登记数（仅测试）。
-func (g *ToolCallGate) size() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return len(g.slots)
-}

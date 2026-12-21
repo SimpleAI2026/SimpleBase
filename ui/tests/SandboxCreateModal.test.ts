@@ -1,7 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, resetApiMocks } from '@/test/api-mock'
-import { uiStubs, cancelModal, inDialog, installJsdomPolyfills, mountDialog, okModal, realDialogStubs } from '@/test/helpers'
+import { uiStubs, cancelModal, closeSelect, inDialog, installJsdomPolyfills, mountDialog, okModal, openSelect, realDialogStubs, realSelectStubs, selectTriggers } from '@/test/helpers'
 import type { SandboxCapabilities } from '@/services/types'
 
 vi.mock('@/services/api', async () => {
@@ -10,6 +10,7 @@ vi.mock('@/services/api', async () => {
 })
 
 import SandboxCreateModal from '@/components/sandbox/SandboxCreateModal.vue'
+import { pickDefaultImage, templateLabel } from '@/components/sandbox/templates'
 
 const capabilities: SandboxCapabilities = {
   available: true, backend: 'fake', images: ['python:3.12-slim'], defaultImage: 'python:3.12-slim',
@@ -113,6 +114,80 @@ describe('SandboxCreateModal interactions', () => {
     await flushPromises()
     expect(vm.timeoutS).toBe(600)
     expect(vm.image).toBe('python:3.12-slim')
+    w.unmount()
+  })
+})
+
+/** SB-02：默认模板别名（base）不在可选镜像（host）里时，下拉不能初始为空。 */
+describe('沙盒默认模板与展示名', () => {
+  const caps = (over: Partial<SandboxCapabilities>): SandboxCapabilities => ({ ...capabilities, ...over })
+  const aliasCaps = caps({ images: ['host'], defaultImage: 'host', defaultTemplate: 'base' })
+
+  beforeEach(() => resetApiMocks())
+
+  it('pickDefaultImage：default_template 在列表内 → 它；否则 default_image；都不在 → 第一项', () => {
+    // 默认模板本身是可选项
+    expect(pickDefaultImage(caps({ images: ['a', 'b', 'c'], defaultImage: 'a', defaultTemplate: 'b' }))).toBe('b')
+    // 别名不在列表：回退 default_image
+    expect(pickDefaultImage(aliasCaps)).toBe('host')
+    expect(pickDefaultImage(caps({ images: ['x', 'y'], defaultImage: 'y', defaultTemplate: 'base' }))).toBe('y')
+    // 两者都不在列表：取第一项，而不是留空
+    expect(pickDefaultImage(caps({ images: ['x', 'y'], defaultImage: 'gone', defaultTemplate: 'base' }))).toBe('x')
+    // 没有 default_template 字段（旧后端）
+    expect(pickDefaultImage(caps({ images: ['x', 'y'], defaultImage: 'y', defaultTemplate: undefined }))).toBe('y')
+    // 没有能力信息 / 没有可选项：空串，提交时省略交给后端
+    expect(pickDefaultImage(null)).toBe('')
+    expect(pickDefaultImage(caps({ images: [], defaultImage: 'base', defaultTemplate: 'base' }))).toBe('')
+  })
+
+  it('templateLabel：默认镜像带别名，其余与没有别名时原样', () => {
+    expect(templateLabel(aliasCaps, 'host')).toBe('host (base)')
+    // 列表行的 templateId 来自后端 alias 字段：默认镜像的实例返回别名 base，展示名必须与弹窗一致
+    expect(templateLabel(aliasCaps, 'base')).toBe('host (base)')
+    expect(templateLabel(aliasCaps, 'other')).toBe('other')
+    // 别名本身是可选镜像时它指向另一个镜像，不改写
+    expect(templateLabel(caps({ images: ['host', 'base'], defaultImage: 'host', defaultTemplate: 'base' }), 'base')).toBe('base')
+    // 别名与镜像同名、没有别名、没有能力信息：不加后缀
+    expect(templateLabel(caps({ images: ['base'], defaultImage: 'base', defaultTemplate: 'base' }), 'base')).toBe('base')
+    expect(templateLabel(caps({ defaultTemplate: undefined }), 'python:3.12-slim')).toBe('python:3.12-slim')
+    expect(templateLabel(null, 'host')).toBe('host')
+  })
+
+  it('弹窗：default_template=base 且 images=[host] → 初始选中 host，下拉非空，直接提交成功', async () => {
+    const w = await mountDialog(SandboxCreateModal, {
+      props: { open: false, projectId: 'p', capabilities: aliasCaps },
+      global: { stubs: { ...uiStubs, ...realDialogStubs, ...realSelectStubs } }
+    })
+    await w.setProps({ open: true })
+    await flushPromises()
+    const vm = w.vm as unknown as ModalVm
+    expect(vm.image).toBe('host')
+    // 下拉触发器不是空白，选项展示名与列表「模板」列一致
+    expect(selectTriggers()[0].textContent).toContain('host (base)')
+    const options = await openSelect(selectTriggers()[0])
+    expect(options.map((o) => o.textContent?.trim())).toEqual(['host (base)'])
+    await closeSelect()
+
+    await vm.save()
+    expect(api.sandboxes.create).toHaveBeenCalledWith('p', { name: undefined, templateId: 'host', timeoutS: 600 })
+    w.unmount()
+  })
+
+  it('弹窗：default_template 本身是可选项 → 初始选中它；两者都不在 → 选中第一项', async () => {
+    const w = await mountDialog(SandboxCreateModal, {
+      props: { open: false, projectId: 'p', capabilities: caps({ images: ['a', 'b'], defaultImage: 'a', defaultTemplate: 'b' }) },
+      global: { stubs: { ...uiStubs, ...realDialogStubs } }
+    })
+    const vm = w.vm as unknown as ModalVm
+    await w.setProps({ open: true })
+    await flushPromises()
+    expect(vm.image).toBe('b')
+
+    await w.setProps({ open: false })
+    await w.setProps({ capabilities: caps({ images: ['x', 'y'], defaultImage: 'gone', defaultTemplate: 'base' }) })
+    await w.setProps({ open: true })
+    await flushPromises()
+    expect(vm.image).toBe('x')
     w.unmount()
   })
 })

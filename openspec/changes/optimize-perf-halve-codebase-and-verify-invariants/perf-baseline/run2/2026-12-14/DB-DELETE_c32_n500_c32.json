@@ -1,0 +1,39 @@
+{
+  "case": "DB-DELETE",
+  "scenario": "c32_n500",
+  "endpoint": "sql.execute",
+  "concurrency": 32,
+  "samples": 3328,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "2.342513666s",
+  "rps": 1420.696087413989,
+  "latency_ms": {
+    "p50": 19.448792,
+    "p90": 35.338333,
+    "p95": 42.323958,
+    "p99": 54.704167,
+    "max": 89.25525,
+    "mean": 21.710958878305306
+  },
+  "stage_share_percent": {
+    "acquire": 0.01,
+    "auth": 0.04,
+    "catalog_lookup": 96.54,
+    "db_conn_queue": 0.17,
+    "db_exec": 2.99,
+    "decode_validate": 0.09,
+    "project_resolve": 0.01,
+    "semaphore": 0,
+    "total": 70840.21,
+    "unattributed": 0.15,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

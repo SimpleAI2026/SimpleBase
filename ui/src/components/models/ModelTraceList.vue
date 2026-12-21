@@ -7,32 +7,11 @@
     <CardContent class="flex flex-wrap items-end gap-2.5 py-4">
       <div class="flex flex-col gap-1">
         <span class="text-xs text-muted-foreground">{{ t('pages.traces.status') }}</span>
-        <Select :model-value="statusFilter" @update:model-value="onStatusChange">
-          <SelectTrigger class="w-36" size="sm">
-            <SelectValue :placeholder="t('pages.traces.statusAll')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="ok">{{ t('pages.traces.statusOk') }}</SelectItem>
-              <SelectItem value="error">{{ t('pages.traces.statusError') }}</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+        <SelectField :model-value="statusFilter ?? FILTER_ALL" @update:model-value="onStatusChange" class="w-36" size="sm" :options="statusOptions" />
       </div>
       <div class="flex flex-col gap-1">
         <span class="text-xs text-muted-foreground">{{ t('pages.traces.filterCaller') }}</span>
-        <Select :model-value="callerFilter" @update:model-value="onCallerChange">
-          <SelectTrigger class="w-36" size="sm">
-            <SelectValue :placeholder="t('pages.traces.callerAll')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="api">{{ t('pages.traces.callerApi') }}</SelectItem>
-              <SelectItem value="agent">{{ t('pages.traces.callerAgent') }}</SelectItem>
-              <SelectItem value="cron">{{ t('pages.traces.callerCron') }}</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+        <SelectField :model-value="callerFilter ?? FILTER_ALL" @update:model-value="onCallerChange" class="w-36" size="sm" :options="callerFilterOptions" />
       </div>
       <div class="flex min-w-55 flex-1 flex-col gap-1 sm:max-w-80">
         <span class="text-xs text-muted-foreground">{{ t('pages.traces.filterModel') }}</span>
@@ -132,14 +111,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import SelectField from '@/components/SelectField.vue'
 import { Spinner } from '@/components/ui/spinner'
 import {
   Table,
@@ -169,6 +141,22 @@ const { t } = useI18n()
 const projectStore = useProjectStore()
 const statusFilter = ref<'ok' | 'error' | undefined>()
 const callerFilter = ref<'api' | 'agent' | 'cron' | undefined>()
+// 「全部」是真实选项：选中后值回到 undefined（不带筛选参数），否则选过一次就无法复位。
+const FILTER_ALL = '__all__'
+const statusOptions = computed(() => [
+  { value: FILTER_ALL, label: t('pages.traces.statusAll') },
+  { value: 'ok', label: t('pages.traces.statusOk') },
+  { value: 'error', label: t('pages.traces.statusError') }
+])
+const callerOptions = computed(() => [
+  { value: 'api', label: t('pages.traces.callerApi') },
+  { value: 'agent', label: t('pages.traces.callerAgent') },
+  { value: 'cron', label: t('pages.traces.callerCron') }
+])
+const callerFilterOptions = computed(() => [
+  { value: FILTER_ALL, label: t('pages.traces.callerAll') },
+  ...callerOptions.value
+])
 const modelFilter = ref('')
 const page = ref(1)
 const groups = ref<LLMTraceGroup[]>([])
@@ -183,21 +171,28 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE))
 const pageSize = PAGE_SIZE
 
 function callerLabel(caller: string): string {
-  if (caller === 'agent') return t('pages.traces.callerAgent')
-  if (caller === 'cron') return t('pages.traces.callerCron')
-  return t('pages.traces.callerApi')
+  return callerOptions.value.find((option) => option.value === caller)?.label || t('pages.traces.callerApi')
 }
 
+// 下拉变更立即按新条件从第 1 页重新请求；模型名是自由文本，仍由回车 / 刷新触发。
 function onStatusChange(v: string) {
   statusFilter.value = v === 'ok' || v === 'error' ? v : undefined
+  page.value = 1
+  void load()
 }
 
 function onCallerChange(v: string) {
   callerFilter.value = v === 'api' || v === 'agent' || v === 'cron' ? v : undefined
+  page.value = 1
+  void load()
 }
+
+// 下拉改动会自动请求，连续切换时旧请求可能后到：只让最后发出的那次写入列表。
+let listRequest = 0
 
 function load() {
   if (!projectStore.id) return Promise.resolve()
+  const request = ++listRequest
   return run(async () => {
     const result = await api.llmTraces.groups(projectStore.id, {
       status: statusFilter.value,
@@ -206,6 +201,7 @@ function load() {
       limit: PAGE_SIZE,
       offset: (page.value - 1) * PAGE_SIZE
     })
+    if (request !== listRequest) return groups.value.length > 0
     groups.value = result.groups
     total.value = result.total
     return result.groups.length > 0
@@ -225,7 +221,7 @@ function onPage(p: number) {
   void load()
 }
 
-watch([statusFilter, callerFilter, () => modelFilter.value], () => {
+watch(modelFilter, () => {
   page.value = 1
 })
 

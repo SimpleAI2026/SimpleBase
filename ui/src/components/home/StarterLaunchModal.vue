@@ -10,32 +10,8 @@
     @update:open="emit('update:open', $event)"
   >
     <FieldGroup>
-      <Field :data-invalid="nameError ? true : undefined">
-        <FieldLabel for="starter-project-name">{{ t('components.createProject.name') }}</FieldLabel>
-        <Input
-          id="starter-project-name"
-          v-model="name"
-          maxlength="128"
-          :aria-invalid="nameError ? true : undefined"
-          @keydown.enter="submit"
-        />
-        <FieldDescription v-if="nameError">{{ nameError }}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel for="starter-project-engine">{{ t('components.createProject.engine') }}</FieldLabel>
-        <Select v-model="engine">
-          <SelectTrigger id="starter-project-engine" class="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="duckdb">DuckDB</SelectItem>
-              <SelectItem value="sqlite">SQLite</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <FieldDescription>{{ t('components.createProject.engineHint') }}</FieldDescription>
-      </Field>
+      <TextField id="starter-project-name" v-model="name" maxlength="128" :label="t('components.createProject.name')" :error="nameError" :aria-invalid="nameError ? true : undefined" @keydown.enter="submit" />
+      <SelectField id="starter-project-engine" v-model="engine" :label="t('components.createProject.engine')" :hint="t('components.createProject.engineHint')" class="w-full" :options="engineOptions" />
     </FieldGroup>
 
     <p class="mt-4 mb-0 text-xs leading-5 text-muted-foreground" data-starter-notice>{{ t('components.starter.newProjectNotice') }}</p>
@@ -50,11 +26,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { FieldGroup } from '@/components/ui/field'
 import SbModal from '@/components/modal/SbModal.vue'
+import SelectField from '@/components/SelectField.vue'
+import TextField from '@/components/TextField.vue'
 import { findStarterTemplate } from '@/constants/starter-prompts'
+import { validateProjectName } from '@/utils/project-id'
 
 const props = defineProps<{
   open: boolean
@@ -75,6 +52,7 @@ const { t } = useI18n()
 const template = computed(() => findStarterTemplate(props.templateId))
 const name = ref('')
 const engine = ref<'duckdb' | 'sqlite'>('duckdb')
+const engineOptions = [{ value: 'duckdb', label: 'DuckDB' }, { value: 'sqlite', label: 'SQLite' }]
 
 /** 预览里的项目上下文占位：真实 ID 在创建后才知道。 */
 const previewText = computed(() => {
@@ -83,13 +61,7 @@ const previewText = computed(() => {
   return t(tpl.promptKey, { projectId: '…', siteBaseUrl: '…', publishable: '…' })
 })
 
-const nameError = computed(() => {
-  const n = name.value.trim()
-  if (!n) return ''
-  if (n.length > 128) return t('components.createProject.nameTooLong')
-  if (/[/\\]/.test(n) || /[\x00-\x1f]/.test(n)) return t('components.createProject.nameInvalid')
-  return ''
-})
+const nameError = computed(() => validateProjectName(name.value, t))
 
 const canSubmit = computed(() => !!template.value && name.value.trim().length > 0 && !nameError.value && !props.launching)
 

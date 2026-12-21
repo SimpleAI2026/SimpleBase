@@ -32,9 +32,16 @@
 package llmgateway
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/voocel/litellm/providers"
+
+	"github.com/linkxzhou/SimpleBase/internal/observability"
 )
 
 // fakeResolver 返回固定配置。
@@ -99,6 +106,63 @@ func TestListProvidersEmpty(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Fatalf("expected 0 providers, got %d", len(names))
+	}
+}
+
+// 上游调用失败只记录定位元数据：provider / base_url / 状态码 / 错误类型 / 上游原话；
+// 密钥、请求头与对话正文（即使藏在错误 Cause 里）不得进入日志。
+func TestLogUpstreamErrorMetadata(t *testing.T) {
+	const (
+		apiKey       = "sk-live-must-not-leak"
+		headerSecret = "Bearer header-must-not-leak"
+		bodySecret   = "CONVERSATION_BODY_MUST_NOT_LEAK"
+	)
+	for _, tc := range []struct {
+		name      string
+		status    int
+		errorType providers.ErrorType
+		stream    bool
+		wantType  string
+	}{
+		{"upstream 401", 401, providers.ErrorTypeAuth, false, "auth"},
+		{"upstream 429", 429, providers.ErrorTypeRateLimit, true, "rate_limit"},
+		{"upstream 5xx", 503, providers.ErrorTypeProvider, true, "provider"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			svc := &service{logger: observability.NewLogger("warn", "json", &logBuf)}
+			err := &providers.LiteLLMError{
+				Type:       tc.errorType,
+				StatusCode: tc.status,
+				Message:    "upstream rejected the request",
+				Headers:    map[string]string{"Authorization": headerSecret},
+				Cause:      errors.New(bodySecret),
+			}
+			svc.logUpstreamError("proj-1", ProviderConfig{
+				Name: "openai", BaseURL: "https://api.example/v1", APIKey: apiKey,
+			}, "gpt-4o", tc.stream, err)
+
+			logged := logBuf.String()
+			for _, want := range []string{
+				`"msg":"llmgateway: upstream call failed"`,
+				`"project":"proj-1"`,
+				`"provider":"openai"`,
+				`"base_url":"https://api.example/v1"`,
+				`"model":"gpt-4o"`,
+				`"upstream_status":` + strconv.Itoa(tc.status),
+				`"upstream_type":"` + tc.wantType + `"`,
+				`"upstream_message":"upstream rejected the request"`,
+			} {
+				if !strings.Contains(logged, want) {
+					t.Fatalf("log missing %s: %s", want, logged)
+				}
+			}
+			for _, secret := range []string{apiKey, headerSecret, bodySecret, `"headers"`} {
+				if strings.Contains(logged, secret) {
+					t.Fatalf("log leaked %q: %s", secret, logged)
+				}
+			}
+		})
 	}
 }
 

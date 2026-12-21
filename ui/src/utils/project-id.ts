@@ -28,3 +28,12 @@ function defaultRandom(n: number): Uint8Array {
   }
   return bytes
 }
+
+/** 校验项目名称：空串不报错（由提交按钮拦截），过长或含路径/控制字符返回 i18n 文案。 */
+export function validateProjectName(raw: string, t: (key: string) => string): string {
+  const n = raw.trim()
+  if (!n) return ''
+  if (n.length > 128) return t('components.createProject.nameTooLong')
+  if (/[/\\]/.test(n) || /[\x00-\x1f]/.test(n)) return t('components.createProject.nameInvalid')
+  return ''
+}

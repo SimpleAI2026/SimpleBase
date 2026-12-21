@@ -2,41 +2,13 @@
   <!-- 概览页签：指标卡 + 耗时直方图 + 来源占比 + 指令与能力快照 + 最近运行。 -->
   <div class="flex flex-col gap-6">
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Card size="sm">
+      <Card v-for="card in cards" :key="card.label" size="sm">
         <CardHeader class="pb-2">
-          <CardTitle class="text-xs font-medium text-muted-foreground">{{ t('pages.agentDetail.totalRuns') }}</CardTitle>
+          <CardTitle class="text-xs font-medium text-muted-foreground">{{ card.label }}</CardTitle>
         </CardHeader>
         <CardContent class="flex flex-col gap-1">
-          <p class="text-2xl font-semibold tabular-nums">{{ overview?.runs ?? 0 }}</p>
-          <p class="text-xs text-muted-foreground">{{ statusSummary }}</p>
-        </CardContent>
-      </Card>
-      <Card size="sm">
-        <CardHeader class="pb-2">
-          <CardTitle class="text-xs font-medium text-muted-foreground">{{ t('pages.agentDetail.successRate') }}</CardTitle>
-        </CardHeader>
-        <CardContent class="flex flex-col gap-1">
-          <p class="text-2xl font-semibold tabular-nums">{{ toPercent(successRate) }}</p>
-          <p class="text-xs text-muted-foreground">
-            {{ t('pages.agentFleet.successDetail', { completed: overview?.stats.completed ?? 0, total: overview?.stats.total ?? 0 }) }}
-          </p>
-        </CardContent>
-      </Card>
-      <Card size="sm">
-        <CardHeader class="pb-2">
-          <CardTitle class="text-xs font-medium text-muted-foreground">{{ t('pages.agentDetail.avgDuration') }}</CardTitle>
-        </CardHeader>
-        <CardContent class="flex flex-col gap-1">
-          <p class="text-2xl font-semibold tabular-nums">{{ formatDuration(overview?.avgDurationMs ?? 0) }}</p>
-        </CardContent>
-      </Card>
-      <Card size="sm">
-        <CardHeader class="pb-2">
-          <CardTitle class="text-xs font-medium text-muted-foreground">{{ t('pages.agentDetail.tokens') }}</CardTitle>
-        </CardHeader>
-        <CardContent class="flex flex-col gap-1">
-          <p class="text-2xl font-semibold tabular-nums">{{ formatTokenCount(overview?.tokens ?? 0) }}</p>
-          <p class="text-xs text-muted-foreground">{{ t('pages.agentFleet.cacheHit', { rate: cacheHit }) }}</p>
+          <p class="text-2xl font-semibold tabular-nums">{{ card.value }}</p>
+          <p v-if="card.sub" class="text-xs text-muted-foreground">{{ card.sub }}</p>
         </CardContent>
       </Card>
     </div>
@@ -59,7 +31,7 @@
           <p v-if="!sources.length" class="text-sm text-muted-foreground">{{ t('pages.agentRuns.empty') }}</p>
           <div v-for="source in sources" :key="source.source" class="flex flex-col gap-1">
             <div class="flex items-center justify-between gap-2 text-xs">
-              <span>{{ sourceLabel(source.source) }}</span>
+              <span>{{ runSourceLabel(source.source, t) }}</span>
               <span class="tabular-nums text-muted-foreground">{{ source.count }}</span>
             </div>
             <div class="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -134,7 +106,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import AgentDurationHistogram from '@/components/agent/detail/AgentDurationHistogram.vue'
-import { formatDuration, formatTokenCount, toAgentView, toPercent, type RunView } from '@/components/agent/agent-view'
+import { formatDuration, formatTokenCount, runSourceLabel, toAgentView, toPercent, type RunView } from '@/components/agent/agent-view'
 import type { AgentOverview } from '@/services/types/agent'
 
 const props = defineProps<{
@@ -147,6 +119,11 @@ const { t } = useI18n()
 
 const agent = computed(() => toAgentView(props.overview?.agent))
 const guardrails = computed(() => agent.value.guardrails)
+const identityLabel = computed(() =>
+  agent.value.identityMode === 'autonomous'
+    ? t('pages.agentFleet.identityAutonomous')
+    : t('pages.agentFleet.identityDelegated')
+)
 
 const successRate = computed(() => {
   const stats = props.overview?.stats
@@ -180,15 +157,19 @@ const recentRuns = computed(() => props.recent.slice(0, 5))
 
 const modelName = computed(() => props.overview?.models?.[0]?.model ?? '')
 
+const cards = computed(() => [
+  { label: t('pages.agentDetail.totalRuns'), value: props.overview?.runs ?? 0, sub: statusSummary.value },
+  {
+    label: t('pages.agentDetail.successRate'),
+    value: toPercent(successRate.value),
+    sub: t('pages.agentFleet.successDetail', { completed: props.overview?.stats.completed ?? 0, total: props.overview?.stats.total ?? 0 })
+  },
+  { label: t('pages.agentDetail.avgDuration'), value: formatDuration(props.overview?.avgDurationMs ?? 0), sub: '' },
+  { label: t('pages.agentDetail.tokens'), value: formatTokenCount(props.overview?.tokens ?? 0), sub: t('pages.agentFleet.cacheHit', { rate: cacheHit.value }) }
+])
+
 function sourcePercent(count: number): number {
   if (sourceTotal.value <= 0) return 0
   return Math.round((count / sourceTotal.value) * 1000) / 10
-}
-
-function sourceLabel(source: string): string {
-  if (source === 'cron') return t('pages.agentRuns.sourceCron')
-  if (source === 'trigger') return t('pages.agentRuns.sourceTrigger')
-  if (source === 'collab') return t('pages.agentRuns.sourceCollab')
-  return t('pages.agentRuns.sourceManual')
 }
 </script>

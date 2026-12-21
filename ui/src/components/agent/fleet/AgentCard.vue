@@ -1,5 +1,5 @@
 <template>
-  <!-- 门户助手卡：身份 / 框架 / 状态 / token 占比 / 活跃数 + 运行与设置入口。 -->
+  <!-- 助手卡片：只保留标签（模块 / 身份 / 内核 / 状态）、描述与运行 / 设置按钮。 -->
   <Card size="sm" class="flex min-w-0 flex-col" :data-agent-id="agent.agentId">
     <CardHeader class="pb-2">
       <CardTitle class="flex items-center gap-2 text-sm">
@@ -17,23 +17,11 @@
         </Badge>
       </CardDescription>
     </CardHeader>
-    <CardContent class="flex flex-1 flex-col gap-3 pt-0">
-      <p v-if="agent.description" class="line-clamp-2 text-xs text-muted-foreground">{{ agent.description }}</p>
-      <div class="flex flex-col gap-1">
-        <div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>{{ t('pages.agentFleet.share') }}</span>
-          <span class="tabular-nums">{{ toPercent(agent.share) }}</span>
-        </div>
-        <div class="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <span class="h-full bg-primary" :style="{ width: Math.min(100, agent.share * 100) + '%' }" />
-        </div>
-      </div>
-      <p class="text-xs text-muted-foreground">
-        {{ t('pages.agentFleet.active', { n: agent.active }) }} · {{ t('pages.agentFleet.runs', { n: agent.runs }) }}
-      </p>
+    <CardContent v-if="agent.description" class="pt-0">
+      <p class="line-clamp-2 text-xs text-muted-foreground">{{ agent.description }}</p>
     </CardContent>
-    <CardFooter class="flex flex-wrap items-center gap-2">
-      <Button size="sm" :disabled="busy || !agent.enabled" data-agent-run @click="emit('run', agent)">
+    <CardFooter class="mt-auto flex flex-wrap items-center gap-2">
+      <Button size="sm" :disabled="busy || runDisabled || !agent.enabled" data-agent-run @click="emit('run', agent)">
         <PlayIcon data-icon="inline-start" />
         {{ t('pages.agentFleet.runAction') }}
       </Button>
@@ -47,9 +35,9 @@
 
 <script setup lang="ts">
 /**
- * AgentCard：门户里的单个助手卡。
+ * AgentCard：云助手「助手」页签里的单个助手卡。
  *
- * 展示身份模式 / 框架 / 状态 / token 占比 / 活跃数，并给出「运行」「设置」两个入口。
+ * 展示身份模式 / 执行内核 / 就绪状态标签与描述，并给出「运行」「设置」两个入口。
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -58,13 +46,14 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { iconForAgentModule } from '@/components/nav-icons'
-import { toPercent } from '@/components/agent/agent-view'
 import type { FleetAgentRow } from '@/composables/useAgentFleet'
 
 const props = defineProps<{
   agent: FleetAgentRow
   /** 正在发起运行（禁用按钮防重复提交）。 */
   busy?: boolean
+  /** 运行能力明确不可用时禁用发起。 */
+  runDisabled?: boolean
 }>()
 
 const emit = defineEmits<{

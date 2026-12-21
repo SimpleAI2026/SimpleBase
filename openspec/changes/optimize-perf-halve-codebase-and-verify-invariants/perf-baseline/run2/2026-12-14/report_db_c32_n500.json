@@ -1,0 +1,304 @@
+{
+  "schema_version": 1,
+  "suite": "db",
+  "concurrency": 32,
+  "samples": 500,
+  "min_duration": "2s",
+  "warmup": 50,
+  "environment": {
+    "go": "go1.26.1",
+    "os": "darwin",
+    "arch": "arm64",
+    "num_cpu": 14,
+    "gomaxprocs": 14
+  },
+  "cases": [
+    {
+      "case": "DB-INSERT",
+      "scenario": "c32_n500",
+      "endpoint": "sql.execute",
+      "concurrency": 32,
+      "samples": 4320,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.537618208s",
+      "rps": 2809.540090982065,
+      "latency_ms": {
+        "p50": 8.814625,
+        "p90": 19.821708,
+        "p95": 25.244,
+        "p99": 36.117584,
+        "max": 62.705458,
+        "mean": 10.946750639351858
+      },
+      "stage_share_percent": {
+        "acquire": 0,
+        "auth": 0.04,
+        "catalog_lookup": 96.18,
+        "db_conn_queue": 0.15,
+        "db_exec": 3.41,
+        "decode_validate": 0.08,
+        "project_resolve": 0,
+        "semaphore": 0,
+        "total": 46516.94,
+        "unattributed": 0.13,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "DB-SELECT",
+      "scenario": "c32_n500",
+      "endpoint": "sql.query",
+      "concurrency": 32,
+      "samples": 4320,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.5291085s",
+      "rps": 2825.1755843355786,
+      "latency_ms": {
+        "p50": 8.484666,
+        "p90": 19.972375,
+        "p95": 25.15775,
+        "p99": 36.67325,
+        "max": 56.195875,
+        "mean": 10.755328728009271
+      },
+      "stage_share_percent": {
+        "acquire": 0,
+        "auth": 0.04,
+        "catalog_lookup": 98.46,
+        "db_exec": 1.26,
+        "decode_validate": 0.07,
+        "project_resolve": 0,
+        "semaphore": 0,
+        "serialize": 0,
+        "total": 45629.11,
+        "unattributed": 0.15,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "DB-UPDATE",
+      "scenario": "c32_n500",
+      "endpoint": "sql.execute",
+      "concurrency": 32,
+      "samples": 4320,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.538749833s",
+      "rps": 2807.4739033944056,
+      "latency_ms": {
+        "p50": 8.650334,
+        "p90": 20.083167,
+        "p95": 25.028583,
+        "p99": 38.088542,
+        "max": 83.825791,
+        "mean": 10.92695469305555
+      },
+      "stage_share_percent": {
+        "acquire": 0,
+        "auth": 0.04,
+        "catalog_lookup": 97.17,
+        "db_conn_queue": 0.18,
+        "db_exec": 2.38,
+        "decode_validate": 0.07,
+        "project_resolve": 0,
+        "semaphore": 0,
+        "total": 46390.93,
+        "unattributed": 0.14,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "DB-DELETE",
+      "scenario": "c32_n500",
+      "endpoint": "sql.execute",
+      "concurrency": 32,
+      "samples": 3328,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "2.342513666s",
+      "rps": 1420.696087413989,
+      "latency_ms": {
+        "p50": 19.448792,
+        "p90": 35.338333,
+        "p95": 42.323958,
+        "p99": 54.704167,
+        "max": 89.25525,
+        "mean": 21.710958878305306
+      },
+      "stage_share_percent": {
+        "acquire": 0.01,
+        "auth": 0.04,
+        "catalog_lookup": 96.54,
+        "db_conn_queue": 0.17,
+        "db_exec": 2.99,
+        "decode_validate": 0.09,
+        "project_resolve": 0.01,
+        "semaphore": 0,
+        "total": 70840.21,
+        "unattributed": 0.15,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "DB-BATCH",
+      "scenario": "c32_n500",
+      "endpoint": "sql.batch",
+      "concurrency": 32,
+      "samples": 4320,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "1.634567874s",
+      "rps": 2642.900346149835,
+      "latency_ms": {
+        "p50": 10.361333,
+        "p90": 19.246167,
+        "p95": 22.761333,
+        "p99": 30.029417,
+        "max": 60.941708,
+        "mean": 11.71018674444446
+      },
+      "stage_share_percent": {
+        "acquire": 0.01,
+        "auth": 0.05,
+        "catalog_lookup": 72.95,
+        "db_conn_queue": 59.52,
+        "decode_validate": 0.28,
+        "project_resolve": 0,
+        "semaphore": 0,
+        "total": 48154.94,
+        "unattributed": 0.34,
+        "unattributed_ms": 0
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "DB-DOC-CREATE",
+      "scenario": "c32_n500",
+      "endpoint": "data.create",
+      "concurrency": 32,
+      "samples": 480,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "5.242453875s",
+      "rps": 91.56017610169246,
+      "latency_ms": {
+        "p50": 326.300375,
+        "p90": 465.950958,
+        "p95": 518.705584,
+        "p99": 619.996708,
+        "max": 721.590667,
+        "mean": 335.09188302083317
+      },
+      "stage_share_percent": {
+        "total": 160656.41,
+        "unattributed_ms": 160656.41
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "DB-DOC-LIST",
+      "scenario": "c32_n500",
+      "endpoint": "data.list",
+      "concurrency": 32,
+      "samples": 480,
+      "errors": 0,
+      "error_codes": {},
+      "duration": "2.535070792s",
+      "rps": 189.34382484100666,
+      "latency_ms": {
+        "p50": 150.863917,
+        "p90": 244.977209,
+        "p95": 270.575917,
+        "p99": 363.96075,
+        "max": 408.72625,
+        "mean": 159.86930236458326
+      },
+      "stage_share_percent": {
+        "total": 76528.07,
+        "unattributed_ms": 76528.07
+      },
+      "requests_per_sample": 1,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    },
+    {
+      "case": "DB-DOC-UPDATE-DELETE",
+      "scenario": "c32_n500",
+      "endpoint": "data.update_delete",
+      "concurrency": 32,
+      "samples": 480,
+      "errors": 1,
+      "error_codes": {
+        "http_500": 1
+      },
+      "duration": "16.922531792s",
+      "rps": 28.364550050774103,
+      "latency_ms": {
+        "p50": 1150.482208,
+        "p90": 1415.41725,
+        "p95": 1514.853042,
+        "p99": 1653.674667,
+        "max": 1735.291833,
+        "mean": 1089.2180183333337
+      },
+      "stage_share_percent": {
+        "total": 79582.73,
+        "unattributed_ms": 79582.73
+      },
+      "requests_per_sample": 4,
+      "env": {
+        "cpus": "14",
+        "go": "go1.26.1",
+        "gomaxprocs": "14",
+        "os": "darwin/arm64"
+      }
+    }
+  ],
+  "setup_failures": []
+}

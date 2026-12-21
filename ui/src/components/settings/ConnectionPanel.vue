@@ -51,42 +51,23 @@
     </FieldGroup>
     <div class="flex flex-col gap-3 rounded-lg border border-border p-3">
       <div class="text-sm font-medium">{{ t('components.connection.scopedTitle') }}</div>
-      <Field>
-        <FieldLabel>{{ t('components.connection.scopedResources') }}</FieldLabel>
-        <Input v-model="scopeResources" placeholder="collection:orders,object:public/" />
-        <FieldDescription>{{ t('components.connection.csvHint') }}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel>{{ t('components.connection.scopedActions') }}</FieldLabel>
-        <Input v-model="scopeActions" placeholder="read,write" />
-      </Field>
+      <TextField :label="t('components.connection.scopedResources')" :hint="t('components.connection.csvHint')" v-model="scopeResources" placeholder="collection:orders,object:public/" />
+      <TextField :label="t('components.connection.scopedActions')" v-model="scopeActions" placeholder="read,write" />
       <div class="grid gap-3 sm:grid-cols-2">
-        <Field>
-          <FieldLabel>{{ t('components.connection.hiddenFields') }}</FieldLabel>
-          <Input v-model="scopeHidden" />
-        </Field>
-        <Field>
-          <FieldLabel>{{ t('components.connection.readonlyFields') }}</FieldLabel>
-          <Input v-model="scopeReadonly" />
-        </Field>
+        <TextField :label="t('components.connection.hiddenFields')" v-model="scopeHidden" />
+        <TextField :label="t('components.connection.readonlyFields')" v-model="scopeReadonly" />
       </div>
-      <Field>
-        <FieldLabel>{{ t('components.connection.expiresAt') }}</FieldLabel>
-        <Input v-model="scopeExpires" type="datetime-local" />
-      </Field>
+      <TextField :label="t('components.connection.expiresAt')" v-model="scopeExpires" type="datetime-local" />
       <Button class="self-start" :disabled="issuing || !canReset" @click="issueScoped">
         <Spinner v-if="issuing" data-icon="inline-start" />{{ t('components.connection.issueScoped') }}
       </Button>
-      <Field v-if="scopedSecret">
-        <FieldLabel>{{ t('components.connection.scopedSecret') }}</FieldLabel>
-        <Input :model-value="scopedSecret" readonly class="font-mono" />
-      </Field>
+      <TextField v-if="scopedSecret" :label="t('components.connection.scopedSecret')" :model-value="scopedSecret" readonly class="font-mono" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
+import TextField from '@/components/TextField.vue'
 import { copyText as copyTextWithToast } from '@/utils/clipboard'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -101,6 +82,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useProjectStore } from '../../stores/project'
 import { getApiKey } from '../../services/http'
 import { api } from '../../services/api'
+import { runAction } from '@/utils/action'
 
 const authStore = useAuthStore()
 const projectStore = useProjectStore()
@@ -162,7 +144,7 @@ function scopeList(value: string): string[] {
 }
 async function issueScoped() {
   issuing.value = true
-  try {
+  await runAction(async () => {
     const created = await api.apiKeys.create(projectStore.id, undefined, {
       resources: scopeList(scopeResources.value),
       actions: scopeList(scopeActions.value),
@@ -172,11 +154,8 @@ async function issueScoped() {
     })
     scopedSecret.value = created.secret
     toast.success(t('components.connection.scopedCreated'))
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.connection.scopedFailed')))
-  } finally {
+  }, t('components.connection.scopedFailed'))
     issuing.value = false
-  }
 }
 
 /**
@@ -187,7 +166,7 @@ async function resetKey() {
   const pid = projectStore.id
   if (!pid || !canReset.value || resetting.value) return
   resetting.value = true
-  try {
+  await runAction(async () => {
     let oldKeys: { id: string }[] = []
     try {
       oldKeys = await api.apiKeys.list(pid)
@@ -205,10 +184,7 @@ async function resetKey() {
     } else {
       toast.success(t('components.connection.resetSuccess'))
     }
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.connection.resetFailed')))
-  } finally {
+  }, t('components.connection.resetFailed'))
     resetting.value = false
-  }
 }
 </script>

@@ -119,3 +119,22 @@ func TestModelEndpointSecretContract(t *testing.T) {
 		t.Fatalf("错误文案不得含密钥：%q", classified.Message)
 	}
 }
+
+// gateway 模式的 bearer 契约：入参带委托令牌时，子进程拿到的 OPENAI_API_KEY
+// 必须是该令牌（宿主 /v1/responses 只认它），项目供应商 key 不得出现在其中。
+func TestModelEndpointGatewayBearer(t *testing.T) {
+	const delegation = "delegated-run-token"
+	ep, err := ResolveModelEndpoint(context.Background(), stubSettings{settings: LLMSettings{
+		ProjectID: "p1", DefaultProvider: "deepseek", DefaultModel: "m1", BaseURL: "https://api.deepseek.com/v1", APIKey: testAPIKey,
+	}}, ModelEndpointInput{ProjectID: "p1", Mode: ACPModeGateway, GatewayBaseURL: "http://127.0.0.1:8080/v1/projects/p1/v1", GatewayBearer: delegation})
+	if err != nil {
+		t.Fatalf("ResolveModelEndpoint: %v", err)
+	}
+	if ep.Mode != ACPModeGateway || ep.APIKey != delegation {
+		t.Fatalf("gateway bearer 必须是委托令牌：mode=%q api_key=%q", ep.Mode, ep.APIKey)
+	}
+	env := ep.SecretEnv()
+	if len(env) != 1 || env[0] != "OPENAI_API_KEY="+delegation {
+		t.Fatalf("SecretEnv 必须是委托令牌：%v", env)
+	}
+}

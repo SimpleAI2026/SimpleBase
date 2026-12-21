@@ -56,6 +56,9 @@ type ModelEndpointInput struct {
 	Mode string
 	// GatewayBaseURL 是本实例的 /v1 根地址（如 http://127.0.0.1:8080/v1/projects/<pid>/v1）。
 	GatewayBaseURL string
+	// GatewayBearer 是本 run 的委托令牌：gateway 模式的 bearer 只能用它。
+	// 宿主 /v1/* 走统一认证，供应商 key 不是身份（会被 401 拒绝）。
+	GatewayBearer string
 }
 
 // ModelEndpoint 是一次 run 的模型出口。
@@ -135,8 +138,15 @@ func ResolveModelEndpoint(ctx context.Context, reader SettingsReader, in ModelEn
 		if strings.TrimSpace(in.GatewayBaseURL) == "" {
 			return ModelEndpoint{}, errors.New("agentbridge: gateway base url is required for gateway mode")
 		}
-		endpoint.Mode = ACPModeGateway
 		endpoint.BaseURL = strings.TrimRight(in.GatewayBaseURL, "/")
+		endpoint.Mode = ACPModeGateway
+		// gateway 模式的 bearer 必须是本 run 的委托令牌：宿主 /v1/* 走统一认证，
+		// 供应商 key 只能当上游凭据（被当身份会被 401 拒绝）。
+		// 入参不带令牌时保留项目 key —— 仅供端点解析的单元测试与只读工具使用，
+		// 真实 run 由 runtime_provider 先行签发令牌再传进来。
+		if bearer := strings.TrimSpace(in.GatewayBearer); bearer != "" {
+			endpoint.APIKey = bearer
+		}
 	}
 	return endpoint, nil
 }

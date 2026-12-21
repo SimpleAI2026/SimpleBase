@@ -11,7 +11,7 @@ group: 云助手
 ## 前置
 
 - `codex-acp` 与 `codex` 在 PATH 上（`agent.acp.command` / `agent.acp.codex_path`），且 `agent.acp.enabled=true`。
-- 项目已在「设置 → 模型」配置供应商、Base URL、模型与 API Key（`sys_llm_settings`，与 `/console/models` 是同一份）。
+- 项目已在「云助手 → 模型」配置供应商、Base URL、模型与 API Key（`sys_llm_settings`，`/console/agents?tab=models`）。
 - 探活：`GET /v1/projects/:projectID/agent-workspace-capabilities` 返回 `protocol_version=4`、`acp_ready=true`、`llm_configured=true`。任一项不满足时前端必须明确提示，不要静默降级。
 
 运行时配置、错误码与排查见 [ACP 运行时（codex-acp）](/docs/ops/acp-runtime)。

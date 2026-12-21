@@ -4,16 +4,7 @@
     <CardHeader class="flex-wrap gap-3 border-b">
       <CardTitle class="text-sm">{{ t('pages.agentRuns.title') }}</CardTitle>
       <div class="ms-auto flex flex-wrap items-center gap-2">
-        <Select :model-value="status" @update:model-value="onStatus">
-          <SelectTrigger class="w-40" size="sm">
-            <SelectValue :placeholder="t('pages.agentRuns.statusAll')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="item in statusOptions" :key="item.value" :value="item.value">
-              {{ item.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+        <SelectField bare :model-value="status || STATUS_ALL" @update:model-value="onStatus" :options="statusOptions" :placeholder="t('pages.agentRuns.statusAll')" class="w-40" size="sm" />
       </div>
     </CardHeader>
     <CardContent class="pt-4">
@@ -64,6 +55,7 @@
 </template>
 
 <script setup lang="ts">
+import SelectField from '@/components/SelectField.vue'
 /**
  * AgentRunsTab：单助手的运行记录。
  *
@@ -73,7 +65,6 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import TablePager from '@/components/TablePager.vue'
@@ -98,10 +89,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+/** reka-ui 的 SelectItem 不允许空字符串 value，用哨兵值表示「全部状态」。 */
+const STATUS_ALL = '__all__'
+
 const pageCount = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
 
 const statusOptions = computed(() => [
-  { value: '', label: t('pages.agentRuns.statusAll') },
+  { value: STATUS_ALL, label: t('pages.agentRuns.statusAll') },
   { value: 'running', label: t('pages.agentRuns.statusRunning') },
   { value: 'queued', label: t('pages.agentRuns.statusQueued') },
   { value: 'completed', label: t('pages.agentRuns.statusCompleted') },
@@ -109,7 +103,9 @@ const statusOptions = computed(() => [
   { value: 'canceled', label: t('pages.agentRuns.statusCanceled') }
 ])
 
+/** 状态下拉：哨兵值映射回空串（空串 = 不过滤）。 */
 function onStatus(value: unknown): void {
-  emit('update:status', String(value ?? ''))
+  const next = String(value ?? STATUS_ALL)
+  emit('update:status', next === STATUS_ALL ? '' : next)
 }
 </script>

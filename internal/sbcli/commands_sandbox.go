@@ -10,10 +10,6 @@ import (
 	gosdk "github.com/linkxzhou/SimpleBase/packages/go-sdk"
 )
 
-func cmdSandboxCaps(ctx context.Context, c *gosdk.Client, _ loadedConfig, _ []string, _ io.Reader) (any, error) {
-	return c.SandboxCapabilities(ctx)
-}
-
 func cmdSandboxList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
 	f, _, err := mustFlags(args, "state", "limit")
 	if err != nil {
@@ -21,14 +17,6 @@ func cmdSandboxList(ctx context.Context, c *gosdk.Client, _ loadedConfig, args [
 	}
 	limit, _ := strconv.Atoi(*f["limit"])
 	return c.ListSandboxes(ctx, *f["state"], limit)
-}
-
-func cmdSandboxGet(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {
-	id, err := one(args, "id")
-	if err != nil {
-		return nil, err
-	}
-	return c.GetSandbox(ctx, id)
 }
 
 func cmdSandboxCreate(ctx context.Context, c *gosdk.Client, _ loadedConfig, args []string, _ io.Reader) (any, error) {

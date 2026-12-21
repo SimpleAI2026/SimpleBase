@@ -49,6 +49,9 @@ var (
 	ErrThreadNotFound          = errors.New("thread not found")
 	ErrRunNotFound             = errors.New("run not found")
 	ErrConfirmationNotFound    = errors.New("confirmation not found")
+	ErrQuestionNotFound        = errors.New("question not found")
+	ErrQuestionExpired         = errors.New("question expired")
+	ErrQuestionDenied          = errors.New("only the initiator or a project admin can answer this question")
 	ErrQuotaExceeded           = errors.New("agent run quota exceeded")
 	// ErrStoreUnavailable：应用服务未装配存储端口（装配不变量被破坏），只读查询直接拒绝。
 	ErrStoreUnavailable = errors.New("agent store is unavailable")

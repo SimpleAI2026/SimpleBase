@@ -30,18 +30,18 @@ import (
 	"sync"
 	"testing"
 
-	_ "github.com/linkxzhou/SimpleBase/gofunction/packages"
 	"github.com/linkxzhou/SimpleBase/gofunction/host"
+	_ "github.com/linkxzhou/SimpleBase/gofunction/packages"
 )
 
 // stubHost 记录调用参数并返回固定结果，用于断言绑定透传。
 type stubHost struct {
-	mu       sync.Mutex
-	project  string
-	queries  []string
-	execs    []string
-	kv       map[string]string
-	objects  map[string][]byte
+	mu        sync.Mutex
+	project   string
+	queries   []string
+	execs     []string
+	kv        map[string]string
+	objects   map[string][]byte
 	forbidden bool
 }
 

@@ -275,14 +275,15 @@ func TestGlobalFunctions(t *testing.T) {
 	}
 
 	// 测试全局注册 - 使用唯一的包路径
-	err := RegisterPackage("global/registry-test", "registrytest", obj)
+	path := uniqueTestPath("global/registry-test")
+	err := RegisterPackage(path, "registrytest", obj)
 	if err != nil {
 		t.Errorf("global RegisterPackage failed: %v", err)
 	}
 
 	// 验证全局注册
 	allPackages := GetAllPackages()
-	if _, exists := allPackages["global/registry-test"]; !exists {
+	if _, exists := allPackages[path]; !exists {
 		t.Error("globally registered package should exist")
 	}
 }

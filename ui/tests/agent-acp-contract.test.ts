@@ -44,7 +44,8 @@ vi.mock('@/services/http', () => ({
   http,
   baseURL: 'http://api.test',
   getApiKey: () => 'test-key',
-  getAccessToken: () => ''
+  getAccessToken: () => '',
+  getAcceptLanguage: () => 'zh-CN'
 }))
 
 // 命名导出不带 projectId 时从当前项目取；这里给出确定值。
@@ -100,7 +101,7 @@ describe('ACP 契约：converters', () => {
     })
   })
 
-  it('集群窗口汇总映射指标、按助手分布与队列', () => {
+  it('集群窗口汇总映射指标与按助手消耗（无冗余字段）', () => {
     const insights = toAgentInsights({
       period: '7d',
       stats: { total: 10, running: 2, queued: 1, completed: 6, failed: 1, canceled: 0 },
@@ -114,24 +115,22 @@ describe('ACP 契约：converters', () => {
           module: 'database',
           identity_mode: 'autonomous',
           framework: 'codex-acp',
-          runs: 5,
-          active: 1,
-          prompt_tokens: 100,
-          completion_tokens: 50,
-          cached_tokens: 20,
-          reasoning_tokens: 5,
-          total_tokens: 150,
-          avg_duration_ms: 1200
+          total_tokens: 150
         }
-      ],
-      queue: [{ id: 'run-9', thread_id: 'th-1', agent_id: 'ag-1', status: 'queued', source: 'cron', cached_tokens: 0, created_at: 'c' }]
+      ]
     })
     expect(insights.period).toBe('7d')
     expect(insights.stats).toEqual({ total: 10, running: 2, queued: 1, completed: 6, failed: 1, canceled: 0 })
     expect(insights.agentCount).toBe(2)
     expect(insights.successRate).toBeCloseTo(0.87)
-    expect(insights.agents[0]).toMatchObject({ agentId: 'ag-1', identityMode: 'autonomous', cachedTokens: 20, totalTokens: 150 })
-    expect(insights.queue[0]).toMatchObject({ id: 'run-9', source: 'cron', cachedTokens: 0, createdAt: 'c' })
+    expect(insights.agents[0]).toEqual({
+      agentId: 'ag-1',
+      name: 'A',
+      module: 'database',
+      identityMode: 'autonomous',
+      framework: 'codex-acp',
+      totalTokens: 150
+    })
   })
 
   it('运行流的一行映射来源 / 发起人 / 模型 / 缓存 token', () => {

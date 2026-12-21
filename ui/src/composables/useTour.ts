@@ -573,37 +573,27 @@ function scheduleIdle(fn: () => void): () => void {
   }
 }
 
-/** 在 DefaultLayout 里调用：满足条件时空闲后自动启动一次全局引导，弹窗 / 会话失效时立即停止。 */
-export function useTourAutoStart() {
+function useTourAutoStartBase(buildReady: (blocked: { readonly value: boolean }) => { readonly value: boolean }, launch: () => void, resetCancelOnReady = false) {
   const auth = useAuthStore()
-  const route = useRoute()
-  const tourStore = useTourStore()
-
   const blocked = computed(
     () => auth.loginOpen || auth.mustChangePassword || auth.passwordDialogOpen || auth.settingsOpen
   )
-  const ready = computed(
-    () =>
-      auth.isAuthenticated &&
-      route.path.startsWith('/console') &&
-      !blocked.value &&
-      tourStore.shouldAutoStart(consoleTour.version)
-  )
-
+  const ready = buildReady(blocked)
   let cancel: (() => void) | null = null
 
-  function launch() {
+  const runLaunch = () => {
     cancel = null
-    if (autoStarted || !ready.value) return
-    autoStarted = true
-    void start({ id: TOUR_ID_CONSOLE })
+    launch()
   }
 
   watch(
-    ready,
+    () => ready.value,
     (ok) => {
-      if (ok && !autoStarted) {
-        if (!cancel) cancel = scheduleIdle(launch)
+      if (resetCancelOnReady) {
+        cancel?.()
+        cancel = ok ? scheduleIdle(runLaunch) : null
+      } else if (ok && !autoStarted) {
+        if (!cancel) cancel = scheduleIdle(runLaunch)
       } else {
         cancel?.()
         cancel = null
@@ -622,6 +612,28 @@ export function useTourAutoStart() {
   })
 }
 
+/** 在 DefaultLayout 里调用：满足条件时空闲后自动启动一次全局引导，弹窗 / 会话失效时立即停止。 */
+export function useTourAutoStart() {
+  const auth = useAuthStore()
+  const route = useRoute()
+  const tourStore = useTourStore()
+  useTourAutoStartBase(
+    (blocked) =>
+      computed(
+        () =>
+          auth.isAuthenticated &&
+          route.path.startsWith('/console') &&
+          !blocked.value &&
+          tourStore.shouldAutoStart(consoleTour.version)
+      ),
+    () => {
+      if (autoStarted || !auth.isAuthenticated || !route.path.startsWith('/console') || !tourStore.shouldAutoStart(consoleTour.version)) return
+      autoStarted = true
+      void start({ id: TOUR_ID_CONSOLE })
+    }
+  )
+}
+
 /**
  * 页面引导自动触发：已登录 + 开关开 + 无弹窗 + 全局已看过 + 本会话没关过全局 + 该页未看过 + 没有引导在放。
  * 路由切换时上一条页面引导会被 stop（不写已读）。
@@ -631,58 +643,31 @@ export function usePageTourAutoStart() {
   const route = useRoute()
   const tourStore = useTourStore()
   const tour = useTour()
-
-  const blocked = computed(
-    () => auth.loginOpen || auth.mustChangePassword || auth.passwordDialogOpen || auth.settingsOpen
-  )
   const pageTour = computed(() => pageTourFor(route.name))
-  const ready = computed(() => {
-    const pt = pageTour.value
-    return Boolean(
-      auth.isAuthenticated &&
-      tourStore.autoPage &&
-      !blocked.value &&
-      tourStore.hasSeen(TOUR_ID_CONSOLE, consoleTour.version) &&
-      !consoleDismissedThisSession &&
-      pt &&
-      !tourStore.hasSeen(pt.id, pt.version) &&
-      !tour.active.value
-    )
-  })
-
-  let cancel: (() => void) | null = null
-
-  function launch() {
-    cancel = null
-    const pt = pageTour.value
-    // ready 仍为真才启动：调度期间用户可能已离开页面 / 打开弹窗 / 看完
-    if (!pt || !ready.value) return
-    void start({ id: pt.id })
-  }
-
-  // immediate：直接刷新进入某个页面时也要评估一次（否则只有「切换页面」才会触发）
-  watch(
-    ready,
-    (ok) => {
-      cancel?.()
-      cancel = ok ? scheduleIdle(launch) : null
+  useTourAutoStartBase(
+    (blocked) =>
+      computed(() => {
+        const pt = pageTour.value
+        return Boolean(
+          auth.isAuthenticated &&
+          tourStore.autoPage &&
+          !blocked.value &&
+          tourStore.hasSeen(TOUR_ID_CONSOLE, consoleTour.version) &&
+          !consoleDismissedThisSession &&
+          pt &&
+          !tourStore.hasSeen(pt.id, pt.version) &&
+          !tour.active.value
+        )
+      }),
+    () => {
+      const pt = pageTour.value
+      const blocked = auth.loginOpen || auth.mustChangePassword || auth.passwordDialogOpen || auth.settingsOpen
+      // ready 仍为真才启动：调度期间用户可能已离开页面 / 打开弹窗 / 看完
+      if (!pt || !auth.isAuthenticated || !tourStore.autoPage || blocked || !tourStore.hasSeen(TOUR_ID_CONSOLE, consoleTour.version) || consoleDismissedThisSession || tourStore.hasSeen(pt.id, pt.version) || tour.active.value) return
+      void start({ id: pt.id })
     },
-    { immediate: true }
+    true
   )
-
-  watch([blocked, () => auth.isAuthenticated], ([isBlocked, authed]) => {
-    if (isBlocked || !authed) stop()
-  })
-
-  onBeforeUnmount(() => {
-    cancel?.()
-    stop()
-  })
-}
-
-/** 全局或页面引导（按 id）；找不到返回 undefined。 */
-export function tourById(id: string): Tour | undefined {
-  return id === TOUR_ID_CONSOLE ? consoleTour : pageTours.find((p) => p.id === id)
 }
 
 /** 仅测试使用：重置模块级状态。 */

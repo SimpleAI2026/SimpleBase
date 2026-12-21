@@ -1,0 +1,301 @@
+{
+  "build-assign-to-const": {
+    "build": "main.go.go:3:16: cannot assign to c (neither addressable nor a map index expression)"
+  },
+  "build-missing-method": {
+    "build": "main.go.go:4:26: cannot use T{} (value of struct type T) as I value in variable declaration: T does not implement I (missing method M)"
+  },
+  "build-missing-return": {
+    "build": "main.go.go:2:37: missing return"
+  },
+  "build-no-main-func-ok": {
+    "result": "int 1"
+  },
+  "build-redeclared": {
+    "build": "main.go.go:2:26: no new variables on left side of :="
+  },
+  "build-return-type-mismatch": {
+    "build": "main.go.go:2:23: cannot use \"x\" (untyped string constant) as int value in return statement"
+  },
+  "build-syntax-error": {
+    "build": "main.go.go:2:25: expected operand, found '}' (and 4 more errors)"
+  },
+  "build-type-mismatch": {
+    "build": "main.go.go:2:31: cannot use 1 (untyped int constant) as string value in variable declaration"
+  },
+  "build-undefined-function": {
+    "build": "main.go.go:2:23: undefined: nope"
+  },
+  "build-undefined-variable": {
+    "build": "main.go.go:2:23: undefined: missing"
+  },
+  "build-unknown-import": {
+    "build": "main.go.go:2:8: \"no/such/pkg\" imported and not used"
+  },
+  "build-unused-import": {
+    "build": "main.go.go:2:8: \"strings\" imported and not used"
+  },
+  "build-unused-variable": {
+    "build": "main.go.go:2:16: declared and not used: x"
+  },
+  "build-wrong-arg-count": {
+    "build": "main.go.go:3:26: not enough arguments in call to g\n\thave (number)\n\twant (int, int)"
+  },
+  "err-array-index": {
+    "err": "recover: panic: main.go.go:2:46: reflect: array index out of range"
+  },
+  "err-array-index-call-result": {
+    "err": "recover: panic: main.go.go:3:35: reflect: array index out of range"
+  },
+  "err-call-nil-func": {
+    "err": "recover: panic: main.go.go:2:42: reflect.Value.Call: call of nil function"
+  },
+  "err-close-closed-chan": {
+    "err": "recover: panic: main.go.go:2:54: close of closed channel"
+  },
+  "err-close-nil-chan": {
+    "err": "recover: panic: main.go.go:2:38: close of nil channel"
+  },
+  "err-divide-by-zero": {
+    "err": "recover: panic: main.go.go:2:40: runtime error: integer divide by zero"
+  },
+  "err-make-negative-len": {
+    "err": "recover: panic: main.go.go:2:40: reflect.MakeSlice: negative len"
+  },
+  "err-modulo-by-zero": {
+    "err": "recover: panic: main.go.go:2:40: runtime error: integer divide by zero"
+  },
+  "err-negative-shift": {
+    "result": "int -9223372036854775808"
+  },
+  "err-nil-map-write": {
+    "err": "recover: panic: main.go.go:2:39: assignment to entry in nil map"
+  },
+  "err-nil-map-write-int-key": {
+    "err": "recover: panic: main.go.go:2:36: assignment to entry in nil map"
+  },
+  "err-nil-pointer-deref": {
+    "result": "\u003cnil\u003e \u003cnil\u003e"
+  },
+  "err-nil-pointer-field": {
+    "err": "recover: panic: main.go.go:3:35: reflect: call of reflect.Value.Field on zero Value"
+  },
+  "err-nil-pointer-field-write": {
+    "err": "recover: panic: main.go.go:3:28: reflect: call of reflect.Value.Field on zero Value"
+  },
+  "err-nil-pointer-store": {
+    "err": "recover: panic: main.go.go:2:28: reflect: call of reflect.Value.Set on zero Value"
+  },
+  "err-nil-pointer-use": {
+    "err": "recover: panic: main.go.go:2:46: reflect: call of reflect.Value.Int on zero Value"
+  },
+  "err-panic-after-defer-output": {
+    "err": "recover: panic: main.go.go:6:3: assignment to entry in nil map",
+    "output": "deferred 2\ndeferred 1\n"
+  },
+  "err-panic-error": {
+    "err": "recover: panic: main.go.go:3:21: an error"
+  },
+  "err-panic-in-closure": {
+    "err": "recover: panic: main.go.go:4:10: panic: main.go.go:3:40: assignment to entry in nil map"
+  },
+  "err-panic-int": {
+    "err": "recover: panic: main.go.go:2:21: 42"
+  },
+  "err-panic-nested-call": {
+    "err": "recover: panic: main.go.go:6:28: panic: main.go.go:4:14: panic: main.go.go:4:14: panic: main.go.go:4:14: panic: main.go.go:3:19: deep"
+  },
+  "err-panic-sprintf": {
+    "err": "recover: panic: main.go.go:3:21: bad 42"
+  },
+  "err-panic-string": {
+    "err": "recover: panic: main.go.go:2:21: boom"
+  },
+  "err-panic-struct": {
+    "err": "recover: panic: main.go.go:3:21: {7}"
+  },
+  "err-recover-then-return-ok": {
+    "result": "int -1"
+  },
+  "err-repanic-in-defer": {
+    "err": "recover: panic: main.go.go:4:38: re:panic: main.go.go:5:7: first"
+  },
+  "err-send-on-closed-chan": {
+    "err": "recover: panic: main.go.go:2:55: send on closed channel"
+  },
+  "err-slice-bounds-high": {
+    "err": "recover: panic: main.go.go:2:57: reflect.Value.Slice: slice index out of bounds"
+  },
+  "err-slice-bounds-order": {
+    "err": "recover: panic: main.go.go:2:63: reflect.Value.Slice: slice index out of bounds"
+  },
+  "err-slice-index-negative": {
+    "err": "recover: panic: main.go.go:2:54: reflect: slice index out of range"
+  },
+  "err-slice-index-read": {
+    "err": "recover: panic: main.go.go:2:53: reflect: slice index out of range"
+  },
+  "err-slice-index-write": {
+    "err": "recover: panic: main.go.go:2:46: reflect: slice index out of range"
+  },
+  "err-slice-of-strings-write": {
+    "err": "recover: panic: main.go.go:2:45: reflect: slice index out of range"
+  },
+  "err-string-index": {
+    "err": "recover: panic: main.go.go:2:48: reflect: string index out of range"
+  },
+  "err-string-slice-bounds": {
+    "err": "recover: panic: main.go.go:2:48: reflect.Value.Slice: string slice index out of bounds"
+  },
+  "err-type-assert-fail": {
+    "err": "recover: panic: main.go.go:2:50: interface conversion: interface is string, not int"
+  },
+  "err-type-assert-nil": {
+    "err": "recover: panic: main.go.go:2:44: interface conversion: interface is nil, not int"
+  },
+  "err-type-assert-struct": {
+    "result": "int 1"
+  },
+  "fmt-array-and-interface-slice": {
+    "result": "string [1 2 3]|[1 a 2.5 \u003cnil\u003e true]|5"
+  },
+  "fmt-bool-nil-error": {
+    "result": "string true|\u003cnil\u003e|\u003cnil\u003e|bad"
+  },
+  "fmt-errorf-wrap": {
+    "result": "string wrapped: base|true"
+  },
+  "fmt-map-slice-nested": {
+    "result": "string map[a:[1 1] b:[2]]|2|map[string][]int"
+  },
+  "fmt-named-types": {
+    "result": "string 36.6|7|[a b]|float64|int"
+  },
+  "fmt-pointer-to-struct": {
+    "result": "string \u0026{5}|\u0026{X:5}"
+  },
+  "fmt-sprint-sprintln": {
+    "result": "string a1 2bc3.5x 1\n"
+  },
+  "fmt-struct-v-plus-T": {
+    "result": "string {1 2 n}|{X:1 Y:2 Name:n}|struct { X int; Y int; Name string }"
+  },
+  "fmt-verbs-floats-strings": {
+    "result": "string 3.141590|3.14|   3.142|1.234568e+03|1.234e-06|hi|\"hi\"|        hi|hi        |"
+  },
+  "fmt-verbs-numbers": {
+    "result": "string 42|   42|42   |00042|ff|FF|10|101|A|'A'|U+1F600"
+  },
+  "out-closure-counter": {
+    "result": "int 7",
+    "output": "1 2 3 1 2\n"
+  },
+  "out-defer-lifo": {
+    "result": "int 0",
+    "output": "body\ndefer 4\ndefer 4\ndefer 4\ndefer 4\n"
+  },
+  "out-defer-modifies-named-result": {
+    "result": "int 42",
+    "output": "r = 42\n"
+  },
+  "out-goroutine-channel-order": {
+    "result": "int 0",
+    "output": "got 0\ngot 10\ngot 20\ngot 30\n"
+  },
+  "out-goto": {
+    "result": "int 3",
+    "output": "goto 0\ngoto 1\ngoto 2\n"
+  },
+  "out-labeled-loops": {
+    "result": "int 6",
+    "output": "0 0\n0 1\n1 0\n1 1\n2 0\n2 1\n"
+  },
+  "out-method-and-interface-dispatch": {
+    "err": "recover: panic: main.go.go:10:43: method Area not found on interface {}"
+  },
+  "out-panic-recover-order": {
+    "result": "int 0",
+    "output": "b defer\na defer\nrecovered panic: main.go.go:6:3: panic: main.go.go:2:39: panic: main.go.go:3:43: p\n"
+  },
+  "out-print-println-mixed": {
+    "result": "int 0",
+    "output": "1   2.5   a   true \n\n1 2.5 a true\n\nx 121\n"
+  },
+  "out-println-loop": {
+    "result": "int 0",
+    "output": "i = 0 0\ni = 1 1\ni = 2 4\ni = 3 9\ni = 4 16\n"
+  },
+  "out-recover-prints": {
+    "result": "int 0",
+    "output": "recovered: panic: main.go.go:5:7: reflect: slice index out of range\n"
+  },
+  "out-select-default": {
+    "result": "int 0",
+    "output": "sent 0\nfull 1\nfull 2\nrecv 0\n"
+  },
+  "out-string-range-bytes": {
+    "result": "int 0",
+    "output": "0 97\n1 233\n"
+  },
+  "out-switch-fallthrough": {
+    "result": "int 0",
+    "output": "zero\none\none\ntwo\nother\n"
+  },
+  "val-array-value-copy": {
+    "result": "[]int [1 100]"
+  },
+  "val-closure-captures-loop-var": {
+    "result": "[]int [0 1 2]"
+  },
+  "val-const-iota-and-shadow": {
+    "result": "[]int [0 1 2 1 2 1]"
+  },
+  "val-copy-builtin": {
+    "result": "[]int [3 1 9 1 7]"
+  },
+  "val-embedded-struct-promotion": {
+    "result": "[]interface {} [7 base d]"
+  },
+  "val-float-edge": {
+    "build": "main.go.go:5:43: undefined: math.IsNaN"
+  },
+  "val-generic-sum-and-map": {
+    "result": "[]interface {} [6 0.75 [b c]]"
+  },
+  "val-integer-wraparound": {
+    "result": "[]interface {} [-128 255 0 9223372036854775807]"
+  },
+  "val-interface-nil-vs-typed-nil": {
+    "result": "[]bool [true true true]"
+  },
+  "val-map-delete-and-len": {
+    "result": "[]int [2 0 10]"
+  },
+  "val-method-value-and-closure": {
+    "result": "[]int [2 3]"
+  },
+  "val-nested-containers": {
+    "result": "map[string][]int map[even:[0 2 4] odd:[1 3]]"
+  },
+  "val-slice-aliasing-append": {
+    "result": "[]int [2 2 3 10]"
+  },
+  "val-string-ops": {
+    "result": "[]interface {} [14 9 HÉLLO, 世界 true 世界 ababab]"
+  },
+  "val-struct-copy-vs-pointer": {
+    "result": "[]int [3 2 3]"
+  },
+  "val-struct-result": {
+    "result": "struct { X int; Y int; S string } {1 2 z}"
+  },
+  "val-swap-and-rotate": {
+    "result": "[]int [3 2 1 4 4]"
+  },
+  "val-tuple-as-slice": {
+    "result": "[]interface {} [7 seven 14]"
+  },
+  "val-variadic-and-defaults": {
+    "result": "[]int [1 3 6 10]"
+  }
+}

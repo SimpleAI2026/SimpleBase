@@ -25,6 +25,7 @@
 //	(h *Handler) Delete(c echo.Context) error
 //	(h *Handler) Restore(c echo.Context) error
 //	(h *Handler) Download(c echo.Context) error
+//	DisabledHandler(c echo.Context) error   // 备份未启用时挂在同一批路径上，统一 503 backup_disabled
 //
 // 首个按业务域拆出的子包（机制验证）：权限 / 委托 / 写门禁在路由守卫，handler 内先判系统项目再判实例可写；
 // 不 import api、app 或同级子包。
@@ -168,6 +169,13 @@ func apiError(c echo.Context, err error) error {
 		return httpkit.WriteError(c, httpkit.NewAPIError(status, code, code, httpkit.RequestID(c)))
 	}
 	return httpkit.WriteError(c, err)
+}
+
+// DisabledHandler 是备份未启用（backup.enabled=false 或装配条件不满足）时挂在 /backups… 五条路径上的占位处理器：
+// 统一答 503 backup_disabled（与 Service 禁用时的既有映射一致），而不是路由缺失的裸 404，
+// 让控制台与 SDK 能按稳定错误码区分「功能关闭」与「资源不存在」。鉴权由路由守卫在前完成。
+func DisabledHandler(c echo.Context) error {
+	return apiError(c, backup.ErrDisabled)
 }
 
 func tenantID(c echo.Context) string {

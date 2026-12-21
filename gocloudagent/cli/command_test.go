@@ -100,43 +100,6 @@ func TestRunCommandDispatchesSubcommands(t *testing.T) {
 		t.Fatalf("mcp list = %q (code %d)", out, code)
 	}
 
-	out, _, code = runCLI(t, env, "group", "list")
-	if code != exitOK || !strings.Contains(out, "no groups yet") {
-		t.Fatalf("group list = %q (code %d)", out, code)
-	}
-}
-
-// TestGroupSubcommandRoundTrip 覆盖 group new / show / list 的落盘与读取。
-func TestGroupSubcommandRoundTrip(t *testing.T) {
-	env := testEnv(t)
-	out, _, code := runCLI(t, env, "group", "new", "demo")
-	if code != exitOK {
-		t.Fatalf("group new exit = %d, want 0", code)
-	}
-	if !strings.Contains(out, "created") {
-		t.Fatalf("group new output = %q, want the created path", out)
-	}
-	g, err := LoadGroup(env, "demo")
-	if err != nil {
-		t.Fatalf("LoadGroup: %v", err)
-	}
-	if len(g.Members) != 1 || g.Members[0].ID != "assistant" {
-		t.Fatalf("group = %+v, want one assistant member", g)
-	}
-
-	out, _, code = runCLI(t, env, "group", "show", "demo")
-	if code != exitOK || !strings.Contains(out, "assistant") {
-		t.Fatalf("group show = %q (code %d)", out, code)
-	}
-	out, _, code = runCLI(t, env, "group", "list")
-	if code != exitOK || !strings.Contains(out, "demo") {
-		t.Fatalf("group list = %q (code %d)", out, code)
-	}
-
-	// 重复创建不覆盖已有文件。
-	if _, _, code = runCLI(t, env, "group", "new", "demo"); code != exitError {
-		t.Fatalf("group new (existing) exit = %d, want %d", code, exitError)
-	}
 }
 
 // TestRunCommandRejectsMissingModelConfig 断言缺少模型出口时立即失败（不起子进程）。

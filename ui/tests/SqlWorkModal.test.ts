@@ -197,4 +197,49 @@ describe('SqlWorkModal', () => {
   })
 
 
+  it('结果超过行数上限时展示本地化提示（带当前上限），不含英文原文与 internal error', async () => {
+    const w = await mountDialog(SqlWorkModal, {
+      props: { open: true, projectId: 'p', database: readyDb },
+      global: { stubs: { ...uiStubs, ...realDialogStubs } }
+    })
+    const vm = w.vm as any
+    const rowLimit = () => Object.assign(new Error('query row limit exceeded'), { status: 422, code: 'row_limit_exceeded' })
+
+    vi.mocked(toast.error).mockClear()
+    api.sql.query.mockRejectedValueOnce(rowLimit())
+    vm.mode = 'query'
+    vm.sqlText = 'SELECT * FROM t'
+    vm.maxRowsText = '2'
+    await vm.run()
+    expect(api.sql.query).toHaveBeenLastCalledWith('p', readyDb.id, expect.objectContaining({ maxRows: 2 }))
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    const withLimit = vi.mocked(toast.error).mock.calls[0][0] as string
+    expect(withLimit).toContain('行数上限（2）')
+    expect(withLimit).not.toMatch(/query row limit exceeded|internal error/)
+
+    // 未填上限：说明是服务端默认上限，不带数字。
+    vi.mocked(toast.error).mockClear()
+    api.sql.query.mockRejectedValueOnce(rowLimit())
+    vm.maxRowsText = ''
+    await vm.run()
+    const noLimit = vi.mocked(toast.error).mock.calls[0][0] as string
+    expect(noLimit).toContain('服务端行数上限')
+    expect(noLimit).not.toMatch(/（\d+）/)
+    w.unmount()
+  })
+
+  it('其他 SQL 错误仍展示后端返回的错误首行', async () => {
+    const w = await mountDialog(SqlWorkModal, {
+      props: { open: true, projectId: 'p', database: readyDb },
+      global: { stubs: { ...uiStubs, ...realDialogStubs } }
+    })
+    const vm = w.vm as any
+    vi.mocked(toast.error).mockClear()
+    api.sql.query.mockRejectedValueOnce(Object.assign(new Error('Catalog Error: Table with name x does not exist!'), { status: 400, code: 'sql_error' }))
+    vm.mode = 'query'
+    vm.sqlText = 'SELECT * FROM x'
+    await vm.run()
+    expect(toast.error).toHaveBeenCalledWith('Catalog Error: Table with name x does not exist!')
+    w.unmount()
+  })
 })

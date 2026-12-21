@@ -43,22 +43,53 @@ export function useGlobalRunsFeed(opts: UseGlobalRunsFeedOptions) {
 
   const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
-  async function load(): Promise<void> {
+  type RunsResponse = Awaited<ReturnType<typeof api.agents.runs>>
+
+  /** 当前生效的查询条件快照：静默刷新据此判断结果是否已过期。 */
+  function querySignature(): string {
+    return [opts.projectId(), status.value, source.value, query.value, page.value].join('|')
+  }
+
+  function requestRuns(projectId: string): Promise<RunsResponse> {
+    return api.agents.runs(projectId, {
+      status: status.value || undefined,
+      source: source.value || undefined,
+      q: query.value || undefined,
+      limit: pageSize,
+      offset: (page.value - 1) * pageSize
+    })
+  }
+
+  /** 把响应写入列表；返回是否有可展示的记录（空结果必须走空态，而不是只剩表头）。 */
+  function applyRuns(data: RunsResponse): boolean {
+    runs.value = (data.runs ?? []).map(toRunView)
+    total.value = data.total ?? runs.value.length
+    if (page.value > pageCount.value) page.value = pageCount.value
+    return runs.value.length > 0
+  }
+
+  /**
+   * 拉取运行流。`silent` 只给定时器 tick 用：当前已显示空态时不经 `state.run`
+   * （它会置 pending，把空态换成不可见占位，每个轮询周期闪一次）；取回非空才切到列表，
+   * 仍为空 / 失败都不动状态。有前台加载在途、或查询条件已变化时丢弃结果。
+   */
+  async function load(options: { silent?: boolean } = {}): Promise<void> {
     const projectId = opts.projectId()
     if (!projectId) return
-    await state.run(async () => {
-      const data = await api.agents.runs(projectId, {
-        status: status.value || undefined,
-        source: source.value || undefined,
-        q: query.value || undefined,
-        limit: pageSize,
-        offset: (page.value - 1) * pageSize
-      })
-      runs.value = (data.runs ?? []).map(toRunView)
-      total.value = data.total ?? runs.value.length
-      if (page.value > pageCount.value) page.value = pageCount.value
-      return true
-    })
+    const showingEmpty = state.settled.value && !state.hasData.value && !state.error.value
+    if (options.silent && showingEmpty) {
+      if (state.pending.value) return
+      const stamp = querySignature()
+      try {
+        const data = await requestRuns(projectId)
+        if (stamp !== querySignature() || state.pending.value) return
+        if (applyRuns(data)) state.settle(true)
+      } catch {
+        // 静默：失败等下一个周期，不弹 toast、不进入错误态。
+      }
+      return
+    }
+    await state.run(async () => applyRuns(await requestRuns(projectId)))
   }
 
   /** 重新从第一页拉取（筛选变化时用）。 */
@@ -89,7 +120,7 @@ export function useGlobalRunsFeed(opts: UseGlobalRunsFeedOptions) {
     timer = setInterval(() => {
       if (!autoRefresh.value) return
       if (typeof document !== 'undefined' && document.hidden) return
-      void load()
+      void load({ silent: true })
     }, RUNS_POLL_MS)
   }
   function stopPolling(): void {

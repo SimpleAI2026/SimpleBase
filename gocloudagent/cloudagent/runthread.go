@@ -104,3 +104,46 @@ func (r *Runtime) clearCancel(id string) {
 	defer r.mu.Unlock()
 	delete(r.cancels, id)
 }
+
+func (r *Runtime) storeClock(id string, c *idleClock) {
+	if r == nil || id == "" || c == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.clocks == nil {
+		r.clocks = map[string]*idleClock{}
+	}
+	r.clocks[id] = c
+}
+
+func (r *Runtime) clearClock(id string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.clocks, id)
+}
+
+// PauseIdle 在等待用户输入期间暂停该 run 的空闲计时（硬上限仍生效）。
+func (r *Runtime) PauseIdle(runID string) {
+	if r == nil || runID == "" {
+		return
+	}
+	r.mu.Lock()
+	c := r.clocks[runID]
+	r.mu.Unlock()
+	c.enterWait()
+}
+
+// ResumeIdle 在用户回答或超时后恢复该 run 的空闲计时。
+func (r *Runtime) ResumeIdle(runID string) {
+	if r == nil || runID == "" {
+		return
+	}
+	r.mu.Lock()
+	c := r.clocks[runID]
+	r.mu.Unlock()
+	c.exitWait()
+}

@@ -2,6 +2,7 @@
 
 import { orElse, orUndefined, type WireRecord } from '@/services/wire'
 import type {
+  AgentQuestionOption,
   AgentRunRequest,
   AgentStreamHandlers,
   AgentToolResultExtra,
@@ -9,9 +10,15 @@ import type {
   LlmStreamConnection
 } from '@/services/types'
 import { t } from '@/locales'
-import { baseURL, getAccessToken, getApiKey } from '@/services/http'
+import { baseURL, getAcceptLanguage, getAccessToken, getApiKey } from '@/services/http'
 import { projectPath } from '@/services/paths'
 import { isAgentTaskStatus, toAgentDiffBlocks, toAgentPlanDecision, toAgentProgress, toAgentRunMetrics } from '@/services/converters/agent'
+
+/** 手写 fetch 不经 axios 拦截器，运行类 POST 需自己带上界面语言；语言未知时不带。 */
+function acceptLanguageHeader(): Record<string, string> {
+  const language = getAcceptLanguage()
+  return language ? { 'Accept-Language': language } : {}
+}
 
 /**
  * 逐帧解析 SSE 的 `data:` 行并回调 JSON 对象。
@@ -73,6 +80,19 @@ async function readSse(
 }
 
 /** 发起一轮：走 /turns，支持多目标 @。 */
+function postAgentStream(projectId: string, threadId: string, suffix: string, payload: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+  return fetch(`${baseURL}${projectPath(projectId, 'agent-threads', threadId, suffix)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getAccessToken() || getApiKey()}`,
+      ...acceptLanguageHeader()
+    },
+    body: JSON.stringify(payload),
+    signal
+  })
+}
+
 export function streamAgentTurn(
   projectId: string,
   threadId: string,
@@ -80,21 +100,13 @@ export function streamAgentTurn(
   handlers: AgentStreamHandlers
 ): LlmStreamConnection {
   return openAgentRunStream(projectId, handlers, '', (signal) =>
-    fetch(`${baseURL}${projectPath(projectId, 'agent-threads', threadId, 'turns')}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${getAccessToken() || getApiKey()}`
-      },
-      body: JSON.stringify({
-        content: req.content,
-        mentions: req.mentions,
-        stream: true,
-        ...(req.idempotencyKey ? { idempotency_key: req.idempotencyKey } : {}),
-        ...(req.threadKind ? { thread_kind: req.threadKind } : {})
-      }),
-      signal
-    }), true
+    postAgentStream(projectId, threadId, 'turns', {
+      content: req.content,
+      mentions: req.mentions,
+      stream: true,
+      ...(req.idempotencyKey ? { idempotency_key: req.idempotencyKey } : {}),
+      ...(req.threadKind ? { thread_kind: req.threadKind } : {})
+    }, signal), true
   )
 }
 
@@ -105,21 +117,13 @@ export function streamAgentRun(
   handlers: AgentStreamHandlers
 ): LlmStreamConnection {
   return openAgentRunStream(projectId, handlers, '', (signal) =>
-    fetch(`${baseURL}${projectPath(projectId, 'agent-threads', threadId, 'runs')}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${getAccessToken() || getApiKey()}`
-      },
-      body: JSON.stringify({
-        content: req.content,
-        mentions: req.mentions,
-        stream: true,
-        ...(req.retry_of_run_id ? { retry_of_run_id: req.retry_of_run_id } : {}),
-        // 数据看板生成图表：必须显式透传，否则被这里的字段白名单静默丢弃，助手拿不到字段清单。
-      }),
-      signal
-    })
+    postAgentStream(projectId, threadId, 'runs', {
+      content: req.content,
+      mentions: req.mentions,
+      stream: true,
+      ...(req.retry_of_run_id ? { retry_of_run_id: req.retry_of_run_id } : {})
+      // 数据看板生成图表：必须显式透传，否则被这里的字段白名单静默丢弃，助手拿不到字段清单。
+    }, signal)
   )
 }
 
@@ -251,6 +255,43 @@ function dispatchConfirmationResolvedFrame(obj: WireRecord, handlers: AgentStrea
   handlers.onConfirmationResolved?.(String(obj.call_id || ''), obj.approve === true)
 }
 
+/** question_required：run 停下来等人回答；call_id 是回答接口的路径参数。 */
+function dispatchQuestionRequiredFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onQuestionRequired?.({
+    callId: String(obj.call_id || obj.question_id || ''),
+    title: String(obj.name || ''),
+    body: String(obj.message || ''),
+    options: toQuestionOptions(obj.options),
+    allowFreeText: obj.allow_free_text === true
+  })
+}
+
+/** question_resolved：问题已收口；resolved=false 表示超时 / 取消 / 无法处理。 */
+function dispatchQuestionResolvedFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
+  handlers.onQuestionResolved?.({
+    callId: String(obj.call_id || obj.question_id || ''),
+    resolved: obj.resolved === true,
+    answer: String(obj.answer || ''),
+    reason: String(obj.message || '')
+  })
+}
+
+/** 选项只保留 id + label，其余字段原样忽略（后端 EventOption 的 description 可选）。 */
+function toQuestionOptions(raw: unknown): AgentQuestionOption[] {
+  if (!Array.isArray(raw)) return []
+  const out: AgentQuestionOption[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const id = String(rec.id || '')
+    if (!id) continue
+    const option: AgentQuestionOption = { id, label: String(rec.label || id) }
+    if (rec.description) option.description = String(rec.description)
+    out.push(option)
+  }
+  return out
+}
+
 function dispatchToolCallFrame(obj: WireRecord, handlers: AgentStreamHandlers): void {
   // SSE v4：parent_call_id 非空表示这次调用来自子代理（工具卡按它缩进嵌套）。
   handlers.onToolCall?.(
@@ -297,6 +338,178 @@ function dispatchGuardrailWarningFrame(obj: WireRecord, handlers: AgentStreamHan
   })
 }
 
+interface StreamFrameContext {
+  handlers: AgentStreamHandlers
+  turnMode: boolean
+  turnId(): string
+  setPaused(value: boolean): void
+  setRunId(runId: string): void
+  finish(reason?: string, code?: string): void
+  fail(obj: WireRecord): void
+}
+
+type StreamFrameHandler = (ctx: StreamFrameContext, obj: WireRecord) => void
+
+/** 帧类型 → 叶级分发函数。保持原 if 链的精确顺序与副作用。 */
+const FRAME_HANDLERS = new Map<string, StreamFrameHandler>([
+  ['end', (ctx, obj) => ctx.finish(
+    typeof obj.reason === 'string' ? obj.reason : undefined,
+    typeof obj.code === 'string' && obj.code ? obj.code : undefined
+  )],
+  ['run', (ctx, obj) => {
+    if (!obj.run_id) return
+    const runId = String(obj.run_id)
+    ctx.setRunId(runId)
+    ctx.handlers.onRun?.(runId, obj.agent_id ? String(obj.agent_id) : undefined)
+  }],
+  ['plan', (ctx, obj) => {
+    if (dispatchPlanFrame(obj, ctx.handlers, ctx.turnId())) ctx.setPaused(true)
+  }],
+  ['progress', (ctx, obj) => dispatchProgressFrame(obj, ctx.handlers, ctx.turnId())],
+  ['plan_confirmation', (ctx, obj) => ctx.setPaused(dispatchPlanConfirmationFrame(obj, ctx.handlers, ctx.turnId()))],
+  ['task', (ctx, obj) => dispatchTaskFrame(obj, ctx.handlers)],
+  ['human', (ctx, obj) => dispatchHumanFrame(obj, ctx.handlers)],
+  ['turn', (ctx, obj) => ctx.setPaused(dispatchTurnFrame(obj, ctx.handlers, ctx.turnId(), ctx.turnMode))],
+  ['error', (ctx, obj) => ctx.fail(obj)],
+  ['thinking', (ctx, obj) => dispatchThinkingFrame(obj, ctx.handlers)],
+  ['usage', (ctx, obj) => ctx.handlers.onUsage?.(toAgentRunMetrics(obj))],
+  ['token', (ctx, obj) => dispatchTokenFrame(obj, ctx.handlers)],
+  ['tool_call_delta', (ctx, obj) => dispatchToolCallDeltaFrame(obj, ctx.handlers)],
+  ['tool_start', (ctx, obj) => dispatchToolStartFrame(obj, ctx.handlers)],
+  ['confirmation_required', (ctx, obj) => dispatchConfirmationRequiredFrame(obj, ctx.handlers)],
+  ['confirmation_resolved', (ctx, obj) => dispatchConfirmationResolvedFrame(obj, ctx.handlers)],
+  ['question_required', (ctx, obj) => dispatchQuestionRequiredFrame(obj, ctx.handlers)],
+  ['question', (ctx, obj) => dispatchQuestionRequiredFrame(obj, ctx.handlers)],
+  ['question_resolved', (ctx, obj) => dispatchQuestionResolvedFrame(obj, ctx.handlers)],
+  ['tool_call', (ctx, obj) => dispatchToolCallFrame(obj, ctx.handlers)],
+  ['tool_progress', (ctx, obj) => dispatchToolProgressFrame(obj, ctx.handlers)],
+  ['tool_result', (ctx, obj) => dispatchToolResultFrame(obj, ctx.handlers)],
+  ['guardrail_warning', (ctx, obj) => dispatchGuardrailWarningFrame(obj, ctx.handlers)]
+])
+
+interface RunStreamRuntime {
+  projectId: string
+  handlers: AgentStreamHandlers
+  controller: AbortController
+  turnMode: boolean
+  turnId(): string
+  setTurnId(turnId: string): void
+  runId(): string
+  setRunId(runId: string): void
+  lastId(): string
+  onEvent(obj: WireRecord): void
+  isClosed(): boolean
+  isFailed(): boolean
+  isPaused(): boolean
+  isEnded(): boolean
+  settle(): void
+}
+
+function createStreamError(obj: WireRecord): Error & { code?: string; retryable?: boolean; resumable?: boolean } {
+  const error = new Error(String(obj.message || t('error.runFailed'))) as Error & { code?: string; retryable?: boolean; resumable?: boolean }
+  error.code = typeof obj.code === 'string' ? obj.code : undefined
+  // 后端 error 帧已带 retryable / resumable（与历史消息口径一致），透传给气泡。
+  if (typeof obj.retryable === 'boolean') error.retryable = obj.retryable
+  if (typeof obj.resumable === 'boolean') error.resumable = obj.resumable
+  return error
+}
+
+async function httpStreamError(resp: Response): Promise<Error & { code?: string }> {
+  const data = await resp.json().catch(() => null)
+  const detail = (data as { error?: { code?: string; message?: string }; message?: string } | null)
+  const error = new Error(detail?.error?.message || detail?.message || t('error.requestFailedWithStatus', { status: resp.status })) as Error & { code?: string }
+  error.code = detail?.error?.code
+  return error
+}
+
+function applyStreamHeaders(resp: Response, runtime: RunStreamRuntime): void {
+  // runID 此前只由首个 SSE 帧下发，连接在 run 帧
+  // 到达前断开时无法续传。响应头先给一份，后续 run 事件仍会覆盖同一值。
+  const headerRunId = resp.headers.get('x-run-id')
+  if (headerRunId) {
+    runtime.setRunId(headerRunId)
+    runtime.handlers.onRun?.(headerRunId)
+  }
+  const headerTurnId = resp.headers.get('x-turn-id')
+  if (headerTurnId) runtime.setTurnId(headerTurnId)
+}
+
+function notifyFrameContext(obj: WireRecord | null | undefined, handlers: AgentStreamHandlers): void {
+  if (!obj?.run_id && !obj?.agent_id) return
+  handlers.onFrameContext?.({
+    runId: obj?.run_id ? String(obj.run_id) : undefined,
+    agentId: obj?.agent_id ? String(obj.agent_id) : undefined
+  })
+}
+
+function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, delay)
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer)
+      resolve()
+    }, { once: true })
+  })
+}
+
+async function followStream(resp: Response, runtime: RunStreamRuntime): Promise<void> {
+  await readSse(resp, runtime.onEvent, undefined, () => runtime.isFailed() || runtime.isClosed())
+  if (runtime.isClosed() || (runtime.isPaused() && !runtime.isEnded() && !runtime.isFailed())) return
+  if (!runtime.isEnded() && !runtime.isFailed()) throw new Error(t('error.streamFailed'))
+}
+
+async function retryStream(runtime: RunStreamRuntime, initialError: unknown): Promise<void> {
+  let delay = 1000
+  let err: unknown = initialError
+  for (let attempt = 0; attempt < 3 && (runtime.turnMode ? runtime.turnId() : runtime.runId()) && !runtime.isEnded() && !runtime.isPaused() && !runtime.isClosed(); attempt++) {
+    try {
+      await waitForRetry(delay, runtime.controller.signal)
+      if (runtime.isClosed() || runtime.controller.signal.aborted) return
+      const resp = runtime.turnMode
+        ? await fetchAgentTurnEvents(runtime.projectId, runtime.turnId(), runtime.lastId(), runtime.controller.signal)
+        : await fetchAgentRunEvents(runtime.projectId, runtime.runId(), runtime.lastId(), runtime.controller.signal)
+      if (!resp.ok || !resp.body) throw new Error(t('error.requestFailedWithStatus', { status: resp.status }))
+      await followStream(resp, runtime)
+      return
+    } catch (next) {
+      if (runtime.isClosed() || runtime.controller.signal.aborted) return
+      err = next
+      delay *= 2
+    }
+  }
+  if (!runtime.isClosed() && !runtime.controller.signal.aborted && !runtime.isFailed()) {
+    // 协程到此为止，不会再发起请求：先标记终态，调用方在 onError 里 close() 不会去
+    // abort 一个响应体已经读完的 fetch。
+    runtime.settle()
+    runtime.handlers.onError?.(err)
+  }
+}
+
+async function runStream(
+  runtime: RunStreamRuntime,
+  open: (signal: AbortSignal) => Promise<Response>
+): Promise<void> {
+  try {
+    const resp = await open(runtime.controller.signal)
+    if (runtime.isClosed()) {
+      await resp.body?.cancel().catch(() => undefined)
+      return
+    }
+    const ct = resp.headers.get('content-type') || ''
+    if (ct.includes('text/html')) {
+      throw new Error(t('error.htmlResponse'))
+    }
+    if (!resp.ok || !resp.body) throw await httpStreamError(resp)
+    applyStreamHeaders(resp, runtime)
+    await followStream(resp, runtime)
+  } catch (e) {
+    if (runtime.isClosed() || runtime.controller.signal.aborted || runtime.isFailed()) return
+    await retryStream(runtime, e)
+  } finally {
+    runtime.settle()
+  }
+}
+
 function openAgentRunStream(
   projectId: string,
   handlers: AgentStreamHandlers,
@@ -328,6 +541,21 @@ function openAgentRunStream(
       else handlers.onEnd?.(reason)
     }
   }
+  const frameContext: StreamFrameContext = {
+    handlers,
+    turnMode,
+    turnId: () => turnId,
+    setPaused: (value) => { paused = value },
+    setRunId: (id) => { runId = id },
+    finish: fireEnd,
+    fail: (obj) => {
+      failed = true
+      // 先标记终态再通知：调用方惯例是在 onError 里 close()，此时不应再去 abort 在途读取，
+      // 余下的收尾帧由 readSse 协作式跳过。
+      settle()
+      handlers.onError?.(createStreamError(obj))
+    }
+  }
   const onEvent = (obj: WireRecord) => {
     if (closed) return
     if (obj?._sse_id != null && String(obj._sse_id) !== '') {
@@ -337,170 +565,27 @@ function openAgentRunStream(
     }
     if (turnMode && obj?.turn_id) turnId = String(obj.turn_id)
     // v3：轮次模式下每帧携带归属（哪个子 run / 哪个助手），供协作状态索引任务。
-    if (obj?.run_id || obj?.agent_id) {
-      handlers.onFrameContext?.({
-        runId: obj?.run_id ? String(obj.run_id) : undefined,
-        agentId: obj?.agent_id ? String(obj.agent_id) : undefined
-      })
-    }
-    if (obj?.type === 'end') {
-      fireEnd(
-        typeof obj.reason === 'string' ? obj.reason : undefined,
-        typeof obj.code === 'string' && obj.code ? obj.code : undefined
-      )
-      return
-    }
-    if (obj?.type === 'run' && obj.run_id) {
-      runId = String(obj.run_id)
-      handlers.onRun?.(runId, obj.agent_id ? String(obj.agent_id) : undefined)
-      return
-    }
-    if (obj?.type === 'plan') {
-      if (dispatchPlanFrame(obj, handlers, turnId)) paused = true
-      return
-    }
-    if (obj?.type === 'progress') {
-      dispatchProgressFrame(obj, handlers, turnId)
-      return
-    }
-    if (obj?.type === 'plan_confirmation') {
-      paused = dispatchPlanConfirmationFrame(obj, handlers, turnId)
-      return
-    }
-    if (obj?.type === 'task') {
-      dispatchTaskFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'human') {
-      dispatchHumanFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'turn') {
-      paused = dispatchTurnFrame(obj, handlers, turnId, turnMode)
-      return
-    }
-    if (obj?.type === 'error') {
-      failed = true
-      const error = new Error(String(obj.message || t('error.runFailed'))) as Error & { code?: string }
-      error.code = typeof obj.code === 'string' ? obj.code : undefined
-      // 先标记终态再通知：调用方惯例是在 onError 里 close()，此时不应再去 abort 在途读取，
-      // 余下的收尾帧由 readSse 协作式跳过。
-      settle()
-      handlers.onError?.(error)
-      return
-    }
-    if (obj?.type === 'thinking') {
-      dispatchThinkingFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'usage') {
-      handlers.onUsage?.(toAgentRunMetrics(obj))
-      return
-    }
-    if (obj?.type === 'token') {
-      dispatchTokenFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'tool_call_delta') {
-      dispatchToolCallDeltaFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'tool_start') {
-      dispatchToolStartFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'confirmation_required') {
-      dispatchConfirmationRequiredFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'confirmation_resolved') {
-      dispatchConfirmationResolvedFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'tool_call') {
-      dispatchToolCallFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'tool_progress') {
-      dispatchToolProgressFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'tool_result') {
-      dispatchToolResultFrame(obj, handlers)
-      return
-    }
-    if (obj?.type === 'guardrail_warning') {
-      dispatchGuardrailWarningFrame(obj, handlers)
-    }
+    notifyFrameContext(obj, handlers)
+    FRAME_HANDLERS.get(String(obj?.type ?? ''))?.(frameContext, obj)
   }
-  ;(async () => {
-    try {
-      const resp = await open(controller.signal)
-      if (closed) {
-        await resp.body?.cancel().catch(() => undefined)
-        return
-      }
-      const ct = resp.headers.get('content-type') || ''
-      if (ct.includes('text/html')) {
-        throw new Error(t('error.htmlResponse'))
-      }
-      if (!resp.ok || !resp.body) {
-        const data = await resp.json().catch(() => null)
-        const detail = (data as { error?: { code?: string; message?: string }; message?: string } | null)
-        const error = new Error(detail?.error?.message || detail?.message || t('error.requestFailedWithStatus', { status: resp.status })) as Error & { code?: string }
-        error.code = detail?.error?.code
-        throw error
-      }
-      // runID 此前只由首个 SSE 帧下发，连接在 run 帧
-      // 到达前断开时无法续传。响应头先给一份，后续 run 事件仍会覆盖同一值。
-      const headerRunId = resp.headers.get('x-run-id')
-      if (headerRunId) {
-        runId = headerRunId
-        handlers.onRun?.(runId)
-      }
-      const headerTurnId = resp.headers.get('x-turn-id')
-      if (headerTurnId) turnId = headerTurnId
-      await readSse(resp, onEvent, undefined, () => failed || closed)
-      if (closed || paused && !ended && !failed) return
-      if (!ended && !failed) throw new Error(t('error.streamFailed'))
-    } catch (e) {
-      if (closed || controller.signal.aborted || failed) return
-      let delay = 1000
-      let err: unknown = e
-      for (let attempt = 0; attempt < 3 && (turnMode ? turnId : runId) && !ended && !paused && !closed; attempt++) {
-        try {
-          await new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(resolve, delay)
-            controller.signal.addEventListener('abort', () => {
-              clearTimeout(timer)
-              reject(e)
-            }, { once: true })
-          })
-          if (closed || controller.signal.aborted) return
-          const resp = turnMode
-            ? await fetchAgentTurnEvents(projectId, turnId, lastId, controller.signal)
-            : await fetchAgentRunEvents(projectId, runId, lastId, controller.signal)
-          if (!resp.ok || !resp.body) throw new Error(t('error.requestFailedWithStatus', { status: resp.status }))
-          await readSse(resp, onEvent, undefined, () => failed || closed)
-          if (closed || paused && !ended && !failed) return
-          if (!ended && !failed) throw new Error(t('error.streamFailed'))
-          return
-        } catch (next) {
-          if (closed || controller.signal.aborted) return
-          err = next
-          delay *= 2
-        }
-      }
-      if (!closed && !controller.signal.aborted && !failed) {
-        // 协程到此为止，不会再发起请求：先标记终态，调用方在 onError 里 close() 不会去
-        // abort 一个响应体已经读完的 fetch。
-        settle()
-        handlers.onError?.(err)
-      }
-    } finally {
-      settle()
-    }
-  })()
+  const runtime: RunStreamRuntime = {
+    projectId,
+    handlers,
+    controller,
+    turnMode,
+    turnId: () => turnId,
+    setTurnId: (id) => { turnId = id },
+    runId: () => runId,
+    setRunId: (id) => { runId = id },
+    lastId: () => lastId,
+    onEvent,
+    isClosed: () => closed,
+    isFailed: () => failed,
+    isPaused: () => paused,
+    isEnded: () => ended,
+    settle
+  }
+  void runStream(runtime, open)
   return {
     close: () => {
       closed = true

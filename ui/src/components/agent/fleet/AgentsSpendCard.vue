@@ -28,7 +28,7 @@
 
 <script setup lang="ts">
 /**
- * AgentsSpendCard：按助手的 token 占比卡片。
+ * AgentsSpendCard：按助手的 token 占比卡片（监控大盘使用）。
  *
  * 实例没有配置模型单价时不展示金额（也不编造单价），只展示 token 与占比。
  * 配置了单价（pricePerMillion > 0）时才追加「估算 $」。
@@ -37,11 +37,17 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatTokenCount, toPercent } from '@/components/agent/agent-view'
-import type { FleetAgentRow } from '@/composables/useAgentFleet'
+
+export interface SpendAgentRow {
+  agentId: string
+  name: string
+  totalTokens: number
+  share: number
+}
 
 const props = withDefaults(
   defineProps<{
-    rows: FleetAgentRow[]
+    rows: SpendAgentRow[]
     /** 每百万 token 的价格；未配置（null / 0）时只显示 token。 */
     pricePerMillion?: number | null
     title?: string

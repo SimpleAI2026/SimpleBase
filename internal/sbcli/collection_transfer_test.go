@@ -13,7 +13,7 @@
 //	         │ 依赖
 //	         ▼
 //	[下游] 仅标准库
-//	[同包] cli_test.go, collection_transfer.go, commands.go, commands_admin.go, commands_backup.go 等 27 个
+//	[同包] cli_test.go, collection_transfer.go, commands.go, commands_admin.go 等 19 个
 //
 // 主要符号
 //

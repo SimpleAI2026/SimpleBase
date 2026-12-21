@@ -14,7 +14,6 @@ package systemdb
 
 import (
 	"context"
-	"database/sql"
 	"time"
 )
 
@@ -55,11 +54,6 @@ func scanAgentGroupCron(sc rowScanner) (AgentGroupCron, error) {
 
 // UpsertAgentGroupCron 新建或更新绑定（同 project + job 只保留一行）。
 func (s *Store) UpsertAgentGroupCron(ctx context.Context, c AgentGroupCron) (AgentGroupCron, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentGroupCron{}, connErr
-	}
-
 	if c.ThreadPolicy == "" {
 		c.ThreadPolicy = GroupCronReuseThread
 	}
@@ -74,7 +68,7 @@ func (s *Store) UpsertAgentGroupCron(ctx context.Context, c AgentGroupCron) (Age
 	}
 	if existing.JobID == "" {
 		c.CreatedAt = now
-		if _, err := sqlDB.ExecContext(ctx,
+		if err := s.execNotify(ctx,
 			`INSERT INTO sys_agent_group_cron(project_id, job_id, tag_id, thread_policy, thread_kind,
 				thread_id, owner_user_id, prompt, created_at, updated_at, archived_at)
 			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
@@ -82,17 +76,15 @@ func (s *Store) UpsertAgentGroupCron(ctx context.Context, c AgentGroupCron) (Age
 			c.ThreadID, c.OwnerUserID, c.Prompt, now, now); err != nil {
 			return AgentGroupCron{}, err
 		}
-		s.notifyWrite(ctx)
 		return c, nil
 	}
-	if _, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`UPDATE sys_agent_group_cron SET tag_id=?, thread_policy=?, thread_kind=?, thread_id=?,
 			owner_user_id=?, prompt=?, updated_at=? WHERE project_id=? AND job_id=? AND archived_at IS NULL`,
 		c.TagID, c.ThreadPolicy, c.ThreadKind, c.ThreadID, c.OwnerUserID, c.Prompt,
 		now, c.ProjectID, c.JobID); err != nil {
 		return AgentGroupCron{}, err
 	}
-	s.notifyWrite(ctx)
 	return c, nil
 }
 
@@ -131,40 +123,27 @@ func (s *Store) ArchiveAgentGroupCron(ctx context.Context, projectID, jobID stri
 // ClaimCronFire 抢占一次触发；已存在同 fire_key 时返回 false（本次跳过）。
 // 返回 true 表示由本次调用负责推进，调用方此后应写入 turn_id / thread_id。
 func (s *Store) ClaimCronFire(ctx context.Context, projectID, jobID, fireKey string) (bool, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return false, connErr
-	}
-
-	var n int
-	if err := sqlDB.QueryRowContext(ctx,
+	n, err := s.countRows(ctx,
 		`SELECT COUNT(*) FROM sys_agent_cron_fires WHERE project_id=? AND job_id=? AND fire_key=?`,
-		projectID, jobID, fireKey).Scan(&n); err != nil {
+		projectID, jobID, fireKey)
+	if err != nil {
 		return false, err
 	}
 	if n > 0 {
 		return false, nil
 	}
-	if _, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_agent_cron_fires(project_id, job_id, fire_key, turn_id, thread_id, created_at)
 		 VALUES(?, ?, ?, '', '', ?)`,
 		projectID, jobID, fireKey, time.Now().UTC()); err != nil {
 		return false, err
 	}
-	s.notifyWrite(ctx)
 	return true, nil
 }
 
 // CompleteCronFire 回填触发产生的轮次与会话。
 func (s *Store) CompleteCronFire(ctx context.Context, projectID, jobID, fireKey, turnID, threadID string) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		if _, err := sqlDB.ExecContext(ctx,
-			`UPDATE sys_agent_cron_fires SET turn_id=?, thread_id=? WHERE project_id=? AND job_id=? AND fire_key=?`,
-			turnID, threadID, projectID, jobID, fireKey); err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+	return s.execNotify(ctx,
+		`UPDATE sys_agent_cron_fires SET turn_id=?, thread_id=? WHERE project_id=? AND job_id=? AND fire_key=?`,
+		turnID, threadID, projectID, jobID, fireKey)
 }

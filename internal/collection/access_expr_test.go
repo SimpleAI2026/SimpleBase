@@ -61,22 +61,3 @@ func TestExpressionRulesStampAndPreserveOwner(t *testing.T) {
 		t.Fatalf("owner must be preserved: %+v", doc)
 	}
 }
-
-func TestOwnerExpressionPreview(t *testing.T) {
-	write := SortedExpressionOps(AccessOwnerWrite, "account_id")
-	if len(write) != len(AccessOps) {
-		t.Fatalf("preview must cover all operations: %+v", write)
-	}
-	for _, item := range write {
-		if !item.Restricted || item.Expression != "account_id = @request.auth.id" {
-			t.Fatalf("unexpected owner_write preview: %+v", item)
-		}
-	}
-	read := SortedExpressionOps(AccessOwnerRead, "owner_id")
-	for _, item := range read {
-		want := item.Op == AccessOpList || item.Op == AccessOpView
-		if item.Restricted != want {
-			t.Fatalf("unexpected owner_read preview: %+v", item)
-		}
-	}
-}

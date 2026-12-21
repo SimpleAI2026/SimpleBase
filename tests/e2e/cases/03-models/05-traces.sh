@@ -8,14 +8,14 @@ switch_project exe2e001 || expect_step "switch-project" 0
 sleep 3
 snap >/dev/null
 
-find_role_click tab "Trace" && expect_step "open-traces" 1 || expect_step "open-traces" 0
+find_role_click tab "Trace 日志" && expect_step "open-traces" 1 || expect_step "open-traces" 0
 sleep 2.5
 snap >/dev/null
-grep -qE 'tab "Trace" \[selected' "$E2E_SNAP_FILE" && _step "tab-selected" 1 || _step "tab-selected" 0
+grep -qE 'tab "Trace 日志" \[selected' "$E2E_SNAP_FILE" && _step "tab-selected" 1 || _step "tab-selected" 0
 
 # 列表或空态
 NCOL=$(grep -cE 'columnheader' "$E2E_SNAP_FILE" 2>/dev/null | head -1)
-PANEL=$(eval_js "(()=>{const ps=document.querySelectorAll('[role=tabpanel]');for(const p of ps){const t=p.innerText||'';if(t.length>3)return t.slice(0,300)}return ''})()" 2>/dev/null)
+PANEL=$(eval_js "(()=>{const m=document.querySelector('main');return m?(m.innerText||'').slice(0,300):''})()" 2>/dev/null)
 if [ "${NCOL:-0}" -ge 2 ]; then
   _step "trace-list" 1 "有表头 ${NCOL} 列"
   # 点第一行详情

@@ -115,7 +115,7 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatDuration, formatTokenCount, type AgentView, type CapabilityFlags, type GuardrailWarning, type RunView } from '@/components/agent/agent-view'
+import { formatDuration, formatTokenCount, runSourceLabel, type AgentView, type CapabilityFlags, type GuardrailWarning, type RunView } from '@/components/agent/agent-view'
 
 const props = withDefaults(
   defineProps<{
@@ -145,10 +145,6 @@ const identityLabel = computed(() =>
 )
 
 function sourceLabel(source: string): string {
-  if (source === 'cron') return t('pages.agentRuns.sourceCron')
-  if (source === 'trigger') return t('pages.agentRuns.sourceTrigger')
-  if (source === 'collab') return t('pages.agentRuns.sourceCollab')
-  if (source === 'manual') return t('pages.agentRuns.sourceManual')
-  return '-'
+  return runSourceLabel(source, t)
 }
 </script>

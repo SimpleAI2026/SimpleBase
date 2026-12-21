@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { setI18nLocale } from '@/locales'
-import { BUILTIN_SEED_NAMES, builtinAliases, displayAgentName, isSeedName } from '@/utils/agent-names'
+import {
+  AGENT_NAME_MAPPING,
+  BUILTIN_SEED_NAMES,
+  agentDisplayName,
+  builtinAliases,
+  defaultAgentName,
+  displayAgentName,
+  isSeedName
+} from '@/utils/agent-names'
 import { useQueryPatch } from '@/composables/useQueryPatch'
 
 describe('agent-names', () => {
@@ -27,10 +37,28 @@ describe('agent-names', () => {
     expect(new Set(builtinAliases('general')).size).toBe(builtinAliases('general').length)
   })
 
-  it('种子名表覆盖全部内置 key（与 locales 的 builtinNames 同步）', () => {
+  it('种子名表覆盖全部内置 key（与 locales 的 builtinNames 同步，且与后端 agent_seed.go 一致）', () => {
     for (const key of Object.keys(BUILTIN_SEED_NAMES)) {
       expect(builtinAliases(key).length, key).toBeGreaterThan(0)
     }
+    const goSeed = readFileSync(resolve(__dirname, '../../internal/systemdb/agent_seed.go'), 'utf-8')
+    for (const [key, entry] of Object.entries(AGENT_NAME_MAPPING)) {
+      expect(goSeed).toContain(`BuiltinKey:`)
+      expect(goSeed).toContain(`"${key}"`)
+      expect(goSeed).toContain(`"${entry.seedName}"`)
+    }
+  })
+
+  it('defaultAgentName 与 agentDisplayName 在新建和展示间保持一致', () => {
+    expect(defaultAgentName('database', 'zh-CN')).toBe('数据库助手')
+    expect(defaultAgentName('database', 'en-US')).toBe('Database Assistant')
+    expect(defaultAgentName('custom-mod', 'zh-CN')).toBe('custom-mod')
+
+    expect(agentDisplayName({ builtin_key: 's3', name: 'S3', module: 's3' }, 'zh-CN')).toBe('对象存储助手')
+    expect(agentDisplayName({ builtin_key: 's3', name: 'S3', module: 's3' }, 'en-US')).toBe('Object Storage Assistant')
+    expect(agentDisplayName({ builtin_key: 's3', name: '我的 S3', module: 's3' }, 'zh-CN')).toBe('我的 S3')
+    expect(agentDisplayName({ name: '', module: 'logs' }, 'zh-CN')).toBe('日志助手')
+    expect(agentDisplayName({}, 'zh-CN')).toBe('')
   })
 })
 

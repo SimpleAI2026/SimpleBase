@@ -1,19 +1,17 @@
-// 文件说明：useAgentFleet.ts — 云助手集群门户（pages/AgentFleet.vue）的数据编排。
+// 文件说明：useAgentFleet.ts — 云助手页（pages/AgentFleet.vue）的数据编排。
 //
 // 用法 / 调用架构：
-//   门户同时要三块数据：窗口内的统计与消耗（GET /agents/insights）、
-//   助手清单（GET /agents，用于状态与描述）、能力模块（GET /agents/modules）。
-//   三者合并成一个「门户快照」，页面只做布局与筛选，不直接发请求。
+//   顶部 4 指标卡读取窗口聚合（GET /agents/insights），助手卡片 / 列表直接读取
+//   助手清单（GET /agents）并经通用映射表本地化显示名称，不再按助手合并占比、活跃、运行数。
 //
-// 主要符号：useAgentFleet
-import { computed, onScopeDispose, ref, watch } from 'vue'
+// 主要符号：useAgentFleet / FleetAgentRow
+import { computed, ref, watch } from 'vue'
 import { api } from '@/services/api'
 import type { AgentIdentityMode, AgentInsights, AgentRunStats } from '@/services/types/agent'
 import { useLoadState } from './useLoadState'
-import { toAgentView, toRunView, type AgentView, type RunView } from '@/components/agent/agent-view'
-
-/** 门户轮询间隔（活跃 run 与队列刷新）。 */
-export const FLEET_POLL_MS = 10000
+import { toAgentView, type AgentView } from '@/components/agent/agent-view'
+import { i18n, type LocaleCode } from '@/locales'
+import { agentDisplayName } from '@/utils/agent-names'
 
 /** 空统计：接口还没返回时页面也能渲染骨架外的占位。 */
 const EMPTY_STATS: AgentRunStats = {
@@ -25,24 +23,16 @@ const EMPTY_STATS: AgentRunStats = {
   canceled: 0
 }
 
-/** 门户里的一条助手（insight 指标 + 助手元信息）。 */
+/** 助手卡片 / 列表的一条展示模型（精简后只保留标签、描述与可用状态）。 */
 export interface FleetAgentRow {
   agentId: string
   name: string
   module: string
+  builtinKey: string
   description: string
   identityMode: AgentIdentityMode
   framework: string
   enabled: boolean
-  runs: number
-  active: number
-  promptTokens: number
-  completionTokens: number
-  cachedTokens: number
-  totalTokens: number
-  avgDurationMs: number
-  /** token 占比（0~1）；无 token 时为 0。 */
-  share: number
 }
 
 export interface UseAgentFleetOptions {
@@ -50,10 +40,11 @@ export interface UseAgentFleetOptions {
 }
 
 /**
- * useAgentFleet：门户数据层。
+ * useAgentFleet：助手页数据层。
  *
- * - insights（统计 / 消耗 / 队列）与助手清单分开取，再按 id 合并；
- * - period 切换重新拉取；后台按 FLEET_POLL_MS 只刷新 insights（队列与统计）。
+ * - insights 只提供顶部统计卡聚合指标（stats / tokens / agentCount / successRate）；
+ * - rows 直接来自助手清单，并按通用名称映射表本地化；
+ * - 切项目或切窗口时通过序号丢弃迟到响应。
  */
 export function useAgentFleet(opts: UseAgentFleetOptions) {
   const period = ref('7d')
@@ -61,55 +52,30 @@ export function useAgentFleet(opts: UseAgentFleetOptions) {
   const viewMode = ref<'cards' | 'list'>('cards')
   const insights = ref<AgentInsights | null>(null)
   const agentList = ref<AgentView[]>([])
-  const queue = ref<RunView[]>([])
+  const builtinKeyById = ref<Record<string, string>>({})
   const state = useLoadState({ fallback: 'pages.agentFleet.loadFailed' })
+  let insightsSeq = 0
 
   const stats = computed<AgentRunStats>(() => insights.value?.stats ?? EMPTY_STATS)
   const tokenTotal = computed(() => insights.value?.tokens ?? 0)
   const agentCount = computed(() => insights.value?.agentCount ?? agentList.value.length)
   const successRate = computed(() => insights.value?.successRate ?? 0)
 
-  /** insight 行 + 助手元信息合并成门户卡片数据。 */
+  /** 助手卡片 / 列表行：名称统一经过映射表本地化，与协作群保持一致。 */
   const rows = computed<FleetAgentRow[]>(() => {
-    const total = tokenTotal.value
-    const meta = new Map(agentList.value.map((a) => [a.id, a]))
-    const source = insights.value?.agents ?? []
-    const list = source.length
-      ? source
-      : agentList.value.map((a) => ({
-          agentId: a.id,
-          name: a.name,
-          module: a.module,
-          identityMode: a.identityMode,
-          framework: a.framework,
-          runs: 0,
-          active: 0,
-          promptTokens: 0,
-          completionTokens: 0,
-          cachedTokens: 0,
-          reasoningTokens: 0,
-          totalTokens: 0,
-          avgDurationMs: 0
-        }))
-    return list.map((row) => {
-      const info = meta.get(row.agentId)
-      const tokens = row.totalTokens ?? 0
+    const locale = i18n.global.locale.value as LocaleCode
+    const keys = builtinKeyById.value
+    return agentList.value.map((a) => {
+      const builtinKey = keys[a.id] ?? ''
       return {
-        agentId: row.agentId,
-        name: row.name || info?.name || row.agentId,
-        module: row.module || info?.module || '',
-        description: info?.description ?? '',
-        identityMode: row.identityMode ?? info?.identityMode ?? 'delegated',
-        framework: row.framework || info?.framework || '',
-        enabled: info ? info.enabled : true,
-        runs: row.runs ?? 0,
-        active: row.active ?? 0,
-        promptTokens: row.promptTokens ?? 0,
-        completionTokens: row.completionTokens ?? 0,
-        cachedTokens: row.cachedTokens ?? 0,
-        totalTokens: tokens,
-        avgDurationMs: row.avgDurationMs ?? 0,
-        share: total > 0 ? tokens / total : 0
+        agentId: a.id,
+        name: agentDisplayName({ name: a.name, builtin_key: builtinKey, module: a.module }, locale) || a.id,
+        module: a.module,
+        builtinKey,
+        description: a.description,
+        identityMode: a.identityMode,
+        framework: a.framework,
+        enabled: a.enabled
       }
     })
   })
@@ -123,50 +89,34 @@ export function useAgentFleet(opts: UseAgentFleetOptions) {
   async function fetchInsights(): Promise<void> {
     const projectId = opts.projectId()
     if (!projectId) return
-    const data = await api.agents.insights(projectId, period.value)
+    const requestedPeriod = period.value
+    const seq = ++insightsSeq
+    const data = await api.agents.insights(projectId, requestedPeriod)
+    // 项目或窗口已经切走：旧响应不能覆盖当前快照。
+    if (seq !== insightsSeq || opts.projectId() !== projectId || period.value !== requestedPeriod) return
     insights.value = data
-    queue.value = (data.queue ?? []).map(toRunView)
   }
 
-  /** 首次加载：统计 + 助手清单一起取。 */
+  /** 加载窗口统计与助手清单。 */
   async function load(): Promise<void> {
     const projectId = opts.projectId()
     if (!projectId) return
     await state.run(async () => {
       const [, list] = await Promise.all([fetchInsights(), api.agents.list(projectId)])
       if (opts.projectId() !== projectId) return false
+      const keys: Record<string, string> = {}
+      for (const item of list) {
+        if (item.builtin_key) keys[item.id] = item.builtin_key
+      }
+      builtinKeyById.value = keys
       agentList.value = list.map(toAgentView)
-      return true
+      return agentList.value.length > 0
     })
-  }
-
-  /** 只刷新统计与队列（轮询用，不动助手清单）。 */
-  async function refresh(): Promise<void> {
-    try {
-      await fetchInsights()
-    } catch {
-      // 轮询失败不打断页面：保留上一份快照。
-    }
-  }
-
-  let timer: ReturnType<typeof setInterval> | null = null
-  function startPolling(): void {
-    stopPolling()
-    timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return
-      void refresh()
-    }, FLEET_POLL_MS)
-  }
-  function stopPolling(): void {
-    if (timer) clearInterval(timer)
-    timer = null
   }
 
   watch(period, () => {
     void load()
   })
-
-  onScopeDispose(stopPolling)
 
   return {
     period,
@@ -174,7 +124,6 @@ export function useAgentFleet(opts: UseAgentFleetOptions) {
     viewMode,
     insights,
     agents: agentList,
-    queue,
     rows,
     filteredRows,
     stats,
@@ -182,9 +131,6 @@ export function useAgentFleet(opts: UseAgentFleetOptions) {
     agentCount,
     successRate,
     state,
-    load,
-    refresh,
-    startPolling,
-    stopPolling
+    load
   }
 }

@@ -20,7 +20,7 @@
 //
 //	callExternal(fn reflect.Value, args []value.Value) value.Value
 //	call(caller *frame, callpos token.Pos, fn interface{}, args []value.Value) ...
-//	var framePool
+//	getFrameCF(caller *frame, cf *compiledFunc) *frame（帧栈压栈，见 stack.go）
 //	getFrameFromPool(caller *frame, fn *ssa.Function) *frame
 //	putFrameToPool(fr *frame)
 //	callSSA(caller *frame, fn *ssa.Function, args []value.Value, env []*value.Value) ...
@@ -156,11 +156,7 @@ func call(caller *frame, callpos token.Pos, fn interface{}, args []value.Value) 
 		return callExternalHost(fun, args, caller.host())
 	case ssa.Value:
 		// 动态函数值（存于槽位/全局/常量等），统一走 fr.get 取值
-		f := caller.get(fun).Interface()
-		if rv, ok := f.(reflect.Value); ok {
-			return callExternalHost(rv, args, caller.host())
-		}
-		return call(caller, callpos, f, args)
+		return callDynamic(caller, callpos, caller.get(fun).Interface(), args)
 	default:
 		rv := reflect.ValueOf(fun)
 		if rv.Kind() == reflect.Interface {
@@ -168,6 +164,15 @@ func call(caller *frame, callpos token.Pos, fn interface{}, args []value.Value) 
 		}
 		return callExternalHost(rv, args, caller.host())
 	}
+}
+
+// callDynamic 动态函数值调用：f 为已取出的函数值（reflect.Value 为宿主函数，
+// 其余按 call 的类型分发）。编译期预解析了被调值读取器的调用点直达此处。
+func callDynamic(caller *frame, callpos token.Pos, f interface{}, args []value.Value) value.Value {
+	if rv, ok := f.(reflect.Value); ok {
+		return callExternalHost(rv, args, caller.host())
+	}
+	return call(caller, callpos, f, args)
 }
 
 // host 返回本次调用的宿主数据绑定；未注入时为 nil。
@@ -178,50 +183,30 @@ func (fr *frame) host() any {
 	return fr.context.Host
 }
 
-// framePool 复用已执行完的 frame 及其 env 槽位数组。
-// frame 生命周期与单次函数调用一致且不再被引用后归还，池化可消除
-// 每次调用的 frame{} + env 分配。
-// 注意：goCall 对 env 做快照拷贝、子协程引用拷贝而非原 frame，
-// 归还时机由 waitGoroutines 保证在脚本协程结束后，无悬挂引用风险。
-var framePool sync.Pool
-
-// getFrameFromPool 取出并重置一个可复用 frame
+// getFrameFromPool 压入 fn 的调用帧（按 SSA 函数解析编译产物，仅供测试与
+// 非热路径；调用点已预绑定 compiledFunc 的走 getFrameCF）。
 func getFrameFromPool(caller *frame, fn *ssa.Function) *frame {
-	fr, _ := framePool.Get().(*frame)
-	if fr == nil {
-		fr = &frame{}
-	}
-	fr.program = caller.program
-	fr.context = caller.context
-	fr.caller = caller
-	fr.fn = fn
-	fr.seqid = caller.seqid
-	fr.layout = caller.program.layoutOf(fn)
-	// env 槽位数组：按布局大小复用容量（P3-1）
-	fr.prepareEnv(fr.layout.nSlots)
-	fr.block = nil
-	fr.prevBlock = nil
-	fr.defers = nil
-	fr.result = nil
-	fr.panicking = false
-	fr.panic = nil
-	return fr
+	cf := caller.program.funcOf(fn)
+	cf.ready()
+	return getFrameCF(caller, cf)
 }
 
-// putFrameToPool 归还 frame。调用方须确保之后不再访问该 frame
-// （当前唯一读取返回值的路径 fr.result 已在归还前拷贝）。
+// getFrameCF 在 caller 所属执行入口的栈上压入 cf 的调用帧，cf 必须已 ready。
+// caller 没有栈（测试手工构造的帧）时挂一条私有栈，不归池。
+func getFrameCF(caller *frame, cf *compiledFunc) *frame {
+	caller.context.pollCancel() // 脚本函数调用入口：取消轮询点（覆盖无循环的递归）
+	st := caller.stack
+	if st == nil {
+		st = newExecStack()
+		caller.stack = st
+	}
+	return st.push(caller, cf)
+}
+
+// putFrameToPool 弹出栈顶帧。调用方须确保之后不再访问该 frame
+// （返回值 fr.result 已在弹出前取走）。
 func putFrameToPool(fr *frame) {
-	fr.program = nil
-	fr.context = nil
-	fr.caller = nil
-	fr.fn = nil
-	fr.layout = nil
-	fr.block = nil
-	fr.prevBlock = nil
-	fr.defers = nil
-	fr.result = nil
-	clear(fr.env) // 释放槽位持有的引用
-	framePool.Put(fr)
+	fr.stack.pop(fr)
 }
 
 // callSSA 调用脚本内函数
@@ -236,37 +221,175 @@ func callSSA(caller *frame, fn *ssa.Function, args []value.Value, env []*value.V
 		}
 		panic(fmt.Sprintf("no implementation for external function %s", fn.String()))
 	}
+	return callCF(caller, caller.program.funcOf(fn), args, env)
+}
 
-	fr := getFrameFromPool(caller, fn)
-	if len(fn.Blocks) > 0 {
-		fr.block = fn.Blocks[0]
-		// 入口基本块作为 prevBlock，保证首个 phi 能从入口边取值
-		fr.prevBlock = fn.Blocks[0]
-	}
+// callCF 以已解析的编译产物调用脚本函数（动态调用 / 闭包边界路径）。
+func callCF(caller *frame, cf *compiledFunc, args []value.Value, env []*value.Value) value.Value {
+	cf.ready()
+	fn, lay := cf.fn, cf.layout
+	fr := getFrameCF(caller, cf)
+	fr.block = fn.Blocks[0]
+	// 入口基本块作为 prevBlock，保证首个 phi 能从入口边取值
+	fr.prevBlock = fn.Blocks[0]
 	// 局部变量：SSA 中 Locals 均为 *T（Alloc），槽位存放 ptr 值
 	// （reflect.New 产物），读写经 Elem() 共享 —— 指针语义天然保留
-	for i, l := range fn.Locals {
-		fr.env[fr.layout.localSlots[i]] = zero(deref(l.Type()))
+	for i := range fn.Locals {
+		fr.env[lay.localSlots[i]] = lay.localTypes[i].zero()
 	}
 	for i := range fn.Params {
 		if i >= len(args) {
 			panic(fmt.Sprintf("call %s: missing argument %d", fn.String(), i))
 		}
-		fr.env[fr.layout.paramSlots[i]] = args[i]
+		if r := lay.paramRegs[i]; r >= 0 {
+			fr.regs[r] = lay.regCodec[r].unbox(args[i]) // 标量参数：边界拆箱进寄存器
+		} else {
+			fr.env[lay.paramSlots[i]] = args[i]
+		}
 	}
 	for i, fv := range fn.FreeVars {
 		if i >= len(env) {
 			panic(fmt.Sprintf("call %s: missing free var %s", fn.String(), fv.Name()))
 		}
-		fr.env[fr.layout.freeVarSlots[i]] = *env[i]
+		fr.env[lay.freeVarSlots[i]] = *env[i]
 	}
 	// 与 x/tools SSA interp 一致：panic 恢复后可能进入 Recover 块，需再次执行
 	for fr.block != nil {
 		runFrameCompiled(fr)
 	}
 	result := fr.result
+	if fr.rscalar {
+		result = cf.retCodec.box(fr.rbits) // 标量返回值：边界装箱
+	}
 	putFrameToPool(fr)
 	return result
+}
+
+// enterStatic 静态调用点：压入被调帧并写入实参。被调函数在编译期已解析为 cf
+// （有函数体、无自由变量、参数个数一致），对象类实参经预解析读取器写 env 槽位，
+// 标量实参寄存器直拷，省去实参切片与 callSSA 的运行期查表。
+func enterStatic(caller *frame, cf *compiledFunc, args []staticArg) *frame {
+	return enterFrame(caller, cf, nil, args)
+}
+
+// enterClosure 闭包调用点：同 enterStatic，另把闭包捕获的绑定单元写入自由变量槽位。
+func enterClosure(caller *frame, sc *scriptClosure, args []staticArg) *frame {
+	return enterFrame(caller, sc.cf, sc.env, args)
+}
+
+func enterFrame(caller *frame, cf *compiledFunc, env []*value.Value, args []staticArg) *frame {
+	cf.ready()
+	fn, lay := cf.fn, cf.layout
+	fr := getFrameCF(caller, cf)
+	fr.block = fn.Blocks[0]
+	fr.prevBlock = fn.Blocks[0]
+	for i := range fn.Locals {
+		fr.env[lay.localSlots[i]] = lay.localTypes[i].zero()
+	}
+	for i := range args {
+		a := &args[i]
+		if a.obj != nil {
+			fr.env[a.dst] = a.obj(caller)
+		} else {
+			fr.regs[a.dst] = caller.regs[a.src]
+		}
+	}
+	for i := range env {
+		fr.env[lay.freeVarSlots[i]] = *env[i]
+	}
+	return fr
+}
+
+// callStatic 静态调用，返回装箱的结果（对象类 / 无返回值 / 多返回值元组）。
+func callStatic(caller *frame, cf *compiledFunc, args []staticArg) value.Value {
+	fr := enterStatic(caller, cf, args)
+	for fr.block != nil {
+		runFrameCompiled(fr)
+	}
+	result := fr.result
+	if fr.rscalar {
+		result = cf.retCodec.box(fr.rbits)
+	}
+	putFrameToPool(fr)
+	return result
+}
+
+// callClosure 脚本内直调闭包，返回装箱的结果（对象类 / 无返回值 / 多返回值元组）。
+func callClosure(caller *frame, sc *scriptClosure, args []staticArg) value.Value {
+	fr := enterClosure(caller, sc, args)
+	for fr.block != nil {
+		runFrameCompiled(fr)
+	}
+	result := fr.result
+	if fr.rscalar {
+		result = sc.cf.retCodec.box(fr.rbits)
+	}
+	putFrameToPool(fr)
+	return result
+}
+
+// callClosureBits 脚本内直调闭包，单个标量返回值以寄存器位模式返回。
+func callClosureBits(caller *frame, sc *scriptClosure, args []staticArg) uint64 {
+	fr := enterClosure(caller, sc, args)
+	for fr.block != nil {
+		runFrameCompiled(fr)
+	}
+	bits := fr.rbits
+	putFrameToPool(fr)
+	return bits
+}
+
+// callStaticTuple 静态调用多返回值函数：结果由被调函数的 Return 直接写进 dsts 指向的
+// 调用方寄存器 / 槽位（retDst），不构造元组。
+func callStaticTuple(caller *frame, cf *compiledFunc, args []staticArg, dsts []retTarget) {
+	fr := enterStatic(caller, cf, args)
+	fr.retDst = dsts
+	for fr.block != nil {
+		runFrameCompiled(fr)
+	}
+	putFrameToPool(fr)
+}
+
+// callClosureTuple 同 callStaticTuple，被调者是脚本闭包。
+func callClosureTuple(caller *frame, sc *scriptClosure, args []staticArg, dsts []retTarget) {
+	fr := enterClosure(caller, sc, args)
+	fr.retDst = dsts
+	for fr.block != nil {
+		runFrameCompiled(fr)
+	}
+	putFrameToPool(fr)
+}
+
+// distributeTuple 把装箱的多返回值元组按 dsts 拆进调用方寄存器 / 槽位
+// （宿主函数、非闭包函数值等无法让被调者直写的边界路径用；语义同原 Extract）。
+func distributeTuple(fr *frame, tuple value.Value, dsts []retTarget) {
+	for i := range dsts {
+		t := &dsts[i]
+		if t.kind == retSkip {
+			continue
+		}
+		item := tuple.Index(i)
+		v := item
+		if u, ok := item.Interface().(value.Value); ok {
+			v = u
+		}
+		if t.kind == retReg {
+			fr.regs[t.idx] = t.codec.unbox(v)
+		} else {
+			fr.env[t.idx] = v
+		}
+	}
+}
+
+// callStaticBits 静态调用，单个标量返回值以寄存器位模式直接返回（不装箱）。
+func callStaticBits(caller *frame, cf *compiledFunc, args []staticArg) uint64 {
+	fr := enterStatic(caller, cf, args)
+	for fr.block != nil {
+		runFrameCompiled(fr)
+	}
+	bits := fr.rbits
+	putFrameToPool(fr)
+	return bits
 }
 
 // callBuiltin 调用内置函数
@@ -279,6 +402,15 @@ func callBuiltin(caller *frame, callPos token.Pos, fn *ssa.Builtin, args []value
 		}
 		if len(args) == 1 {
 			return value.RValue{Value: slice}
+		}
+		// 快路径：append(s, xs...)，xs 是同一切片类型的非 nil 切片 —— 一次 AppendSlice 完成
+		// （SSA 把变参打包成切片传入；省去逐元素拆包的 []reflect.Value）
+		if len(args) == 2 && slice.Kind() == reflect.Slice {
+			if a1 := args[1]; a1 != nil && a1.IsValid() && !a1.IsNil() {
+				if rv := a1.RValue(); rv.Kind() == reflect.Slice && rv.Type() == slice.Type() {
+					return value.RValue{Value: reflect.AppendSlice(slice, rv)}
+				}
+			}
 		}
 		elems := make([]reflect.Value, 0)
 		for i := 1; i < len(args); i++ {
@@ -361,7 +493,9 @@ func callBuiltin(caller *frame, callPos token.Pos, fn *ssa.Builtin, args []value
 				return value.ValueOf(p.panic)
 			}
 		}
-		return value.ValueOf((interface{})(nil))
+		// 无 panic 时返回「类型为 interface{} 的 nil」。原先返回 ValueOf(nil)（无效 reflect.Value），
+		// 脚本里 `if e := recover(); e != nil` 会被误判为非 nil。
+		return value.RValue{Value: reflect.Zero(interfaceType)}
 	}
 	panic("unknown built-in: " + fn.Name())
 }

@@ -24,4 +24,4 @@ if err != nil {
 }
 ```
 
-常见错误包括 401 `invalid_api_key`、403 `forbidden`、404 `database_not_found`、409 `database_already_exists`、503 `writer_unavailable`。批处理的事务回滚可能返回 HTTP 200，必须检查 `BatchResult.Error`；非事务模式逐项检查 `BatchResult.Results[i].ErrorCode`。网络错误保留原始原因以供 `errors.Is` / `errors.As` 判断；本地参数校验错误不含 HTTP 状态。
+常见错误包括 401 `invalid_api_key`、403 `forbidden`、404 `database_not_found`、409 `database_already_exists`、409 `write_conflict`（并发写同一行，可稍后重试）、503 `writer_unavailable`。批处理的事务回滚可能返回 HTTP 200，必须检查 `BatchResult.Error`；非事务模式逐项检查 `BatchResult.Results[i].ErrorCode`。网络错误保留原始原因以供 `errors.Is` / `errors.As` 判断；本地参数校验错误不含 HTTP 状态。

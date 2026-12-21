@@ -52,7 +52,7 @@ describe('KvCreateKeyModal (新建 Key)', () => {
     await vm.submit()
     expect(api.kv.exec).toHaveBeenCalledWith('p', {
       type: 'String',
-      args: { key: 's1', value: 'hello', ttl_ms: 30000 }
+      args: { key: 's1', value: 'hello', nx: true, ttl_ms: 30000 }
     })
     expect(w.emitted('created')?.[0]).toEqual(['s1'])
     expect(w.emitted('update:open')?.at(-1)).toEqual([false])
@@ -67,7 +67,7 @@ describe('KvCreateKeyModal (新建 Key)', () => {
     await vm.submit()
     expect(api.kv.exec).toHaveBeenCalledWith('p', {
       type: 'String',
-      args: { key: 's2', value: 'v' }
+      args: { key: 's2', value: 'v', nx: true }
     })
     w.unmount()
   })
@@ -136,6 +136,93 @@ describe('KvCreateKeyModal (新建 Key)', () => {
     vm.ttlSeconds = '-1'
     expect(vm.canSubmit).toBe(false)
     w.unmount()
+  })
+
+  describe('重名保护', () => {
+    // toast 是全局 mock，调用记录会跨用例累积；这里要断言次数，必须先清空
+    beforeEach(() => {
+      vi.mocked(toast.error).mockClear()
+      vi.mocked(toast.success).mockClear()
+    })
+
+    /** 写入类调用（非 cmd 体）。 */
+    function writes() {
+      return api.kv.exec.mock.calls.filter(([, body]) => body.type !== 'cmd')
+    }
+
+    it('提交前先 EXISTS 查重，再写入；String 写入带 nx 兜底', async () => {
+      const w = await openWith()
+      const vm = w.vm as any
+      vm.keyName = '  fresh:1  '
+      vm.stringValue = 'v'
+      await vm.submit()
+      const first = api.kv.exec.mock.calls[0]
+      expect(first[0]).toBe('p')
+      expect(first[1]).toEqual({ type: 'cmd', argvs: ['EXISTS', 'fresh:1'] })
+      expect(api.kv.exec.mock.calls[1][1]).toEqual({ type: 'String', args: { key: 'fresh:1', value: 'v', nx: true } })
+      expect(w.emitted('created')?.[0]).toEqual(['fresh:1'])
+      w.unmount()
+    })
+
+    it.each([
+      ['string', (vm: any) => { vm.stringValue = 'v' }],
+      ['hash', (vm: any) => { vm.hashPairs = [{ field: 'a', value: '1' }] }],
+      ['list', (vm: any) => { vm.listText = 'x\ny' }],
+      ['set', (vm: any) => { vm.setText = 'a\nb' }],
+      ['zset', (vm: any) => { vm.zsetPairs = [{ elem: 'e', score: '1' }] }]
+    ])('已存在同名 Key（%s）：提示重名，不写入、不关闭、不触发 created', async (type, fill) => {
+      api.kv.exec.mockImplementation(async (_pid, body) => (body.type === 'cmd' && body.argvs[0] === 'EXISTS' ? 1 : 'OK'))
+      const w = await openWith()
+      const vm = w.vm as any
+      vm.keyName = 'dup:1'
+      vm.keyType = type
+      fill(vm)
+      await vm.submit()
+      await flushPromises()
+      const { toast } = await import('vue-sonner')
+      expect(toast.error).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('dup:1')
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('已存在')
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(writes()).toHaveLength(0)
+      expect(w.emitted('created')).toBeFalsy()
+      expect(w.emitted('update:open')).toBeFalsy()
+      // 提交态被复位：用户改个名字可以直接再试
+      expect(vm.submitting).toBe(false)
+      vm.keyName = 'dup:2'
+      api.kv.exec.mockImplementation(async () => 0)
+      await vm.submit()
+      expect(w.emitted('created')?.[0]).toEqual(['dup:2'])
+      w.unmount()
+    })
+
+    it('查重与写入之间被别人抢先创建（String nx 返回 null）：同样按重名处理', async () => {
+      api.kv.exec.mockImplementation(async (_pid, body) => (body.type === 'String' ? null : 0))
+      const w = await openWith()
+      const vm = w.vm as any
+      vm.keyName = 'race:1'
+      vm.stringValue = 'v'
+      await vm.submit()
+      const { toast } = await import('vue-sonner')
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain('race:1')
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(w.emitted('created')).toBeFalsy()
+      expect(w.emitted('update:open')).toBeFalsy()
+      w.unmount()
+    })
+
+    it('查重请求本身失败：提示错误原因，不写入', async () => {
+      api.kv.exec.mockRejectedValueOnce(new Error('kv unavailable'))
+      const w = await openWith()
+      const vm = w.vm as any
+      vm.keyName = 'k'
+      await vm.submit()
+      const { toast } = await import('vue-sonner')
+      expect(toast.error).toHaveBeenCalledWith('kv unavailable')
+      expect(writes()).toHaveLength(0)
+      expect(w.emitted('update:open')).toBeFalsy()
+      w.unmount()
+    })
   })
 
   it('提交失败 toast 报错且不关闭', async () => {
@@ -406,7 +493,7 @@ describe('KV 表单 v-model 双向绑定补盲', () => {
     await flushPromises()
     expect(api.kv.exec).toHaveBeenCalledWith('p', {
       type: 'String',
-      args: { key: 'kk', value: 'vv', ttl_ms: 7000 }
+      args: { key: 'kk', value: 'vv', nx: true, ttl_ms: 7000 }
     })
     expect(w.emitted('created')?.[0]).toEqual(['kk'])
     w.unmount()
@@ -466,7 +553,7 @@ describe('KV 模板交互（编辑器/弹窗按钮与内联回调）', () => {
 
     // SbModal ok 触发 submit
     vm.keyName = 'k1'
-    mockExec(() => 1)
+    mockExec((cmd) => (cmd === 'EXISTS' ? 0 : 1)) // 查重通过（Key 不存在），才会走到写入
     await vm.submit()
     expect(api.kv.exec).toHaveBeenCalledWith('p', {
       type: 'ZSet',

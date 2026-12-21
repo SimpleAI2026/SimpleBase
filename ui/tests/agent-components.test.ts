@@ -151,3 +151,41 @@ describe('AgentWorkspaceSidebar touch targets', () => {
     wrapper.unmount()
   })
 })
+
+// 等待回答时由提问卡承担状态：与确认卡同口径，不再叠加「正在生成」三点。
+// （spec console-ui：等待回答期间 MUST 呈现独立的等待态，不显示为失败或忙碌生成。）
+describe('ConversationView 提问等待态', () => {
+  const question = {
+    callId: 'q-1',
+    title: '风格确认',
+    body: '选哪种风格？',
+    options: [{ id: 'jd', label: '京东风格' }],
+    allowFreeText: false
+  }
+
+  it('显示提问卡时不渲染忙碌三点', async () => {
+    const wrapper = mount(ConversationView, {
+      props: {
+        messages: [{ role: 'assistant', content: '', module: 'database' }],
+        sending: true,
+        question
+      }
+    })
+    expect(wrapper.find('[data-typing-dots]').exists()).toBe(false)
+    expect(wrapper.find('[data-slot="agent-question-card"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('提问收口后恢复忙碌三点', async () => {
+    const wrapper = mount(ConversationView, {
+      props: {
+        messages: [{ role: 'assistant', content: '', module: 'database' }],
+        sending: true,
+        question
+      }
+    })
+    await wrapper.setProps({ question: null })
+    expect(wrapper.find('[data-typing-dots]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})

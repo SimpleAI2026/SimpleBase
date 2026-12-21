@@ -36,11 +36,11 @@ type SitesConfig struct {
 	// 空时回退 http.public_url，再空时用请求的 scheme+Host（只用于展示）。
 	PublicBaseURL string `yaml:"public_base_url"`
 	// BaseDomain 例 simplebase.top；本地开发可用 localhost（浏览器把 *.localhost 解析到回环）。仅子域名方式使用。
-	BaseDomain string `yaml:"base_domain"`
+	BaseDomain string `yaml:"base_domain" redact:"base_domain"`
 	// URLScheme 生成访问 URL 用：https（默认）| http。
-	URLScheme string `yaml:"url_scheme"`
+	URLScheme string `yaml:"url_scheme" redact:"url_scheme"`
 	// URLPort 非 0 时拼进访问 URL（本地开发）。
-	URLPort int `yaml:"url_port"`
+	URLPort int `yaml:"url_port" redact:"url_port"`
 	// IndexDocument 目录默认文档，默认 index.html。
 	IndexDocument string `yaml:"index_document"`
 	// NotFoundDocument 例 404.html；必须同样处于公开路径下才会使用。

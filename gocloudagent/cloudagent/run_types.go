@@ -30,6 +30,18 @@ package cloudagent
 
 import "encoding/json"
 
+const (
+	EventTypeQuestionRequired = "question_required"
+	EventTypeQuestionResolved = "question_resolved"
+)
+
+// EventOption 是提问事件的选项描述。
+type EventOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
 // Event is a streaming run event for SSE/NDJSON.
 type Event struct {
 	Type             string `json:"type"`
@@ -75,6 +87,13 @@ type Event struct {
 	GuardrailKind  string `json:"guardrail_kind,omitempty"`
 	GuardrailCount int    `json:"guardrail_count,omitempty"`
 	GuardrailTool  string `json:"guardrail_tool,omitempty"`
+	// QuestionID / Title / Options / AllowFreeText / Answer / Resolved 用于提问帧。
+	QuestionID    string        `json:"question_id,omitempty"`
+	Title         string        `json:"title,omitempty"`
+	Options       []EventOption `json:"options,omitempty"`
+	AllowFreeText bool          `json:"allow_free_text,omitempty"`
+	Answer        string        `json:"answer,omitempty"`
+	Resolved      *bool         `json:"resolved,omitempty"`
 }
 
 // DiffBlock 是一个文件的变更摘要（SSE v4 的 diffs 元素）。
@@ -127,4 +146,9 @@ type RunResult struct {
 	Provider string
 	// LLMMode 是模型出口模式：direct（Codex 直连供应商）或 gateway（经宿主翻译）。
 	LLMMode string
+	// GuardrailKind / GuardrailTool / GuardrailCount 记录本轮最近一次护栏事件，
+	// 用于 run 结束日志归因；不含工具入参或对话正文。
+	GuardrailKind  string
+	GuardrailTool  string
+	GuardrailCount int
 }

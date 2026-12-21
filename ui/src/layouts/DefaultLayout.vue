@@ -166,7 +166,7 @@ const TOOL_BTN = 'size-8 rounded-lg text-muted-foreground hover:text-foreground'
 const SIDE_ENTRY =
   'inline-flex min-h-11 items-center gap-2 rounded-lg px-2.5 text-sm text-sidebar-foreground hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
-/** 设置弹窗页签白名单（「模型」已迁至 /console/models，planv6.5）。 */
+/** 设置弹窗页签白名单（「模型」已合并进云助手页签）。 */
 const SETTINGS_TABS: SettingsTab[] = ['connection', 'storage', 'backups']
 
 const route = useRoute()

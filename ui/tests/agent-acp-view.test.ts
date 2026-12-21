@@ -1,7 +1,7 @@
 // ACP 运行时前端：视图模型归一化 + 门户 / 详情 / 运行台的展示组件。
 //
 // 覆盖：agent-view 的字段归一化（camel / snake 双写）、工具调用组树、
-// 护栏告警归一化、门户指标卡与消耗卡、助手卡、实时队列、
+// 护栏告警归一化、门户指标卡与消耗卡、助手卡、
 // 耗时直方图、MCP 工具树、运行内省栏、工具卡嵌套与 diff。
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -21,9 +21,9 @@ import {
   toRunView
 } from '@/components/agent/agent-view'
 import AgentStatTiles from '@/components/agent/fleet/AgentStatTiles.vue'
+import AgentRunStatusBar from '@/components/agent/fleet/AgentRunStatusBar.vue'
 import AgentsSpendCard from '@/components/agent/fleet/AgentsSpendCard.vue'
 import AgentCard from '@/components/agent/fleet/AgentCard.vue'
-import RunningNowCard from '@/components/agent/fleet/RunningNowCard.vue'
 import AgentDurationHistogram from '@/components/agent/detail/AgentDurationHistogram.vue'
 import AgentMcpToolTree from '@/components/agent/detail/AgentMcpToolTree.vue'
 import AgentRunRail from '@/components/agent/run/AgentRunRail.vue'
@@ -140,7 +140,7 @@ describe('工具调用组树与 SSE v4 扩展字段', () => {
 })
 
 describe('门户展示组件', () => {
-  it('指标卡渲染 4 个指标与状态分段条', () => {
+  it('指标卡渲染 4 个指标，状态分段条已迁到监控大盘', () => {
     const wrapper = mountWithStubs(AgentStatTiles, {
       stats,
       agentCount: 6,
@@ -149,26 +149,41 @@ describe('门户展示组件', () => {
       delegatedCount: 2,
       successRate: 0.9,
       tokenTotal: 1840000,
-      cachedTokens: 420000,
-      promptTokens: 1100000,
-      completionTokens: 320000,
-      maxDurationMs: 102000,
-      avgRunsPerDay: 20,
-      period: '7d'
+      avgRunsPerDay: 20
     })
     const text = wrapper.text()
     expect(text).toContain('6')
     expect(text).toContain('90.0%')
     expect(text).toContain('1.84M')
-    expect(text).toContain('01:42')
-    // 状态分段条：完成 / 运行 / 排队 / 失败 / 取消
+    // 状态分段条与窗口脚注不再出现在集群页指标区。
+    expect(wrapper.find('[data-agent-run-status-bar]').exists()).toBe(false)
+    expect(wrapper.findAll('.bg-success').length).toBe(0)
+  })
+
+  it('全部窗口不显示按 90 天折算的日均运行次数', () => {
+    const wrapper = mountWithStubs(AgentStatTiles, {
+      stats,
+      agentCount: 6,
+      readyCount: 5,
+      disabledCount: 1,
+      delegatedCount: 2,
+      successRate: 0.9,
+      tokenTotal: 100,
+      avgRunsPerDay: null
+    })
+    expect(wrapper.text()).not.toContain('日均')
+  })
+
+  it('状态分段条独立渲染：五段图例与窗口脚注', () => {
+    const wrapper = mountWithStubs(AgentRunStatusBar, { stats, period: '30d' })
+    expect(wrapper.find('[data-agent-run-status-bar]').exists()).toBe(true)
     expect(wrapper.findAll('.bg-success').length).toBeGreaterThan(0)
-    expect(text).toContain('窗口')
+    expect(wrapper.text()).toContain('窗口')
   })
 
   it('消耗卡默认只显示 token，配置单价才显示估算金额', () => {
     const rows = [
-      { agentId: 'a1', name: 'sql-analyst', module: 'database', description: '', identityMode: 'delegated' as const, framework: 'codex-acp', enabled: true, runs: 3, active: 1, promptTokens: 100, completionTokens: 50, cachedTokens: 0, totalTokens: 150, avgDurationMs: 10, share: 0.6 }
+      { agentId: 'a1', name: 'sql-analyst', totalTokens: 150, share: 0.6 }
     ]
     const tokenOnly = mountWithStubs(AgentsSpendCard, { rows })
     expect(tokenOnly.text()).toContain('150')
@@ -179,45 +194,32 @@ describe('门户展示组件', () => {
     expect(priced.text()).toContain('$')
   })
 
-  it('助手卡展示身份模式与占比，并抛出运行 / 设置事件', async () => {
+  it('助手卡只保留标签、描述与运行 / 设置按钮，不展示占比或活跃运行计数', async () => {
     const wrapper = mountWithStubs(AgentCard, {
       agent: {
         agentId: 'a1',
         name: 'SQL 分析助手',
         module: 'database',
+        builtinKey: '',
         description: '只读查询',
         identityMode: 'delegated',
         framework: 'codex-acp',
-        enabled: true,
-        runs: 4,
-        active: 2,
-        promptTokens: 10,
-        completionTokens: 5,
-        cachedTokens: 0,
-        totalTokens: 15,
-        avgDurationMs: 100,
-        share: 0.42
+        enabled: true
       }
     })
     expect(wrapper.text()).toContain('SQL 分析助手')
     expect(wrapper.text()).toContain('委托')
-    expect(wrapper.text()).toContain('42.0%')
+    expect(wrapper.text()).toContain('codex-acp')
+    expect(wrapper.text()).toContain('就绪')
+    expect(wrapper.text()).toContain('只读查询')
+    expect(wrapper.text()).not.toContain('占比')
+    expect(wrapper.text()).not.toContain('活跃')
+    expect(wrapper.find('.rounded-full.bg-muted').exists()).toBe(false)
 
     await wrapper.find('[data-agent-run]').trigger('click')
     await wrapper.find('[data-agent-settings]').trigger('click')
     expect(wrapper.emitted('run')).toBeTruthy()
     expect(wrapper.emitted('settings')).toBeTruthy()
-  })
-
-  it('实时队列渲染运行条目与空态', () => {
-    const empty = mountWithStubs(RunningNowCard, { runs: [] })
-    expect(empty.text()).toContain('当前没有排队或运行中的任务')
-
-    const wrapper = mountWithStubs(RunningNowCard, {
-      runs: [{ id: 'r1', title: '订单异常分析', agentId: 'a1', threadId: 't1', status: 'running', source: 'cron', initiatorId: '', model: '', durationMs: 18000, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0, totalTokens: 0, createdAt: '', errorCode: '' }]
-    })
-    expect(wrapper.text()).toContain('订单异常分析')
-    expect(wrapper.text()).toContain('定时')
   })
 })
 

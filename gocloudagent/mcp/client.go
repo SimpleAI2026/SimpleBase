@@ -7,7 +7,6 @@
 //	type Session interface{…}  // Session 是一个已连接的 MCP 会话
 //	type SessionSet interface{…}  // SessionSet 是一轮 run 内可用的会话集合
 //	type HTTPOptions struct{…}  // HTTPOptions 是 Streamable HTTP 传输的构造参数
-//	type StdioOptions struct{…}  // StdioOptions 是 stdio 传输的构造参数（仅 CLI）
 //	同包调用：connect() → server.go
 //
 // 调用架构
@@ -29,9 +28,7 @@
 //	type Session interface{…}
 //	type SessionSet interface{…}
 //	type HTTPOptions struct{…}
-//	type StdioOptions struct{…}
 //	ConnectHTTP(ctx context.Context, serverID string, opts HTTPOptions) (Session, error)
-//	ConnectStdio(ctx context.Context, serverID string, opts StdioOptions) (Session, error)
 //	... 另有 11 个顶层符号
 
 package mcp
@@ -42,7 +39,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -102,15 +98,6 @@ type HTTPOptions struct {
 	ConnectTimeout time.Duration
 }
 
-// StdioOptions 是 stdio 传输的构造参数（仅 CLI）。
-type StdioOptions struct {
-	// Command 是已构造但未启动的子进程。环境变量必须由调用方显式构造，
-	// 不继承父进程（§5.1）。
-	Command *exec.Cmd
-	// ConnectTimeout 为零时用 DefaultConnectTimeout。
-	ConnectTimeout time.Duration
-}
-
 // ConnectHTTP 建立 Streamable HTTP 会话。
 func ConnectHTTP(ctx context.Context, serverID string, opts HTTPOptions) (Session, error) {
 	if strings.TrimSpace(opts.Endpoint) == "" {
@@ -129,18 +116,6 @@ func ConnectHTTP(ctx context.Context, serverID string, opts HTTPOptions) (Sessio
 		MaxRetries: -1,
 		// 显式设上限，不用 0（默认）或负数（不限）。
 		MaxEventSize: MaxEventBytes,
-	}
-	return connect(ctx, serverID, transport, opts.ConnectTimeout)
-}
-
-// ConnectStdio 建立 stdio 会话（仅 CLI）。
-func ConnectStdio(ctx context.Context, serverID string, opts StdioOptions) (Session, error) {
-	if opts.Command == nil {
-		return nil, errors.New("mcp: command is required")
-	}
-	transport := &sdkmcp.CommandTransport{
-		Command:           opts.Command,
-		TerminateDuration: DefaultTerminateDuration,
 	}
 	return connect(ctx, serverID, transport, opts.ConnectTimeout)
 }

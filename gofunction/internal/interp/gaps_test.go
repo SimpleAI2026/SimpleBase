@@ -52,8 +52,8 @@ func TestCallNilAndDefault(t *testing.T) {
 }
 
 func TestCompileInstrFallbackAndLayoutMiss(t *testing.T) {
-	_ = compileInstr(&ssa.If{})
-	_ = compileInstr(&ssa.Jump{})
+	_ = compileInstr(nil, &ssa.If{})
+	_ = compileInstr(nil, &ssa.Jump{})
 	l := &funcLayout{nSlots: 1}
 	if _, ok := l.slotOf(&ssa.Alloc{}); ok {
 		t.Fatal("missing slot")
@@ -133,7 +133,9 @@ func F() int {
 	if ms == nil {
 		t.Fatal("no MakeSlice in SSA")
 	}
-	st := compileInstr(ms)
+	cf := p.funcOf(fn)
+	cf.ready()
+	st := compileInstr(cf.ce, ms)
 	caller := &frame{program: p, context: newCallContext(), seqid: "mk"}
 	fr := getFrameFromPool(caller, fn)
 	fr.block = fn.Blocks[0]

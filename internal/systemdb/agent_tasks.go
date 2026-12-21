@@ -22,6 +22,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -74,11 +75,6 @@ func scanAgentTask(sc rowScanner) (AgentTask, error) {
 
 // CreateAgentTask 写入任务；seq 由调用方按轮次内顺序分配。
 func (s *Store) CreateAgentTask(ctx context.Context, t AgentTask) (AgentTask, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentTask{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if t.ID == "" {
 		t.ID = uuid.NewString()
@@ -92,7 +88,7 @@ func (s *Store) CreateAgentTask(ctx context.Context, t AgentTask) (AgentTask, er
 	t.Version = 1
 	t.CreatedAt = now
 	t.UpdatedAt = now
-	if _, err := sqlDB.ExecContext(ctx,
+	if err := s.execNotify(ctx,
 		`INSERT INTO sys_agent_tasks(id, project_id, turn_id, thread_id, seq, target_kind, target_id,
 			instruction, depends_json, status, attempt, run_id, assignee_id, reply_text,
 			reply_outcome, replied_by, error_code, version, created_at, updated_at)
@@ -101,7 +97,6 @@ func (s *Store) CreateAgentTask(ctx context.Context, t AgentTask) (AgentTask, er
 		t.Instruction, t.DependsJSON, t.Status, t.AssigneeID, now, now); err != nil {
 		return AgentTask{}, err
 	}
-	s.notifyWrite(ctx)
 	return t, nil
 }
 
@@ -122,58 +117,48 @@ func (s *Store) ListAgentTasks(ctx context.Context, projectID, turnID string) ([
 // ReplaceAgentTasks 在一个事务内整组替换轮次任务（replan 使用）。
 // 输入中的已完成任务会连同 attempt/run/reply/version 一起保留。
 func (s *Store) ReplaceAgentTasks(ctx context.Context, projectID, turnID string, tasks []AgentTask) error {
-	sqlDB, err := s.conn()
-	if err != nil {
-		return err
-	}
-	tx, err := sqlDB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sys_agent_tasks WHERE project_id=? AND turn_id=?`, projectID, turnID); err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	for i, task := range tasks {
-		if task.ID == "" {
-			task.ID = uuid.NewString()
+	_, err := execTx(ctx, s, func(ctx context.Context, tx *sql.Tx) (struct{}, error) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sys_agent_tasks WHERE project_id=? AND turn_id=?`, projectID, turnID); err != nil {
+			return struct{}{}, err
 		}
-		task.ProjectID = projectID
-		task.TurnID = turnID
-		if task.Status == "" {
-			task.Status = TaskStatusPending
+		now := time.Now().UTC()
+		for i, task := range tasks {
+			if task.ID == "" {
+				task.ID = uuid.NewString()
+			}
+			task.ProjectID = projectID
+			task.TurnID = turnID
+			if task.Status == "" {
+				task.Status = TaskStatusPending
+			}
+			if task.DependsJSON == "" {
+				task.DependsJSON = "[]"
+			}
+			if task.Version <= 0 {
+				task.Version = 1
+			}
+			if task.CreatedAt.IsZero() {
+				task.CreatedAt = now
+			}
+			task.UpdatedAt = now
+			if task.Seq == 0 {
+				task.Seq = int64(i + 1)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sys_agent_tasks(
+				id, project_id, turn_id, thread_id, seq, target_kind, target_id, instruction,
+				depends_json, status, attempt, run_id, assignee_id, reply_text, reply_outcome,
+				replied_by, error_code, version, created_at, updated_at)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				task.ID, task.ProjectID, task.TurnID, task.ThreadID, task.Seq, task.TargetKind,
+				task.TargetID, task.Instruction, task.DependsJSON, task.Status, task.Attempt,
+				task.RunID, task.AssigneeID, task.ReplyText, task.ReplyOutcome, task.RepliedBy,
+				task.ErrorCode, task.Version, task.CreatedAt, task.UpdatedAt); err != nil {
+				return struct{}{}, err
+			}
 		}
-		if task.DependsJSON == "" {
-			task.DependsJSON = "[]"
-		}
-		if task.Version <= 0 {
-			task.Version = 1
-		}
-		if task.CreatedAt.IsZero() {
-			task.CreatedAt = now
-		}
-		task.UpdatedAt = now
-		if task.Seq == 0 {
-			task.Seq = int64(i + 1)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sys_agent_tasks(
-			id, project_id, turn_id, thread_id, seq, target_kind, target_id, instruction,
-			depends_json, status, attempt, run_id, assignee_id, reply_text, reply_outcome,
-			replied_by, error_code, version, created_at, updated_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			task.ID, task.ProjectID, task.TurnID, task.ThreadID, task.Seq, task.TargetKind,
-			task.TargetID, task.Instruction, task.DependsJSON, task.Status, task.Attempt,
-			task.RunID, task.AssigneeID, task.ReplyText, task.ReplyOutcome, task.RepliedBy,
-			task.ErrorCode, task.Version, task.CreatedAt, task.UpdatedAt); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.notifyWrite(ctx)
-	return nil
+		return struct{}{}, nil
+	})
+	return err
 }
 
 // ListHumanAgentTasks 列出指派给某人的待办（assignee 为空表示不按人过滤）。
@@ -211,11 +196,6 @@ func (s *Store) CountPendingHumanTasks(ctx context.Context, projectID, assignee 
 // UpdateAgentTask 以版本 CAS 更新任务；expectedVersion<=0 表示不校验版本。
 // 只更新可写字段：状态、run、重试次数、回复、错误码。
 func (s *Store) UpdateAgentTask(ctx context.Context, t AgentTask, expectedVersion int64) (AgentTask, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentTask{}, connErr
-	}
-
 	query := `UPDATE sys_agent_tasks SET status=?, attempt=?, run_id=?, assignee_id=?, reply_text=?,
 		reply_outcome=?, replied_by=?, error_code=?, version=version+1, updated_at=?
 		WHERE project_id=? AND id=?`
@@ -225,33 +205,24 @@ func (s *Store) UpdateAgentTask(ctx context.Context, t AgentTask, expectedVersio
 		query += ` AND version=?`
 		args = append(args, expectedVersion)
 	}
-	res, err := sqlDB.ExecContext(ctx, query, args...)
-	if err != nil {
+	if err := s.execAffectOne(ctx, query, args...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if expectedVersion > 0 {
+				return AgentTask{}, ErrTurnConflict
+			}
+			return AgentTask{}, ErrTaskNotFound
+		}
 		return AgentTask{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if expectedVersion > 0 {
-			return AgentTask{}, ErrTurnConflict
-		}
-		return AgentTask{}, ErrTaskNotFound
-	}
-	s.notifyWrite(ctx)
 	return s.GetAgentTask(ctx, t.ProjectID, t.ID)
 }
 
 // AppendAgentTaskRun 记录任务的一次运行尝试（保留历史，不覆盖）。
 func (s *Store) AppendAgentTaskRun(ctx context.Context, r AgentTaskRun) error {
-	return s.onConn(func(sqlDB *sql.DB) error {
-
-		if _, err := sqlDB.ExecContext(ctx,
-			`INSERT INTO sys_agent_task_runs(project_id, task_id, attempt, run_id, status, created_at)
+	return s.execNotify(ctx,
+		`INSERT INTO sys_agent_task_runs(project_id, task_id, attempt, run_id, status, created_at)
 		 VALUES(?, ?, ?, ?, ?, ?)`,
-			r.ProjectID, r.TaskID, r.Attempt, r.RunID, r.Status, time.Now().UTC()); err != nil {
-			return err
-		}
-		s.notifyWrite(ctx)
-		return nil
-	})
+		r.ProjectID, r.TaskID, r.Attempt, r.RunID, r.Status, time.Now().UTC())
 }
 
 // MarshalAgentTaskDepends 把依赖任务 ID 列表序列化成 depends_json。

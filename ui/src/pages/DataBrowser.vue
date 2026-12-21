@@ -159,7 +159,6 @@ import { api } from '@/services/api'
 import type { BiWidget } from '@/services/types'
 import { useProjectStore } from '@/stores/project'
 import { useCanWrite } from '@/composables/useCanWrite'
-import { errorMessage } from '@/utils/format'
 import { downloadBlob } from '@/utils/download'
 import { COLLECTION_TRAITS, MAX_WIDGETS, useBiDashboard } from '@/composables/useBiDashboard'
 import { useBiDataSource } from '@/composables/useBiDataSource'
@@ -182,6 +181,7 @@ import BiWidgetEditor from '@/components/bi/BiWidgetEditor.vue'
 import BiDetailTable from '@/components/bi/BiDetailTable.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { runAction } from '@/utils/action'
 
 const { t } = useI18n()
 const project = useProjectStore()
@@ -412,12 +412,10 @@ async function onAction(action: DataAction) {
 async function exportData(format: 'csv' | 'json') {
   const c = collectionName.value
   if (!projectId.value || !ds.databaseId.value || !c) return
-  try {
+  await runAction(async () => {
     const blob = await api.db.exportCollection(projectId.value, ds.databaseId.value, c, format, { filter: globalFilter.value || undefined })
     downloadBlob(blob, `${c}.${format}`)
-  } catch (error) {
-    toast.error(errorMessage(error, t('pages.dataBrowser.exportFailed')))
-  }
+  }, t('pages.dataBrowser.exportFailed'))
 }
 // 测试专用的只读观察点：页面状态本身不对外，但集成测试需要读到「当前数据源 / 全局条件」并驱动加载链。
 defineExpose({ ds, globalFilter, chips, range, refreshKey, exportData, onAction })

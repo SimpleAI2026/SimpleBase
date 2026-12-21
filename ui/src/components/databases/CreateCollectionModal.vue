@@ -7,30 +7,19 @@
     @ok="submit"
     @update:open="emit('update:open', $event)"
   >
-    <Field :data-invalid="nameError ? true : undefined">
-      <FieldLabel for="collection-name">{{ t('components.createCollection.name') }}</FieldLabel>
-      <Input
-        id="collection-name"
-        v-model="name"
-        :placeholder="t('components.createCollection.namePlaceholder')"
-        :aria-invalid="nameError ? true : undefined"
-        @keydown.enter="submit"
-      />
-      <FieldDescription v-if="nameError">{{ nameError }}</FieldDescription>
-    </Field>
+    <TextField id="collection-name" v-model="name" :label="t('components.createCollection.name')" :placeholder="t('components.createCollection.namePlaceholder')" :error="nameError" :aria-invalid="nameError ? true : undefined" @keydown.enter="submit" />
   </SbModal>
 </template>
 
 <script setup lang="ts">
-import { errorMessage } from '@/utils/format'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import TextField from '@/components/TextField.vue'
 import { api } from '../../services/api'
 import type { DatabaseItem } from '../../services/api'
 import SbModal from '../modal/SbModal.vue'
+import { runAction } from '@/utils/action'
 
 const COLLECTION_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,62}$/
 
@@ -77,16 +66,13 @@ async function submit() {
     return
   }
   submitting.value = true
-  try {
+  await runAction(async () => {
     const trimmed = name.value.trim()
     await api.db.createCollection(props.projectId, props.database.id, trimmed)
     toast.success(t('components.createCollection.created'))
     emit('created', trimmed)
     emit('update:open', false)
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.createCollection.createFailed')))
-  } finally {
+  }, t('components.createCollection.createFailed'))
     submitting.value = false
-  }
 }
 </script>

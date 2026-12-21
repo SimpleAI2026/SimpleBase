@@ -189,8 +189,8 @@ func TestConvTypedNamedTypeFidelity(t *testing.T) {
 	}
 }
 
-// TestPhiMultiPred 覆盖 compilePhi 的多前驱分支（>2 个前驱），
-// 确保预解析后取边值仍与 prevBlock 正确对应。
+// TestPhiMultiPred 覆盖多前驱 Phi（>2 个前驱经边上并行搬运），
+// 确保各前驱边取到的值与来路正确对应。
 func TestPhiMultiPred(t *testing.T) {
 	// switch 产生 3+ 前驱汇聚到同一后继块
 	src := `package main

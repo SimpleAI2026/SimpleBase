@@ -24,7 +24,7 @@
 package api
 
 // r2_error_mapping_test.go：planv6.0 R2-B3 表征测试（提取前先行）。
-// 从旧实现逐条快照 Error() 的哨兵错误映射（59 条：sandbox 11 + 其余 48），
+// 从旧实现逐条快照 Error() 的哨兵错误映射（59 条：sandbox 11 + 其余 48；后续新增的哨兵按源码位置追加），
 // 并锁定「匹配顺序 = 优先级」：同时命中多个哨兵时以源码靠前者为准。
 
 import (
@@ -74,6 +74,7 @@ var r2ErrorSnapshot = []struct {
 	{auth.ErrUserProtected, http.StatusBadRequest, "user_protected", "user is protected"},
 	{auth.ErrInvalidRole, http.StatusBadRequest, "invalid_role", "invalid role"},
 	{auth.ErrWeakPassword, http.StatusBadRequest, "weak_password", "password too weak"},
+	{auth.ErrInvalidUsername, http.StatusBadRequest, "invalid_username", "username must be 1-64 characters: letters, digits, '_', '.', '-', starting with a letter or digit"},
 	{auth.ErrMustChangePasswd, http.StatusLocked, "must_change_password", "password change required"},
 	{auth.ErrInvalidRefreshToken, http.StatusUnauthorized, "invalid_refresh_token", "invalid refresh token"},
 	{auth.ErrSessionRevoked, http.StatusUnauthorized, "session_revoked", "session revoked"},
@@ -116,7 +117,7 @@ var r2ErrorSnapshot = []struct {
 }
 
 func TestR2_ErrorSentinelMappingSnapshot(t *testing.T) {
-	if len(r2ErrorSnapshot) != 61 {
+	if len(r2ErrorSnapshot) != 62 {
 		t.Fatalf("snapshot size=%d", len(r2ErrorSnapshot))
 	}
 	for _, tc := range r2ErrorSnapshot {

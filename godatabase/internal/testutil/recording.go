@@ -146,14 +146,6 @@ func (o *RecordingObserver) Lag(dbID string) (int64, bool) {
 	return value, ok
 }
 
-// CatalogBytes returns the most recently reported catalog size for dbID.
-func (o *RecordingObserver) CatalogBytes(dbID string) (int64, bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	value, ok := o.catalogBytes[dbID]
-	return value, ok
-}
-
 // LastOutcome returns the outcome passed to the most recent CatalogSync call.
 func (o *RecordingObserver) LastOutcome() string {
 	o.mu.Lock()

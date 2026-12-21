@@ -1,9 +1,9 @@
-// 文件说明：protocol.go — ACP（Agent Client Protocol）的 JSON-RPC 2.0 线格式与方法 / 更新类型常量
+// 文件说明：protocol.go — ACP 协议常量与扩展定义（基于 github.com/coder/acp-go-sdk，补充自定义扩展与 elicitation 动作）
 //
 // 用法
 //
 //	ProtocolVersionNumber 作为 initialize 的 protocolVersion；
-//	Method* / Update* / Status* 提供 stdout 分发的字符串常量。
+//	Method* / Update* / Status* / Stop* 引用 SDK 常量，并补齐自定义子代理更新与行过滤内部方法。
 //
 // 调用架构
 //
@@ -11,50 +11,50 @@
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/acp/protocol.go
-//	         │
+//	         │ 依赖
 //	         ▼
-//	[下游] 仅标准库
+//	[下游] github.com/coder/acp-go-sdk
 //	[同包] conn.go, events.go, guardrails.go, linefilter.go, process.go, profile.go, profile_codex.go, runner.go
-//
-// 主要符号
-//
-//	const ProtocolVersionNumber
-//	const MethodInitialize … MethodSessionRequestPermission
-//	const UpdateAgentMessageChunk … UpdateSubagent
-//	const StatusPending … StatusFailed
-//	type rpcError struct{…}
-//	type rpcID
-//	func parseRPCID(raw json.RawMessage) rpcID
 
 package acp
 
 import (
-	"encoding/json"
-	"fmt"
-	"strconv"
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // ProtocolVersionNumber 是 ACP 协议版本号，作为 initialize 的 protocolVersion。
-const ProtocolVersionNumber = 1
+const ProtocolVersionNumber = acpsdk.ProtocolVersionNumber
 
 // 客户端 → Agent 的方法名。
 const (
-	MethodInitialize             = "initialize"
-	MethodSessionNew             = "session/new"
-	MethodSessionLoad            = "session/load"
-	MethodSessionResume          = "session/resume"
-	MethodSessionPrompt          = "session/prompt"
-	MethodSessionCancel          = "session/cancel"
-	MethodSessionSetConfigOption = "session/set_config_option"
+	MethodInitialize             = acpsdk.AgentMethodInitialize
+	MethodSessionNew             = acpsdk.AgentMethodSessionNew
+	MethodSessionLoad            = acpsdk.AgentMethodSessionLoad
+	MethodSessionResume          = acpsdk.AgentMethodSessionResume
+	MethodSessionPrompt          = acpsdk.AgentMethodSessionPrompt
+	MethodSessionCancel          = acpsdk.AgentMethodSessionCancel
+	MethodSessionSetConfigOption = acpsdk.AgentMethodSessionSetConfigOption
 )
 
-// Agent → 客户端的方法名。
+// Agent → 客户端的方法名与内部改写方法名。
 const (
-	MethodSessionUpdate            = "session/update"
-	MethodSessionRequestPermission = "session/request_permission"
+	MethodSessionUpdate            = acpsdk.ClientMethodSessionUpdate
+	MethodSessionRequestPermission = acpsdk.ClientMethodSessionRequestPermission
+	MethodElicitationCreate        = acpsdk.ClientMethodElicitationCreate
+	// MethodSubagent 是行过滤器将 subagent_update 改写后的私有通知方法。
+	MethodSubagent = "_acp/subagent"
+	// MethodFilterOversized 是行过滤器丢弃超长请求后合成的内部请求方法。
+	MethodFilterOversized = "_filter/oversized"
 )
 
-// session/update 的变体名。
+// elicitation/create 的应答动作。
+const (
+	elicitationActionAccept  = "accept"
+	elicitationActionDecline = "decline"
+	elicitationActionCancel  = "cancel"
+)
+
+// session/update 的变体名（SDK 未提供具名常量，保留本地常量）。
 const (
 	UpdateAgentMessageChunk = "agent_message_chunk"
 	UpdateAgentThoughtChunk = "agent_thought_chunk"
@@ -68,54 +68,22 @@ const (
 
 // tool_call 的状态取值。
 const (
-	StatusPending    = "pending"
-	StatusInProgress = "in_progress"
-	StatusCompleted  = "completed"
-	StatusFailed     = "failed"
+	StatusPending    = string(acpsdk.ToolCallStatusPending)
+	StatusInProgress = string(acpsdk.ToolCallStatusInProgress)
+	StatusCompleted  = string(acpsdk.ToolCallStatusCompleted)
+	StatusFailed     = string(acpsdk.ToolCallStatusFailed)
 )
 
 // session/prompt 响应的 stopReason 取值。
 const (
-	StopEndTurn   = "end_turn"
-	StopMaxTokens = "max_tokens"
-	StopCancelled = "cancelled"
-	StopRefusal   = "refusal"
+	StopEndTurn   = string(acpsdk.StopReasonEndTurn)
+	StopMaxTokens = string(acpsdk.StopReasonMaxTokens)
+	StopCancelled = string(acpsdk.StopReasonCancelled)
+	StopRefusal   = string(acpsdk.StopReasonRefusal)
 )
 
 // JSON-RPC 内部错误码：用于把被行过滤丢弃的请求替换成一条错误响应。
 const rpcInternalError = -32603
 
-// rpcError 是 JSON-RPC 错误对象。
-type rpcError struct {
-	Code    int             `json:"code"`
-	Message string          `json:"message"`
-	Data    json.RawMessage `json:"data,omitempty"`
-}
-
-func (e *rpcError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return fmt.Sprintf("%d: %s", e.Code, e.Message)
-}
-
-// rpcID 是 JSON-RPC 请求标识：数字或字符串。
-type rpcID struct {
-	raw string
-}
-
-// parseRPCID 归一 id，null / 缺失返回零值（表示通知）。
-func parseRPCID(raw json.RawMessage) rpcID {
-	if len(raw) == 0 || string(raw) == "null" {
-		return rpcID{}
-	}
-	return rpcID{raw: string(raw)}
-}
-
-// valid 报告该 id 是否非空。
-func (id rpcID) valid() bool { return id.raw != "" }
-
-// next 返回一个递增的数字 id 字面量。
-func nextRPCID(n int64) json.RawMessage {
-	return json.RawMessage(strconv.FormatInt(n, 10))
-}
+// rpcError 复用 SDK 的 JSON-RPC 错误对象。
+type rpcError = acpsdk.RequestError

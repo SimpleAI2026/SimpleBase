@@ -28,6 +28,7 @@
 //	func (t *translator) handle(raw json.RawMessage, session string) bool
 //	func (t *translator) endTurn(stop string, rpcErr *rpcError)
 //	func (t *translator) usage() Usage
+//	func (t *translator) splitNotice(text string) string   // 本轮正文起点剥离内核告警（NoticeClassifier）
 //
 // 并发：SDK 式的三条 goroutine（读循环分发的通知、prompt、Start）都会进入本结构，
 // 全部状态由 mu 保护。
@@ -118,6 +119,8 @@ type translator struct {
 	messages  []AdapterMessage
 	replaying bool
 	usageAcc  Usage
+	// warn 接收被剥离的内核告警（可选，由 runner 注入其 Warn）。
+	warn func(msg string, err error)
 }
 
 func newTranslator(p Profile, emit EmitFunc, now func() time.Time) *translator {
@@ -229,7 +232,7 @@ func (t *translator) handle(params json.RawMessage, session string) bool {
 		if parent != "" {
 			return true
 		}
-		if text := contentText(u.Content); text != "" {
+		if text := t.splitNotice(contentText(u.Content)); text != "" {
 			t.text.WriteString(text)
 			t.emit(Event{Type: EventToken, Content: text})
 		}
@@ -257,6 +260,28 @@ func (t *translator) handle(params json.RawMessage, session string) bool {
 		t.recordMessage(u)
 	}
 	return true
+}
+
+// splitNotice 在「本轮尚无正文」时剥离 Profile 认出的内核诊断告警，返回应当作为正文的部分。
+// 告警只记日志（经 warn），不写 t.text、不发 token 帧，也就不会进入持久化的助手内容。
+// 本轮已有正文后不再判定：告警只会出现在回复起点，且这样不会误伤模型输出里的相似文字。
+// 调用方持有 t.mu。
+func (t *translator) splitNotice(text string) string {
+	if text == "" || t.text.Len() > 0 {
+		return text
+	}
+	nc, ok := t.profile.(NoticeClassifier)
+	if !ok {
+		return text
+	}
+	notice, rest := nc.SplitNotice(text)
+	if notice == "" {
+		return text
+	}
+	if !t.replaying && t.warn != nil {
+		t.warn("acp: kernel notice dropped from reply: "+notice, nil)
+	}
+	return rest
 }
 
 // recordMessage 保留扩展消息供 ClassifyError 使用。

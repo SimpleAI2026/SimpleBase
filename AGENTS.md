@@ -38,7 +38,7 @@ SimpleBase 是**单写实例**的云端数据库服务：每个项目一个 Duck
 | `godatabase/` | 数据库运行时库；宿主类型经 `internal/dbbridge` 注入 | 仅自身 |
 | `gocloudagent/` | 通用 Agent 运行时：ACP 执行内核（codex-acp）、Plan / 群聊 / MCP / 本地 CLI；宿主能力经 `internal/agentbridge` 注入 | `gosandbox` |
 
-其余目录：`cmd/`（`simplebase` 服务与 CLI、`perfbench` 压测）、`ui/`（控制台与文档站）、`packages/`、`skills/simplebase/`（本地开发与云端重放）、`examples/`（站点与能力用例）、`scripts/`（测试 / 冒烟 / examples-verify）、`docs/`（用户文档）、`bench/agent/`（Python agent 评测）、`bench/perfbench/`（Go HTTP/DB/KV 压测）、`openspec/`（计划与变更规范唯一入口）。
+其余目录：`cmd/`（`simplebase` 服务与 CLI、`perfbench` 压测）、`ui/`（控制台与文档站）、`packages/`、`skills/simplebase/`（本地开发与云端重放）、`examples/`（站点与能力用例）、`scripts/`（测试 / 冒烟 / examples-verify）、`docs/`（用户文档）、`bench/agent/`（Python agent 评测）、`bench/perfbench/`（Go HTTP/DB/KV 压测）、`tools/godb-cli/`（外移出 `godatabase` 模块的本地运维 CLI）、`openspec/`（计划与变更规范唯一入口）。
 
 ## 2. 架构与边界
 
@@ -106,7 +106,7 @@ cmd/simplebase → app（唯一组合根：装配、启动收敛、关停、app 
 - **Plan 与群会话**：Plan 只经 `plan` 工具产生，不得重新引入服务端写死的阶段流水线。`/runs` 只服务固定助手会话；群会话（`dispatch_mode=collaborative`）走 `/turns`，误发 `/runs` 返回 `400 turns_required`。run / 轮次状态机唯一权威在 `gocloudagent/group/state.go`，不在应用层复制。
 - **LLM 错误**：只在最终出口归一化；运行内部保留原始 `*providers.LiteLLMError` 供回退判断。
 - **技能文档**：SimpleBase 技能在 `internal/agentbridge/agentskills/simplebase/` 随宿主 embed；`gocloudagent/skills` 只是通用加载器，不内置平台内容。
-- **gocloudagent 子包**：依赖自下而上 —— `acp → agentcore`；`plan → agentcore`；`group → agentcore, plan`；`cloudagent → acp, agentcore`；`mcp` 只依赖官方 go-sdk；`cli → acp, agentcore, group, mcp, plan`。`cloudagent` 与 `cli` 互不 import。执行内核是外部 codex-acp 子进程，模块内不实现模型流 / 工具调度 / 本机工具。CLI 产物输出到 `build/bin/gocloudagent`，不进服务镜像。
+- **gocloudagent 子包**：依赖自下而上 —— `acp → agentcore`；`plan → agentcore`；`group → agentcore, plan`；`cloudagent → acp, agentcore`；`mcp` 只依赖官方 go-sdk；`cli → acp, agentcore, group, mcp, plan`。`cloudagent` 与 `cli` 互不 import。执行内核是外部 `codex-acp` 子进程（`codex` CLI 本身没有 ACP 模式）；ACP 客户端基于 `github.com/coder/acp-go-sdk v0.20.0`（固定版本，模块内唯一允许的 ACP SDK，其他 ACP SDK 与 Eino 由 `dependency_boundary_test.go` 禁止），不再手写线格式；模块内不实现模型流 / 工具调度 / 本机工具。CLI 产物输出到 `build/bin/gocloudagent`，不进服务镜像。
 - **共享工具**：`internal/utils/` 只放宿主私有零业务依赖工具；与数据库共用的工具在 `godatabase/{atomicfile,hashx,limit,singleflight,sqlval,sqlx}`，不保留副本。
 - **明确不做**：`domain/application/infra` 目录化、按聚合拆 `systemdb`、事件总线 / CQRS / 微服务、通用 `internal/usecase` 树、为关停新增配置项。
 
@@ -122,7 +122,7 @@ cmd/simplebase → app（唯一组合根：装配、启动收敛、关停、app 
 8. **单项目单库与删库**：每项目一个用户库。删库走 `catalog.ProjectDataClearer`：只 DROP 用户表 / 视图 / 序列并清理集合元数据，保留 `__` 内部表（KV）、项目文件、备份；整体删文件仅是无 registry 时的退路。对象键用内部 UUID，不拼用户可控字符串。
 9. **错误映射**：错误走 `WriteError` + 领域错误；不把裸 `errors.New` 交给 `WriteError`（会变 500）。新哨兵加到 `api/httpkit/errors.go` 的 `sentinelErrorMappings`；文案由底层决定的用 `InvalidError`。
 10. **fail-closed**：命令策略 / MCP 策略缺失或出错时拒绝执行；沙盒隔离不可用时不得退回裸执行；委托令牌只带已降权权限。
-11. **dev 双实现一致**：`simplebase dev` 与 `sbdev.py` 的校验文案、动作序列、记账名（`<文件名>`、`seed:<路径>`、`seed-doc:<集合>/<id>`）必须一致，两端测试逐字比对 `internal/sbcli/testdata/dev/*/expect.json`。服务端忽略客户端文档 `id`，去重改用 `_migrations` 记账。
+11. **本地重放唯一实现**：本地重放（清单校验、迁移、SQL 种子、集合种子）只由 `skills/simplebase/scripts/sbdev.py` 承担，`simplebase` CLI 不提供 `dev` 子命令。校验文案、动作序列与记账名（`<文件名>`、`seed:<路径>`、`seed-doc:<集合>/<id>`）保持稳定；服务端忽略客户端文档 `id`，去重改用 `_migrations` 记账。
 12. **停机语义**：`App.Shutdown` 先 `agentrun.BeginShutdown()` 取消在途 run / 轮次，再 `agentrun.Wait(10s)` 收尾；之后新建 run / 轮次 / 群定时返回 503 `service_stopping`。`waiting_human` / `awaiting_plan_confirm` 轮次不动。
 13. **架构门禁是硬门禁**：改 `internal/` 后 `TestArchitectureGate` 必须通过；新增业务 handler 放 `api/<context>http`。
 14. **公开接口必须进入 API 预览**：新增公开路由时同步更新 `internal/api/route_docs.json`：按首个命中的 `modules` 规则归类，并在 `operations` 补中文 `summary` / `description` 与英文 `en` 翻译；删除路由时清理陈旧键。不得只挂路由或在控制台另写接口清单，`route_docs_test.go` 必须通过；新增模块 key 时同步两份语言包的 `pages.apiPreview.modules.*`。
@@ -146,7 +146,7 @@ cmd/simplebase → app（唯一组合根：装配、启动收敛、关停、app 
 ### 脚本与样例
 
 - 兼容 macOS（BSD 工具）与 Linux：毫秒计时用 `python3` / `perl`，不用 `date +%s%3N`；不硬编码个人路径；端口参数化（默认 18xxx，避开 8080）。
-- 对样例跑 `dev apply` / `sbdev.py apply` 会写 `.simplebase/`，验证一律复制到临时目录。
+- 对样例跑 `sbdev.py apply` 会写 `.simplebase/`，验证一律复制到临时目录。
 - 站点清单显式写 `data_model`、只声明一个库、`once` 任务写死 `run_at`。
 - Node ESM 入口守卫用 `realpathSync` 比较 `process.argv[1]` 与 `import.meta.url`。
 
@@ -216,7 +216,7 @@ go run ./cmd/perfbench -suite all -c 32 -n 2000            # suite: http|db|kv|a
 5. 新代码落在正确上下文，未绕过架构门禁；`api` 顶层文件数未无故增加。
 6. 前端未违反 `ui/AGENTS.md` 的样式与组件约定，新状态类用的是 `data-[state=…]`。
 7. 行为变化已有 OpenSpec 变更且 `--strict` 通过。
-8. 动了 `internal/sbcli/dev*`、`sbdev.py`、`examples/*/simplebase.json` 或删库 / 权限逻辑时，额外跑 `go test ./internal/sbcli/ ./internal/app/ ./internal/auth/`、`test_sbdev.py` 与 `scripts/examples-verify/verify.sh`。
+8. 动了 `sbdev.py`、`examples/*/simplebase.json` 或删库 / 权限逻辑时，额外跑 `go test ./internal/sbcli/ ./internal/app/ ./internal/auth/`、`test_sbdev.py` 与 `scripts/examples-verify/verify.sh`。
 
 ## 8. 环境与工具链
 

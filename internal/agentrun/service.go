@@ -58,8 +58,12 @@ type Config struct {
 	LLMConfigured bool
 	// MCPConfigured：外部 MCP 连接器是否装配。
 	MCPConfigured bool
+	// ACPEnabled 是实例配置里的 agent.acp.enabled（只表示开关，不代表执行内核可用）。
+	ACPEnabled bool
 	// ConfirmTimeout：审批等待窗口，零值取 2m。
 	ConfirmTimeout time.Duration
+	// Questions：提问等待表（由 app 先构造并注入 Runtime 与 RuntimeProvider；nil 时自建）。
+	Questions *QuestionHub
 	// PlannerLLM 仅用于 plan / reflect，不参与 ACP 执行。
 	PlannerLLM agentcore.ChatClient
 	// MaxConcurrentDefault 是助手未配置并发上限时的默认值（零值取 3）。
@@ -68,10 +72,24 @@ type Config struct {
 	QueueTimeout time.Duration
 }
 
+// ACP 可用性诊断原因：只用于前端选择提示文案，不参与「能否发起运行」的判定。
+const (
+	// ACPDetailDisabled 表示实例配置关闭了 ACP 运行时。
+	ACPDetailDisabled = "disabled"
+	// ACPDetailExecutorInjected 表示宿主注入了执行器，不依赖外部内核二进制。
+	ACPDetailExecutorInjected = "executor_injected"
+	// ACPDetailRuntimeMissing 表示运行时未装配（系统库未就绪等）。
+	ACPDetailRuntimeMissing = "runtime_not_configured"
+)
+
 // Capabilities 是入口做 503 / 能力判定用的只读快照，全部取自同一个 Service。
 type Capabilities struct {
-	// ACPReady 表示 ACP Agent 二进制可用（探活通过）。
-	ACPReady       bool
+	// ACPEnabled 原样反映 agent.acp.enabled；与 ACPReady 分开，避免把「未启用」当成「内核缺失」。
+	ACPEnabled bool
+	// ACPReady 表示现在可以发起运行：执行器已注入，或运行时已启用且内核可解析。
+	ACPReady bool
+	// ACPDetail 是不可用原因或可用方式（disabled / executor_injected / 探活失败原文）。
+	ACPDetail      string
 	LLMConfigured  bool
 	MCPConfigured  bool
 	LLMSettings    bool // 是否装配了项目模型设置读取（ListAgentModels 的默认模型）
@@ -83,16 +101,18 @@ type Capabilities struct {
 
 // Service 是 Agent 协作上下文的应用服务：固定助手会话的 run、协作群轮次、群定时、审批与事件环。
 type Service struct {
-	cfg      Config
-	ports    Ports
-	runtime  *cloudagent.Runtime
-	events   *runEventHub
-	confirms *ConfirmHub
+	cfg       Config
+	ports     Ports
+	runtime   *cloudagent.Runtime
+	events    *runEventHub
+	confirms  *ConfirmHub
+	questions *QuestionHub
 	// llm 是计划器（Planner）用的最小 Chat 客户端；不参与 run 执行。
 	llm agentcore.ChatClient
 	// scheduler 是进程内并发调度器；queueCancels 登记排队中 run 的取消入口。
 	scheduler    *runScheduler
 	queueCancels sync.Map // runID → context.CancelFunc
+	runObservers sync.Map // runID → func(cloudagent.Event)
 
 	root   context.Context
 	cancel context.CancelFunc
@@ -111,8 +131,12 @@ func NewService(cfg Config, ports Ports, runtime *cloudagent.Runtime, confirms *
 	if confirms == nil {
 		confirms = NewConfirmHub()
 	}
+	questions := cfg.Questions
+	if questions == nil {
+		questions = NewQuestionHub()
+	}
 	return &Service{
-		cfg: cfg, ports: ports, runtime: runtime, events: newRunEventHub(), confirms: confirms,
+		cfg: cfg, ports: ports, runtime: runtime, events: newRunEventHub(), confirms: confirms, questions: questions,
 		root: root, cancel: cancel, llm: cfg.PlannerLLM, scheduler: newRunScheduler(),
 	}
 }
@@ -135,9 +159,21 @@ func (s *Service) Capabilities() Capabilities {
 	if provider := s.provider(); provider != nil && provider.Settings != nil {
 		caps.LLMSettings = true
 	}
-	if s.runtime != nil {
-		if ok, _ := s.runtime.Capabilities(); ok {
+	caps.ACPEnabled = s.cfg.ACPEnabled
+	switch {
+	case s.runtime == nil:
+		caps.ACPDetail = ACPDetailRuntimeMissing
+	case s.runtime.Executor != nil:
+		// 注入执行器（测试或宿主自定义执行内核）时不需要外部二进制。
+		caps.ACPReady = true
+		caps.ACPDetail = ACPDetailExecutorInjected
+	case !s.cfg.ACPEnabled:
+		caps.ACPDetail = ACPDetailDisabled
+	default:
+		if ok, reason := s.runtime.Capabilities(); ok {
 			caps.ACPReady = true
+		} else {
+			caps.ACPDetail = reason
 		}
 	}
 	return caps

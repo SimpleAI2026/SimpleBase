@@ -2,15 +2,23 @@ import type { ComputedRef, Ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { api } from '@/services/api'
 import { t } from '@/locales'
-import type { AgentTag, AgentThread, AgentThreadCreateOptions, ChatMsg } from '@/services/types'
+import type { AgentTag, AgentThread, ChatMsg } from '@/services/types'
 import { toChatMessages } from '@/utils/chat-messages'
-import { errorMessage } from '@/utils/format'
 import type { useAgentConversation } from '@/composables/useAgentConversation'
 import type { useAgentCollaboration } from '@/composables/useAgentCollaboration'
 import type { useAgentWorkspace } from '@/composables/useAgentWorkspace'
+import { createThreadResumer } from '@/composables/agent-thread-resume'
+import { createThreadActions } from '@/composables/agent-thread-actions'
 
 /** 当前群首屏 / 续页的单页条数（侧栏预取其他群沿用 workspace 默认值）。 */
 export const SECTION_PAGE_SIZE = 50
+
+/** 首屏选中：优先地址栏 `?thread=` 命中的会话，否则分区首条。 */
+function pickSectionThread(query: unknown, threads: AgentThread[]): string {
+  const queryId = typeof query === 'string' ? query : ''
+  if (queryId && threads.some((th) => th.id === queryId)) return queryId
+  return threads[0]?.id || ''
+}
 
 /** useLoadState 的 `run` / `settle`：页面把会话加载态传进来，这里只负责驱动。 */
 export interface ThreadLoadRunner {
@@ -62,6 +70,18 @@ export function useThreadNavigation(opts: UseThreadNavigationOptions) {
     return (runId) => byRun.get(runId)
   }
 
+  const { resumeActiveRun } = createThreadResumer({
+    projectId: opts.projectId,
+    threadId: opts.threadId,
+    chatMessages: opts.chatMessages,
+    sending: () => opts.sending.value,
+    conv,
+    collab: () => opts.collab,
+    isCollaborative: () => opts.isCollaborative?.() ?? false,
+    moduleOf: opts.moduleOf,
+    refreshThreads: () => refreshThreads()
+  })
+
   async function loadThreadMessages(id: string): Promise<boolean> {
     const msgs = await api.agentThreads.messages(opts.projectId(), id)
     if (opts.threadId.value !== id) return false
@@ -86,42 +106,6 @@ export function useThreadNavigation(opts: UseThreadNavigationOptions) {
     // 读到空列表而当前明明有消息：多半是落库尚未可见，保留实时气泡，不用空结果把对话擦掉。
     if (!msgs.length && opts.chatMessages.value.length) return
     opts.chatMessages.value = toChatMessages(msgs, opts.moduleOf, taskOfRun())
-  }
-
-  /**
-   * 回到会话时续接后台仍在运行的 run：切换界面只断开 SSE，不取消 run，
-   * 这里查最新一次 run，仍在运行就回放事件并继续跟随。
-   */
-  async function resumeActiveRun(id: string) {
-    if (opts.sending.value) return
-    const projectId = opts.projectId()
-    if (opts.collab && opts.isCollaborative?.()) {
-      const turns = await api.agentThreads.turns(projectId, id, 1).catch(() => [])
-      const latest = turns?.[0]
-      if (opts.threadId.value !== id || opts.sending.value) return
-      if (latest) {
-        // 未终态：续接实时流；failed / interrupted：只刷新快照，让「继续本轮」入口出现（不自动续跑）。
-        if (['running', 'planning', 'awaiting_plan_confirm', 'waiting_human', 'failed', 'interrupted'].includes(latest.status)) {
-          await opts.collab.refresh(latest.id)
-        }
-        return
-      }
-    }
-    const runs = await api.agentThreads.runs(projectId, id, 1).catch(() => [])
-    const run = runs?.[0]
-    if (opts.threadId.value !== id || opts.sending.value) return
-    if (!run || (run.status !== 'running' && run.status !== 'queued')) return
-    conv.attach(run.id, {
-      module: opts.moduleOf(run.agent_id),
-      onEnd: () => refreshThreads(),
-      // 事件缓存已过期等：重新拉一次已落库的消息。
-      onError: () => {
-        void api.agentThreads.messages(projectId, id).then((list) => {
-          if (opts.threadId.value !== id || opts.sending.value) return
-          opts.chatMessages.value = toChatMessages(list, opts.moduleOf)
-        }).catch(() => undefined)
-      }
-    })
   }
 
   async function selectThread(id: string) {
@@ -160,9 +144,7 @@ export function useThreadNavigation(opts: UseThreadNavigationOptions) {
       // 项目或分区可能在取数期间切换：workspace 的 seq / isCurrent 守卫让旧响应不落地（返回 null）。
       const threads = await ws.loadFirstPage(sec, SECTION_PAGE_SIZE, () => opts.section.value === sec)
       if (!threads) return false
-      const query = opts.queryThread()
-      const queryId = typeof query === 'string' ? query : ''
-      const selected = queryId && threads.some((th) => th.id === queryId) ? queryId : threads[0]?.id || ''
+      const selected = pickSectionThread(opts.queryThread(), threads)
       if (selected) {
         opts.threadId.value = selected
         opts.replaceQuery({ thread: selected })
@@ -188,58 +170,25 @@ export function useThreadNavigation(opts: UseThreadNavigationOptions) {
     else void loadSectionThreads()
   }
 
-  /**
-   * 新建会话：所有标签都建协作会话，成员与路由规则由标签配置决定；
-   * 会话类型缺省按标签推断（告警 → alert、统计 → statistics、定时 → scheduled）。
-   */
-  async function resetThread() {
-    detachRun()
-    const projectId = opts.projectId()
-    const sec = opts.section.value
-    if (!opts.tags.value.some((item) => item.id === sec)) return
-    const createOpts: AgentThreadCreateOptions = {
-      title: t('nav.agents'),
-      tagId: sec,
-      dispatchMode: 'collaborative',
-      source: 'workspace'
-    }
-    try {
-      const th = await api.agentThreads.create(projectId, createOpts)
-      if (opts.projectId() !== projectId || opts.section.value !== sec) return
-      ws.unshiftThread(sec, th)
-      opts.threadId.value = th.id
-      opts.chatMessages.value = []
-      opts.load.settle(false)
-      opts.replaceQuery({ thread: th.id })
-    } catch (e) {
-      toast.error(errorMessage(e, t('pages.agents.createThreadFailed')))
-    }
-  }
-
-  async function renameThread(id: string, title: string) {
-    try {
-      const renamed = await api.agentThreads.rename(opts.projectId(), id, title)
-      ws.replaceThread(opts.section.value, renamed)
-    } catch (e) { toast.error(errorMessage(e, t('pages.agents.renameFailed'))) }
-  }
-
-  async function removeThread(id: string) {
-    void opts.stop()
-    try {
-      await api.agentThreads.remove(opts.projectId(), id)
-      ws.removeThread(opts.section.value, id)
-      if (opts.threadId.value === id) {
-        opts.threadId.value = ''
-        // 分区还有会话就切首条；否则回到总览空态（不再自动建会话）。
-        if (opts.sectionThreads.value.length) await selectThread(opts.sectionThreads.value[0].id)
-      }
-    } catch (e) { toast.error(errorMessage(e, t('pages.agents.deleteThreadFailed'))) }
-  }
-
   /** run 结束后刷新当前分区列表（标题/预览可能变化）；失败静默，保留本地新建但服务端未收录的会话。 */
   function refreshThreads() {
     void ws.refreshFirstPage(opts.section.value, SECTION_PAGE_SIZE)
   }
+
+  const { resetThread, renameThread, removeThread } = createThreadActions({
+    projectId: opts.projectId,
+    tags: opts.tags,
+    section: opts.section,
+    threadId: opts.threadId,
+    chatMessages: opts.chatMessages,
+    sectionThreads: opts.sectionThreads,
+    ws,
+    settle: (hasData) => opts.load.settle(hasData),
+    replaceQuery: (patch) => opts.replaceQuery(patch),
+    detachRun,
+    stop: () => opts.stop(),
+    selectThread
+  })
 
   /** 侧栏新建会话：按钮带群 ID，先切分区再建。 */
   async function createThreadInGroup(id: string) {

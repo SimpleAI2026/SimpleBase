@@ -112,7 +112,6 @@ import { api } from '@/services/api'
 import type { McpBuiltinServer, McpServer } from '@/services/types'
 import { useProjectStore } from '@/stores/project'
 import { useAuthStore } from '@/stores/auth'
-import { errorMessage } from '@/utils/format'
 import { useLoadState } from '@/composables/useLoadState'
 import SbAsyncRegion from '@/components/SbAsyncRegion.vue'
 import SbRefreshButton from '@/components/SbRefreshButton.vue'
@@ -125,6 +124,8 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { runAction } from '@/utils/action'
+import { isFeatureDisabled } from '@/utils/api-errors'
 
 const { t } = useI18n()
 const project = useProjectStore()
@@ -180,47 +181,44 @@ function openEdit(item: McpServer) {
 async function toggle(item: McpServer, enabled: boolean) {
   if (!auth.canWrite || toggling.value.has(item.id)) return
   toggling.value.add(item.id)
-  try {
+  await runAction(async () => {
     const updated = await api.mcpServers.update(projectId.value, item.id, { enabled })
     Object.assign(item, updated)
     toast.success(t('components.mcpServers.saved'))
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.mcpServers.saveFailed')))
-  } finally {
+  }, t('components.mcpServers.saveFailed'))
     toggling.value.delete(item.id)
-  }
 }
 
 async function test(item: McpServer) {
   if (testing.value.has(item.id)) return
   testing.value.add(item.id)
-  try {
-    const res = await api.mcpServers.test(projectId.value, item.id)
-    if (res.ok) {
-      toast.success(t('components.mcpServers.testOk', { n: res.tools.length }))
-    } else {
-      // 错误只回稳定分类，不回上游原文。
-      toast.error(t('components.mcpServers.testFailed'))
+  await runAction(async () => {
+    try {
+      const res = await api.mcpServers.test(projectId.value, item.id)
+      if (res.ok) {
+        toast.success(t('components.mcpServers.testOk', { n: res.tools.length }))
+      } else {
+        // 错误只回稳定分类，不回上游原文。
+        toast.error(t('components.mcpServers.testFailed'))
+      }
+    } catch (e) {
+      // 宿主未启用 MCP 运行时（503 mcp_disabled）：按码给本地化说明，不透出英文原文。
+      if (!isFeatureDisabled(e, 'mcp_disabled')) throw e
+      toast.error(t('components.mcpServers.runtimeDisabled'))
     }
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.mcpServers.testFailed')))
-  } finally {
+  }, t('components.mcpServers.testFailed'))
     testing.value.delete(item.id)
-  }
 }
 
 async function remove(item: McpServer) {
   if (!auth.canWrite || removing.value.has(item.id)) return
   removing.value.add(item.id)
-  try {
+  await runAction(async () => {
     await api.mcpServers.remove(projectId.value, item.id)
     toast.success(t('components.mcpServers.deleted'))
     await load()
-  } catch (e) {
-    toast.error(errorMessage(e, t('components.mcpServers.deleteFailed')))
-  } finally {
+  }, t('components.mcpServers.deleteFailed'))
     removing.value.delete(item.id)
-  }
 }
 
 watch(

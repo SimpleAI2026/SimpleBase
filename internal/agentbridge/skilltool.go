@@ -218,7 +218,7 @@ func skillRejectionMessage(skills []string, resource string) string {
 
 // splitLeadingCommand 把 argv[0] 里的空白分开的资源 / 子命令拆成独立段（只拆首段，且不动以 - 开头的段）。
 func splitLeadingCommand(argv []string) []string {
-	if len(argv) == 0 || strings.ContainsAny(argv[0], " \t\n") == false || strings.HasPrefix(argv[0], "-") {
+	if len(argv) == 0 || !strings.ContainsAny(argv[0], " \t\n") || strings.HasPrefix(argv[0], "-") {
 		return argv
 	}
 	parts := strings.Fields(argv[0])

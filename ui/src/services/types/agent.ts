@@ -1,14 +1,5 @@
 // 云助手域契约：助手 / 会话 / 标签 / 协作轮次 / 审批 / MCP / 流式事件。
 
-export interface LlmMessage {
-  role: 'system' | 'user' | 'assistant' | 'tool' | string
-  content: string
-  /** 仅 assistant 消息：模型发起过的工具调用（OpenAI 形状） */
-  tool_calls?: LlmToolCall[]
-  /** 仅 tool 消息：对应哪一次调用 */
-  tool_call_id?: string
-}
-
 /** LlmToolCall 是 OpenAI 的工具调用形状；Arguments 是 JSON 字符串，不是对象。 */
 export interface LlmToolCall {
   id: string
@@ -27,12 +18,6 @@ export interface LlmTool {
     description?: string
     parameters?: Record<string, unknown>
   }
-}
-
-export interface LlmTokenUsage {
-  prompt_tokens?: number
-  completion_tokens?: number
-  total_tokens?: number
 }
 
 export interface LlmStreamConnection {
@@ -112,6 +97,8 @@ export interface AgentToolCallCard {
 export interface ChatMsg {
   /** 服务端消息 id（历史消息）；实时气泡为空。 */
   id?: string
+  /** 产出该气泡的 run id（历史消息来自落库，实时气泡来自 run 帧）：刷新后重试 / 继续要用。 */
+  runId?: string
   role: 'user' | 'assistant' | 'tool'
   content: string
   toolCalls?: AgentToolCallCard[]
@@ -215,8 +202,12 @@ export interface AgentWorkspaceCapabilities {
   maxInstruction: number
   confirmPolicies: string[]
   threadKinds: AgentThreadKind[]
-  /** SSE 协议版本；当前运行时固定为 4（ACP）。读到非 4 必须明确报「前后端版本不匹配」。 */
+  /** 是否启用 ACP 运行时（agent.acp.enabled）。未启用与内核缺失是两件事。 */
+  acpEnabled: boolean
+  /** 当前能否发起运行（执行器注入或内核可用）。false 才是「运行引擎不可用」。 */
   acpReady: boolean
+  /** 不可用原因或可用方式：disabled / executor_injected / 内核探活失败原文。 */
+  acpDetail: string
   /** 项目模型出口（供应商 base_url + key）是否已配置。 */
   llmConfigured: boolean
   /** 执行内核标识（codex-acp）。 */
@@ -322,6 +313,37 @@ export interface AgentPlanConfirmationEvent {
   state: 'required' | 'approved' | 'rejected' | string
   edited: boolean
   version?: number
+}
+
+/** 提问事件里的一个可选项（与后端 cloudagent.EventOption 同形）。 */
+export interface AgentQuestionOption {
+  id: string
+  label: string
+  description?: string
+}
+
+/** question_required 帧：run 停下来等人回答。 */
+export interface AgentQuestionEvent {
+  callId: string
+  title: string
+  body: string
+  options: AgentQuestionOption[]
+  allowFreeText: boolean
+}
+
+/** question_resolved 帧：问题已收口（resolved=false 表示超时 / 取消 / 无法处理）。 */
+export interface AgentQuestionResolvedEvent {
+  callId: string
+  resolved: boolean
+  answer: string
+  reason: string
+}
+
+/** 提交答案（action=submit）或表示无法处理（action=decline）。 */
+export interface AgentQuestionAnswerRequest {
+  action: 'submit' | 'decline'
+  answer?: string
+  optionId?: string
 }
 
 export interface AgentPlanEdit {
@@ -513,15 +535,6 @@ export interface AgentRunMetrics {
   error_code?: string
 }
 
-/** SSE usage 帧原始字段（经 `Number(x || 0)` 兜底，字段可能缺省或为字符串）。 */
-export interface AgentUsageEventWire {
-  duration_ms?: unknown
-  prompt_tokens?: unknown
-  completion_tokens?: unknown
-  reasoning_tokens?: unknown
-  tool_calls?: unknown
-}
-
 export interface AgentRun extends Partial<AgentRunMetrics> {
   id: string
   thread_id: string
@@ -666,6 +679,9 @@ export interface AgentStreamHandlers {
   onToolStart?: (name: string, callId?: string) => void
   onConfirmationRequired?: (callId: string, argv: string[], message: string) => void
   onConfirmationResolved?: (callId: string, approved: boolean) => void
+  /** 提问帧：run 停下来等用户补充信息（不判失败，回答后同一 run 继续）。 */
+  onQuestionRequired?: (ev: AgentQuestionEvent) => void
+  onQuestionResolved?: (ev: AgentQuestionResolvedEvent) => void
   /** SSE v4：extra 带子代理归属与文件变更块（diffs）。 */
   onToolResult?: (name: string, content: string, callId?: string, durationMs?: number, isError?: boolean, truncated?: boolean, extra?: AgentToolResultExtra) => void
   /** 工具执行心跳：长工具期间周期推送。 */
@@ -723,17 +739,10 @@ export interface AgentInsight {
   module: string
   identityMode: AgentIdentityMode
   framework: string
-  runs: number
-  active: number
-  promptTokens: number
-  completionTokens: number
-  cachedTokens: number
-  reasoningTokens: number
   totalTokens: number
-  avgDurationMs: number
 }
 
-/** 集群门户的窗口汇总（指标 + 按助手分布 + 实时队列）。 */
+/** 集群门户的窗口汇总（指标 + 按助手消耗）。 */
 export interface AgentInsights {
   period: string
   stats: AgentRunStats
@@ -741,7 +750,6 @@ export interface AgentInsights {
   tokens: number
   successRate: number
   agents: AgentInsight[]
-  queue: RunListItem[]
 }
 
 /** 单次运行（runDTO 全字段）。 */

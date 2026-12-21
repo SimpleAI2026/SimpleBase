@@ -15,7 +15,6 @@ package interp
 import (
 	"fmt"
 	"go/token"
-	"go/types"
 	"reflect"
 
 	"github.com/linkxzhou/SimpleBase/gofunction/value"
@@ -53,6 +52,11 @@ func operandGetter(l *funcLayout, v ssa.Value) func(fr *frame) value.Value {
 	if s, ok := trySlot(l, v); ok {
 		return slotGetterOf(s)
 	}
+	if r, ok := l.regOf(v); ok {
+		// 标量值被对象类指令读取：边界装箱（快路径指令直接用寄存器，不经此处）
+		box := l.regCodec[r].box
+		return func(fr *frame) value.Value { return box(fr.regs[r]) }
+	}
 	if c, ok := v.(*ssa.Const); ok && c != nil {
 		return constGetter(c)
 	}
@@ -61,10 +65,31 @@ func operandGetter(l *funcLayout, v ssa.Value) func(fr *frame) value.Value {
 }
 
 // compileUnOp 同 runUnOp：操作数经 getter 固化，结果槽位编译期解析。
-func compileUnOp(instr *ssa.UnOp) instrStep {
-	l := layoutOfInstr(instr)
+func compileUnOp(ce *compileEnv, instr *ssa.UnOp) instrStep {
+	if st := compileScalarUnOp(ce, instr); st != nil {
+		return st // 标量一元运算：直接读写寄存器（scalarimm.go）
+	}
+	if st := compileScalarLoad(ce, instr); st != nil {
+		return st // 标量经指针读取：零分配（memscalar.go）
+	}
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	s, ok := trySlot(l, instr)
+	if instr.Op == token.MUL && scalarOf(instr.Type()).kind == skNone {
+		// 非标量解引用必须是值拷贝：视图会让 `a[0], a[1] = a[1], a[0]`
+		// 这类先读后写的语句读到被覆盖的值（baseline.md §4.3）。
+		// 标量结果落寄存器，fr.set 解箱时本就是拷贝。
+		if !ok {
+			return func(fr *frame) step {
+				fr.set(instr, loadCopy(gx(fr)))
+				return stepNext
+			}
+		}
+		return func(fr *frame) step {
+			fr.env[s] = loadCopy(gx(fr))
+			return stepNext
+		}
+	}
 	if !ok {
 		return func(fr *frame) step {
 			fr.set(instr, unop(instr, gx(fr)))
@@ -77,12 +102,33 @@ func compileUnOp(instr *ssa.UnOp) instrStep {
 	}
 }
 
-// compileBinOp A2 运算特化：编译期按 (Op, 操作数底层类型) 生成特化
-// 闭包，运行期零 Kind×Op 双重分发，直达 convIntTyped/convUintTyped/
-// convFloatTyped/boolValue。操作数读取经 A1 getter 固化；命名类型
-// （PkgPath != ""）或 string/complex/移位回落通用 binop 链。
-func compileBinOp(instr *ssa.BinOp) instrStep {
-	l := layoutOfInstr(instr)
+// loadCopy 解引用并拷贝出独立副本（Go 的赋值语义）。
+// 空指针解引用（Elem 无效）与不可导出来源的值保持原有视图行为，
+// 让原有的 nil 解引用错误路径与权限边界不变。
+func loadCopy(x value.Value) value.Value {
+	e := x.RValue().Elem()
+	if !e.IsValid() || !e.CanInterface() {
+		return value.RValue{Value: e}
+	}
+	if e.Type() == stringType {
+		// 未命名 string 不可变：快照就是它的值，不必 reflect.New 一个单元再 Set
+		return value.RValue{Value: reflect.ValueOf(e.String())}
+	}
+	c := reflect.New(e.Type()).Elem()
+	c.Set(e)
+	return value.RValue{Value: c}
+}
+
+// compileBinOp 二元运算：标量寄存器快路径（scalarops.go）→ 字符串快路径（compilestr.go）
+// → 通用 binop 链（指针 / 接口 / complex 等比较与运算）。操作数读取经 getter 固化。
+func compileBinOp(ce *compileEnv, instr *ssa.BinOp) instrStep {
+	if st := compileScalarBinOp(ce, instr); st != nil {
+		return st // 标量寄存器快路径（scalarops.go）
+	}
+	if st := compileStringBinOp(ce, instr); st != nil {
+		return st // 字符串 + / 比较快路径（compilestr.go）
+	}
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	gy := operandGetter(l, instr.Y)
 	s, ok := trySlot(l, instr)
@@ -92,222 +138,14 @@ func compileBinOp(instr *ssa.BinOp) instrStep {
 			return stepNext
 		}
 	}
-	if fast, ok := binopSpecialized(instr); ok {
-		return func(fr *frame) step {
-			if v, ok := fast(gx(fr), gy(fr)); ok {
-				fr.env[s] = v
-				return stepNext
-			}
-			fr.env[s] = binop(instr, gx(fr), gy(fr))
-			return stepNext
-		}
-	}
 	return func(fr *frame) step {
 		fr.env[s] = binop(instr, gx(fr), gy(fr))
 		return stepNext
 	}
 }
 
-// binopSpecialized 按 (Op, X 底层类型) 返回免分派的二元运算闭包。
-// 仅覆盖预声明数值类型（含命名类型的底层为基础类型时仍走通用链，
-// 保持类型标识语义——见 convIntTyped 的 PkgPath 守卫说明）。
-func binopSpecialized(instr *ssa.BinOp) (func(x, y value.Value) (value.Value, bool), bool) {
-	if instr.X == nil {
-		return nil, false
-	}
-	bt, ok := instr.X.Type().Underlying().(*types.Basic)
-	if !ok || bt.Info()&types.IsUntyped != 0 {
-		return nil, false
-	}
-	rt := typeChangeCached(instr.Type())
-	if rt.PkgPath() != "" {
-		return nil, false
-	}
-	isInt := func() bool {
-		switch bt.Kind() {
-		case types.Int, types.Int8, types.Int16, types.Int32, types.Int64:
-			return true
-		}
-		return false
-	}
-	isUint := func() bool {
-		switch bt.Kind() {
-		case types.Uint, types.Uint8, types.Uint16, types.Uint32, types.Uint64, types.Uintptr:
-			return true
-		}
-		return false
-	}
-	isFloat := func() bool {
-		return bt.Kind() == types.Float32 || bt.Kind() == types.Float64
-	}
-	switch instr.Op {
-	case token.ADD, token.SUB, token.MUL, token.QUO, token.REM,
-		token.AND, token.OR, token.XOR, token.AND_NOT:
-		if isInt() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a, b := x.Int(), y.Int()
-				switch op {
-				case token.ADD:
-					return convIntTyped(a+b, rt), true
-				case token.SUB:
-					return convIntTyped(a-b, rt), true
-				case token.MUL:
-					return convIntTyped(a*b, rt), true
-				case token.QUO:
-					return convIntTyped(a/b, rt), true
-				case token.REM:
-					return convIntTyped(a%b, rt), true
-				case token.AND:
-					return convIntTyped(a&b, rt), true
-				case token.OR:
-					return convIntTyped(a|b, rt), true
-				case token.XOR:
-					return convIntTyped(a^b, rt), true
-				case token.AND_NOT:
-					return convIntTyped(a&^b, rt), true
-				}
-				return nil, false
-			}, true
-		}
-		if isUint() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a, b := x.Uint(), y.Uint()
-				switch op {
-				case token.ADD:
-					return convUintTyped(a+b, rt), true
-				case token.SUB:
-					return convUintTyped(a-b, rt), true
-				case token.MUL:
-					return convUintTyped(a*b, rt), true
-				case token.QUO:
-					return convUintTyped(a/b, rt), true
-				case token.REM:
-					return convUintTyped(a%b, rt), true
-				case token.AND:
-					return convUintTyped(a&b, rt), true
-				case token.OR:
-					return convUintTyped(a|b, rt), true
-				case token.XOR:
-					return convUintTyped(a^b, rt), true
-				case token.AND_NOT:
-					return convUintTyped(a&^b, rt), true
-				}
-				return nil, false
-			}, true
-		}
-		if isFloat() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a, b := x.Float(), y.Float()
-				switch op {
-				case token.ADD:
-					return convFloatTyped(a+b, rt), true
-				case token.SUB:
-					return convFloatTyped(a-b, rt), true
-				case token.MUL:
-					return convFloatTyped(a*b, rt), true
-				case token.QUO:
-					return convFloatTyped(a/b, rt), true
-				}
-				return nil, false
-			}, true
-		}
-	case token.LSS, token.LEQ, token.GTR, token.GEQ:
-		if isInt() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a, b := x.Int(), y.Int()
-				switch op {
-				case token.LSS:
-					return boolValue(a < b), true
-				case token.LEQ:
-					return boolValue(a <= b), true
-				case token.GTR:
-					return boolValue(a > b), true
-				case token.GEQ:
-					return boolValue(a >= b), true
-				}
-				return nil, false
-			}, true
-		}
-		if isUint() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a, b := x.Uint(), y.Uint()
-				switch op {
-				case token.LSS:
-					return boolValue(a < b), true
-				case token.LEQ:
-					return boolValue(a <= b), true
-				case token.GTR:
-					return boolValue(a > b), true
-				case token.GEQ:
-					return boolValue(a >= b), true
-				}
-				return nil, false
-			}, true
-		}
-		if isFloat() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a, b := x.Float(), y.Float()
-				switch op {
-				case token.LSS:
-					return boolValue(a < b), true
-				case token.LEQ:
-					return boolValue(a <= b), true
-				case token.GTR:
-					return boolValue(a > b), true
-				case token.GEQ:
-					return boolValue(a >= b), true
-				}
-				return nil, false
-			}, true
-		}
-	case token.SHL, token.SHR:
-		// 移位：左操作数决定结果类型，右操作数可为任意整数。
-		// SSA 保证 instr.Type() == X 类型，结果类型特化安全。
-		if isInt() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a := x.Int()
-				b := shiftBy(y)
-				if op == token.SHL {
-					return convIntTyped(a<<b, rt), true
-				}
-				return convIntTyped(a>>b, rt), true
-			}, true
-		}
-		if isUint() {
-			op := instr.Op
-			return func(x, y value.Value) (value.Value, bool) {
-				a := x.Uint()
-				b := shiftBy(y)
-				if op == token.SHL {
-					return convUintTyped(a<<b, rt), true
-				}
-				return convUintTyped(a>>b, rt), true
-			}, true
-		}
-	}
-	return nil, false
-}
-
-// shiftBy 按右操作数实际类型取移位数（Go 语义：可为任意整数类型）。
-func shiftBy(y value.Value) uint64 {
-	switch y.Kind() {
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return y.Uint() & 63
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return uint64(y.Int()) & 63
-	}
-	return 0
-}
-
-func compileMakeInterface(instr *ssa.MakeInterface) instrStep {
-	l := layoutOfInstr(instr)
+func compileMakeInterface(ce *compileEnv, instr *ssa.MakeInterface) instrStep {
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	s, ok := trySlot(l, instr)
 	if !ok {
@@ -322,7 +160,10 @@ func compileMakeInterface(instr *ssa.MakeInterface) instrStep {
 	}
 }
 
-func compileReturn(instr *ssa.Return) instrStep {
+func compileReturn(ce *compileEnv, instr *ssa.Return) instrStep {
+	if st := compileScalarReturn(ce, instr); st != nil {
+		return st // 单个标量返回值走寄存器通道（scalarops.go）
+	}
 	switch len(instr.Results) {
 	case 0:
 		return func(fr *frame) step {
@@ -330,7 +171,7 @@ func compileReturn(instr *ssa.Return) instrStep {
 			return stepReturn
 		}
 	case 1:
-		l := layoutOfInstr(instr)
+		l := ce.lay()
 		g := operandGetter(l, instr.Results[0])
 		return func(fr *frame) step {
 			fr.result = g(fr)
@@ -338,12 +179,33 @@ func compileReturn(instr *ssa.Return) instrStep {
 			return stepReturn
 		}
 	default:
-		l := layoutOfInstr(instr)
+		l := ce.lay()
 		gs := make([]func(fr *frame) value.Value, len(instr.Results))
+		srcReg := make([]int, len(instr.Results)) // 标量结果的寄存器号；对象类为 -1
 		for i, r := range instr.Results {
 			gs[i] = operandGetter(l, r)
+			srcReg[i] = -1
+			if l != nil && scalarOf(r.Type()).isScalar() {
+				if reg, ok := l.operandReg(r); ok {
+					srcReg[i] = reg
+				}
+			}
 		}
 		return func(fr *frame) step {
+			if dst := fr.retDst; dst != nil {
+				// 调用点已预解析落点：结果直接写进调用方的寄存器 / 槽位（不构造元组）
+				c := fr.caller
+				for i := range dst {
+					switch dst[i].kind {
+					case retReg:
+						c.regs[dst[i].idx] = fr.regs[srcReg[i]]
+					case retSlot:
+						c.env[dst[i].idx] = gs[i](fr)
+					}
+				}
+				fr.block = nil
+				return stepReturn
+			}
 			res := make([]value.Value, len(gs))
 			for i, g := range gs {
 				res[i] = g(fr)
@@ -355,44 +217,63 @@ func compileReturn(instr *ssa.Return) instrStep {
 	}
 }
 
-func compileIndexAddr(instr *ssa.IndexAddr) instrStep {
-	l := layoutOfInstr(instr)
+func compileIndexAddr(ce *compileEnv, instr *ssa.IndexAddr) instrStep {
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
-	gi := operandGetter(l, instr.Index)
+	gi := indexGetter(l, instr.Index)
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step {
-			fr.set(instr, value.RValue{Value: containerValue(gx(fr)).Index(int(gi(fr).Int())).Addr()})
+			fr.set(instr, value.RValue{Value: containerValue(gx(fr)).Index(gi(fr)).Addr()})
 			return stepNext
 		}
 	}
 	return func(fr *frame) step {
-		fr.env[s] = value.RValue{Value: containerValue(gx(fr)).Index(int(gi(fr).Int())).Addr()}
+		fr.env[s] = value.RValue{Value: containerValue(gx(fr)).Index(gi(fr)).Addr()}
 		return stepNext
 	}
 }
 
-func compileIndex(instr *ssa.Index) instrStep {
-	l := layoutOfInstr(instr)
+func compileIndex(ce *compileEnv, instr *ssa.Index) instrStep {
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
-	gi := operandGetter(l, instr.Index)
+	gi := indexGetter(l, instr.Index)
 	s, ok := trySlot(l, instr)
+	var slow instrStep
 	if !ok {
-		return func(fr *frame) step {
-			fr.set(instr, value.RValue{Value: containerValue(gx(fr)).Index(int(gi(fr).Int()))})
+		slow = func(fr *frame) step {
+			fr.set(instr, value.RValue{Value: containerValue(gx(fr)).Index(gi(fr))})
+			return stepNext
+		}
+	} else {
+		slow = func(fr *frame) step {
+			fr.env[s] = value.RValue{Value: containerValue(gx(fr)).Index(gi(fr))}
 			return stepNext
 		}
 	}
-	return func(fr *frame) step {
-		fr.env[s] = value.RValue{Value: containerValue(gx(fr)).Index(int(gi(fr).Int()))}
-		return stepNext
+	if st := compileIndexFast(ce, instr, slow); st != nil {
+		return st // 字符串 / 数组值的标量下标快路径（compilemap.go）
 	}
+	return slow
 }
 
-func compileField(instr *ssa.Field) instrStep {
-	l := layoutOfInstr(instr)
+func compileField(ce *compileEnv, instr *ssa.Field) instrStep {
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	idx := reflectFieldIndex(instr.X.Type(), instr.Field)
+	if d, isReg := l.regOf(instr); isReg {
+		// 标量字段：按位模式直接写寄存器，不经 RValue 装箱再拆箱；非结构体值回落通用 Field
+		k := scalarOf(instr.Type()).kind
+		return func(fr *frame) step {
+			x := gx(fr)
+			if rv := x.RValue(); rv.Kind() == reflect.Struct {
+				fr.regs[d] = bitsOfRV(rv.Field(idx), k)
+				return stepNext
+			}
+			fr.set(instr, x.Field(idx))
+			return stepNext
+		}
+	}
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step {
@@ -406,19 +287,19 @@ func compileField(instr *ssa.Field) instrStep {
 	}
 }
 
-func compileFieldAddr(instr *ssa.FieldAddr) instrStep {
-	l := layoutOfInstr(instr)
+func compileFieldAddr(ce *compileEnv, instr *ssa.FieldAddr) instrStep {
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	idx := reflectFieldIndex(deref(instr.X.Type()), instr.Field)
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step {
-			fr.set(instr, value.RValue{Value: gx(fr).Elem().RValue().Field(idx).Addr()})
+			fr.set(instr, value.RValue{Value: gx(fr).RValue().Elem().Field(idx).Addr()})
 			return stepNext
 		}
 	}
 	return func(fr *frame) step {
-		fr.env[s] = value.RValue{Value: gx(fr).Elem().RValue().Field(idx).Addr()}
+		fr.env[s] = value.RValue{Value: gx(fr).RValue().Elem().Field(idx).Addr()}
 		return stepNext
 	}
 }
@@ -426,8 +307,11 @@ func compileFieldAddr(instr *ssa.FieldAddr) instrStep {
 // compileStore 槽位固化 Store。Addr 为 Alloc/FreeVar（局部变量地址）
 // 时读取与写入都走切片索引；Global/IndexAddr 保持原分支逻辑，
 // 仅 Val 经 getter 固化。
-func compileStore(instr *ssa.Store) instrStep {
-	l := layoutOfInstr(instr)
+func compileStore(ce *compileEnv, instr *ssa.Store) instrStep {
+	if st := compileScalarStore(ce, instr); st != nil {
+		return st // 标量经指针写入：零分配（memscalar.go）
+	}
+	l := ce.lay()
 	gv := operandGetter(l, instr.Val)
 	switch addr := instr.Addr.(type) {
 	case *ssa.Alloc, *ssa.FreeVar:
@@ -453,6 +337,16 @@ func compileStore(instr *ssa.Store) instrStep {
 		}
 	default:
 		key := instr.Addr
+		if ia, ok := key.(*ssa.IndexAddr); ok {
+			// 元素写入：下标与容器读取器在编译期构造（原先每次执行都重新构造）
+			gx := operandGetter(l, ia.X)
+			gi := indexGetter(l, ia.Index)
+			return func(fr *frame) step {
+				val := gv(fr)
+				containerValue(gx(fr)).Index(gi(fr)).Set(val.RValue())
+				return stepNext
+			}
+		}
 		return func(fr *frame) step {
 			val := gv(fr)
 			switch addr := key.(type) {
@@ -476,12 +370,6 @@ func compileStore(instr *ssa.Store) instrStep {
 					fr.program.globals[addr] = &val
 					fr.program.globalsMu.Unlock()
 				}
-			case *ssa.IndexAddr:
-				ga := operandGetter(l, addr.Index)
-				gx := operandGetter(l, addr.X)
-				index := int(ga(fr).Int())
-				x := containerValue(gx(fr))
-				x.Index(index).Set(val.RValue())
 			default:
 				addrVal := fr.get(key)
 				if addrVal == nil || !addrVal.IsValid() {
@@ -498,53 +386,58 @@ func compileStore(instr *ssa.Store) instrStep {
 	}
 }
 
-func compileMakeSlice(instr *ssa.MakeSlice) instrStep {
-	l := layoutOfInstr(instr)
+func compileMakeSlice(ce *compileEnv, instr *ssa.MakeSlice) instrStep {
+	l := ce.lay()
 	gl := operandGetter(l, instr.Len)
 	gc := operandGetter(l, instr.Cap)
+	st := newSiteType(instr.Type())
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step {
-			fr.set(instr, value.RValue{Value: reflect.MakeSlice(typeChange(instr.Type()), int(gl(fr).Int()), int(gc(fr).Int()))})
+			fr.set(instr, value.RValue{Value: reflect.MakeSlice(st.reflectType(), int(gl(fr).Int()), int(gc(fr).Int()))})
 			return stepNext
 		}
 	}
 	return func(fr *frame) step {
-		fr.env[s] = value.RValue{Value: reflect.MakeSlice(typeChange(instr.Type()), int(gl(fr).Int()), int(gc(fr).Int()))}
+		fr.env[s] = value.RValue{Value: reflect.MakeSlice(st.reflectType(), int(gl(fr).Int()), int(gc(fr).Int()))}
 		return stepNext
 	}
 }
 
-func compileMakeMap(instr *ssa.MakeMap) instrStep {
-	l := layoutOfInstr(instr)
+func compileMakeMap(ce *compileEnv, instr *ssa.MakeMap) instrStep {
+	l := ce.lay()
+	st := newSiteType(instr.Type())
 	s, ok := trySlot(l, instr)
 	if instr.Reserve == nil {
 		if !ok {
 			return func(fr *frame) step {
-				fr.set(instr, value.RValue{Value: reflect.MakeMap(typeChange(instr.Type()))})
+				fr.set(instr, value.RValue{Value: reflect.MakeMap(st.reflectType())})
 				return stepNext
 			}
 		}
 		return func(fr *frame) step {
-			fr.env[s] = value.RValue{Value: reflect.MakeMap(typeChange(instr.Type()))}
+			fr.env[s] = value.RValue{Value: reflect.MakeMap(st.reflectType())}
 			return stepNext
 		}
 	}
 	gr := operandGetter(l, instr.Reserve)
 	if !ok {
 		return func(fr *frame) step {
-			fr.set(instr, value.RValue{Value: reflect.MakeMapWithSize(typeChange(instr.Type()), int(gr(fr).Int()))})
+			fr.set(instr, value.RValue{Value: reflect.MakeMapWithSize(st.reflectType(), int(gr(fr).Int()))})
 			return stepNext
 		}
 	}
 	return func(fr *frame) step {
-		fr.env[s] = value.RValue{Value: reflect.MakeMapWithSize(typeChange(instr.Type()), int(gr(fr).Int()))}
+		fr.env[s] = value.RValue{Value: reflect.MakeMapWithSize(st.reflectType(), int(gr(fr).Int()))}
 		return stepNext
 	}
 }
 
-func compileMapUpdate(instr *ssa.MapUpdate) instrStep {
-	l := layoutOfInstr(instr)
+func compileMapUpdate(ce *compileEnv, instr *ssa.MapUpdate) instrStep {
+	if st := compileMapUpdateFast(ce, instr); st != nil {
+		return st // 强类型 map 快路径（compilemap.go）
+	}
+	l := ce.lay()
 	gm := operandGetter(l, instr.Map)
 	gk := operandGetter(l, instr.Key)
 	gv := operandGetter(l, instr.Value)
@@ -555,8 +448,8 @@ func compileMapUpdate(instr *ssa.MapUpdate) instrStep {
 	}
 }
 
-func compileExtract(instr *ssa.Extract) instrStep {
-	l := layoutOfInstr(instr)
+func compileExtract(ce *compileEnv, instr *ssa.Extract) instrStep {
+	l := ce.lay()
 	gt := operandGetter(l, instr.Tuple)
 	idx := instr.Index
 	s, ok := trySlot(l, instr)
@@ -582,8 +475,11 @@ func compileExtract(instr *ssa.Extract) instrStep {
 	}
 }
 
-func compileConvert(instr *ssa.Convert) instrStep {
-	l := layoutOfInstr(instr)
+func compileConvert(ce *compileEnv, instr *ssa.Convert) instrStep {
+	if st := compileScalarConvert(ce, instr); st != nil {
+		return st // 标量 ↔ 标量：寄存器内原生转换（scalarconv.go）
+	}
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	s, ok := trySlot(l, instr)
 	if !ok {
@@ -598,8 +494,12 @@ func compileConvert(instr *ssa.Convert) instrStep {
 	}
 }
 
-func compileNext(instr *ssa.Next) instrStep {
-	l := layoutOfInstr(instr)
+func compileNext(ce *compileEnv, instr *ssa.Next) instrStep {
+	if ce != nil && ce.nextPlans[instr] != nil {
+		p := ce.nextPlans[instr]
+		return compileNextFused(ce, instr, p) // 融合：直接写 Extract 落点（compilerange.go）
+	}
+	l := ce.lay()
 	gi := operandGetter(l, instr.Iter)
 	s, ok := trySlot(l, instr)
 	if !ok {
@@ -614,8 +514,11 @@ func compileNext(instr *ssa.Next) instrStep {
 	}
 }
 
-func compileChangeType(instr *ssa.ChangeType) instrStep {
-	l := layoutOfInstr(instr)
+func compileChangeType(ce *compileEnv, instr *ssa.ChangeType) instrStep {
+	if st := compileScalarChangeType(ce, instr); st != nil {
+		return st
+	}
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	s, ok := trySlot(l, instr)
 	if !ok {
@@ -630,8 +533,8 @@ func compileChangeType(instr *ssa.ChangeType) instrStep {
 	}
 }
 
-func compileChangeInterface(instr *ssa.ChangeInterface) instrStep {
-	l := layoutOfInstr(instr)
+func compileChangeInterface(ce *compileEnv, instr *ssa.ChangeInterface) instrStep {
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	s, ok := trySlot(l, instr)
 	if !ok {
@@ -646,24 +549,25 @@ func compileChangeInterface(instr *ssa.ChangeInterface) instrStep {
 	}
 }
 
-func compileMakeChan(instr *ssa.MakeChan) instrStep {
-	l := layoutOfInstr(instr)
+func compileMakeChan(ce *compileEnv, instr *ssa.MakeChan) instrStep {
+	l := ce.lay()
 	gs := operandGetter(l, instr.Size)
+	st := newSiteType(instr.Type())
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step {
-			fr.set(instr, value.RValue{Value: reflect.MakeChan(typeChange(instr.Type()), int(gs(fr).Int()))})
+			fr.set(instr, value.RValue{Value: reflect.MakeChan(st.reflectType(), int(gs(fr).Int()))})
 			return stepNext
 		}
 	}
 	return func(fr *frame) step {
-		fr.env[s] = value.RValue{Value: reflect.MakeChan(typeChange(instr.Type()), int(gs(fr).Int()))}
+		fr.env[s] = value.RValue{Value: reflect.MakeChan(st.reflectType(), int(gs(fr).Int()))}
 		return stepNext
 	}
 }
 
-func compileSend(instr *ssa.Send) instrStep {
-	l := layoutOfInstr(instr)
+func compileSend(ce *compileEnv, instr *ssa.Send) instrStep {
+	l := ce.lay()
 	gc := operandGetter(l, instr.Chan)
 	gx := operandGetter(l, instr.X)
 	return func(fr *frame) step {
@@ -672,8 +576,8 @@ func compileSend(instr *ssa.Send) instrStep {
 	}
 }
 
-func compilePanic(instr *ssa.Panic) instrStep {
-	l := layoutOfInstr(instr)
+func compilePanic(ce *compileEnv, instr *ssa.Panic) instrStep {
+	l := ce.lay()
 	gx := operandGetter(l, instr.X)
 	return func(fr *frame) step {
 		panic(gx(fr).Interface())
@@ -681,35 +585,15 @@ func compilePanic(instr *ssa.Panic) instrStep {
 }
 
 // compileAlloc 同 runAlloc（仅一条指令体，直接复用逻辑并固化槽位写入）。
-func compileAlloc(instr *ssa.Alloc) instrStep {
-	l := layoutOfInstr(instr)
+func compileAlloc(ce *compileEnv, instr *ssa.Alloc) instrStep {
+	l := ce.lay()
 	s, ok := trySlot(l, instr)
 	if !ok {
 		return func(fr *frame) step { return runAlloc(fr, instr) }
 	}
-	elemType := deref(instr.Type())
+	st := newSiteType(deref(instr.Type()))
 	return func(fr *frame) step {
-		fr.env[s] = zero(elemType)
+		fr.env[s] = st.zero()
 		return stepNext
 	}
-}
-
-// layoutOfInstr 取指令所属函数的布局。compileInstr 在 compileProgram
-// 预热阶段被调用（此前 layoutOf 已完成），惰性编译路径同样先建布局；
-// 无所属函数（测试手工构造）时返回 nil，调用方整体走慢路径。
-func layoutOfInstr(instr ssa.Instruction) *funcLayout {
-	if instr == nil || instr.Parent() == nil {
-		return nil
-	}
-	prog := programOf(instr.Parent())
-	if prog == nil {
-		return nil
-	}
-	return prog.layoutOf(instr.Parent())
-}
-
-// programOf 返回 SSA 函数所属的 Program（经进程级注册表反查，
-// 见 compile.go 的 programRegistry）。查不到返回 nil，调用方走慢路径。
-func programOf(fn *ssa.Function) *Program {
-	return lookupProgram(fn)
 }

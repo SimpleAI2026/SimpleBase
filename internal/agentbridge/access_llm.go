@@ -55,32 +55,23 @@ func NewCloudAgentLLM(svc llmgateway.Service) cloudagent.ChatClient {
 func toGatewayRequest(req cloudagent.ChatRequest) llmgateway.Request {
 	msgs := make([]providers.Message, len(req.Messages))
 	for i, m := range req.Messages {
-		pm := providers.Message{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID}
-		for _, tc := range m.ToolCalls {
-			pm.ToolCalls = append(pm.ToolCalls, providers.ToolCall{
-				ID: tc.ID, Type: "function",
-				Function: providers.FunctionCall{Name: tc.Name, Arguments: tc.Arguments},
-			})
+		calls := make([]llmgateway.ToolCallInput, len(m.ToolCalls))
+		for j, tc := range m.ToolCalls {
+			calls[j] = llmgateway.ToolCallInput{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments}
 		}
-		msgs[i] = pm
+		msgs[i] = llmgateway.BuildProviderMessage(m.Role, m.Content, m.ToolCallID, calls)
 	}
-	out := llmgateway.Request{
+	tools := make([]providers.Tool, len(req.Tools))
+	for i, t := range req.Tools {
+		tools[i] = llmgateway.BuildProviderTool(t.Name, t.Description, t.Parameters)
+	}
+	return llmgateway.Request{
 		Model:       req.Model,
 		Messages:    msgs,
+		Tools:       tools,
 		MaxTokens:   req.MaxTokens,
 		Temperature: req.Temperature,
 	}
-	for _, t := range req.Tools {
-		var params any = map[string]any{"type": "object", "properties": map[string]any{}}
-		if len(t.Parameters) > 0 {
-			params = t.Parameters
-		}
-		out.Tools = append(out.Tools, providers.Tool{
-			Type:     "function",
-			Function: providers.FunctionDef{Name: t.Name, Description: t.Description, Parameters: params},
-		})
-	}
-	return out
 }
 
 func (c *llmChatClient) Chat(ctx context.Context, projectID string, req cloudagent.ChatRequest) (cloudagent.ChatResponse, error) {

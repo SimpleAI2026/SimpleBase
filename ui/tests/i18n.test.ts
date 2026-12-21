@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import * as ts from 'typescript'
 import { effectScope } from 'vue'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN'
@@ -31,6 +34,36 @@ describe('i18n 语言包', () => {
     const enKeys = Object.keys(enFlat).sort()
     expect(enKeys).toEqual(zhKeys)
     expect(zhKeys.length).toBeGreaterThan(300)
+  })
+
+  it('TypeScript AST 中没有重复对象键', () => {
+    const duplicateKeys = (source: ts.ObjectLiteralExpression, file: string): string[] => {
+      const duplicates: string[] = []
+      const visit = (object: ts.ObjectLiteralExpression, path: string[]) => {
+        const seen = new Set<string>()
+        for (const property of object.properties) {
+          if (!ts.isPropertyAssignment(property)) continue
+          if (!property.name || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) continue
+          const name = property.name.text
+          if (seen.has(name)) duplicates.push(`${file}: ${[...path, name].join('.')}`)
+          seen.add(name)
+          if (ts.isObjectLiteralExpression(property.initializer)) visit(property.initializer, [...path, name])
+        }
+      }
+      visit(source, [])
+      return duplicates
+    }
+    const offenders: string[] = []
+    for (const name of ['zh-CN.ts', 'en-US.ts']) {
+      const file = resolve(__dirname, '../src/locales', name)
+      const tree = ts.createSourceFile(file, readFileSync(file, 'utf-8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+      const visit = (node: ts.Node) => {
+        if (ts.isObjectLiteralExpression(node)) offenders.push(...duplicateKeys(node, name))
+        ts.forEachChild(node, visit)
+      }
+      visit(tree)
+    }
+    expect(offenders).toEqual([])
   })
 
   it('没有空文案', () => {

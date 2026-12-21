@@ -1,0 +1,117 @@
+// deldecl 按 staticcheck U1000 输出删除未使用的顶层声明（func / type / var / const），
+// 同时带走紧邻的文档注释。字段类发现（"field X is unused"）会被跳过并打印，由人工处理。
+//
+// 用法（文件以 .go.txt 存放，避免被仓库的 go build ./... 当成包）：
+//   mkdir -p /tmp/deldecl && cp deldecl.go.txt /tmp/deldecl/main.go && (cd /tmp/deldecl && printf "module deldecl\n\ngo 1.25\n" > go.mod && go build -o deldecl .)
+//   /tmp/deldecl/deldecl <repoRoot> < staticcheck-output.txt
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+)
+
+var lineRE = regexp.MustCompile(`^(.+?):(\d+):(\d+): (\w+) .* is unused \(U1000\)$`)
+
+type span struct{ from, to int } // 字节偏移 [from,to)
+
+func main() {
+	root := os.Args[1]
+	want := map[string]map[int]string{} // file → line → kind
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		m := lineRE.FindStringSubmatch(sc.Text())
+		if m == nil {
+			continue
+		}
+		ln, _ := strconv.Atoi(m[2])
+		if want[m[1]] == nil {
+			want[m[1]] = map[int]string{}
+		}
+		want[m[1]][ln] = m[4]
+	}
+	for file, lines := range want {
+		path := filepath.Join(root, file)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Println("skip", file, err)
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+		if err != nil {
+			fmt.Println("parse", file, err)
+			continue
+		}
+		off := func(p token.Pos) int { return fset.Position(p).Offset }
+		var cut []span
+		done := map[int]bool{}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				ln := fset.Position(d.Name.Pos()).Line
+				if _, ok := lines[ln]; ok {
+					from := off(d.Pos())
+					if d.Doc != nil {
+						from = off(d.Doc.Pos())
+					}
+					cut = append(cut, span{from, off(d.End())})
+					done[ln] = true
+				}
+			case *ast.GenDecl:
+				if d.Tok == token.IMPORT {
+					continue
+				}
+				hit := 0
+				for _, sp := range d.Specs {
+					var pos token.Pos
+					switch sp := sp.(type) {
+					case *ast.TypeSpec:
+						pos = sp.Name.Pos()
+					case *ast.ValueSpec:
+						pos = sp.Names[0].Pos()
+					}
+					if _, ok := lines[fset.Position(pos).Line]; ok {
+						hit++
+						done[fset.Position(pos).Line] = true
+					}
+				}
+				if hit > 0 && hit == len(d.Specs) {
+					from := off(d.Pos())
+					if d.Doc != nil {
+						from = off(d.Doc.Pos())
+					}
+					cut = append(cut, span{from, off(d.End())})
+				} else if hit > 0 {
+					fmt.Println("PARTIAL GENDECL (manual):", file, fset.Position(d.Pos()).Line)
+				}
+			}
+		}
+		for ln, kind := range lines {
+			if !done[ln] {
+				fmt.Printf("MANUAL: %s:%d (%s)\n", file, ln, kind)
+			}
+		}
+		sort.Slice(cut, func(i, j int) bool { return cut[i].from > cut[j].from })
+		out := src
+		for _, c := range cut {
+			end := c.to
+			for end < len(out) && out[end] == '\n' {
+				end++
+			}
+			out = append(append([]byte{}, out[:c.from]...), out[end:]...)
+		}
+		if err := os.WriteFile(path, out, 0o644); err != nil {
+			fmt.Println("write", err)
+		}
+		fmt.Printf("%s: removed %d decls\n", file, len(cut))
+	}
+}

@@ -32,6 +32,12 @@ async function changeFile(wrapper: Awaited<ReturnType<typeof mountWithApp>>['wra
   await input.trigger('change')
   await flushPromises()
 }
+async function changeFiles(wrapper: Awaited<ReturnType<typeof mountWithApp>>['wrapper'], files: File[]) {
+  const input = wrapper.get('input[type="file"]')
+  Object.defineProperty(input.element, 'files', { value: files, configurable: true })
+  await input.trigger('change')
+  await flushPromises()
+}
 function folderFile(path: string) {
   const file = fileNamed(path.split('/').pop() || path)
   Object.defineProperty(file, 'webkitRelativePath', { value: path, configurable: true })
@@ -432,5 +438,78 @@ describe('S3Manager (对象存储)', () => {
     expect(aborted).toBe(true)
     expect(api.s3.upload).toHaveBeenCalledTimes(1)
     expect(toast.info).toHaveBeenCalledWith('已取消上传，已完成 0 个文件')
+  })
+  it('S3-02：单文件输入支持多选，多个文件按顺序上传并汇总结果', async () => {
+    vi.mocked(toast.error).mockClear()
+    const { wrapper } = await mountWithApp(S3Manager, { stubs: { ...realDialogStubs, ...realAlertDialogStubs } })
+    expect(wrapper.get('input[type="file"]:not([webkitdirectory])').attributes('multiple')).toBeDefined()
+    await changeFiles(wrapper, [fileNamed('a.txt'), fileNamed('中文名.txt'), fileNamed('empty.txt', 0)])
+    expect(api.s3.upload.mock.calls.map((call) => call[1])).toEqual(['a.txt', '中文名.txt', 'empty.txt'])
+    expect(toast.success).toHaveBeenCalledWith('已上传 3 个文件')
+    // 多选沿用当前浏览前缀，与单文件口径一致。
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('S3-02：多选中某个文件超限只拒绝它，其余继续上传并列出失败原因', async () => {
+    const { wrapper } = await mountWithApp(S3Manager, { stubs: { ...realDialogStubs, ...realAlertDialogStubs } })
+    await changeFiles(wrapper, [fileNamed('big.bin', 51 * 1024 * 1024), fileNamed('ok1.txt'), fileNamed('ok2.txt')])
+    expect(api.s3.upload.mock.calls.map((call) => call[1])).toEqual(['ok1.txt', 'ok2.txt'])
+    expect(toast.success).toHaveBeenCalledWith('已上传 2 个文件')
+    const message = vi.mocked(toast.error).mock.calls.map((call) => String(call[0])).find((text) => text.includes('1 个文件上传失败'))
+    expect(message).toContain('big.bin')
+    expect(message).toContain('51.0MB')
+  })
+
+  it('S3-03：多选上传中取消，后续文件不再上传，已完成的保留并在提示里计数', async () => {
+    const { wrapper } = await mountWithApp(S3Manager, { stubs: { ...realDialogStubs, ...realAlertDialogStubs } })
+    let secondAborted = false
+    let call = 0
+    api.s3.upload.mockImplementation(
+      (_pid: string, _key: string, _file: File, _pct: (n: number) => void, signal?: AbortSignal) => {
+        call += 1
+        if (call === 1) return Promise.resolve()
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            secondAborted = true
+            reject(new Error('aborted'))
+          })
+        })
+      }
+    )
+    const input = wrapper.get('input[type="file"]:not([webkitdirectory])')
+    Object.defineProperty(input.element, 'files', { value: [fileNamed('1.txt'), fileNamed('2.txt'), fileNamed('3.txt')], configurable: true })
+    await input.trigger('change')
+    await flushPromises()
+    await clickText(wrapper, '取消上传')
+    await flushPromises()
+    expect(secondAborted).toBe(true)
+    expect(api.s3.upload.mock.calls.map((c) => c[1])).toEqual(['1.txt', '2.txt'])
+    expect(toast.info).toHaveBeenCalledWith('已取消上传，已完成 1 个文件')
+    // 取消后回到可再次上传状态。
+    expect(wrapper.text()).not.toContain('取消上传')
+    expect(wrapper.findAll('button').find((b) => b.text().includes('上传对象'))!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('S3-03：单文件上传同样可取消，请求被中止且界面恢复', async () => {
+    vi.mocked(toast.error).mockClear()
+    const { wrapper } = await mountWithApp(S3Manager, { stubs: { ...realDialogStubs, ...realAlertDialogStubs } })
+    let aborted = false
+    api.s3.upload.mockImplementation(
+      (_pid: string, _key: string, _file: File, _pct: (n: number) => void, signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            aborted = true
+            reject(new Error('aborted'))
+          })
+        })
+    )
+    await changeFile(wrapper, fileNamed('large.bin'))
+    expect(wrapper.text()).toContain('取消上传')
+    await clickText(wrapper, '取消上传')
+    await flushPromises()
+    expect(aborted).toBe(true)
+    expect(toast.info).toHaveBeenCalledWith('已取消上传，已完成 0 个文件')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('取消上传')
   })
 })

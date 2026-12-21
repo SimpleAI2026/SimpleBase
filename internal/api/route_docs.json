@@ -227,36 +227,12 @@
         "description": "Returns tables, views and columns in the database for the console schema panel."
       }
     },
-    "GET /v1/projects/{projectID}/databases/{databaseID}/schema/tables": {
-      "summary": "列出表",
-      "description": "列出数据库中的表与视图及其列定义、主键与行数估算。",
-      "en": {
-        "summary": "List tables",
-        "description": "Lists tables and views with column definitions, primary keys and estimated row counts."
-      }
-    },
-    "GET /v1/projects/{projectID}/databases/{databaseID}/schema/columns": {
-      "summary": "列出列",
-      "description": "返回指定表的列定义（名称、类型、可空、默认值）。",
-      "en": {
-        "summary": "List columns",
-        "description": "Returns column definitions (name, type, nullability, default) of a given table."
-      }
-    },
     "GET /v1/projects/{projectID}/databases/{databaseID}/schema/tables/{table}/rows": {
       "summary": "浏览表数据",
       "description": "分页浏览指定表的数据行，支持按列排序；只读。",
       "en": {
         "summary": "Browse table rows",
         "description": "Paginates rows of a table with optional column ordering; read-only."
-      }
-    },
-    "POST /v1/projects/{projectID}/databases/{databaseID}/schema/tables/{table}/aggregate": {
-      "summary": "表聚合查询",
-      "description": "对指定表执行聚合（group by / count / sum 等）并返回结果，用于数据看板。",
-      "en": {
-        "summary": "Aggregate table",
-        "description": "Runs an aggregation (group by / count / sum ...) over a table and returns the result for dashboards."
       }
     },
     "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections": {
@@ -289,14 +265,6 @@
       "en": {
         "summary": "Delete collection",
         "description": "Deletes the collection with all its documents and field definitions; requires write permission."
-      }
-    },
-    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents": {
-      "summary": "查询文档",
-      "description": "按 filter 条件分页查询集合文档，支持排序、字段投影与 limit / offset。",
-      "en": {
-        "summary": "Query documents",
-        "description": "Queries collection documents with a filter, sorting, field projection and limit / offset pagination."
       }
     },
     "POST /v1/projects/{projectID}/databases/{databaseID}/data/collections/{collection}/documents": {
@@ -395,14 +363,6 @@
         "description": "Bulk imports NDJSON documents into the collection with id-based upsert; bounded by max_import_bytes."
       }
     },
-    "GET /v1/projects/{projectID}/databases/{databaseID}/data/collections/meta/dry-run-view": {
-      "summary": "试算集合视图",
-      "description": "在不落库的情况下试算集合视图（join / 计算字段）的结果结构。",
-      "en": {
-        "summary": "Dry-run collection view",
-        "description": "Computes the result shape of a collection view (joins / computed fields) without persisting anything."
-      }
-    },
     "GET /v1/projects/{projectID}/realtime": {
       "summary": "订阅实时事件",
       "description": "以 SSE 长连接订阅项目的数据变更事件（集合写入、KV 变更等）；不支持在 API 预览中试跑。",
@@ -475,6 +435,14 @@
         "description": "Approves or rejects a pending tool call so the run continues or stops."
       }
     },
+    "POST /v1/projects/{projectID}/agent-runs/{runID}/questions/{callID}": {
+      "summary": "回答助手提问",
+      "description": "对助手向用户发起的提问提交答案（action=submit，可带 answer / option_id）或表示无法处理（action=decline），run 在同一次执行中继续；仅发起人或项目管理员可回答，重复或过期返回 409。",
+      "en": {
+        "summary": "Answer agent question",
+        "description": "Submits an answer (action=submit, with answer / option_id) or declines (action=decline) a question the agent asked the user, and the run continues in the same execution. Only the initiator or a project admin can answer; duplicate or expired answers return 409."
+      }
+    },
     "GET /v1/projects/{projectID}/agent-runs/{runID}/events": {
       "summary": "订阅 run 事件",
       "description": "以 SSE 订阅某个 run 的事件流（消息、工具调用、状态变化）；不支持在 API 预览中试跑。",
@@ -513,14 +481,6 @@
       "en": {
         "summary": "Delete agent tag",
         "description": "Soft-deletes an agent group."
-      }
-    },
-    "GET /v1/projects/{projectID}/agent-tags/{tagID}/events": {
-      "summary": "订阅分组事件",
-      "description": "以 SSE 订阅某个协作群的轮次事件；不支持在 API 预览中试跑。",
-      "en": {
-        "summary": "Stream group events",
-        "description": "Subscribes to a collaboration group's turn events over SSE; not tryable in API Preview."
       }
     },
     "POST /v1/projects/{projectID}/agent-tags/{tagID}/members": {
@@ -921,6 +881,46 @@
       "en": {
         "summary": "Revoke API key",
         "description": "Revokes an API key; requests using it are rejected afterwards."
+      }
+    },
+    "GET /v1/projects/{projectID}/backups": {
+      "summary": "列出备份",
+      "description": "列出项目数据库的备份条目（含引擎、大小与创建时间）。需要项目管理员权限。备份未启用（backup.enabled=false）时本接口返回 503 backup_disabled。",
+      "en": {
+        "summary": "List backups",
+        "description": "Lists the project's database backups with engine, size and creation time. Requires project admin. Returns 503 backup_disabled when backups are not enabled (backup.enabled=false)."
+      }
+    },
+    "POST /v1/projects/{projectID}/backups": {
+      "summary": "立即备份",
+      "description": "为项目数据库创建一份备份快照；大库快照会短暂阻塞写入。需要项目管理员权限且实例可写。备份未启用（backup.enabled=false）时本接口返回 503 backup_disabled。",
+      "en": {
+        "summary": "Create backup",
+        "description": "Creates a backup snapshot of the project database; snapshots of large databases briefly block writes. Requires project admin and a writable instance. Returns 503 backup_disabled when backups are not enabled (backup.enabled=false)."
+      }
+    },
+    "GET /v1/projects/{projectID}/backups/{id}/download": {
+      "summary": "下载备份",
+      "description": "以附件形式下载一份备份快照。需要项目管理员权限。备份未启用（backup.enabled=false）时本接口返回 503 backup_disabled。",
+      "en": {
+        "summary": "Download backup",
+        "description": "Downloads a backup snapshot as an attachment. Requires project admin. Returns 503 backup_disabled when backups are not enabled (backup.enabled=false)."
+      }
+    },
+    "DELETE /v1/projects/{projectID}/backups/{id}": {
+      "summary": "删除备份",
+      "description": "删除一份备份快照，不可撤销。需要项目管理员权限且实例可写。备份未启用（backup.enabled=false）时本接口返回 503 backup_disabled。",
+      "en": {
+        "summary": "Delete backup",
+        "description": "Deletes a backup snapshot; this cannot be undone. Requires project admin and a writable instance. Returns 503 backup_disabled when backups are not enabled (backup.enabled=false)."
+      }
+    },
+    "POST /v1/projects/{projectID}/backups/{id}/restore": {
+      "summary": "恢复备份",
+      "description": "用指定备份覆盖当前项目数据库；引擎、格式、大小或校验不匹配时拒绝。需要项目管理员权限且实例可写。备份未启用（backup.enabled=false）时本接口返回 503 backup_disabled。",
+      "en": {
+        "summary": "Restore backup",
+        "description": "Overwrites the project database with the given backup; rejected on engine, format, size or checksum mismatch. Requires project admin and a writable instance. Returns 503 backup_disabled when backups are not enabled (backup.enabled=false)."
       }
     },
     "GET /v1/projects/{projectID}/audit": {
@@ -1663,10 +1663,10 @@
     },
     "GET /v1/projects/{projectID}/agents/insights": {
       "summary": "云助手集群概览",
-      "description": "返回时间窗口内的集群指标：状态分布、助手数、token 总量、成功率，以及按助手的分布与实时运行队列。period 支持 1h / 24h（默认）/ 7d / 30d / all。",
+      "description": "返回时间窗口内的集群指标：状态分布、助手数、token 总量、成功率，以及按助手的 token 消耗分布。period 支持 1h / 24h（默认）/ 7d / 30d / all。",
       "en": {
         "summary": "Agent fleet insights",
-        "description": "Returns fleet metrics within a time window: status distribution, agent count, total tokens, success rate, per-agent breakdown and the live run queue. period accepts 1h / 24h (default) / 7d / 30d / all."
+        "description": "Returns fleet metrics within a time window: status distribution, agent count, total tokens, success rate, and per-agent token consumption breakdown. period accepts 1h / 24h (default) / 7d / 30d / all."
       }
     },
     "GET /v1/projects/{projectID}/agents/{agentID}/overview": {

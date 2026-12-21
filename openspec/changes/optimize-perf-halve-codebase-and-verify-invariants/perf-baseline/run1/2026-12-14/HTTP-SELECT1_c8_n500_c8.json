@@ -1,0 +1,39 @@
+{
+  "case": "HTTP-SELECT1",
+  "scenario": "c8_n500",
+  "endpoint": "sql.query",
+  "concurrency": 8,
+  "samples": 4464,
+  "errors": 0,
+  "error_codes": {},
+  "duration": "1.528937249s",
+  "rps": 2919.675089948704,
+  "latency_ms": {
+    "p50": 2.637875,
+    "p90": 3.349041,
+    "p95": 3.71975,
+    "p99": 4.423834,
+    "max": 6.918375,
+    "mean": 2.725295867383509
+  },
+  "stage_share_percent": {
+    "acquire": 0.01,
+    "auth": 0.09,
+    "catalog_lookup": 97.15,
+    "db_exec": 2.14,
+    "decode_validate": 0.15,
+    "project_resolve": 0.01,
+    "semaphore": 0.01,
+    "serialize": 0,
+    "total": 11598.85,
+    "unattributed": 0.43,
+    "unattributed_ms": 0
+  },
+  "requests_per_sample": 1,
+  "env": {
+    "cpus": "14",
+    "go": "go1.26.1",
+    "gomaxprocs": "14",
+    "os": "darwin/arm64"
+  }
+}

@@ -9,7 +9,7 @@ import { mount } from '@vue/test-utils'
 import { api, resetApiMocks } from '@/test/api-mock'
 import { dialogTitle, inDialog, installJsdomPolyfills, mountDialog, realDialogStubs, uiStubs } from '@/test/helpers'
 import { useAgentFleet } from '@/composables/useAgentFleet'
-import { useGlobalRunsFeed } from '@/composables/useGlobalRunsFeed'
+import { RUNS_POLL_MS, useGlobalRunsFeed } from '@/composables/useGlobalRunsFeed'
 import { useAgentDetail } from '@/composables/useAgentDetail'
 import { useAgentBuilder } from '@/composables/useAgentBuilder'
 import AgentGuardrailsForm from '@/components/agent/detail/AgentGuardrailsForm.vue'
@@ -44,14 +44,7 @@ const insightRow = {
   module: 'database',
   identityMode: 'delegated' as const,
   framework: 'codex-acp',
-  runs: 4,
-  active: 1,
-  promptTokens: 100,
-  completionTokens: 50,
-  cachedTokens: 10,
-  reasoningTokens: 0,
-  totalTokens: 150,
-  avgDurationMs: 1200
+  totalTokens: 150
 }
 
 const insightsPayload = {
@@ -60,8 +53,7 @@ const insightsPayload = {
   agentCount: 2,
   tokens: 150,
   successRate: 0.6,
-  agents: [insightRow],
-  queue: []
+  agents: [insightRow]
 }
 
 const agentRow = {
@@ -99,7 +91,7 @@ afterEach(() => {
 })
 
 describe('useAgentFleet', () => {
-  it('合并窗口汇总与助手清单，并支持身份模式筛选', async () => {
+  it('加载窗口统计与助手清单，并支持身份模式筛选', async () => {
     api.agents.insights.mockResolvedValue(insightsPayload)
     api.agents.list.mockResolvedValue([agentRow])
     const scope = effectScope()
@@ -111,26 +103,11 @@ describe('useAgentFleet', () => {
     expect(fleet.stats.value.total).toBe(10)
     expect(fleet.rows.value).toHaveLength(1)
     expect(fleet.rows.value[0].description).toBe('只读查询')
-    expect(fleet.rows.value[0].share).toBeCloseTo(1)
 
     fleet.identityFilter.value = 'autonomous'
     expect(fleet.filteredRows.value).toHaveLength(0)
     fleet.identityFilter.value = 'delegated'
     expect(fleet.filteredRows.value).toHaveLength(1)
-
-    scope.stop()
-  })
-
-  it('轮询只刷新统计与队列', async () => {
-    api.agents.insights.mockResolvedValue(insightsPayload)
-    api.agents.list.mockResolvedValue([agentRow])
-    const scope = effectScope()
-    const fleet = scope.run(() => useAgentFleet({ projectId: () => 'p1' }))!
-
-    await fleet.load()
-    await fleet.refresh()
-    expect(api.agents.insights).toHaveBeenCalledTimes(2)
-    expect(api.agents.list).toHaveBeenCalledTimes(1)
 
     scope.stop()
   })
@@ -166,6 +143,154 @@ describe('useGlobalRunsFeed', () => {
     expect(feed.total.value).toBe(45)
     expect(feed.pageCount.value).toBe(3)
 
+    scope.stop()
+  })
+
+  /** 受控的 api.agents.runs 响应：让测试能在「请求在途」时断言状态。 */
+  function deferredRuns() {
+    let resolve!: (value: unknown) => void
+    const promise = new Promise((r) => { resolve = r })
+    return { promise, resolve }
+  }
+  const wireRun = (id: string) => ({
+    id, thread_id: 'th-1', agent_id: 'ag-1', status: 'completed', duration_ms: 1, prompt_tokens: 0,
+    completion_tokens: 0, reasoning_tokens: 0, tool_calls: 0, source: 'manual', cachedTokens: 0,
+    createdAt: '2026-01-01T00:00:00Z'
+  })
+
+  it('请求成功但没有记录时进入空态（回归 A-13：此前恒视为有数据，空表只剩表头）', async () => {
+    api.agents.runs.mockResolvedValue({ runs: [], total: 0 })
+    const scope = effectScope()
+    const feed = scope.run(() => useGlobalRunsFeed({ projectId: () => 'p1' }))!
+
+    await feed.load()
+    expect(feed.state.hasData.value).toBe(false)
+    expect(feed.state.showEmpty.value).toBe(true)
+
+    // 有记录 → 列表；搜索无匹配 → 回到空态；清空条件 → 列表恢复。
+    api.agents.runs.mockResolvedValue({ runs: [wireRun('r1')], total: 1 })
+    await feed.load()
+    expect(feed.state.showEmpty.value).toBe(false)
+    expect(feed.runs.value).toHaveLength(1)
+    api.agents.runs.mockResolvedValue({ runs: [], total: 0 })
+    feed.query.value = '没有的关键字'
+    await feed.reload()
+    expect(feed.state.showEmpty.value).toBe(true)
+    expect(feed.runs.value).toHaveLength(0)
+    api.agents.runs.mockResolvedValue({ runs: [wireRun('r1')], total: 1 })
+    feed.query.value = ''
+    await feed.reload()
+    expect(feed.state.showEmpty.value).toBe(false)
+
+    scope.stop()
+  })
+
+  it('空态下的轮询是静默的：不进入 pending、空态不闪；取回新记录后切到列表', async () => {
+    vi.useFakeTimers()
+    api.agents.runs.mockResolvedValue({ runs: [], total: 0 })
+    const scope = effectScope()
+    const feed = scope.run(() => useGlobalRunsFeed({ projectId: () => 'p1' }))!
+    await feed.load()
+    expect(feed.state.showEmpty.value).toBe(true)
+
+    const tick = deferredRuns()
+    api.agents.runs.mockReturnValueOnce(tick.promise as never)
+    feed.startPolling()
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS)
+    // 请求在途：不能进入 pending（否则空态会被换成不可见占位），空态保持可见。
+    expect(api.agents.runs).toHaveBeenCalledTimes(2)
+    expect(feed.state.pending.value).toBe(false)
+    expect(feed.state.showEmpty.value).toBe(true)
+
+    // 仍为空：什么都不变。
+    tick.resolve({ runs: [], total: 0 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(feed.state.showEmpty.value).toBe(true)
+
+    // 下一个周期取回记录：切换为列表。
+    api.agents.runs.mockResolvedValueOnce({ runs: [wireRun('r2')], total: 1 })
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS)
+    expect(feed.state.showEmpty.value).toBe(false)
+    expect(feed.state.hasData.value).toBe(true)
+    expect(feed.runs.value.map((run) => run.id)).toEqual(['r2'])
+
+    feed.stopPolling()
+    scope.stop()
+  })
+
+  it('空态下的静默轮询失败时不弹错、不进入错误态', async () => {
+    vi.useFakeTimers()
+    api.agents.runs.mockResolvedValue({ runs: [], total: 0 })
+    const scope = effectScope()
+    const feed = scope.run(() => useGlobalRunsFeed({ projectId: () => 'p1' }))!
+    await feed.load()
+
+    api.agents.runs.mockRejectedValueOnce(new Error('boom'))
+    feed.startPolling()
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS)
+    expect(feed.state.showError.value).toBe(false)
+    expect(feed.state.showEmpty.value).toBe(true)
+
+    feed.stopPolling()
+    scope.stop()
+  })
+
+  it('有数据时轮询仍走 state.run（刷新态），不走静默分支', async () => {
+    vi.useFakeTimers()
+    api.agents.runs.mockResolvedValue({ runs: [wireRun('r1')], total: 1 })
+    const scope = effectScope()
+    const feed = scope.run(() => useGlobalRunsFeed({ projectId: () => 'p1' }))!
+    await feed.load()
+
+    const tick = deferredRuns()
+    api.agents.runs.mockReturnValueOnce(tick.promise as never)
+    feed.startPolling()
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS)
+    expect(feed.state.pending.value).toBe(true)
+    expect(feed.state.refreshing.value).toBe(true)
+
+    tick.resolve({ runs: [], total: 0 })
+    await vi.advanceTimersByTimeAsync(0)
+    // 记录被清空后的这一次刷新结果走空态。
+    expect(feed.state.showEmpty.value).toBe(true)
+
+    feed.stopPolling()
+    scope.stop()
+  })
+
+  it('静默轮询的结果在筛选条件变化或有前台加载在途时被丢弃', async () => {
+    vi.useFakeTimers()
+    api.agents.runs.mockResolvedValue({ runs: [], total: 0 })
+    const scope = effectScope()
+    const feed = scope.run(() => useGlobalRunsFeed({ projectId: () => 'p1' }))!
+    await feed.load()
+
+    const stale = deferredRuns()
+    const foreground = deferredRuns()
+    api.agents.runs.mockReturnValueOnce(stale.promise as never)
+    feed.startPolling()
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS)
+
+    // 轮询在途时用户切换了筛选：前台加载接管，旧的静默结果不能覆盖。
+    api.agents.runs.mockReturnValueOnce(foreground.promise as never)
+    feed.status.value = 'failed'
+    await nextTick()
+    expect(feed.state.pending.value).toBe(true)
+    stale.resolve({ runs: [wireRun('stale')], total: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(feed.runs.value).toHaveLength(0)
+
+    // 前台加载在途时，新的 tick 直接跳过，不再发请求。
+    const calls = api.agents.runs.mock.calls.length
+    await vi.advanceTimersByTimeAsync(RUNS_POLL_MS)
+    expect(feed.state.pending.value).toBe(true)
+    expect(api.agents.runs.mock.calls.length).toBe(calls)
+
+    foreground.resolve({ runs: [wireRun('fresh')], total: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(feed.runs.value.map((run) => run.id)).toEqual(['fresh'])
+
+    feed.stopPolling()
     scope.stop()
   })
 
@@ -348,6 +473,7 @@ describe('护栏表单与概览页签', () => {
     expect(text).toContain('4')
     expect(text).toContain('慢查询分析')
     expect(text).toContain('00:04')
+    expect(text).toContain('委托')
   })
 
   it('新建向导：第一步填名称与模块后可进入下一步', async () => {

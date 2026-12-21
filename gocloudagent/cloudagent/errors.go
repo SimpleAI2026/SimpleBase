@@ -58,6 +58,9 @@ func ClassifyError(err error) *RunError {
 		switch {
 		case le.StatusCode == 401 || le.StatusCode == 403 || le.Type == providers.ErrorTypeAuth:
 			return &RunError{Code: "llm_auth_failed", Message: "模型服务鉴权失败"}
+		case le.StatusCode == 400 || le.StatusCode == 422 || le.Type == providers.ErrorTypeValidation:
+			// 请求本身不合法（上下文超长、消息结构错误等）：原样重试只会再失败。
+			return &RunError{Code: "llm_upstream_error", Message: "模型请求被上游拒绝"}
 		case le.StatusCode == 429 || le.Type == providers.ErrorTypeRateLimit:
 			return &RunError{Code: "llm_rate_limited", Message: "模型服务限流，请稍后重试", Retryable: true, Resumable: true}
 		case le.Type == providers.ErrorTypeTimeout:

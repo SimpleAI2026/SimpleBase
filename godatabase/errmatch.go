@@ -7,7 +7,7 @@
 //
 // 调用架构
 //
-//	[上游] godatabase/cache, godatabase/cmd, godatabase/ducklake, godatabase/filedb 等 16 个
+//	[上游] godatabase/cache, tools/godb-cli, godatabase/ducklake, godatabase/filedb 等 16 个
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] godatabase/errmatch.go
@@ -36,5 +36,9 @@ func IsMissingRelation(err error) bool {
 
 // IsTransactionConflict 判断错误是否为 DuckLake 乐观并发冲突（提交失败，语句未生效）。
 func IsTransactionConflict(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "Transaction conflict")
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Transaction conflict") || strings.Contains(msg, "TransactionContext Error: Conflict on")
 }

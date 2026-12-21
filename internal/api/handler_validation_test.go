@@ -37,33 +37,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/linkxzhou/SimpleBase/internal/auth"
 	"github.com/linkxzhou/SimpleBase/internal/catalog"
 )
-
-func setupBareEcho(injectPrincipal, injectProject bool, register func(*echo.Echo)) *echo.Echo {
-	e := echo.New()
-	e.HideBanner = true
-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			ctx := c.Request().Context()
-			if injectPrincipal {
-				ctx = WithPrincipal(ctx, auth.Principal{
-					APIKeyID: "key-test", TenantID: "tenant-1",
-					ProjectIDs:  map[string]struct{}{"proj-1": {}},
-					Permissions: map[auth.Permission]struct{}{auth.DatabaseRead: {}, auth.DatabaseWrite: {}, auth.DatabaseAdmin: {}},
-				})
-			}
-			if injectProject {
-				ctx = WithProjectContext(ctx, ProjectContext{ID: "proj-1", TenantID: "tenant-1"})
-			}
-			c.SetRequest(c.Request().WithContext(ctx))
-			return next(c)
-		}
-	})
-	register(e)
-	return e
-}
 
 func TestProjectsHandler_MoreBranches(t *testing.T) {
 	e := setupProjectsRouter(t, &fakeProjectCatalog{})

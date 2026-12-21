@@ -90,6 +90,7 @@ func TestClassifyErrorRetryableAndResumable(t *testing.T) {
 		{"rate-limit", &providers.LiteLLMError{StatusCode: 429}, "llm_rate_limited", true, true},
 		{"upstream", &providers.LiteLLMError{StatusCode: 502}, "llm_upstream_error", true, true},
 		{"auth", &providers.LiteLLMError{StatusCode: 401}, "llm_auth_failed", false, false},
+		{"validation", &providers.LiteLLMError{StatusCode: 400, Type: providers.ErrorTypeValidation}, "llm_upstream_error", false, false},
 		{"thread-busy", ErrThreadBusy, "agent_thread_busy", true, false},
 		{"generic", errors.New("boom"), "llm_upstream_error", true, true},
 	} {

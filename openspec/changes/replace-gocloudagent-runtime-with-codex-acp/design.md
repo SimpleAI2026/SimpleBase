@@ -291,7 +291,7 @@ agent:
 | 新 | `components/agent/fleet/AgentStatTiles.vue` | 4 指标（助手数 / 活跃 run / 完成率 / token），分段条 + 图例 + 脚注（窗口 / 对比） |
 | 新 | `components/agent/fleet/AgentsSpendCard.vue` | 按助手 token 或估算 $ 占比；无单价时只显示 token |
 | 新 | `components/agent/fleet/AgentCard.vue` | 名称 / slug / 身份模式 / 框架 / 状态 / 占比条 / 活跃数 / 运行与设置 |
-| 新 | `components/agent/fleet/RunningNowCard.vue` | 实时队列（状态图标 + 标题 + 助手 + 来源 + 耗时） |
+| 新 | `components/agent/fleet/RunningNowCard.vue` | 实时队列（状态图标 + 标题 + 助手 + 来源 + 耗时）；随后由 `fix-cloud-agent-console-integration` 按产品要求移除 |
 | 新 | `components/agent/fleet/AgentBuilderModal.vue` | 5 步向导（身份 → 模型与指令 → 工具/MCP 树 → 护栏与并发 → 确认） |
 | 新 | `components/agent/detail/AgentOverviewTab.vue` | 指标卡 + `AgentDurationHistogram.vue` + 最近运行 + 指令与授权只读卡 |
 | 新 | `components/agent/detail/AgentRunsTab.vue` | 状态筛选 + 表格（复用 `TablePager`） |

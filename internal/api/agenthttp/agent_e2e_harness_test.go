@@ -199,16 +199,6 @@ func (f *harnessCLI) Run(_ context.Context, argv []string, _ []string, _ string)
 	}
 }
 
-func (f *harnessCLI) callSnapshot() [][]string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([][]string, 0, len(f.calls))
-	for _, call := range f.calls {
-		out = append(out, append([]string(nil), call...))
-	}
-	return out
-}
-
 // agentHarness 聚合全链路依赖。
 type agentHarness struct {
 	store   *systemdb.Store
@@ -334,6 +324,7 @@ func registerAgentRoutes(e *echo.Echo, h *CloudAgentHandler) {
 func registerAgentRoutesWithHarness(e *echo.Echo, h *CloudAgentHandler, hs *agentHarness) {
 	e.GET("/agents/modules", h.ListModules)
 	e.GET("/agents", h.ListAgents)
+	e.GET("/agents/insights", h.AgentInsights)
 	e.POST("/agents", h.CreateAgent)
 	e.GET("/agents/:agentID", h.GetAgent)
 	e.PATCH("/agents/:agentID", h.PatchAgent)
@@ -349,6 +340,7 @@ func registerAgentRoutesWithHarness(e *echo.Echo, h *CloudAgentHandler, hs *agen
 	e.GET("/agent-runs/active", h.ListActiveRuns)
 	e.POST("/agent-runs/:runID/cancel", h.CancelRun)
 	e.POST("/agent-runs/:runID/confirmations/:callID", h.ConfirmRun)
+	e.POST("/agent-runs/:runID/questions/:callID", h.AnswerQuestion)
 	e.GET("/agent-runs/:runID/events", h.ReplayEvents)
 	e.GET("/agents/models", h.ListAgentModels)
 	e.GET("/agent-tags", h.ListAgentTags)

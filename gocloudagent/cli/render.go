@@ -8,7 +8,7 @@
 //
 // 调用架构
 //
-//	[上游] gocloudagent/cli（command.go / repl.go / group_runner.go）
+//	[上游] gocloudagent/cli（command.go / repl.go）
 //	         │ 调用本包导出 API
 //	         ▼
 //	[本文件] gocloudagent/cli/render.go

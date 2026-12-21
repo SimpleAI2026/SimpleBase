@@ -31,7 +31,6 @@ package systemdb
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -50,11 +49,8 @@ type AgentThread struct {
 	// 空串表示未绑定，读取时按「默认助手」处理，兼容 v47 之前的历史数据。
 	AgentID   string
 	CreatedBy string
-	// StarterTemplate 非空表示这是首页「一句话建应用」的搭建会话（home-starter-prompts-plan §2.4）。
-	// 只由服务端在创建时校验并登记，run 时据此换算技能；不接受消息内容改写。
-	StarterTemplate string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // AgentMessage 是 sys_agent_messages 一行。
@@ -112,19 +108,11 @@ func (s *Store) GetAgentThread(ctx context.Context, projectID, id string) (Agent
 
 // RenameAgentThread 仅修改项目内未归档会话标题。
 func (s *Store) RenameAgentThread(ctx context.Context, projectID, id, title string) (AgentThread, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentThread{}, connErr
-	}
-
-	res, err := sqlDB.ExecContext(ctx, `UPDATE sys_agent_threads SET title=?, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`, title, time.Now().UTC(), id, projectID)
-	if err != nil {
+	if err := s.execAffectOne(ctx,
+		`UPDATE sys_agent_threads SET title=?, updated_at=? WHERE id=? AND project_id=? AND archived_at IS NULL`,
+		title, time.Now().UTC(), id, projectID); err != nil {
 		return AgentThread{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return AgentThread{}, sql.ErrNoRows
-	}
-	s.notifyWrite(ctx)
 	return s.GetAgentThread(ctx, projectID, id)
 }
 
@@ -148,11 +136,6 @@ func (s *Store) PageAgentThreads(ctx context.Context, projectID, agentID, cursor
 
 // PageAgentThreadsFiltered 在 PageAgentThreads 基础上支持标签与会话类型过滤。
 func (s *Store) PageAgentThreadsFiltered(ctx context.Context, projectID string, f AgentThreadFilter, cursor string, limit int) ([]AgentThread, string, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, "", connErr
-	}
-
 	limit = pagelimit.Normalize(limit, 50, 200)
 	query := `SELECT t.id, t.project_id, t.title, COALESCE(t.agent_id, ''), t.created_by, t.created_at, t.updated_at
 		FROM sys_agent_threads t
@@ -182,11 +165,11 @@ func (s *Store) PageAgentThreadsFiltered(ctx context.Context, projectID string, 
 		args = append(args, f.ThreadKind)
 	}
 	if cursor != "" {
-		var n int
-		if err := sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys_agent_threads WHERE id=? AND project_id=?`, cursor, projectID).Scan(&n); err != nil {
+		ok, err := cursorRowExists(ctx, s, "sys_agent_threads", projectID, cursor)
+		if err != nil {
 			return nil, "", err
 		}
-		if n == 0 {
+		if !ok {
 			return nil, "", ErrAgentThreadCursor
 		}
 		const at = `(SELECT updated_at FROM sys_agent_threads WHERE id=? AND project_id=?)`
@@ -228,11 +211,6 @@ func (s *Store) ArchiveAgentThread(ctx context.Context, projectID, id string) er
 
 // AppendAgentMessage 写入一条消息并刷新线程 updated_at / 标题。
 func (s *Store) AppendAgentMessage(ctx context.Context, msg AgentMessage) (AgentMessage, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return AgentMessage{}, connErr
-	}
-
 	now := time.Now().UTC()
 	if msg.ID == "" {
 		msg.ID = uuid.NewString()
@@ -244,21 +222,20 @@ func (s *Store) AppendAgentMessage(ctx context.Context, msg AgentMessage) (Agent
 		msg.ToolCallsJSON = "[]"
 	}
 	msg.CreatedAt = now
-	_, err := sqlDB.ExecContext(ctx,
+	if _, err := s.exec(ctx,
 		`INSERT INTO sys_agent_messages(id, thread_id, project_id, role, content, agent_id, mentions_json, tool_calls_json, run_id, created_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		msg.ID, msg.ThreadID, msg.ProjectID, msg.Role, msg.Content, msg.AgentID, msg.MentionsJSON, msg.ToolCallsJSON, msg.RunID, now)
-	if err != nil {
+		msg.ID, msg.ThreadID, msg.ProjectID, msg.Role, msg.Content, msg.AgentID, msg.MentionsJSON, msg.ToolCallsJSON, msg.RunID, now); err != nil {
 		return AgentMessage{}, err
 	}
 	title := strings.TrimSpace(msg.Content)
 	title = strutil.TruncateRunes(title, 30)
 	if msg.Role == "user" && title != "" {
-		_, _ = sqlDB.ExecContext(ctx,
+		_, _ = s.exec(ctx,
 			`UPDATE sys_agent_threads SET updated_at = ?, title = CASE WHEN title IN ('New thread', '云 Agent', '云助手') THEN ? ELSE title END WHERE id = ?`,
 			now, title, msg.ThreadID)
 	} else {
-		_, _ = sqlDB.ExecContext(ctx, `UPDATE sys_agent_threads SET updated_at = ? WHERE id = ?`, now, msg.ThreadID)
+		_, _ = s.exec(ctx, `UPDATE sys_agent_threads SET updated_at = ? WHERE id = ?`, now, msg.ThreadID)
 	}
 	s.notifyWrite(ctx)
 	return msg, nil
@@ -266,40 +243,16 @@ func (s *Store) AppendAgentMessage(ctx context.Context, msg AgentMessage) (Agent
 
 // ListAgentMessages 按时间顺序列出线程消息。
 func (s *Store) ListAgentMessages(ctx context.Context, projectID, threadID string, limit int) ([]AgentMessage, error) {
-	sqlDB, connErr := s.conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-
 	limit = pagelimit.Normalize(limit, 200, 500)
-	start := time.Now()
-	rows, err := sqlDB.QueryContext(ctx,
-		`SELECT recent.id, recent.thread_id, recent.project_id, recent.role, recent.content, recent.agent_id,
+	return observeList(ctx, s, "list_agent_messages", func(row rowScanner) (AgentMessage, error) {
+		var m AgentMessage
+		err := row.Scan(&m.ID, &m.ThreadID, &m.ProjectID, &m.Role, &m.Content, &m.AgentID, &m.MentionsJSON, &m.ToolCallsJSON, &m.RunID, &m.CreatedAt, &m.RunStatus, &m.ErrorCode, &m.ErrorMessage)
+		return m, err
+	}, `SELECT recent.id, recent.thread_id, recent.project_id, recent.role, recent.content, recent.agent_id,
 		 recent.mentions_json, recent.tool_calls_json, recent.run_id, recent.created_at,
 		 COALESCE(r.status, ''), COALESCE(r.error_code, ''), COALESCE(r.error, '')
 		 FROM (SELECT * FROM sys_agent_messages WHERE project_id = ? AND thread_id = ?
 		       ORDER BY created_at DESC, id DESC LIMIT ?) AS recent
 		 LEFT JOIN sys_agent_runs r ON r.id = recent.run_id AND r.project_id = recent.project_id
 		 ORDER BY recent.created_at ASC, recent.id ASC`, projectID, threadID, int64(limit))
-	s.observeReadPart("list_agent_messages", "query", time.Since(start), err)
-	if err != nil {
-		s.observeRead("list_agent_messages", time.Since(start), 0, err)
-		return nil, err
-	}
-	defer rows.Close()
-	scanStart := time.Now()
-	out := make([]AgentMessage, 0)
-	for rows.Next() {
-		var m AgentMessage
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.ProjectID, &m.Role, &m.Content, &m.AgentID, &m.MentionsJSON, &m.ToolCallsJSON, &m.RunID, &m.CreatedAt, &m.RunStatus, &m.ErrorCode, &m.ErrorMessage); err != nil {
-			s.observeReadPart("list_agent_messages", "scan", time.Since(scanStart), err)
-			s.observeRead("list_agent_messages", time.Since(start), len(out), err)
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	rerr := rows.Err()
-	s.observeReadPart("list_agent_messages", "scan", time.Since(scanStart), rerr)
-	s.observeRead("list_agent_messages", time.Since(start), len(out), rerr)
-	return out, rerr
 }
