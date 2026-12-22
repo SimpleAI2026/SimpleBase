@@ -61,6 +61,8 @@ bwrap 不支持时，将有效映射的 `Reason` 设为明确原因，使两个�
 
 在 `bwrap_args_extra_test.go` 增加目录与文件并存的测试，明确 `/proc/scsi` 使用 tmpfs、`/proc/kcore` 使用 `/dev/null`，并断言不存在旧的目录到文件绑定。golden 用例继续锁定未改场景的完整 argv。
 
+CI 实测补充（run `50979149334`）：`--uidmap` 与 `/proc/scsi` 消失后暴露出归档 `2026-11-26-refactor-module-simplification` 已记录的下游既有问题——Linux 测试把 helper（含 `TestLinuxHelperSetupFailure` 的假脚本）与只读工作区放在默认 `/tmp` 的 `t.TempDir()`，被沙盒 `--tmpfs /tmp` 遮蔽；`box` 缓存测试在同一 `Root` 重复覆盖 `0400` 的 `policy.json`。修正方式与归档已验证的路径一致：测试的 helper、假 helper、哨兵与工作区统一放到不被遮蔽的 `/var/tmp`（`os.MkdirTemp` + `t.Cleanup`），缓存测试每次用独立 `Root`。另将 helper `setCtty` 改为 `TIOCSCTTY` 返回 `EPERM`（`--unshare-pid` 下非会话首领）时先 `Setsid()` 再重试，保留真实控制终端与作业控制语义，不使用忽略错误的实验补丁。
+
 ### 4. AGENTS.md：把修复证据链写成硬规则
 
 在根 `AGENTS.md` 第 7 节增加「Workflow 报错修复」规则，要求：

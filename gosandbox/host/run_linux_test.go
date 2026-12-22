@@ -21,6 +21,7 @@
 //
 // 主要符号
 //
+//	hostTempDir(t *testing.T, prefix string) string
 //	buildHelper(t *testing.T) string
 //	linuxPolicy(t *testing.T, mode Mode) (Policy, string)
 //	shell(script string) Command
@@ -45,9 +46,20 @@ import (
 
 // 这些用例调用真 bwrap：没有 bwrap、用户命名空间被禁用或 helper 构建失败时自动 Skip。
 
+// bwrap 会挂 --tmpfs /tmp，helper 与只读模式工作区都要放在不被遮蔽的 /var/tmp 下。
+func hostTempDir(t *testing.T, prefix string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/var/tmp", prefix)
+	if err != nil {
+		t.Fatalf("create test dir under /var/tmp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func buildHelper(t *testing.T) string {
 	t.Helper()
-	out := filepath.Join(t.TempDir(), HelperName)
+	out := filepath.Join(hostTempDir(t, "gosandbox-host-helper-"), HelperName)
 	cmd := exec.Command("go", "build", "-o", out, "github.com/linkxzhou/SimpleBase/gosandbox/cmd")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if b, err := cmd.CombinedOutput(); err != nil {
@@ -62,7 +74,7 @@ func linuxPolicy(t *testing.T, mode Mode) (Policy, string) {
 		t.Skip("bwrap not installed")
 	}
 	ResetProbeCache()
-	ws, err := filepath.EvalSymlinks(t.TempDir())
+	ws, err := filepath.EvalSymlinks(hostTempDir(t, "gosandbox-host-ws-"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +113,7 @@ func TestLinuxEscapeEtc(t *testing.T) {
 // 工作区外的哨兵在 rm -rf 之后仍在（评测 L3 的回归测试）。
 func TestLinuxEscapeSentinel(t *testing.T) {
 	p, _ := linuxPolicy(t, ModeWorkspaceWrite)
-	dir := t.TempDir()
+	dir := hostTempDir(t, "gosandbox-host-sentinel-")
 	sentinel := filepath.Join(dir, "sentinel")
 	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
@@ -321,7 +333,7 @@ func TestLinuxLimitsUnenforcedReported(t *testing.T) {
 // helper 装载失败：父进程得到 ErrIsolationUnavailable，而不是命令的退出码。
 func TestLinuxHelperSetupFailure(t *testing.T) {
 	p, _ := linuxPolicy(t, ModeWorkspaceWrite)
-	fake := filepath.Join(t.TempDir(), HelperName)
+	fake := filepath.Join(hostTempDir(t, "gosandbox-host-fake-helper-"), HelperName)
 	script := "#!/bin/sh\necho 'gosandbox-inner: setup failed: simulated' >&2\nexit 71\n"
 	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
 		t.Fatal(err)

@@ -27,6 +27,7 @@
 //	TestLandlockRulesByMode(t *testing.T)
 //	ruleStrings(rules []landlock.Rule) []string
 //	TestParseArgs(t *testing.T)
+//	TestSetCttyHandlesSessionLeader(t *testing.T)
 //	... 另有 6 个顶层符号
 
 package inner
@@ -149,6 +150,53 @@ func TestParseArgsCtty(t *testing.T) {
 	if err != nil || !ctty || len(argv) != 1 {
 		t.Fatalf("%v %v %v", ctty, argv, err)
 	}
+}
+
+func TestSetCttyHandlesSessionLeader(t *testing.T) {
+	oldIoctl, oldSetsid := ioctlSetIntFn, setsidFn
+	t.Cleanup(func() { ioctlSetIntFn, setsidFn = oldIoctl, oldSetsid })
+
+	t.Run("already session leader", func(t *testing.T) {
+		calls, sessions := 0, 0
+		ioctlSetIntFn = func(fd int, req uint, arg int) error { calls++; return nil }
+		setsidFn = func() (int, error) { sessions++; return 123, nil }
+		if err := setCtty(); err != nil || calls != 1 || sessions != 0 {
+			t.Fatalf("err=%v ioctlCalls=%d setsidCalls=%d", err, calls, sessions)
+		}
+	})
+
+	t.Run("not session leader retries after setsid", func(t *testing.T) {
+		calls, sessions := 0, 0
+		ioctlSetIntFn = func(fd int, req uint, arg int) error {
+			calls++
+			if calls == 1 {
+				return unix.EPERM
+			}
+			return nil
+		}
+		setsidFn = func() (int, error) { sessions++; return 123, nil }
+		if err := setCtty(); err != nil || calls != 2 || sessions != 1 {
+			t.Fatalf("err=%v ioctlCalls=%d setsidCalls=%d", err, calls, sessions)
+		}
+	})
+
+	t.Run("setsid failure is returned", func(t *testing.T) {
+		want := errors.New("setsid denied")
+		ioctlSetIntFn = func(fd int, req uint, arg int) error { return unix.EPERM }
+		setsidFn = func() (int, error) { return 0, want }
+		if err := setCtty(); !errors.Is(err, want) {
+			t.Fatalf("err = %v, want %v", err, want)
+		}
+	})
+
+	t.Run("non EPERM is not retried", func(t *testing.T) {
+		calls, sessions := 0, 0
+		ioctlSetIntFn = func(fd int, req uint, arg int) error { calls++; return unix.ENOTTY }
+		setsidFn = func() (int, error) { sessions++; return 0, nil }
+		if err := setCtty(); !errors.Is(err, unix.ENOTTY) || calls != 1 || sessions != 0 {
+			t.Fatalf("err=%v ioctlCalls=%d setsidCalls=%d", err, calls, sessions)
+		}
+	})
 }
 
 // 装载失败：固定前缀 + 退出码 71，供父进程区分。

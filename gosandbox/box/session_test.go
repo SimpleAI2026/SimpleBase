@@ -63,7 +63,12 @@ func helperBin(t *testing.T) string {
 		}
 		t.Fatalf("GOSANDBOX_HELPER_BIN=%q is not a file", p)
 	}
-	dir := t.TempDir()
+	// bwrap 会挂 --tmpfs /tmp，helper 不能放在 t.TempDir()（默认 /tmp）下；/var/tmp 不被遮蔽。
+	dir, err := os.MkdirTemp("/var/tmp", "gosandbox-box-helper-")
+	if err != nil {
+		t.Fatalf("create helper dir under /var/tmp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	out := filepath.Join(dir, "gosandbox-inner")
 	cmd := exec.Command("go", "build", "-o", out, "../cmd")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")

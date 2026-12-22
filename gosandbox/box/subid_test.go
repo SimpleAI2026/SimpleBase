@@ -294,8 +294,10 @@ func TestBuildArgsBwrapIDMapProbeCachedPerPath(t *testing.T) {
 		delete(idMapProbeCache, bwrap)
 		idMapProbeMu.Unlock()
 	})
-	cfg := Config{Helper: "/bin/true", Bwrap: bwrap, Root: t.TempDir(), Workspace: "/workspace"}
+	cfg := Config{Helper: "/bin/true", Bwrap: bwrap, Workspace: "/workspace"}
 	for i := 0; i < 3; i++ {
+		// 每个沙盒使用独立 Root：policy.json 权限为 0400，不能在同一 Root 下重复覆盖。
+		cfg.Root = t.TempDir()
 		if _, _, err := buildArgs(cfg); err != nil {
 			t.Fatal(err)
 		}

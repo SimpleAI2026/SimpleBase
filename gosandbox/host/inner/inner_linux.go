@@ -26,7 +26,7 @@
 //
 // 主要符号
 //
-//	var abiFn / restrictPathsFn / loadSeccompFn / execFn
+//	var abiFn / restrictPathsFn / loadSeccompFn / execFn / ioctlSetIntFn / setsidFn
 //	const MinABI
 //	kernelLandlockABI() int
 //	LoadSpec(path string) (spec.Spec, error)
@@ -58,6 +58,8 @@ var (
 	restrictPathsFn = func(cfg landlock.Config, rules ...landlock.Rule) error { return cfg.RestrictPaths(rules...) }
 	loadSeccompFn   = seccomp.LoadFilter
 	execFn          = syscall.Exec
+	ioctlSetIntFn   = unix.IoctlSetInt
+	setsidFn        = unix.Setsid
 )
 
 // MinABI 与 host.MinLandlockABI 相同：V3 起含 truncate 权利。
@@ -226,8 +228,8 @@ func Main(args []string, env []string) int {
 	if err != nil {
 		return fail(fmt.Errorf("read policy: %w", err))
 	}
-	// 控制终端必须在 seccomp 之前设置：bwrap 的 --new-session 已让本进程成为会话首领，
-	// 这里把 stdin（PTY 从端）设为控制终端，shell 才有作业控制。
+	// 控制终端必须在 seccomp 之前设置，shell 才有作业控制；--unshare-pid 下本进程可能不是会话首领，
+	// setCtty 会在 TIOCSCTTY 返回 EPERM 时先 Setsid 再重试。
 	if ctty {
 		if err := setCtty(); err != nil {
 			return fail(fmt.Errorf("controlling tty: %w", err))
@@ -270,12 +272,16 @@ func parseArgs(args []string) (policy string, ctty bool, argv []string, err erro
 	return "", false, nil, errors.New(usage)
 }
 
-// setCtty 把 fd 0 设为本进程（会话首领）的控制终端。
+// setCtty 把 fd 0 设为本进程的控制终端；非会话首领导致 EPERM 时先自建会话再重试。
 func setCtty() error {
-	if err := unix.IoctlSetInt(0, unix.TIOCSCTTY, 0); err != nil {
+	err := ioctlSetIntFn(0, unix.TIOCSCTTY, 0)
+	if !errors.Is(err, unix.EPERM) {
 		return err
 	}
-	return nil
+	if _, serr := setsidFn(); serr != nil {
+		return serr
+	}
+	return ioctlSetIntFn(0, unix.TIOCSCTTY, 0)
 }
 
 func fail(err error) int {
