@@ -22,6 +22,7 @@
 //	TestRootArgsOverlayDirFailureIsAnError(t *testing.T)
 //	TestRootArgsCopyFailureIsAnError(t *testing.T)
 //	TestRootArgsHostRootWhenNoImage(t *testing.T)
+//	TestBuildArgsEgressPreset(t *testing.T)
 
 package box
 
@@ -35,6 +36,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/linkxzhou/SimpleBase/gosandbox/netx"
 )
 
 // overlay 的 upper/work 建不出来：返回错误，而不是宿主根。
@@ -88,5 +91,28 @@ func TestRootArgsHostRootWhenNoImage(t *testing.T) {
 	}
 	if len(args) != 3 || args[0] != "--ro-bind" {
 		t.Fatalf("args = %v", args)
+	}
+}
+
+func TestBuildArgsEgressPreset(t *testing.T) {
+	stubProbeSubIDs(t, SubIDMap{Reason: "test single segment"})
+	argv, _, err := buildArgs(Config{Helper: "/bin/true", Root: t.TempDir(), Workspace: "/ws", Network: netx.Policy{Mode: netx.ModeEgress}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preset, ok := argValue(argv, "--egress-preset")
+	if !ok || preset != strings.Join(netx.BlockedPrefixes(), ",") {
+		t.Fatalf("egress agent argv missing preset prefixes: %q argv=%v", preset, argv)
+	}
+	if network, _ := argValue(argv, "--network"); network != "egress" {
+		t.Fatalf("--network = %q, want egress", network)
+	}
+
+	supArgv, _, err := buildArgs(Config{Helper: "/bin/true", Root: t.TempDir(), Workspace: "/ws", Supervise: true, Network: netx.Policy{Mode: netx.ModeEgress}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := argValue(supArgv, "--egress-preset"); ok {
+		t.Fatalf("supervise mode must not claim host-preset routes: %v", supArgv)
 	}
 }

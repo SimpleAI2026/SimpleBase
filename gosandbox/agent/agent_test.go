@@ -423,7 +423,7 @@ func TestParseAgentArgsMarksCtrlCloseOnExec(t *testing.T) {
 	}
 	defer f.Close()
 
-	ctrl, _, _, perr := parseAgentArgs([]string{"--ctrl", strconv.Itoa(int(f.Fd()))})
+	ctrl, _, _, _, perr := parseAgentArgs([]string{"--ctrl", strconv.Itoa(int(f.Fd()))})
 	if perr != nil {
 		t.Fatalf("parse: %v", perr)
 	}
@@ -435,5 +435,27 @@ func TestParseAgentArgsMarksCtrlCloseOnExec(t *testing.T) {
 	}
 	if flags&unix.FD_CLOEXEC == 0 {
 		t.Fatal("the ctrl fd must be close-on-exec, otherwise sandboxed commands inherit the control plane")
+	}
+}
+
+func TestParseAgentArgsEgressPreset(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "ctrl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	fdArg := strconv.Itoa(int(f.Fd()))
+
+	ctrl, _, network, preset, err := parseAgentArgs([]string{"--ctrl", fdArg, "--network", "egress", "--egress-preset", "169.254.0.0/16,10.0.0.0/8"})
+	if err != nil || network != "egress" || preset != "169.254.0.0/16,10.0.0.0/8" {
+		t.Fatalf("network=%q preset=%q err=%v", network, preset, err)
+	}
+	if ctrl == nil {
+		t.Fatal("missing ctrl file")
+	}
+	_ = ctrl
+
+	if _, _, _, _, err := parseAgentArgs([]string{"--ctrl", fdArg, "--egress-preset"}); err == nil {
+		t.Fatal("missing preset value must fail")
 	}
 }

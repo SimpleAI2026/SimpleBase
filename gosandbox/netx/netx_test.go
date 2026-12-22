@@ -21,16 +21,18 @@
 //	TestParseModeRejectsUnknown(t *testing.T)
 //	TestPolicyZeroValueIsNone(t *testing.T)
 //	TestErrUnsupportedSentinel(t *testing.T)
+//	TestBlockedPrefixesAreValidAndCopied(t *testing.T)
 
 package netx
 
 // netx_test.go：出网档位的解析。
 //
-// 白名单 DNS 代理与地址拦截（CheckAllowed）已随 GSB-10 整体移除，
-// 对应的单测一并删除；egress 档目前不做任何地址或域名过滤。
+// 白名单 DNS 代理（CheckAllowed / egress-allowlist）已随 GSB-10 整体移除；
+// egress 档改由黑洞路由拦截元数据与私网地址段。
 
 import (
 	"errors"
+	"net"
 	"testing"
 )
 
@@ -77,5 +79,21 @@ func TestPolicyZeroValueIsNone(t *testing.T) {
 func TestErrUnsupportedSentinel(t *testing.T) {
 	if !errors.Is(ErrUnsupported, ErrUnsupported) {
 		t.Fatal("sentinel must match itself")
+	}
+}
+
+func TestBlockedPrefixesAreValidAndCopied(t *testing.T) {
+	p := BlockedPrefixes()
+	if len(p) != 9 {
+		t.Fatalf("expected 9 blocked prefixes, got %v", p)
+	}
+	for _, cidr := range p {
+		if _, _, err := net.ParseCIDR(cidr); err != nil {
+			t.Fatalf("invalid CIDR %q: %v", cidr, err)
+		}
+	}
+	p[0] = "0.0.0.0/0"
+	if BlockedPrefixes()[0] != "169.254.0.0/16" {
+		t.Fatal("BlockedPrefixes must return a copy")
 	}
 }

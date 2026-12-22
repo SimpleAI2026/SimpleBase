@@ -22,6 +22,9 @@
 //	var blockedPrefixes
 //	blockPrivateNetworks() error
 //	addBlackholeRoute(ipnet *net.IPNet) error
+//	waitBlackholeRoutes(prefixes []string, timeout time.Duration) error
+//	verifyBlackholeRoutes(prefixes []string) error
+//	collectBlackholeCIDRs(buf []byte, found map[string]bool) (bool, error)
 //	dropNetAdmin() error
 //	readRouteAck(fd int, ipnet *net.IPNet) error
 
@@ -29,8 +32,10 @@ package agent
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -138,6 +143,131 @@ func dropNetAdmin() error {
 		return fmt.Errorf("agent: clear capabilities: %w", err)
 	}
 	return nil
+}
+
+// waitBlackholeRoutes 轮询等待宿主侧安装的黑洞路由全部就位，超时返回错误（fail-closed）。
+func waitBlackholeRoutes(prefixes []string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		err := verifyBlackholeRoutes(prefixes)
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// verifyBlackholeRoutes 用只读 netlink dump 确认指定 CIDR 都已是本 netns 的 blackhole 路由。
+// 读路由表不需要 CAP_NET_ADMIN，因此在 AppArmor 剥离沙盒内 capability 的环境下仍可用于启动门禁。
+func verifyBlackholeRoutes(prefixes []string) error {
+	want := make(map[string]bool, len(prefixes))
+	for _, c := range prefixes {
+		_, ipnet, err := net.ParseCIDR(c)
+		if err != nil {
+			return fmt.Errorf("agent: invalid expected prefix %q: %w", c, err)
+		}
+		want[ipnet.String()] = true
+	}
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
+	if err != nil {
+		return fmt.Errorf("agent: netlink dump socket: %w", err)
+	}
+	defer unix.Close(fd)
+
+	body := make([]byte, 12) // rtmsg；family = AF_UNSPEC 同时 dump IPv4 与 IPv6
+	body[4] = unix.RT_TABLE_MAIN
+	req := make([]byte, 16+len(body))
+	binary.NativeEndian.PutUint32(req[0:4], uint32(len(req)))
+	binary.NativeEndian.PutUint16(req[4:6], unix.RTM_GETROUTE)
+	binary.NativeEndian.PutUint16(req[6:8], unix.NLM_F_REQUEST|unix.NLM_F_DUMP)
+	binary.NativeEndian.PutUint32(req[8:12], 1)
+	copy(req[16:], body)
+	if err := unix.Sendto(fd, req, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		return fmt.Errorf("agent: send RTM_GETROUTE: %w", err)
+	}
+
+	found := make(map[string]bool)
+	buf := make([]byte, 64*1024)
+	for {
+		n, _, err := unix.Recvfrom(fd, buf, 0)
+		if err != nil {
+			return fmt.Errorf("agent: recv RTM_GETROUTE: %w", err)
+		}
+		done, err := collectBlackholeCIDRs(buf[:n], found)
+		if err != nil {
+			return err
+		}
+		if done {
+			break
+		}
+	}
+	var missing []string
+	for p := range want {
+		if !found[p] {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("agent: missing %d blackhole routes (e.g. %s)", len(missing), missing[0])
+	}
+	return nil
+}
+
+// collectBlackholeCIDRs 解析一个 netlink 数据包，把其中的 blackhole 路由 CIDR 写入 found；收到 NLMSG_DONE 返回 true。
+func collectBlackholeCIDRs(buf []byte, found map[string]bool) (bool, error) {
+	const hdrLen, rtmLen = 16, 12
+	for off := 0; off+hdrLen <= len(buf); {
+		msgLen := int(binary.NativeEndian.Uint32(buf[off : off+4]))
+		msgType := binary.NativeEndian.Uint16(buf[off+4 : off+6])
+		if msgLen < hdrLen || off+msgLen > len(buf) {
+			return false, errors.New("agent: malformed netlink route message")
+		}
+		if msgType == unix.NLMSG_DONE {
+			return true, nil
+		}
+		if msgType == unix.NLMSG_ERROR {
+			if msgLen < hdrLen+4 {
+				return false, errors.New("agent: short NLMSG_ERROR in route dump")
+			}
+			code := int32(binary.NativeEndian.Uint32(buf[off+hdrLen : off+hdrLen+4]))
+			if code != 0 {
+				return false, fmt.Errorf("agent: route dump error: %w", unix.Errno(-code))
+			}
+		}
+		if msgType == unix.RTM_NEWROUTE {
+			rtmStart := off + hdrLen
+			rtm := buf[rtmStart : rtmStart+rtmLen]
+			if rtm[7] == unix.RTN_BLACKHOLE {
+				family, dstLen := int(rtm[0]), int(rtm[1])
+				bits := 32
+				if family == unix.AF_INET6 {
+					bits = 128
+				} else if family != unix.AF_INET {
+					bits = 0
+				}
+				for pos := rtmStart + rtmLen; pos+4 <= off+msgLen; {
+					aLen := int(binary.NativeEndian.Uint16(buf[pos : pos+2]))
+					aType := binary.NativeEndian.Uint16(buf[pos+2:pos+4]) & 0x3fff
+					if aLen < 4 || pos+aLen > off+msgLen {
+						break
+					}
+					if aType == unix.RTA_DST && bits != 0 {
+						ip := net.IP(buf[pos+4 : pos+aLen])
+						mask := net.CIDRMask(dstLen, bits)
+						if dstLen >= 0 && dstLen <= bits && len(ip) == bits/8 {
+							found[(&net.IPNet{IP: ip.Mask(mask), Mask: mask}).String()] = true
+						}
+					}
+					pos += (aLen + 3) &^ 3
+				}
+			}
+		}
+		off += (msgLen + unix.NLMSG_ALIGNTO - 1) &^ (unix.NLMSG_ALIGNTO - 1)
+	}
+	return false, nil
 }
 
 // readRouteAck 读回 NLMSG_ERROR，把内核 errno 翻成 Go error。

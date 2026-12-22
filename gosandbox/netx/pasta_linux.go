@@ -139,28 +139,26 @@ func Start(ctx context.Context, opt StartOptions) (*Runner, error) {
 	// --config-net：让 pasta 在 netns 里配好地址与默认路由。
 	// --no-map-gw：不要把宿主的 127.0.0.1 映射进沙盒——那等于把宿主的
 	//               本地服务直接暴露给沙盒，是最容易忽略的一处越权。
-	// --runas 0：pasta 默认以 root 启动后降权到 nobody，降权后既打不开
-	//               netns 也没有 CAP_NET_ADMIN 建 tap。
+	// --foreground：保持前台进程，Runner 的 Wait/Stop 才能跟踪真正的 pasta 生命周期。
 	pastaArgs := []string{
 		"--config-net", "--no-map-gw", "--quiet",
-		"--mtu", fmt.Sprint(mtu),
-		"--runas", "0",
+		"--mtu", fmt.Sprint(mtu), "--foreground", "--ns-ifname", "tap0",
 	}
 
 	cmdPath, args := bin, pastaArgs
 	if ns, ok := nsenterPath(); ok && os.Geteuid() == 0 {
-		// 以 root 运行时优先用 nsenter：pasta 从**外部**打开沙盒 userns
-		// 拥有的 netns 会被内核拒绝（"Couldn't open network namespace
-		// /proc/<pid>/ns/net: Permission denied"），而先进入目标 netns
-		// 再让它配 /proc/self/ns/net 一切正常。rootless 下同 userns 的
-		// nsenter 也成立，拿不到 nsenter 时回退到直连。
+		// 以 root 运行时先进入目标 netns 再让 pasta 配 /proc/self/ns/net；
+		// --runas 0 仅在 init userns 的 root 下可用。
 		args = append([]string{"-t", fmt.Sprint(opt.NetnsPID), "-n", "--", bin},
-			append(pastaArgs, "--netns", "/proc/self/ns/net")...)
+			append(append([]string{}, pastaArgs...), "--runas", "0", "--netns", "/proc/self/ns/net")...)
 		cmdPath = ns
 	} else {
-		// --netns 只接受**路径**或 /run/netns 下的名字；传纯数字会被当成
-		// 名字拼成 /run/netns/<pid> 并报 "No such file or directory"。
-		args = append(pastaArgs, "--netns", fmt.Sprintf("/proc/%d/ns/net", opt.NetnsPID))
+		// 非 root 下必须同时传 --userns 与 --netns：单独 --netns 隐含 --netns-only，
+		// 会以 init userns 身份 setns 被内核拒绝；进入目标 userns 后即有该 netns 的能力。
+		// 此路径不能带 --runas 0（setgid 0 在未显式映射外部 gid 0 时 EPERM）。
+		args = append(append([]string{}, pastaArgs...),
+			"--userns", fmt.Sprintf("/proc/%d/ns/user", opt.NetnsPID),
+			"--netns", fmt.Sprintf("/proc/%d/ns/net", opt.NetnsPID))
 	}
 	cmd := exec.CommandContext(ctx, cmdPath, args...)
 	if opt.Log != nil {
@@ -174,6 +172,10 @@ func Start(ctx context.Context, opt StartOptions) (*Runner, error) {
 		defer close(r.done)
 		r.err = cmd.Wait()
 	}()
+	if err := waitDefaultRoute(ctx, opt.NetnsPID, r.done); err != nil {
+		_ = r.Stop()
+		return nil, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
 	return r, nil
 }
 

@@ -54,7 +54,7 @@ type UserMapping struct {
 	// 只存起点与长度，够用来判断「这个 id 在不在里面」。
 	ExtraUIDs []IDRange
 	ExtraGIDs []IDRange
-	// MultiSegment 为真表示宿主做了多段映射（bwrap --uidmap 多次）。
+	// MultiSegment 为真表示宿主做了多段映射（经 agent 的 --uidmap 参数告知）。
 	MultiSegment bool
 }
 

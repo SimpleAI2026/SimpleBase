@@ -20,12 +20,18 @@
 // 主要符号
 //
 //	blockPrivateNetworks() error
+//	waitBlackholeRoutes(prefixes []string, timeout time.Duration) error
 //	dropNetAdmin() error
 
 package agent
 
+import "time"
+
 // blockPrivateNetworks 在非 Linux 上是空操作：没有 netns 需要拦截。
 func blockPrivateNetworks() error { return nil }
+
+// waitBlackholeRoutes 在非 Linux 上是空操作。
+func waitBlackholeRoutes(prefixes []string, timeout time.Duration) error { return nil }
 
 // dropNetAdmin 在非 Linux 上是空操作：没有 CAP_NET_ADMIN 可丢。
 func dropNetAdmin() error { return nil }

@@ -263,6 +263,11 @@ func TestBuildArgsBwrapIDMapCapability(t *testing.T) {
 			hasBwrapUID := slices.Contains(bwrapArgs, "--uidmap")
 			hasBwrapGID := slices.Contains(bwrapArgs, "--gidmap")
 			agentSpec, hasAgentSpec := argValue(agentArgs, "--uidmap")
+			innerUID, hasInnerUID := argValue(bwrapArgs, "--uid")
+			innerGID, hasInnerGID := argValue(bwrapArgs, "--gid")
+			if !hasInnerUID || innerUID != "0" || !hasInnerGID || innerGID != "0" {
+				t.Fatalf("bwrap must pin inner uid/gid to 0: uid=%q gid=%q argv=%v", innerUID, innerGID, bwrapArgs)
+			}
 			if tc.wantMulti {
 				if !hasBwrapUID || !hasBwrapGID || !hasAgentSpec {
 					t.Fatalf("multi-segment mapping must drive both exits: bwrap=%v agentSpec=%q", bwrapArgs, agentSpec)

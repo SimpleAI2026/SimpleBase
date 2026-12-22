@@ -197,11 +197,14 @@ io.Copy(w, conn)                                     // 读响应直到 EOF
 
 > **两个档位都 `--unshare-net`**：沙盒有自己的 network namespace，看不到宿主网卡。
 >
-> `egress` 档的出站由 pasta 在**沙盒自己的 netns** 里配地址与默认路由（`--config-net`），
-> 再由用户态转发到宿主网络。agent 启动时会在沙盒 netns 里为云元数据
-> （`169.254.0.0/16`）、私网（`10/8`、`172.16/12`、`192.168/16`）、CGNAT（`100.64/10`）
-> 与回环（`127/8`）加**黑洞路由**，需要 `CAP_NET_ADMIN`（只在沙盒 userns 内有效，配完即丢）。
-> 不做域名级白名单：可达的只有公网地址。
+> `egress` 档的出站由 pasta 在**沙盒自己的 netns** 里配地址与默认路由（`--config-net`，
+> `--no-map-gw` 不映射宿主回环），再由用户态转发到宿主网络。云元数据（`169.254.0.0/16`）、
+> 私网（`10/8`、`172.16/12`、`192.168/16`）、CGNAT（`100.64/10`）与回环（`127/8`）等地址段
+> 用**黑洞路由**拦截（完整清单见 `netx.BlockedPrefixes()`）。非 supervisor 的 bwrap 启动中，
+> 这些路由由宿主侧在拿到 bwrap `child-pid` 后写入沙盒 netns（规避发行版 bwrap AppArmor 子配置
+> 剥离沙盒内进程 capability 导致的 EPERM），任何一段安装失败都会直接终止沙盒；agent 进入服务
+> 前再用只读 netlink dump 复核这些路由全部存在（缺失则超时退出，不放行命令），随后丢弃
+> `CAP_NET_ADMIN`。不做域名级白名单：可达的只有公网地址。
 >
 > pasta 不可用、或无法进入沙盒 netns 时，`egress` 档**没有出网**（沙盒没有 default route），
 > 日志里有 `sandbox egress is unavailable` 警告。这是 fail-closed：不会退回共享宿主网络。

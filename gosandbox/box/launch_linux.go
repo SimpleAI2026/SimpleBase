@@ -20,7 +20,7 @@
 //
 // 主要符号
 //
-//	const policyFD / ctrlFD
+//	const policyFD / ctrlFD / infoFD
 //	socketPair() (net.Conn, *os.File, error)
 //	networkModeOf(cfg Config) string
 //	buildArgs(cfg Config) ([]string, string, error)
@@ -28,7 +28,8 @@
 //	overlaySupported(bwrap string) bool
 //	var overlayMu / overlayOK
 //	writePolicy(path string, p Policy, ws string) error
-//	... 另有 7 个顶层符号
+//	readBwrapChildPID(f *os.File) (int, error)
+//	... 另有 6 个顶层符号
 
 package box
 
@@ -41,6 +42,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -55,6 +59,8 @@ import (
 const (
 	policyFD = 3
 	ctrlFD   = 4
+	// infoFD 是 egress 启动时传给 bwrap --info-fd 的管道写端 fd 号（ExtraFiles[2]）。
+	infoFD = 5
 )
 
 // socketPair 建一对 unix socket（全双工，可传 fd）。
@@ -119,6 +125,11 @@ func buildArgs(cfg Config) ([]string, string, error) {
 	if spec := subIDSpec(subIDs); spec != "" {
 		agentArgv = append(agentArgv, "--uidmap", spec)
 	}
+	// 非 supervisor 的 egress 黑洞路由由宿主在 bwrap 外安装（避开 bwrap AppArmor 剥离子进程
+	// capability），agent 收到前缀清单后只读校验全部存在才进入服务。
+	if networkModeOf(cfg) == "egress" && !cfg.Supervise {
+		agentArgv = append(agentArgv, "--egress-preset", strings.Join(netx.BlockedPrefixes(), ","))
+	}
 
 	// Bwrap 为空：开发/测试路径，直接跑 agent（没有隔离，只验证协议与调度）。
 	if cfg.Bwrap == "" {
@@ -139,6 +150,10 @@ func buildArgs(cfg Config) ([]string, string, error) {
 		// 只隔离 netns 还不够：pasta 是透明 NAT，会照常转发到私网与元数据。
 		// 地址层拦截由 agent 在自己的 netns 里加黑洞路由（--network egress）。
 		"--unshare-net",
+		// agent 固定以沙盒内 uid/gid 0（映射到宿主当前用户）运行。非 root 单段映射若不显式指定，
+		// bwrap 默认 inner uid=宿主 uid，会因 --dev 再套一层子 userns，使 netns 归属外层 userns，
+		// 导致 agent 失去对 netns 的 CAP_NET_ADMIN（安装黑洞路由返回 EPERM）。
+		"--uid", "0", "--gid", "0",
 	}
 	// 多段 uid 映射：让镜像里的服务用户（999、1000 等）在沙盒内真实存在。
 	//
@@ -273,8 +288,9 @@ func defaultScratch(given []string) []string {
 // controlConn 是控制通道的宿主侧：进程退出时关闭它，让 Session 感知。
 type controlConn struct {
 	net.Conn
-	cmd  *exec.Cmd
-	name string
+	cmd   *exec.Cmd
+	name  string
+	nsPID int
 }
 
 // closeSession 在 Session.Close 之后收尾：关连接、等进程退出、清理临时文件。
@@ -302,12 +318,32 @@ func closeSession(s *Session) {
 // Pid 返回沙盒进程（bwrap，也就是 agent 的父进程）的 pid。
 //
 // 出网要用它：pasta 通过 /proc/<pid>/ns/net 找到沙盒的 netns。
-// 返回 0 表示还没有进程（未启动或被关掉）。
+// 沙盒进程（agent，与 netns 同命名空间的 child-pid），而不是 bwrap 外部 monitor；
+// 没有 --info-fd 结果时回退到子进程 pid。返回 0 表示还没有进程。
 func (c *controlConn) Pid() int {
+	if c.nsPID > 0 {
+		return c.nsPID
+	}
 	if c.cmd == nil || c.cmd.Process == nil {
 		return 0
 	}
 	return c.cmd.Process.Pid
+}
+
+// readBwrapChildPID 从 bwrap --info-fd 管道读出一个 JSON 中的 child-pid（带超时与关闭）。
+func readBwrapChildPID(f *os.File) (int, error) {
+	defer f.Close()
+	_ = f.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var info struct {
+		ChildPID int `json:"child-pid"`
+	}
+	if err := json.NewDecoder(f).Decode(&info); err != nil {
+		return 0, err
+	}
+	if info.ChildPID <= 0 {
+		return 0, fmt.Errorf("box: invalid child-pid %d in bwrap info", info.ChildPID)
+	}
+	return info.ChildPID, nil
 }
 
 // launchSupervised 起一个由 supervisor 托管的沙盒。
@@ -393,10 +429,32 @@ func launch(ctx context.Context, cfg Config) (net.Conn, error) {
 	}
 	defer policyFile.Close()
 
+	extraFiles := []*os.File{policyFile, agentFile}
+	var infoR, infoW *os.File
+	if networkModeOf(cfg) == "egress" {
+		r, w, err := os.Pipe()
+		if err != nil {
+			hostConn.Close()
+			agentFile.Close()
+			return nil, fmt.Errorf("box: bwrap info pipe: %w", err)
+		}
+		infoR, infoW = r, w
+		extraFiles = append(extraFiles, infoW)
+		sep := slices.Index(argv, "--")
+		if sep < 0 {
+			infoR.Close()
+			infoW.Close()
+			hostConn.Close()
+			agentFile.Close()
+			return nil, fmt.Errorf("box: bwrap argv missing separator: %v", argv)
+		}
+		argv = append(append(append([]string{}, argv[:sep]...), "--info-fd", strconv.Itoa(infoFD)), argv[sep:]...)
+	}
+
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = cfg.Env
-	// ExtraFiles 从 fd 3 开始：3 = 策略文件，4 = 控制通道。
-	cmd.ExtraFiles = []*os.File{policyFile, agentFile}
+	// ExtraFiles 从 fd 3 开始：3 = 策略文件，4 = 控制通道，5（egress）= bwrap info。
+	cmd.ExtraFiles = extraFiles
 	// 独立进程组：Close 时按组杀，bwrap 的孙进程一并结束。
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -404,6 +462,10 @@ func launch(ctx context.Context, cfg Config) (net.Conn, error) {
 		cfg.Log("debug", "starting sandbox", "name", cfg.Name, "argv", argv)
 	}
 	if err := cmd.Start(); err != nil {
+		if infoR != nil {
+			infoR.Close()
+			infoW.Close()
+		}
 		hostConn.Close()
 		agentFile.Close()
 		_ = os.RemoveAll(filepath.Join(cfg.Root, "run"))
@@ -412,7 +474,29 @@ func launch(ctx context.Context, cfg Config) (net.Conn, error) {
 	// 父进程侧必须关掉 agent 端，否则读不到 EOF。
 	agentFile.Close()
 
-	conn := &controlConn{Conn: hostConn, cmd: cmd, name: cfg.Name}
+	nsPID := 0
+	if infoR != nil {
+		infoW.Close()
+		childPID, err := readBwrapChildPID(infoR)
+		if err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			hostConn.Close()
+			_ = os.RemoveAll(filepath.Join(cfg.Root, "run"))
+			return nil, fmt.Errorf("box: read bwrap child-pid: %w", err)
+		}
+		// 先在宿主侧把黑洞路由装进沙盒 netns；任何一段失败都终止沙盒，不放行 agent（fail-closed）。
+		if err := netx.InstallBlackholeRoutes(ctx, childPID, netx.BlockedPrefixes()); err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			hostConn.Close()
+			_ = os.RemoveAll(filepath.Join(cfg.Root, "run"))
+			return nil, fmt.Errorf("box: install egress blackhole routes: %w", err)
+		}
+		nsPID = childPID
+	}
+
+	conn := &controlConn{Conn: hostConn, cmd: cmd, name: cfg.Name, nsPID: nsPID}
 	// 进程退出后关连接，Session 的读循环随之结束。
 	go func() {
 		_ = cmd.Wait()

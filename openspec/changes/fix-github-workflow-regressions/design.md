@@ -61,7 +61,13 @@ bwrap 不支持时，将有效映射的 `Reason` 设为明确原因，使两个�
 
 在 `bwrap_args_extra_test.go` 增加目录与文件并存的测试，明确 `/proc/scsi` 使用 tmpfs、`/proc/kcore` 使用 `/dev/null`，并断言不存在旧的目录到文件绑定。golden 用例继续锁定未改场景的完整 argv。
 
-CI 实测补充（run `50979149334`）：`--uidmap` 与 `/proc/scsi` 消失后暴露出归档 `2026-11-26-refactor-module-simplification` 已记录的下游既有问题——Linux 测试把 helper（含 `TestLinuxHelperSetupFailure` 的假脚本）与只读工作区放在默认 `/tmp` 的 `t.TempDir()`，被沙盒 `--tmpfs /tmp` 遮蔽；`box` 缓存测试在同一 `Root` 重复覆盖 `0400` 的 `policy.json`。修正方式与归档已验证的路径一致：测试的 helper、假 helper、哨兵与工作区统一放到不被遮蔽的 `/var/tmp`（`os.MkdirTemp` + `t.Cleanup`），缓存测试每次用独立 `Root`。另将 helper `setCtty` 改为 `TIOCSCTTY` 返回 `EPERM`（`--unshare-pid` 下非会话首领）时先 `Setsid()` 再重试，保留真实控制终端与作业控制语义，不使用忽略错误的实验补丁。
+CI 与本地真实 Linux 验证补充（runs `50979149334`、`50981104424`，并在本机一次性 Lima Ubuntu 26.04.1 arm64 VM 以非 root 用户复现与实测）：
+
+- 归档既有问题确认并修复：Linux 测试把 helper（含假脚本）、哨兵与工作区放在默认 `/tmp` 的 `t.TempDir()`，被 `--tmpfs /tmp` 遮蔽，统一改到不被遮蔽的 `/var/tmp`（`os.MkdirTemp` + `t.Cleanup`）；缓存测试每次用独立 `Root`（`policy.json` 为 `0400` 不可覆写）；helper `setCtty` 在 `TIOCSCTTY` 返回 `EPERM`（`--unshare-pid` 下非会话首领）时先 `Setsid()` 再重试，保留真实控制终端语义。
+- 标准 bubblewrap 上游并不提供 `--uidmap`/`--gidmap`（原生多段映射走 `--userns FD`），因此能力探测在生产环境稳定退回单段，符合预期。
+- 非 root 单段 bwrap 若默认 `opt_sandbox_uid = real_uid`，会因 `--dev` 再套一层子 userns 使 inner uid 不等于 0；bwrap 固定传 `--uid 0 --gid 0`，与 agent `user.go`「单段映射只有 uid/gid 0 可用」契约一致。
+- `box` egress 的 `add blackhole ... EPERM` 真正根因是 Ubuntu 26.04 自带 AppArmor `bwrap-userns-restrict`：bwrap exec 出的所有子进程进入 `bwrap//&unpriv_bwrap`（`audit deny capability`），内核审计明确记录 `DENIED capable net_admin`，沙盒内进程加路由必败。修复为：bwrap 加 `--info-fd` 拿真实位于沙盒 netns/userns 的 `child-pid`（bwrap 外部 monitor 仍在宿主 netns），宿主侧 `netx.InstallBlackholeRoutes` 用 `nsenter --preserve-credentials --user --net`（先切子 userns 再切 netns，避免 `setgroups`）写入 `netx.BlockedPrefixes()`；任一失败即杀沙盒并返回错误（fail-closed）。agent 通过 `--egress-preset` 接收同一前缀清单，用只读 netlink `RTM_GETROUTE` dump 复核全部黑洞路由存在（无需 capability）后才 `Serve`。
+- pasta 非 root 接入修正：单独 `--netns` 隐含 `--netns-only` 导致 `setns` EPERM，改为 `--userns` + `--netns` 同传、去掉 `--runas 0`（非 root 映射下 `setgid(0)` EPERM），统一加 `--foreground` 与 `--ns-ifname tap0` 并让 `netx.Start` 等待默认路由配置完成再返回；`controlConn.Pid()` 在 egress 下返回 `child-pid`（沙盒 netns），不再把仍在宿主 netns 的 bwrap monitor pid 交给 pasta。
 
 ### 4. AGENTS.md：把修复证据链写成硬规则
 

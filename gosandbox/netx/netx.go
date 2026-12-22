@@ -24,6 +24,7 @@
 //	const ModeNone / ModeEgress
 //	var ErrUnsupported
 //	ParseMode(s string) (Mode, error)
+//	BlockedPrefixes() []string
 //	type Policy struct{…}
 
 package netx
@@ -42,10 +43,27 @@ const (
 	ModeNone Mode = "none"
 	// ModeEgress 由 pasta 提供用户态出网。
 	//
-	// 注意：这一档不做任何地址或域名过滤，沙盒能访问宿主可达的一切
-	// （含云元数据与私网）。需要出网时请自行评估风险。
+	// 出网开启的同时会在沙盒 netns 拦截云元数据、私网与 CGNAT 等地址段
+	// （BlockedPrefixes 的黑洞路由），且不把宿主回环映射进沙盒。
 	ModeEgress Mode = "egress"
 )
+
+var blockedPrefixes = []string{
+	"169.254.0.0/16",
+	"100.64.0.0/10",
+	"10.0.0.0/8",
+	"172.16.0.0/12",
+	"192.168.0.0/16",
+	"127.0.0.0/8",
+	"::1/128",
+	"fc00::/7",
+	"fe80::/10",
+}
+
+// BlockedPrefixes 返回 egress 档必须拦截的地址段副本（宿主安装与 agent 校验共用同一份）。
+func BlockedPrefixes() []string {
+	return append([]string(nil), blockedPrefixes...)
+}
 
 // ErrUnsupported 表示当前环境没有出网能力（缺 pasta）。
 var ErrUnsupported = errors.New("netx: egress is not available on this host")
