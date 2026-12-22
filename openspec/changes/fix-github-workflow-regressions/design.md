@@ -63,7 +63,7 @@ bwrap 不支持时，将有效映射的 `Reason` 设为明确原因，使两个�
 
 CI 与本地真实 Linux 验证补充（runs `50979149334`、`50981104424`，并在本机一次性 Lima Ubuntu 26.04.1 arm64 VM 以非 root 用户复现与实测）：
 
-- 归档既有问题确认并修复：Linux 测试把 helper（含假脚本）、哨兵与工作区放在默认 `/tmp` 的 `t.TempDir()`，被 `--tmpfs /tmp` 遮蔽，统一改到不被遮蔽的 `/var/tmp`（`os.MkdirTemp` + `t.Cleanup`）；缓存测试每次用独立 `Root`（`policy.json` 为 `0400` 不可覆写）；helper `setCtty` 在 `TIOCSCTTY` 返回 `EPERM`（`--unshare-pid` 下非会话首领）时先 `Setsid()` 再重试，保留真实控制终端语义。
+- 归档既有问题确认并修复：Linux 测试把 helper（含假脚本）、哨兵与工作区放在默认 `/tmp` 的 `t.TempDir()`，被 `--tmpfs /tmp` 遮蔽，统一改到不被遮蔽的 `/var/tmp`（`os.MkdirTemp` + `t.Cleanup`）；`newSupervisedSession` 补 `t.Cleanup` 关闭会话并等待该用例 supervisor 从 `/proc` 消失，消除测试全 PASS 后 supervisor 持有 stderr 管道导致的 `Test I/O incomplete`；缓存测试每次用独立 `Root`（`policy.json` 为 `0400` 不可覆写）；helper `setCtty` 在 `TIOCSCTTY` 返回 `EPERM`（`--unshare-pid` 下非会话首领）时先 `Setsid()` 再重试，保留真实控制终端语义。
 - 标准 bubblewrap 上游并不提供 `--uidmap`/`--gidmap`（原生多段映射走 `--userns FD`），因此能力探测在生产环境稳定退回单段，符合预期。
 - 非 root 单段 bwrap 若默认 `opt_sandbox_uid = real_uid`，会因 `--dev` 再套一层子 userns 使 inner uid 不等于 0；bwrap 固定传 `--uid 0 --gid 0`，与 agent `user.go`「单段映射只有 uid/gid 0 可用」契约一致。
 - `box` egress 的 `add blackhole ... EPERM` 真正根因是 Ubuntu 26.04 自带 AppArmor `bwrap-userns-restrict`：bwrap exec 出的所有子进程进入 `bwrap//&unpriv_bwrap`（`audit deny capability`），内核审计明确记录 `DENIED capable net_admin`，沙盒内进程加路由必败。修复为：bwrap 加 `--info-fd` 拿真实位于沙盒 netns/userns 的 `child-pid`（bwrap 外部 monitor 仍在宿主 netns），宿主侧 `netx.InstallBlackholeRoutes` 用 `nsenter --preserve-credentials --user --net`（先切子 userns 再切 netns，避免 `setgroups`）写入 `netx.BlockedPrefixes()`；任一失败即杀沙盒并返回错误（fail-closed）。agent 通过 `--egress-preset` 接收同一前缀清单，用只读 netlink `RTM_GETROUTE` dump 复核全部黑洞路由存在（无需 capability）后才 `Serve`。

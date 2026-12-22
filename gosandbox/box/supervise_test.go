@@ -74,6 +74,28 @@ func newSupervisedSession(t *testing.T) *Session {
 	if err != nil {
 		t.Skipf("cannot start a supervised sandbox (needs a working helper): %v", err)
 	}
+	t.Cleanup(func() {
+		_ = s.Close()
+		// supervisor 按设计常驻并继承测试进程 stderr；等它退出再结束包测试，
+		// 否则残留子进程持有管道会让 go test 报 Test I/O incomplete。
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			alive := false
+			if entries, err := os.ReadDir("/proc"); err == nil {
+				for _, e := range entries {
+					b, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+					if err == nil && strings.Contains(string(b), root) {
+						alive = true
+						break
+					}
+				}
+			}
+			if !alive {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
 	return s
 }
 
