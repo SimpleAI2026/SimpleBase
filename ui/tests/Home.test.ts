@@ -24,6 +24,67 @@ interface DemoVm {
   stage: number
   beat: number
   state: string
+  go: (index: number) => void
+}
+
+type TimerHandle = ReturnType<typeof setTimeout>
+
+interface TimerCleanupSummary {
+  uncleared: TimerHandle[]
+  createdDuringUnmount: TimerHandle[]
+  externalTimerCount: number
+}
+
+function classifyTimerCleanup(pending: TimerHandle[], createdDuringUnmount: TimerHandle[], timerCount: number): TimerCleanupSummary {
+  const uncleared = [...pending]
+  return {
+    uncleared,
+    createdDuringUnmount,
+    externalTimerCount: uncleared.length === 0 && createdDuringUnmount.length === 0 ? timerCount : 0
+  }
+}
+
+function trackTimeoutHandles(onFirstUnmountClear?: () => void) {
+  const baseSetTimeout = globalThis.setTimeout
+  const baseClearTimeout = globalThis.clearTimeout
+  const pending = new Set<TimerHandle>()
+  const createdDuringUnmount: TimerHandle[] = []
+  let unmounting = false
+  let clearHook = onFirstUnmountClear
+
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...cbArgs: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const ref: { handle?: TimerHandle } = {}
+    const handle = baseSetTimeout(() => {
+      if (ref.handle !== undefined) pending.delete(ref.handle)
+      callback(...args)
+    }, ms)
+    ref.handle = handle
+    pending.add(handle)
+    if (unmounting) createdDuringUnmount.push(handle)
+    return handle
+  }) as typeof setTimeout)
+  vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle?: TimerHandle) => {
+    baseClearTimeout(handle)
+    pending.delete(handle as TimerHandle)
+    if (unmounting && clearHook) {
+      const hook = clearHook
+      clearHook = undefined
+      hook()
+    }
+  }) as typeof clearTimeout)
+
+  return {
+    beginUnmount() {
+      unmounting = true
+    },
+    expectClean() {
+      const summary = classifyTimerCleanup([...pending], createdDuringUnmount, vi.getTimerCount())
+      expect(summary.uncleared, 'unmount 后仍未 clear 且未触发的组件 timeout 句柄').toEqual([])
+      expect(summary.createdDuringUnmount, '卸载清理开始后又新建的组件 timeout 句柄').toEqual([])
+      expect(summary.externalTimerCount, '组件句柄均已清理后仍残留的非组件 timer 计数').toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  }
 }
 
 function mockReducedMotion(reduce: boolean) {
@@ -40,8 +101,9 @@ function mockReducedMotion(reduce: boolean) {
 }
 
 afterEach(() => {
-  vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('Home', () => {
@@ -186,6 +248,7 @@ describe('HomeDemo', () => {
 
   it('never stacks timers when stages are clicked rapidly', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const tracker = trackTimeoutHandles()
     const wrapper = mount(HomeDemo)
     const vm = wrapper.vm as unknown as DemoVm
     for (const i of [1, 0, 2, 1, 0]) await wrapper.get(`[data-stage="${i}"]`).trigger('click')
@@ -193,8 +256,48 @@ describe('HomeDemo', () => {
     await vi.advanceTimersByTimeAsync(600)
     expect(vm.stage).toBe(0)
     expect(vm.beat).toBe(1)
+    tracker.beginUnmount()
     wrapper.unmount()
-    expect(vi.getTimerCount()).toBe(0)
+    tracker.expectClean()
+  })
+
+  it('classifies uncleaned handles, unmount-time creation and external timer jobs separately', () => {
+    const first = {} as TimerHandle
+    const second = {} as TimerHandle
+    expect(classifyTimerCleanup([second], [], 1)).toEqual({
+      uncleared: [second],
+      createdDuringUnmount: [],
+      externalTimerCount: 0
+    })
+    expect(classifyTimerCleanup([first], [second], 2)).toEqual({
+      uncleared: [first],
+      createdDuringUnmount: [second],
+      externalTimerCount: 0
+    })
+    expect(classifyTimerCleanup([], [], 1)).toEqual({
+      uncleared: [],
+      createdDuringUnmount: [],
+      externalTimerCount: 1
+    })
+  })
+
+  it('clears every created timeout when unmounted immediately after mount', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const tracker = trackTimeoutHandles()
+    const wrapper = mount(HomeDemo)
+    tracker.beginUnmount()
+    wrapper.unmount()
+    tracker.expectClean()
+  })
+
+  it('does not schedule a replacement timer when stage navigation runs during unmount cleanup', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const tracker = trackTimeoutHandles(() => (wrapper.vm as unknown as DemoVm).go(2))
+    const wrapper = mount(HomeDemo)
+    await wrapper.vm.$nextTick()
+    tracker.beginUnmount()
+    wrapper.unmount()
+    tracker.expectClean()
   })
 
   it('clears a numeric zero timer handle on unmount', async () => {

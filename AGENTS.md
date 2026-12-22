@@ -218,6 +218,15 @@ go run ./cmd/perfbench -suite all -c 32 -n 2000            # suite: http|db|kv|a
 7. 行为变化已有 OpenSpec 变更且 `--strict` 通过。
 8. 动了 `sbdev.py`、`examples/*/simplebase.json` 或删库 / 权限逻辑时，额外跑 `go test ./internal/sbcli/ ./internal/app/ ./internal/auth/`、`test_sbdev.py` 与 `scripts/examples-verify/verify.sh`。
 
+### Workflow 报错修复
+
+1. 先拉取实际失败 run / job 日志，核对 `headSha`、runner OS 与镜像版本、相关工具版本，定位第一条致命错误；下游 EOF、空输出、超时只是结果，不能替代根因。
+2. 修改前检索 `git log` 与 `openspec/changes/archive/**` 中的错误文本和符号；历史里的「未修改」「未验证」「实验补丁」不得当成已修复，某次修复后 CI 通过过一次也不能证明另一处理论缺陷就是本次根因。
+3. 定时器问题必须检查句柄 `0`、重复调度与卸载边界，用 set/clear 实际句柄证据回归；不得靠放宽断言、跳过测试或测试末尾统一 `clear` 通过。
+4. 外部命令的可选参数必须探测真实 `--help` 能力，关联下游参数（宿主 argv 与传给子进程的规格）同步降级；沙盒挂载必须同时判断存在性与文件/目录类型，不得为消除报错取消安全遮蔽或退回裸执行。
+5. macOS 交叉编译 / `vet` 不能替代真实 Linux bwrap；改动 Linux 隔离参数后必须在真实 Linux 跑原始失败用例，或由同一 GitHub workflow 验证。未执行的项目明确标为未验证 / CI 必验，不得写成已通过。
+6. 定向测试之外必须跑对应全量门禁；完成后删除下载的 runtime、CI 日志、临时 helper 与测试二进制，用 `git status --short` 核对最终交付文件清单。
+
 ## 8. 环境与工具链
 
 - 本地开发默认本地盘存储，无需 S3；`config.yaml` 缺失时 `./build.sh dev` 从 `config.example.yaml` 生成（gitignore）。API Key 在控制台「设置 → 连接」重置签发。引导账号 `simplebase2026` / `simplebase2026`，首次登录必须改密。

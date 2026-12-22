@@ -19,6 +19,7 @@
 //
 //	TestBwrapArgsShmSize(t *testing.T)
 //	TestBwrapArgsMaskedPaths(t *testing.T)
+//	TestBwrapArgsMaskedTypes(t *testing.T)
 //	TestBwrapArgsMaskedOrder(t *testing.T)
 //	TestFilterForSelection(t *testing.T)
 
@@ -60,6 +61,29 @@ func TestBwrapArgsMaskedPaths(t *testing.T) {
 	}
 	if idx(args, "--ro-bind", "/proc/sys", "/proc/sys") < 0 {
 		t.Fatalf("missing readonly /proc/sys: %v", args)
+	}
+}
+
+// masked 路径按类型遮蔽：目录盖空 tmpfs，文件盖 /dev/null，互不串用。
+func TestBwrapArgsMaskedTypes(t *testing.T) {
+	p := basePolicy()
+	args := mustArgs(t, BwrapInput{
+		Policy: p,
+		Exists: fakeExists("/proc/scsi", "/proc/kcore", "/proc/sys"),
+		IsDir:  func(path string) bool { return path == "/proc/scsi" || path == "/proc/sys" },
+	})
+	i := idx(args, "--tmpfs", "/proc/scsi")
+	if i < 0 || (i >= 2 && args[i-2] == "--size") {
+		t.Fatalf("directory masked path must use plain tmpfs without --size: %v", args)
+	}
+	if idx(args, "--ro-bind", "/dev/null", "/proc/kcore") < 0 {
+		t.Fatalf("file masked path must bind /dev/null: %v", args)
+	}
+	if idx(args, "--ro-bind", "/dev/null", "/proc/scsi") >= 0 {
+		t.Fatalf("directory masked path must not bind /dev/null: %v", args)
+	}
+	if idx(args, "--ro-bind", "/proc/sys", "/proc/sys") < 0 {
+		t.Fatalf("readonly path behavior must stay unchanged: %v", args)
 	}
 }
 

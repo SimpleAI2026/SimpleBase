@@ -103,10 +103,20 @@ func buildArgs(cfg Config) ([]string, string, error) {
 		return nil, "", err
 	}
 
+	subIDs := ProbeSubIDs()
+	if cfg.Bwrap != "" {
+		effective := effectiveSubIDMap(subIDs, cfg.Bwrap)
+		if subIDs.MultiSegment() && !effective.MultiSegment() && cfg.Log != nil {
+			cfg.Log("warn", "bwrap multi-segment uid/gid mapping unavailable; falling back to single-segment mapping",
+				"bwrap", cfg.Bwrap, "reason", effective.Reason)
+		}
+		subIDs = effective
+	}
+
 	agentArgv := []string{cfg.Helper, "--agent", "--ctrl", fmt.Sprint(ctrlFD), "--network", networkModeOf(cfg)}
 	// 把多段映射的可用 id 区间传给 agent：它据此判断「能不能 setuid 到某个
-	// uid」，而不是试一次失败一次。格式：uidmap=1000-1999,2000-2999
-	if spec := subIDSpec(ProbeSubIDs()); spec != "" {
+	// uid」，而不是试一次失败一次。与下方 bwrap 的 IDMapArgs 使用同一份有效映射。
+	if spec := subIDSpec(subIDs); spec != "" {
 		agentArgv = append(agentArgv, "--uidmap", spec)
 	}
 
@@ -133,9 +143,8 @@ func buildArgs(cfg Config) ([]string, string, error) {
 	// 多段 uid 映射：让镜像里的服务用户（999、1000 等）在沙盒内真实存在。
 	//
 	// 单段映射下只有 0 可用，setuid 到别的 id 会 EINVAL，
-	// 以非 root 用户运行的服务起不来。缺 subuid/newuidmap 时退回单段，
-	// 并通过 SubIDReason 把原因传出去（不静默）。
-	subIDs := ProbeSubIDs()
+	// 以非 root 用户运行的服务起不来。缺 subuid/newuidmap 或 bwrap 不支持
+	// --uidmap/--gidmap 时退回单段，降级原因记入 SubIDMap.Reason 并写入日志。
 	if idArgs := subIDs.IDMapArgs(); len(idArgs) > 0 {
 		args = append(args, idArgs...)
 	}

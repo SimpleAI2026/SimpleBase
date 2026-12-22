@@ -160,7 +160,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CheckIcon, PauseIcon, PlayIcon, RotateCcwIcon } from '@lucide/vue'
 
@@ -179,6 +179,7 @@ const visible = ref(false)
 const pageHidden = ref(false)
 const root = ref<HTMLElement | null>(null)
 let timer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
 let observer: IntersectionObserver | null = null
 
 const stages = computed(() => [t('pages.home.demo.stage1'), t('pages.home.demo.stage2'), t('pages.home.demo.stage3')])
@@ -222,8 +223,8 @@ function clear() {
 
 function tick() {
   timer = undefined
-  // 定时器到点时状态可能已变（切后台、滚出视口），不在播放就不推进，等 running 变回 true 再排
-  if (!running.value) return
+  // 定时器到点时状态可能已变（切后台、滚出视口或已卸载），不在播放就不推进，等 running 变回 true 再排
+  if (disposed || !running.value) return
   if (beat.value < STAGE_BEATS[stage.value]) {
     beat.value += 1
   } else {
@@ -236,7 +237,7 @@ function tick() {
 /** 只保留一个定时器；每次都先清掉旧的，避免多次触发叠加或丢失 */
 function schedule() {
   clear()
-  if (!running.value) return
+  if (disposed || !running.value) return
   const lastBeat = beat.value >= STAGE_BEATS[stage.value]
   const isCloud = stage.value === STAGE_BEATS.length - 1
   timer = setTimeout(tick, lastBeat ? (isCloud ? CLOUD_HOLD_MS : HOLD_MS) : BEAT_MS)
@@ -281,10 +282,13 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   clear()
   observer?.disconnect()
   document.removeEventListener('visibilitychange', onVisibility)
 })
+
+onUnmounted(clear)
 
 defineExpose({ stage, beat, state, go, replay })
 </script>

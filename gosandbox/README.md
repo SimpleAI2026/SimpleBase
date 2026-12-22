@@ -230,8 +230,10 @@ sandbox:
 sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER
 ```
 
+启用多段映射必须同时满足：当前用户有 `/etc/subuid` 与 `/etc/subgid` 配额、系统装有可执行的 `newuidmap` / `newgidmap`，且当前 `bwrap --help` 同时声明支持 `--uidmap` 和 `--gidmap`（探测结果按 bwrap 路径缓存）。
+
 沙盒内可用的 id 从 1000 起（避开 1–999 的系统用户段），总量上限 4096。
-缺任意一样（`/etc/subuid`、`newuidmap`）就退回单段映射，并把原因写进日志——不静默降级。
+缺任意一样（`/etc/subuid` / `/etc/subgid` 配额、`newuidmap` / `newgidmap`、bwrap 的 `--uidmap` / `--gidmap` 支持或探测命令执行成功）就退回单段映射，bwrap 参数与传给 agent 的映射规格同步置空，并把具体原因以 warn 日志写出——不静默降级。
 
 ```
 ExecRequest{User: "999:999"}   // 无法映射时退出码 126 + 说明，不会静默按 0 运行

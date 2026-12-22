@@ -26,7 +26,7 @@
 //	type BwrapInput struct{…}
 //	BwrapArgs(in BwrapInput) ([]string, error)
 //	policyMountArgs(in BwrapInput, exists, isDir func(string) bool) ([]string, error)
-//	systemMountArgs(in BwrapInput, exists func(string) bool) []string
+//	systemMountArgs(in BwrapInput, exists, isDir func(string) bool) []string
 //	namespaceArgs(in BwrapInput) []string
 //	innerPolicyArgs(in BwrapInput) []string
 //	commandArgs(in BwrapInput) []string
@@ -51,8 +51,8 @@ import (
 // /tmp 在参数里已被 tmpfs 覆盖，是沙盒里少数可写且必然存在的目录。
 const InnerPolicyPath = "/tmp/gosandbox/policy.json"
 
-// MaskedPaths 是 Docker 默认遮蔽的路径：盖成 /dev/null，读不到内容。
-// 这些文件会泄露宿主内核信息（内存布局、密钥、调度器状态、固件）。
+// MaskedPaths 是 Docker 默认遮蔽的路径：文件盖 /dev/null，目录盖空 tmpfs，读不到内容。
+// 这些文件或目录会泄露宿主内核信息（内存布局、密钥、调度器状态、固件）。
 var MaskedPaths = []string{
 	"/proc/kcore",
 	"/proc/keys",
@@ -89,9 +89,9 @@ type BwrapInput struct {
 	// SizesSupported 为真表示 bwrap 支持 --size（>= 0.9）。为假时忽略
 	// Policy.ShmBytes / TmpBytes 的大小，退化成不限大小的 tmpfs，避免 bwrap 直接报错。
 	SizesSupported bool
-	// Exists 判断路径是否存在；nil 取 os.Lstat。仅用于只读子路径、强制 deny 表与 deny_read，便于测试。
+	// Exists 判断路径是否存在；nil 取 os.Lstat。用于只读子路径、强制 deny 表、deny_read 与 masked/readonly 路径，便于测试。
 	Exists func(string) bool
-	// IsDir 判断路径是否为目录；nil 取 os.Stat。
+	// IsDir 判断路径是否为目录；nil 取 os.Stat。用于 deny_read 与 masked 路径选择空 tmpfs 或 /dev/null。
 	IsDir func(string) bool
 	// Home 是用户 HOME，用于判断强制 deny 表是否要追加 HOME 下的 shell/git 配置；
 	// 空串表示取 os.UserHomeDir()。测试可传入固定值。
@@ -137,7 +137,7 @@ func BwrapArgs(in BwrapInput) ([]string, error) {
 		return nil, err
 	}
 	args = append(args, mounts...)
-	args = append(args, systemMountArgs(in, exists)...)
+	args = append(args, systemMountArgs(in, exists, isDir)...)
 	args = append(args, namespaceArgs(in)...)
 	args = append(args, innerPolicyArgs(in)...)
 	args = append(args, commandArgs(in)...)
@@ -215,7 +215,7 @@ func policyMountArgs(in BwrapInput, exists, isDir func(string) bool) ([]string, 
 
 // systemMountArgs 是与策略无关的固定挂载（只有 /dev/shm 的大小取自策略），顺序为：
 // /dev /proc → /dev/shm → Docker 默认的 masked / readonly 路径。
-func systemMountArgs(in BwrapInput, exists func(string) bool) []string {
+func systemMountArgs(in BwrapInput, exists, isDir func(string) bool) []string {
 	p := in.Policy
 	args := []string{"--dev", "/dev", "--proc", "/proc"}
 	// /dev/shm 默认与宿主一致；显式给了大小就单独挂一个 tmpfs 盖上去。
@@ -223,10 +223,15 @@ func systemMountArgs(in BwrapInput, exists func(string) bool) []string {
 	if p.ShmBytes > 0 {
 		args = append(args, tmpfsArgs("/dev/shm", sizeOrZero(in.SizesSupported, p.ShmBytes))...)
 	}
-	// Docker 默认的 masked / readonly 路径：盖成 /dev/null 或再挂一次只读。
-	// 只在路径存在时挂，否则 bwrap 会因目标不存在而启动失败。
+	// Docker 默认的 masked / readonly 路径：masked 文件盖 /dev/null、目录盖空 tmpfs，
+	// readonly 文件与目录都再挂一次只读。只在路径存在时挂，否则 bwrap 会因目标不存在而启动失败。
 	for _, m := range MaskedPaths {
-		if exists(m) {
+		if !exists(m) {
+			continue
+		}
+		if isDir(m) {
+			args = append(args, "--tmpfs", m)
+		} else {
 			args = append(args, "--ro-bind", "/dev/null", m)
 		}
 	}

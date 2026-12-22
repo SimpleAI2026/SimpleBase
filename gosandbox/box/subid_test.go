@@ -24,16 +24,24 @@
 //	TestSubIDMapCapsTotal(t *testing.T)
 //	TestSubIDMapRangesAreContiguous(t *testing.T)
 //	TestSubIDSpec(t *testing.T)
+//	TestBuildArgsBwrapIDMapCapability(t *testing.T)
+//	TestBuildArgsBwrapIDMapProbeCachedPerPath(t *testing.T)
 
 package box
 
-// subid_test.go：多段 uid 映射的计划生成。
+// subid_test.go：多段 uid 映射的计划生成与 bwrap 参数能力门禁。
 //
 // 这部分错了会让沙盒里的服务用户「看起来存在但 setuid 失败」，
-// 或者反过来把系统 uid 段也映射进去。所以计划本身要钉住。
+// 或者反过来把系统 uid 段也映射进去。所以计划本身要钉住；
+// bwrap 不支持 --uidmap/--gidmap 时宿主参数与 agent 规格必须一起退回单段。
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -160,5 +168,143 @@ func TestSubIDSpec(t *testing.T) {
 	}
 	if !strings.Contains(spec, "uid=1000-1999;gid=") {
 		t.Errorf("spec separators look wrong: %q", spec)
+	}
+}
+
+func testMultiSubIDMap() SubIDMap {
+	return SubIDMap{
+		UID: 1000, GID: 1000,
+		UIDs:           []SubID{{Start: 100000, Count: 65536}},
+		GIDs:           []SubID{{Start: 100000, Count: 65536}},
+		SandboxUIDBase: 1000, SandboxGIDBase: 1000,
+		Newuidmap: "/usr/bin/newuidmap", Newgidmap: "/usr/bin/newgidmap",
+	}
+}
+
+func stubProbeSubIDs(t *testing.T, m SubIDMap) {
+	t.Helper()
+	prevMap := subidMap
+	subidMap = m
+	subidOnce = sync.Once{}
+	subidOnce.Do(func() {})
+	t.Cleanup(func() {
+		subidMap = prevMap
+		subidOnce = sync.Once{}
+	})
+}
+
+func writeFakeBwrapHelp(t *testing.T, dir, help string, fail bool) string {
+	t.Helper()
+	bwrap := filepath.Join(dir, "bwrap")
+	counter := filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho call >> '" + counter + "'\n"
+	if fail {
+		script += "echo 'simulated bwrap failure' >&2\nexit 1\n"
+	} else {
+		script += "cat <<'BWRAP_HELP_EOF'\n" + help + "\nBWRAP_HELP_EOF\n"
+	}
+	if err := os.WriteFile(bwrap, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bwrap
+}
+
+func argValue(args []string, flag string) (string, bool) {
+	for i, a := range args {
+		if a == flag && i+1 < len(args) {
+			return args[i+1], true
+		}
+	}
+	return "", false
+}
+
+func TestBuildArgsBwrapIDMapCapability(t *testing.T) {
+	const bothFlags = "Usage: bwrap [OPTIONS...]\n  --uidmap FD:UID:COUNT\n  --gidmap FD:GID:COUNT\n"
+	cases := []struct {
+		name          string
+		help          string
+		fail          bool
+		wantMulti     bool
+		wantReasonHas string
+	}{
+		{name: "both flags supported", help: bothFlags, wantMulti: true},
+		{name: "missing uidmap", help: "Usage: bwrap\n  --gidmap GID:HOST:COUNT\n", wantReasonHas: "--uidmap"},
+		{name: "missing gidmap", help: "Usage: bwrap\n  --uidmap UID:HOST:COUNT\n", wantReasonHas: "--gidmap"},
+		{name: "help command fails", fail: true, wantReasonHas: "--help"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := testMultiSubIDMap()
+			stubProbeSubIDs(t, base)
+			bwrap := writeFakeBwrapHelp(t, t.TempDir(), tc.help, tc.fail)
+			t.Cleanup(func() {
+				idMapProbeMu.Lock()
+				delete(idMapProbeCache, bwrap)
+				idMapProbeMu.Unlock()
+			})
+			var logs []string
+			cfg := Config{
+				Helper: "/bin/true", Bwrap: bwrap, Root: t.TempDir(), Workspace: "/workspace",
+				Log: func(level, msg string, kv ...any) {
+					if level == "warn" {
+						logs = append(logs, msg+" "+fmt.Sprint(kv...))
+					}
+				},
+			}
+			argv, _, err := buildArgs(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sep := slices.Index(argv, "--")
+			if sep < 0 {
+				t.Fatalf("missing argv separator: %v", argv)
+			}
+			bwrapArgs, agentArgs := argv[:sep], argv[sep+1:]
+			hasBwrapUID := slices.Contains(bwrapArgs, "--uidmap")
+			hasBwrapGID := slices.Contains(bwrapArgs, "--gidmap")
+			agentSpec, hasAgentSpec := argValue(agentArgs, "--uidmap")
+			if tc.wantMulti {
+				if !hasBwrapUID || !hasBwrapGID || !hasAgentSpec {
+					t.Fatalf("multi-segment mapping must drive both exits: bwrap=%v agentSpec=%q", bwrapArgs, agentSpec)
+				}
+				if want := subIDSpec(base); agentSpec != want {
+					t.Fatalf("agent spec = %q, want %q", agentSpec, want)
+				}
+				if len(logs) != 0 {
+					t.Fatalf("unexpected downgrade logs: %v", logs)
+				}
+				return
+			}
+			if hasBwrapUID || hasBwrapGID || hasAgentSpec {
+				t.Fatalf("degraded mapping must clear both bwrap args and agent spec: bwrap=%v spec=%q", bwrapArgs, agentSpec)
+			}
+			if len(logs) == 0 || !strings.Contains(logs[0], tc.wantReasonHas) {
+				t.Fatalf("missing explicit single-segment downgrade reason %q in logs: %v", tc.wantReasonHas, logs)
+			}
+		})
+	}
+}
+
+func TestBuildArgsBwrapIDMapProbeCachedPerPath(t *testing.T) {
+	stubProbeSubIDs(t, testMultiSubIDMap())
+	dir := t.TempDir()
+	bwrap := writeFakeBwrapHelp(t, dir, "--uidmap\n--gidmap\n", false)
+	t.Cleanup(func() {
+		idMapProbeMu.Lock()
+		delete(idMapProbeCache, bwrap)
+		idMapProbeMu.Unlock()
+	})
+	cfg := Config{Helper: "/bin/true", Bwrap: bwrap, Root: t.TempDir(), Workspace: "/workspace"}
+	for i := 0; i < 3; i++ {
+		if _, _, err := buildArgs(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(data), "call"); got != 1 {
+		t.Fatalf("bwrap --help ran %d times for one path, want 1", got)
 	}
 }

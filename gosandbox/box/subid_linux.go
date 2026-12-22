@@ -7,7 +7,7 @@
 //	type SubID struct{…}  // SubID 是一段 id 区间
 //	type SubIDMap struct{…}  // SubIDMap 是多段映射所需的宿主信息
 //	ProbeSubIDs() SubIDMap  // ProbeSubIDs 探测多段映射能力（结果缓存）
-//	同包调用：subIDSpec() → launch_linux.go, subid_test.go
+//	同包调用：subIDSpec()、effectiveSubIDMap() → launch_linux.go；subIDSpec() → subid_test.go
 //
 // 调用架构
 //
@@ -30,6 +30,9 @@
 //	var subidOnce / subidMap
 //	ProbeSubIDs() SubIDMap
 //	probeSubIDs() SubIDMap
+//	effectiveSubIDMap(m SubIDMap, bwrapPath string) SubIDMap
+//	bwrapIDMapSupported(bwrapPath string) (bool, string)
+//	var idMapProbeMu / idMapProbeCache
 //	firstExisting(paths []string) string
 //	... 另有 9 个顶层符号
 
@@ -37,7 +40,10 @@ package box
 
 import (
 	"bufio"
+	"bytes"
+	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -85,6 +91,60 @@ var (
 func ProbeSubIDs() SubIDMap {
 	subidOnce.Do(func() { subidMap = probeSubIDs() })
 	return subidMap
+}
+
+type bwrapIDMapProbeResult struct {
+	supported bool
+	reason    string
+}
+
+var (
+	idMapProbeMu    sync.Mutex
+	idMapProbeCache = map[string]bwrapIDMapProbeResult{}
+)
+
+// bwrapIDMapSupported 探测 bwrap 的 --help 是否同时声明 --uidmap 与 --gidmap（按路径缓存）。
+func bwrapIDMapSupported(bwrapPath string) (bool, string) {
+	idMapProbeMu.Lock()
+	defer idMapProbeMu.Unlock()
+	if res, ok := idMapProbeCache[bwrapPath]; ok {
+		return res.supported, res.reason
+	}
+	res := runBwrapIDMapProbe(bwrapPath)
+	idMapProbeCache[bwrapPath] = res
+	return res.supported, res.reason
+}
+
+func runBwrapIDMapProbe(bwrapPath string) bwrapIDMapProbeResult {
+	out, err := exec.Command(bwrapPath, "--help").CombinedOutput()
+	if err != nil {
+		return bwrapIDMapProbeResult{reason: fmt.Sprintf("bwrap --help failed for %s: %v", bwrapPath, err)}
+	}
+	var missing []string
+	if !bytes.Contains(out, []byte("--uidmap")) {
+		missing = append(missing, "--uidmap")
+	}
+	if !bytes.Contains(out, []byte("--gidmap")) {
+		missing = append(missing, "--gidmap")
+	}
+	if len(missing) > 0 {
+		return bwrapIDMapProbeResult{reason: fmt.Sprintf("bwrap --help at %s does not advertise %s", bwrapPath, strings.Join(missing, " and "))}
+	}
+	return bwrapIDMapProbeResult{supported: true}
+}
+
+// effectiveSubIDMap 结合宿主配额与 bwrap 参数能力返回单份有效映射决策。
+// 调用方传入非空 bwrapPath 时，不支持两组映射参数的 bwrap 会退回单段并写明 Reason。
+func effectiveSubIDMap(m SubIDMap, bwrapPath string) SubIDMap {
+	if !m.MultiSegment() || bwrapPath == "" {
+		return m
+	}
+	ok, reason := bwrapIDMapSupported(bwrapPath)
+	if ok {
+		return m
+	}
+	m.Reason = reason
+	return m
 }
 
 // probeSubIDs 做一次真实探测。
